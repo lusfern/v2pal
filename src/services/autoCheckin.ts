@@ -1,13 +1,19 @@
 import { useQueryClient } from '@tanstack/react-query';
+import * as Linking from 'expo-linking';
 import * as Network from 'expo-network';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import {
   members,
+  useMyBalance,
   v2exKeys,
   V2exApiError,
+  type BalanceInfo,
+  type DailyCheckinResult,
   type DailyCheckinStatus,
+  type Member,
 } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
 import {
@@ -18,7 +24,8 @@ import {
   STORAGE_KEYS,
 } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { toastSuccess } from '@/utils/toast';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
 const RETRY_COOLDOWN_MS = 60 * 1000;
 /**
@@ -29,9 +36,17 @@ const UTC_ROLLOVER_GRACE_MINUTES = 2;
 
 type EnabledListener = (enabled: boolean) => void;
 
+interface InFlightCheckin {
+  accountKey: string;
+  promise: Promise<DailyCheckinResult>;
+  notified: boolean;
+}
+
 const enabledListeners = new Set<EnabledListener>();
 let cachedEnabled: boolean | null = null;
-let inFlightCheckin: Promise<void> | null = null;
+let inFlightCheckin: InFlightCheckin | null = null;
+let inFlightStatusSync: Promise<void> | null = null;
+let hasHandledInitialUrl = false;
 
 /** 记录每个账号已完成签到确认的 UTC 日期（YYYY-MM-DD） */
 const completedUtcDayByAccount = new Map<string, string>();
@@ -60,6 +75,21 @@ function notifyEnabledListeners(enabled: boolean): void {
   cachedEnabled = enabled;
   for (const listener of enabledListeners) {
     listener(enabled);
+  }
+}
+
+/** 判断深链 URL 是否为小组件触发的「立即签到」动作（如 v2pal://?checkin=1） */
+export function isWidgetCheckinUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = Linking.parse(url);
+    const flag = parsed.queryParams?.checkin;
+    if (Array.isArray(flag)) {
+      return flag.some((v) => v === '1' || v === 'true');
+    }
+    return flag === '1' || flag === 'true';
+  } catch {
+    return /[?&]checkin=(1|true)(?:&|$)/i.test(url);
   }
 }
 
@@ -142,22 +172,49 @@ export function useAutoCheckinPreference(): {
   return { enabled, isLoaded, setEnabled };
 }
 
+function buildCheckinSuccessMessage(result: DailyCheckinResult): string {
+  const parts: string[] = [];
+  if (result.amount > 0) {
+    parts.push(`已领取 ${result.amount} 铜币`);
+  }
+  if (result.streakDays) {
+    parts.push(`已连续登录 ${result.streakDays} 天`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取';
+}
+
+function navigateToHomeForWidgetCheckin(): void {
+  try {
+    if (router.canDismiss()) {
+      router.dismissAll();
+    }
+    router.navigate('/');
+  } catch {
+    // Expo Router 自身也会响应 v2pal://?checkin=1 跳转至首页
+  }
+}
+
 /**
- * 全局自动签到 Hook：
+ * 全局自动签到与签到小组件同步 Hook：
  * - 严格按 V2EX 官方 UTC 日期（UTC 00:00 / 北京时间 08:00 刷新）判断当日是否需要签到；
- * - 仅在已登录网页会话且开启开关时，于冷启动、刚登录、开启开关、UTC 跨天切回前台、网络恢复时触发；
- * - 今日已签或网络异常静默处理，仅在本次真正成功领取奖励时弹出成功提示；
- * - 签到成功后同步更新 React Query 的签到状态与余额缓存。
+ * - 开启自动签到时：在冷启动、刚登录、开启开关、UTC 跨天切回前台、网络恢复时自动签到；
+ * - 关闭自动签到时：只读同步当前签到状态到桌面小组件，不替用户签到；
+ * - 监听小组件点击深链 `v2pal://?checkin=1`：跳转首页并无视开关立即执行签到操作；
+ * - 所有签到结果实时同步到 React Query 缓存与桌面小组件（iOS 附带次日 08:00 自动翻转 timeline）。
  */
 export function useAutoCheckin(): void {
-  const { isHydrated, hasWebSession, accountKey } = useAuth();
+  const { isHydrated, hasWebSession, webSession, accountKey } = useAuth();
   const { enabled, isLoaded } = useAutoCheckinPreference();
+  const { data: myBalance } = useMyBalance();
   const { colors } = useAppTheme();
   const queryClient = useQueryClient();
 
   const latestRef = useRef({
     isHydrated,
     hasWebSession,
+    username: webSession?.username,
+    avatarUrl: webSession?.avatar,
+    balance: myBalance ?? null,
     accountKey,
     enabled,
     isLoaded,
@@ -166,68 +223,42 @@ export function useAutoCheckin(): void {
   latestRef.current = {
     isHydrated,
     hasWebSession,
+    username: webSession?.username,
+    avatarUrl: webSession?.avatar,
+    balance: myBalance ?? null,
     accountKey,
     enabled,
     isLoaded,
     successColor: colors.success,
   };
 
+  const getLatestAvatarUrl = useCallback(
+    () =>
+      queryClient.getQueryData<Member>(v2exKeys.me())?.avatar ??
+      latestRef.current.avatarUrl,
+    [queryClient],
+  );
+
+  const getLatestBalance = useCallback(
+    () =>
+      queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance()) ??
+      latestRef.current.balance,
+    [queryClient],
+  );
+
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
+  const [pendingWidgetCheckinTick, setPendingWidgetCheckinTick] = useState(0);
 
-  const tryAutoCheckin = useCallback(
-    async (options?: { ignoreCooldown?: boolean }) => {
-      const state = latestRef.current;
-      if (!state.isHydrated || !state.isLoaded || !state.enabled || !state.hasWebSession) {
-        return;
-      }
-      if (!state.accountKey || state.accountKey === 'guest') {
-        return;
+  /** 启动或复用同一账号的在途签到请求，避免自动签到与小组件点击并发重复签到 */
+  const runSharedCheckin = useCallback(
+    (targetAccount: string): InFlightCheckin => {
+      if (inFlightCheckin && inFlightCheckin.accountKey === targetAccount) {
+        return inFlightCheckin;
       }
 
-      const targetAccount = state.accountKey;
-      const utcDay = getUtcDateKey();
-
-      if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
-        return;
-      }
-
-      if (!options?.ignoreCooldown) {
-        const lastCooldownAt = lastCooldownAtByAccount.get(targetAccount);
-        if (lastCooldownAt && Date.now() - lastCooldownAt < RETRY_COOLDOWN_MS) {
-          return;
-        }
-      }
-
-      if (inFlightCheckin || queryClient.isMutating({ mutationKey: ['dailyCheckin'] }) > 0) {
-        return;
-      }
-
-      const task = (async () => {
-        try {
-          // 冷启动时先检查持久化的 UTC 签到日期，同一 UTC 日内不重复发请求
-          const persistedUtcDay = await getScopedPrefItem(
-            STORAGE_KEYS.AUTO_CHECKIN_LAST_UTC_DATE,
-            targetAccount,
-          );
-          if (persistedUtcDay === utcDay) {
-            completedUtcDayByAccount.set(targetAccount, utcDay);
-            return;
-          }
-
-          // 读取本地存储期间若登录态或开关发生变化则中止
-          const beforeReq = latestRef.current;
-          if (!beforeReq.enabled || !beforeReq.hasWebSession || beforeReq.accountKey !== targetAccount) {
-            return;
-          }
-
-          const result = await members.checkin();
-
-          // 请求期间若用户已退出登录或切换账号，丢弃结果，避免污染缓存
-          const current = latestRef.current;
-          if (!current.hasWebSession || current.accountKey !== targetAccount) {
-            return;
-          }
-
+      const promise = members.checkin().then((result) => {
+        const current = latestRef.current;
+        if (current.hasWebSession && current.accountKey === targetAccount) {
           const finishedAt = new Date();
           markDailyCheckinCompleted(targetAccount, {
             alreadyCheckedIn: result.alreadyCheckedIn,
@@ -248,57 +279,376 @@ export function useAutoCheckin(): void {
             void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
           }
 
-          if (!result.alreadyCheckedIn && result.checkedIn) {
-            const parts: string[] = [];
-            if (result.amount > 0) {
-              parts.push(`已领取 ${result.amount} 铜币`);
-            }
-            if (result.streakDays) {
-              parts.push(`已连续登录 ${result.streakDays} 天`);
-            }
-            toastSuccess('自动签到成功', {
-              message: parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取',
-              iosIcon: 'checkmark.circle.fill',
-              iosIconColor: current.successColor,
+          syncDailyCheckinWidget({
+            status: result.checkedIn ? 'checked_in' : 'not_checked_in',
+            streakDays: result.streakDays,
+            amount: result.amount > 0 ? result.amount : undefined,
+            balance: result.balance ?? getLatestBalance(),
+            username: current.username,
+            avatarUrl: getLatestAvatarUrl(),
+          });
+        }
+        return result;
+      });
+
+      const entry: InFlightCheckin = {
+        accountKey: targetAccount,
+        promise,
+        notified: false,
+      };
+      inFlightCheckin = entry;
+
+      void promise
+        .catch(() => {
+          // 错误由调用方按需处理
+        })
+        .finally(() => {
+          if (inFlightCheckin === entry) {
+            inFlightCheckin = null;
+          }
+        });
+
+      return entry;
+    },
+    [getLatestAvatarUrl, getLatestBalance, queryClient],
+  );
+
+  /** 当用户关闭自动签到时，只读同步当前状态到桌面小组件 */
+  const syncReadOnlyStatusToWidget = useCallback(
+    async (options?: { ignoreCooldown?: boolean }) => {
+      const state = latestRef.current;
+      if (!state.isHydrated || !state.isLoaded || state.enabled || !state.hasWebSession) {
+        return;
+      }
+      if (!state.accountKey || state.accountKey === 'guest') {
+        return;
+      }
+
+      const targetAccount = state.accountKey;
+      const utcDay = getUtcDateKey();
+
+      if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
+        const cached = queryClient.getQueryData<DailyCheckinStatus | null>(
+          v2exKeys.checkinStatus(),
+        );
+        syncDailyCheckinWidget({
+          status: 'checked_in',
+          streakDays: cached?.streakDays,
+          balance: getLatestBalance(),
+          username: state.username,
+          avatarUrl: getLatestAvatarUrl(),
+        });
+        return;
+      }
+
+      if (!options?.ignoreCooldown) {
+        const lastCooldownAt = lastCooldownAtByAccount.get(targetAccount);
+        if (lastCooldownAt && Date.now() - lastCooldownAt < RETRY_COOLDOWN_MS) {
+          return;
+        }
+      }
+
+      if (inFlightStatusSync || inFlightCheckin) {
+        return;
+      }
+
+      const task = (async () => {
+        try {
+          const persistedUtcDay = await getScopedPrefItem(
+            STORAGE_KEYS.AUTO_CHECKIN_LAST_UTC_DATE,
+            targetAccount,
+          );
+          if (persistedUtcDay === utcDay) {
+            completedUtcDayByAccount.set(targetAccount, utcDay);
+            const cached = queryClient.getQueryData<DailyCheckinStatus | null>(
+              v2exKeys.checkinStatus(),
+            );
+            syncDailyCheckinWidget({
+              status: 'checked_in',
+              streakDays: cached?.streakDays,
+              balance: getLatestBalance(),
+              username: latestRef.current.username,
+              avatarUrl: getLatestAvatarUrl(),
+            });
+            return;
+          }
+
+          const status = await members.checkinStatus();
+          const current = latestRef.current;
+          if (!current.hasWebSession || current.accountKey !== targetAccount || !status) {
+            return;
+          }
+
+          queryClient.setQueryData<DailyCheckinStatus | null>(
+            v2exKeys.checkinStatus(),
+            status,
+          );
+
+          if (status.checkedIn) {
+            markDailyCheckinCompleted(targetAccount, { alreadyCheckedIn: true });
+            syncDailyCheckinWidget({
+              status: 'checked_in',
+              streakDays: status.streakDays,
+              balance: getLatestBalance(),
+              username: current.username,
+              avatarUrl: getLatestAvatarUrl(),
+            });
+          } else {
+            syncDailyCheckinWidget({
+              status: 'not_checked_in',
+              streakDays: status.streakDays,
+              balance: getLatestBalance(),
+              username: current.username,
+              avatarUrl: getLatestAvatarUrl(),
             });
           }
         } catch (err) {
-          // 自动签到静默失败，不打扰正常阅读；记录失败时间用于冷却防刷
           lastCooldownAtByAccount.set(targetAccount, Date.now());
           if (err instanceof V2exApiError && err.code === 'UNAUTHORIZED') {
-            return;
+            syncDailyCheckinWidget({ status: 'logged_out' });
           }
         }
       })();
 
-      inFlightCheckin = task;
+      inFlightStatusSync = task;
       try {
         await task;
       } finally {
-        if (inFlightCheckin === task) {
-          inFlightCheckin = null;
+        if (inFlightStatusSync === task) {
+          inFlightStatusSync = null;
         }
       }
     },
-    [queryClient],
+    [getLatestAvatarUrl, getLatestBalance, queryClient],
   );
 
-  // 冷启动、刚登录、开启自动签到开关时立即尝试
+  /** 自动签到流程（受设置开关、UTC 日期去重与失败冷却约束） */
+  const tryAutoCheckin = useCallback(
+    async (options?: { ignoreCooldown?: boolean }) => {
+      const state = latestRef.current;
+      if (!state.isHydrated || !state.isLoaded || !state.hasWebSession) {
+        return;
+      }
+      if (!state.enabled) {
+        await syncReadOnlyStatusToWidget(options);
+        return;
+      }
+      if (!state.accountKey || state.accountKey === 'guest') {
+        return;
+      }
+
+      const targetAccount = state.accountKey;
+      const utcDay = getUtcDateKey();
+
+      if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
+        const cached = queryClient.getQueryData<DailyCheckinStatus | null>(
+          v2exKeys.checkinStatus(),
+        );
+        syncDailyCheckinWidget({
+          status: 'checked_in',
+          streakDays: cached?.streakDays,
+          balance: getLatestBalance(),
+          username: state.username,
+          avatarUrl: getLatestAvatarUrl(),
+        });
+        return;
+      }
+
+      if (!options?.ignoreCooldown) {
+        const lastCooldownAt = lastCooldownAtByAccount.get(targetAccount);
+        if (lastCooldownAt && Date.now() - lastCooldownAt < RETRY_COOLDOWN_MS) {
+          return;
+        }
+      }
+
+      if (inFlightCheckin || queryClient.isMutating({ mutationKey: ['dailyCheckin'] }) > 0) {
+        return;
+      }
+
+      try {
+        const persistedUtcDay = await getScopedPrefItem(
+          STORAGE_KEYS.AUTO_CHECKIN_LAST_UTC_DATE,
+          targetAccount,
+        );
+        if (persistedUtcDay === utcDay) {
+          completedUtcDayByAccount.set(targetAccount, utcDay);
+          const cached = queryClient.getQueryData<DailyCheckinStatus | null>(
+            v2exKeys.checkinStatus(),
+          );
+          syncDailyCheckinWidget({
+            status: 'checked_in',
+            streakDays: cached?.streakDays,
+            username: latestRef.current.username,
+          });
+          return;
+        }
+
+        const beforeReq = latestRef.current;
+        if (!beforeReq.enabled || !beforeReq.hasWebSession || beforeReq.accountKey !== targetAccount) {
+          return;
+        }
+
+        const flight = runSharedCheckin(targetAccount);
+        const result = await flight.promise;
+
+        const current = latestRef.current;
+        if (!current.hasWebSession || current.accountKey !== targetAccount) {
+          return;
+        }
+
+        if (!result.alreadyCheckedIn && result.checkedIn && !flight.notified) {
+          flight.notified = true;
+          toastSuccess('自动签到成功', {
+            message: buildCheckinSuccessMessage(result),
+            iosIcon: 'checkmark.circle.fill',
+            iosIconColor: current.successColor,
+          });
+        }
+      } catch (err) {
+        lastCooldownAtByAccount.set(targetAccount, Date.now());
+        if (err instanceof V2exApiError && err.code === 'UNAUTHORIZED') {
+          syncDailyCheckinWidget({ status: 'logged_out' });
+        }
+      }
+    },
+    [getLatestAvatarUrl, getLatestBalance, queryClient, runSharedCheckin, syncReadOnlyStatusToWidget],
+  );
+
+  /** 由桌面小组件点击「未签到」触发：进入首页后立即执行签到（无视自动签到开关与本地日期缓存） */
+  const runExplicitWidgetCheckin = useCallback(async () => {
+    const state = latestRef.current;
+    if (!state.isHydrated) {
+      return;
+    }
+
+    if (!state.hasWebSession || !state.accountKey || state.accountKey === 'guest') {
+      syncDailyCheckinWidget({ status: 'logged_out' });
+      toastInfo('需要网页登录', '每日签到依赖 V2EX 网页会话，请先完成网页登录');
+      return;
+    }
+
+    const targetAccount = state.accountKey;
+    try {
+      const flight = runSharedCheckin(targetAccount);
+      const result = await flight.promise;
+
+      const current = latestRef.current;
+      if (!current.hasWebSession || current.accountKey !== targetAccount) {
+        return;
+      }
+
+      if (flight.notified) {
+        return;
+      }
+      flight.notified = true;
+
+      if (result.alreadyCheckedIn) {
+        toastInfo(
+          '今日已签到',
+          result.streakDays ? `已连续登录 ${result.streakDays} 天` : '今日登录奖励已领取',
+        );
+        return;
+      }
+
+      toastSuccess('签到成功', {
+        message: buildCheckinSuccessMessage(result),
+        iosIcon: 'checkmark.circle.fill',
+        iosIconColor: current.successColor,
+      });
+    } catch (err) {
+      lastCooldownAtByAccount.set(targetAccount, Date.now());
+      if (err instanceof V2exApiError && err.code === 'UNAUTHORIZED') {
+        syncDailyCheckinWidget({ status: 'logged_out' });
+      }
+      toastError('签到失败', err instanceof Error ? err.message : '请稍后重试');
+    }
+  }, [runSharedCheckin]);
+
+  // 监听桌面小组件深链（v2pal://?checkin=1）：冷启动 & 热启动均支持
   useEffect(() => {
-    if (!isHydrated || !isLoaded || !enabled || !hasWebSession) {
+    const handleIncomingUrl = (url: string | null | undefined) => {
+      if (!isWidgetCheckinUrl(url)) return;
+      navigateToHomeForWidgetCheckin();
+      setPendingWidgetCheckinTick((tick) => tick + 1);
+    };
+
+    if (!hasHandledInitialUrl) {
+      hasHandledInitialUrl = true;
+      void Linking.getInitialURL()
+        .then((initialUrl) => {
+          handleIncomingUrl(initialUrl);
+        })
+        .catch(() => {
+          // 忽略获取初始 URL 异常
+        });
+    }
+
+    const sub = Linking.addEventListener('url', (event) => {
+      handleIncomingUrl(event.url);
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
+  // AuthProvider 完成水合后立即消费待执行的小组件签到动作
+  useEffect(() => {
+    if (!isHydrated || pendingWidgetCheckinTick <= 0) {
+      return;
+    }
+    setPendingWidgetCheckinTick(0);
+    void runExplicitWidgetCheckin();
+  }, [isHydrated, pendingWidgetCheckinTick, runExplicitWidgetCheckin]);
+
+  // 冷启动、刚登录、开启/关闭开关时同步签到状态或执行自动签到
+  useEffect(() => {
+    if (!isHydrated || !isLoaded || !hasWebSession) {
       return;
     }
     void tryAutoCheckin({ ignoreCooldown: true });
   }, [isHydrated, isLoaded, enabled, hasWebSession, accountKey, tryAutoCheckin]);
 
-  // 退出登录时清理会话内的签到状态
+  // 余额更新后同步刷新小组件上的金/银/铜币显示（不触发额外签到请求）
+  useEffect(() => {
+    if (!isHydrated || !hasWebSession || !myBalance) {
+      return;
+    }
+    const cachedStatus = queryClient.getQueryData<DailyCheckinStatus | null>(
+      v2exKeys.checkinStatus(),
+    );
+    const isCompletedToday =
+      completedUtcDayByAccount.get(accountKey) === getUtcDateKey();
+    if (!cachedStatus && !isCompletedToday) {
+      return;
+    }
+    const checkedIn = Boolean(cachedStatus?.checkedIn || isCompletedToday);
+    syncDailyCheckinWidget({
+      status: checkedIn ? 'checked_in' : 'not_checked_in',
+      streakDays: cachedStatus?.streakDays,
+      balance: myBalance,
+      username: webSession?.username,
+      avatarUrl: getLatestAvatarUrl(),
+    });
+  }, [
+    accountKey,
+    getLatestAvatarUrl,
+    hasWebSession,
+    isHydrated,
+    myBalance,
+    queryClient,
+    webSession?.username,
+  ]);
+
+  // 未登录网页会话 / 退出登录时清理会话签到状态并同步小组件为「未登录」
   useEffect(() => {
     if (isHydrated && !hasWebSession) {
       resetAutoCheckinSessionState();
+      syncDailyCheckinWidget({ status: 'logged_out' });
     }
   }, [isHydrated, hasWebSession]);
 
-  // UTC 跨天从后台切回前台、或断网恢复时补签
+  // UTC 跨天从后台切回前台、或断网恢复时补签 / 刷新状态
   useEffect(() => {
     const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       const prevState = prevAppStateRef.current;

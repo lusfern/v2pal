@@ -7,7 +7,7 @@ import {
   getDrawerStatusFromState,
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -25,6 +25,7 @@ import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme, type ThemeMode } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { syncDailyCheckinWidget } from '@/widgets';
 
 const AUTH_MODE_BADGE = {
   hybrid: '网页 + Token',
@@ -41,7 +42,7 @@ const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors, themeMode, setThemeMode } = useAppTheme();
-  const { isAuthenticated, hasWebSession, hasToken, authMode, accountKey, logout } = useAuth();
+  const { isAuthenticated, hasWebSession, webSession, hasToken, authMode, accountKey, logout } = useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -56,6 +57,17 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const isCheckedIn = Boolean(hasWebSession && checkinStatus?.checkedIn);
   const isCheckinBusy = checkinMutation.isPending || isRechecking;
 
+  useEffect(() => {
+    if (!hasWebSession || !checkinStatus) return;
+    syncDailyCheckinWidget({
+      status: checkinStatus.checkedIn ? 'checked_in' : 'not_checked_in',
+      streakDays: checkinStatus.streakDays,
+      balance: myBalance,
+      username: webSession?.username,
+      avatarUrl: member?.avatar ?? webSession?.avatar,
+    });
+  }, [hasWebSession, checkinStatus, myBalance, member?.avatar, webSession?.avatar, webSession?.username]);
+
   const closeAndRun = (action: () => void) => {
     props.navigation.closeDrawer();
     action();
@@ -69,6 +81,14 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           alreadyCheckedIn: result.alreadyCheckedIn,
         });
       }
+      syncDailyCheckinWidget({
+        status: result.checkedIn ? 'checked_in' : 'not_checked_in',
+        streakDays: result.streakDays,
+        amount: result.amount > 0 ? result.amount : undefined,
+        balance: result.balance ?? myBalance,
+        username: webSession?.username,
+        avatarUrl: member?.avatar ?? webSession?.avatar,
+      });
       if (result.alreadyCheckedIn) {
         toastInfo(
           '今日已签到',

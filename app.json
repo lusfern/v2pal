@@ -129,6 +129,23 @@
                 "targetCellHeight": 2,
                 "resizeMode": "both"
               }
+            },
+            {
+              "name": "DailyCheckinWidget",
+              "displayName": "每日签到",
+              "description": "查看今日签到状态，未签到时点击直达首页并立即签到",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall"
+                ]
+              },
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 2,
+                "targetCellHeight": 2,
+                "resizeMode": "none"
+              }
             }
           ]
         }
