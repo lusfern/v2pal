@@ -27,6 +27,7 @@ function toWidgetTopic(topic: TopicSummary): WidgetHotTopic {
   return {
     id: topic.id,
     title: topic.title.trim(),
+    nodeName: topic.node?.name?.trim() || undefined,
     nodeTitle: topic.node?.title || topic.node?.name || 'V2EX',
     replies: topic.replies ?? 0,
     username: topic.member?.username ?? '',

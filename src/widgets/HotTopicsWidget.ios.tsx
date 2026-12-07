@@ -3,6 +3,7 @@ import {
   background,
   containerBackground,
   cornerRadius,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
@@ -27,7 +28,6 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
   const isDark = environment?.colorScheme === 'dark';
   const family = environment?.widgetFamily ?? 'systemMedium';
   const topics = Array.isArray(props?.topics) ? props.topics : [];
-  const updatedAt = typeof props?.updatedAt === 'string' ? props.updatedAt : '';
 
   const bgColor = isDark ? '#1C1C1E' : '#FFFFFF';
   const surfaceColor = isDark ? '#2C2C2E' : '#F2F3F5';
@@ -130,10 +130,11 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
 
   if (family === 'systemMedium') {
     const mediumTopics = topics.slice(0, 5);
+    const fillHeight = mediumTopics.length >= 4;
     return (
       <VStack
         alignment="leading"
-        spacing={5}
+        spacing={7}
         modifiers={[
           frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
           containerBackground(bgColor, 'widget'),
@@ -141,76 +142,103 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
         ]}
       >
         <HStack alignment="center" spacing={5}>
-          <Image systemName="flame.fill" size={12} color={brandColor} />
-          <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(textPrimary)]}>
+          <Image systemName="flame.fill" size={13} color={brandColor} />
+          <Text modifiers={[font({ size: 13, weight: 'bold' }), foregroundStyle(textPrimary)]}>
             今日热帖
           </Text>
           <Spacer />
-          {updatedAt ? (
-            <Text
-              modifiers={[
-                font({ size: 10, weight: 'regular' }),
-                foregroundStyle(textSecondary),
-                monospacedDigit(),
-              ]}
-            >
-              {updatedAt}
-            </Text>
-          ) : null}
         </HStack>
 
-        <VStack alignment="leading" spacing={4}>
-          {mediumTopics.map((topic, index) => (
-            <Link key={String(topic.id)} destination={`v2pal://topic/${topic.id}`}>
-              <HStack alignment="center" spacing={6}>
-                <Text
-                  modifiers={[
-                    font({ size: 11, weight: 'bold' }),
-                    foregroundStyle(getRankColor(index)),
-                    frame({ width: 14, alignment: 'center' }),
-                    monospacedDigit(),
-                  ]}
-                >
-                  {String(index + 1)}
-                </Text>
-                <Text
-                  modifiers={[
-                    font({ size: 12, weight: 'medium' }),
-                    foregroundStyle(textPrimary),
-                    lineLimit(1),
-                  ]}
-                >
-                  {topic.title}
-                </Text>
-                <Spacer />
-                <Text
-                  modifiers={[
-                    font({ size: 9, weight: 'medium' }),
-                    foregroundStyle(textSecondary),
-                    padding({ horizontal: 4, vertical: 1 }),
-                    background(surfaceColor),
-                    cornerRadius(4),
-                    lineLimit(1),
-                  ]}
-                >
-                  {topic.nodeTitle}
-                </Text>
-                <Text
-                  modifiers={[
-                    font({ size: 10, weight: 'semibold' }),
-                    foregroundStyle(textSecondary),
-                    monospacedDigit(),
-                    frame({ minWidth: 20, alignment: 'trailing' }),
-                  ]}
-                >
-                  {String(topic.replies)}
-                </Text>
-              </HStack>
-            </Link>
-          ))}
+        <VStack
+          alignment="leading"
+          spacing={fillHeight ? 0 : 7}
+          modifiers={
+            fillHeight
+              ? [frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' })]
+              : undefined
+          }
+        >
+          {mediumTopics.map((topic, index) => {
+            const nodeSlug = typeof topic.nodeName === 'string' ? topic.nodeName.trim() : '';
+            const nodeBadge = (
+              <Text
+                modifiers={[
+                  font({ size: 10, weight: 'medium' }),
+                  foregroundStyle(textSecondary),
+                  padding({ horizontal: 5, vertical: 2 }),
+                  background(surfaceColor),
+                  cornerRadius(5),
+                  lineLimit(1),
+                  fixedSize({ horizontal: true, vertical: false }),
+                ]}
+              >
+                {topic.nodeTitle}
+              </Text>
+            );
+
+            return (
+              <VStack
+                key={String(topic.id)}
+                alignment="leading"
+                spacing={0}
+                modifiers={
+                  fillHeight
+                    ? [frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'leading' })]
+                    : undefined
+                }
+              >
+                <HStack alignment="center" spacing={6}>
+                  <Link destination={`v2pal://topic/${topic.id}`}>
+                    <HStack alignment="center" spacing={6}>
+                      <Text
+                        modifiers={[
+                          font({ size: 12, weight: 'bold' }),
+                          foregroundStyle(getRankColor(index)),
+                          frame({ width: 15, alignment: 'center' }),
+                          monospacedDigit(),
+                        ]}
+                      >
+                        {String(index + 1)}
+                      </Text>
+                      <Text
+                        modifiers={[
+                          font({ size: 13, weight: 'medium' }),
+                          foregroundStyle(textPrimary),
+                          lineLimit(1),
+                        ]}
+                      >
+                        {topic.title}
+                      </Text>
+                      <Spacer minLength={0} />
+                    </HStack>
+                  </Link>
+                  {nodeSlug ? (
+                    <Link destination={`v2pal://node/${encodeURIComponent(nodeSlug)}`}>
+                      {nodeBadge}
+                    </Link>
+                  ) : (
+                    nodeBadge
+                  )}
+                  <Link destination={`v2pal://topic/${topic.id}`}>
+                    <Text
+                      modifiers={[
+                        font({ size: 11, weight: 'semibold' }),
+                        foregroundStyle(textSecondary),
+                        monospacedDigit(),
+                        frame({ minWidth: 22, alignment: 'trailing' }),
+                        fixedSize({ horizontal: true, vertical: false }),
+                      ]}
+                    >
+                      {String(topic.replies)}
+                    </Text>
+                  </Link>
+                </HStack>
+              </VStack>
+            );
+          })}
         </VStack>
 
-        <Spacer />
+        {!fillHeight ? <Spacer /> : null}
       </VStack>
     );
   }
@@ -233,76 +261,102 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
           V2EX 今日热帖
         </Text>
         <Spacer />
-        {updatedAt ? (
-          <Text
-            modifiers={[
-              font({ size: 11, weight: 'regular' }),
-              foregroundStyle(textSecondary),
-              monospacedDigit(),
-            ]}
-          >
-            {`更新于 ${updatedAt}`}
-          </Text>
-        ) : null}
       </HStack>
 
       <Divider />
 
       <VStack alignment="leading" spacing={6}>
-        {largeTopics.map((topic, index) => (
-          <VStack key={String(topic.id)} alignment="leading" spacing={6}>
-            <Link destination={`v2pal://topic/${topic.id}`}>
+        {largeTopics.map((topic, index) => {
+          const nodeSlug = typeof topic.nodeName === 'string' ? topic.nodeName.trim() : '';
+          return (
+            <VStack key={String(topic.id)} alignment="leading" spacing={6}>
               <HStack alignment="center" spacing={8}>
-                <Text
-                  modifiers={[
-                    font({ size: 12, weight: 'bold' }),
-                    foregroundStyle(index < 3 ? '#FFFFFF' : textSecondary),
-                    frame({ width: 18, height: 18, alignment: 'center' }),
-                    background(index < 3 ? getRankColor(index) : surfaceColor),
-                    cornerRadius(5),
-                    monospacedDigit(),
-                  ]}
-                >
-                  {String(index + 1)}
-                </Text>
+                <Link destination={`v2pal://topic/${topic.id}`}>
+                  <Text
+                    modifiers={[
+                      font({ size: 12, weight: 'bold' }),
+                      foregroundStyle(index < 3 ? '#FFFFFF' : textSecondary),
+                      frame({ width: 18, height: 18, alignment: 'center' }),
+                      background(index < 3 ? getRankColor(index) : surfaceColor),
+                      cornerRadius(5),
+                      monospacedDigit(),
+                    ]}
+                  >
+                    {String(index + 1)}
+                  </Text>
+                </Link>
                 <VStack alignment="leading" spacing={2}>
-                  <Text
-                    modifiers={[
-                      font({ size: 13, weight: 'semibold' }),
-                      foregroundStyle(textPrimary),
-                      lineLimit(1),
-                    ]}
-                  >
-                    {topic.title}
-                  </Text>
-                  <Text
-                    modifiers={[
-                      font({ size: 11, weight: 'regular' }),
-                      foregroundStyle(textSecondary),
-                      lineLimit(1),
-                    ]}
-                  >
-                    {topic.username ? `${topic.nodeTitle} · ${topic.username}` : topic.nodeTitle}
-                  </Text>
+                  <Link destination={`v2pal://topic/${topic.id}`}>
+                    <Text
+                      modifiers={[
+                        font({ size: 13, weight: 'semibold' }),
+                        foregroundStyle(textPrimary),
+                        lineLimit(1),
+                      ]}
+                    >
+                      {topic.title}
+                    </Text>
+                  </Link>
+                  <HStack alignment="center" spacing={4}>
+                    {nodeSlug ? (
+                      <Link destination={`v2pal://node/${encodeURIComponent(nodeSlug)}`}>
+                        <Text
+                          modifiers={[
+                            font({ size: 10.5, weight: 'medium' }),
+                            foregroundStyle(textSecondary),
+                            padding({ horizontal: 4, vertical: 1 }),
+                            background(surfaceColor),
+                            cornerRadius(4),
+                            lineLimit(1),
+                          ]}
+                        >
+                          {topic.nodeTitle}
+                        </Text>
+                      </Link>
+                    ) : (
+                      <Text
+                        modifiers={[
+                          font({ size: 11, weight: 'regular' }),
+                          foregroundStyle(textSecondary),
+                          lineLimit(1),
+                        ]}
+                      >
+                        {topic.nodeTitle}
+                      </Text>
+                    )}
+                    {topic.username ? (
+                      <Text
+                        modifiers={[
+                          font({ size: 11, weight: 'regular' }),
+                          foregroundStyle(textSecondary),
+                          lineLimit(1),
+                        ]}
+                      >
+                        {`· ${topic.username}`}
+                      </Text>
+                    ) : null}
+                  </HStack>
                 </VStack>
                 <Spacer />
-                <Text
-                  modifiers={[
-                    font({ size: 11, weight: 'semibold' }),
-                    foregroundStyle(textSecondary),
-                    padding({ horizontal: 6, vertical: 2 }),
-                    background(surfaceColor),
-                    cornerRadius(6),
-                    monospacedDigit(),
-                  ]}
-                >
-                  {String(topic.replies)}
-                </Text>
+                <Link destination={`v2pal://topic/${topic.id}`}>
+                  <Text
+                    modifiers={[
+                      font({ size: 11, weight: 'semibold' }),
+                      foregroundStyle(textSecondary),
+                      padding({ horizontal: 6, vertical: 2 }),
+                      background(surfaceColor),
+                      cornerRadius(6),
+                      monospacedDigit(),
+                    ]}
+                  >
+                    {String(topic.replies)}
+                  </Text>
+                </Link>
               </HStack>
-            </Link>
-            {index < largeTopics.length - 1 ? <Divider /> : null}
-          </VStack>
-        ))}
+              {index < largeTopics.length - 1 ? <Divider /> : null}
+            </VStack>
+          );
+        })}
       </VStack>
 
       <Spacer />

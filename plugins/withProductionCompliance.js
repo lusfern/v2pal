@@ -6,6 +6,7 @@ const {
   withBaseMod,
   withFinalizedMod,
 } = require('expo/config-plugins');
+const withWidgetLiveFetch = require('./withWidgetLiveFetch');
 
 /**
  * Wrap a mod so `action` runs AFTER all normal `withMod` handlers in the chain.
@@ -447,6 +448,7 @@ function withOpaqueAppIcons(config) {
 function withProductionCompliance(config) {
   config = withProductionInfoPlistCleanup(config);
   config = withWidgetPrivacyManifest(config);
+  config = withWidgetLiveFetch(config);
   config = withOpaqueAppIcons(config);
   return config;
 }

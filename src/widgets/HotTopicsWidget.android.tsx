@@ -22,7 +22,6 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
 
   const isDark = environment?.colorScheme === 'dark';
   const topics = Array.isArray(props?.topics) ? props.topics.slice(0, 10) : [];
-  const updatedAt = typeof props?.updatedAt === 'string' ? props.updatedAt : '';
 
   const bgColor = isDark ? '#1A1A1B' : '#FFFFFF';
   const surfaceColor = isDark ? '#272729' : '#F2F3F5';
@@ -55,14 +54,6 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
         <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
           今日热帖
         </Text>
-        {updatedAt ? (
-          <>
-            <Spacer modifiers={[width(6)]} />
-            <Text color={textSecondary} style={{ fontSize: 10 }} maxLines={1}>
-              {updatedAt}
-            </Text>
-          </>
-        ) : null}
       </Row>
 
       <Spacer modifiers={[height(8)]} />

@@ -14,6 +14,7 @@ import type {
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
 import { syncHotTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
+import { syncNodeTopicsToWidget } from '@/widgets/syncNodeTopicsWidget';
 import {
   web,
   type CreateTopicParams,
@@ -112,11 +113,18 @@ export const nodes = {
   /** 获取指定节点下的主题列表（API v2 -> API v1 首页 / Web 翻页） */
   async topics(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
     if (hasApiToken()) {
-      return v2.nodes.topics(nodeName, page);
+      const result = await v2.nodes.topics(nodeName, page);
+      if (page === 1 && result.items.length > 0) {
+        void syncNodeTopicsToWidget(nodeName, result.items);
+      }
+      return result;
     }
 
     if (page === 1) {
       const items = await v1.topics.byNode(nodeName);
+      if (items.length > 0) {
+        void syncNodeTopicsToWidget(nodeName, items);
+      }
       return {
         items,
         page: 1,

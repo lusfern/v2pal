@@ -146,6 +146,87 @@
                 "targetCellHeight": 2,
                 "resizeMode": "none"
               }
+            },
+            {
+              "name": "NodeTopicsWidget",
+              "displayName": "节点主题",
+              "description": "查看指定节点的最新主题，长按小组件可编辑切换节点",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "systemLarge"
+                ],
+                "configuration": {
+                  "title": "节点主题",
+                  "description": "选择要在小组件中展示的 V2EX 节点",
+                  "parameters": {
+                    "node": {
+                      "title": "节点",
+                      "type": "enum",
+                      "dynamic": true,
+                      "default": "programmer",
+                      "values": [
+                        {
+                          "name": "程序员",
+                          "value": "programmer"
+                        },
+                        {
+                          "name": "分享创造",
+                          "value": "create"
+                        },
+                        {
+                          "name": "问与答",
+                          "value": "qna"
+                        },
+                        {
+                          "name": "Apple",
+                          "value": "apple"
+                        },
+                        {
+                          "name": "酷工作",
+                          "value": "jobs"
+                        },
+                        {
+                          "name": "分享发现",
+                          "value": "share"
+                        },
+                        {
+                          "name": "二手交易",
+                          "value": "all4all"
+                        },
+                        {
+                          "name": "人工智能",
+                          "value": "ai"
+                        },
+                        {
+                          "name": "Python",
+                          "value": "python"
+                        },
+                        {
+                          "name": "iOS",
+                          "value": "ios"
+                        },
+                        {
+                          "name": "macOS",
+                          "value": "macos"
+                        },
+                        {
+                          "name": "好玩",
+                          "value": "play"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
+              }
             }
           ]
         }

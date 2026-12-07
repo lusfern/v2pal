@@ -17,7 +17,7 @@ import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
-import { useHotTopicsWidgetSync } from '@/widgets';
+import { useHotTopicsWidgetSync, useNodeTopicsWidgetSync } from '@/widgets';
 
 configureReanimatedLogger({
   level: ReanimatedLogLevel.warn,
@@ -34,6 +34,7 @@ function RootNavigator() {
   useNetworkRecovery();
   useAutoCheckin();
   useHotTopicsWidgetSync();
+  useNodeTopicsWidgetSync();
   useNotificationResponseHandler();
 
   useEffect(() => {

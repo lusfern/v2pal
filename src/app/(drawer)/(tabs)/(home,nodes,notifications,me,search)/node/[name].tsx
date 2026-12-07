@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { useNodeDetail, useNodeTopics, type TopicSummary } from '@/api';
@@ -13,14 +13,28 @@ import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
+import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets';
 
 export default function NodeDetailScreen() {
-  const { name } = useLocalSearchParams<{ name: string }>();
+  const { name, widgetSync } = useLocalSearchParams<{ name: string; widgetSync?: string }>();
   const nodeName = name ?? '';
   const { colors, viewMode } = useAppTheme();
   const { isUserBlocked, isTopicHidden } = useModeration();
 
   const { data: node, refetch: refetchNode } = useNodeDetail(nodeName);
+
+  useEffect(() => {
+    if (!nodeName) {
+      return;
+    }
+    if (widgetSync === '1') {
+      void markWidgetPriorityNode(nodeName, node?.title);
+      return;
+    }
+    if (node?.title) {
+      void updateWidgetNodeTitle(nodeName, node.title);
+    }
+  }, [node?.title, nodeName, widgetSync]);
   const {
     data,
     isLoading,

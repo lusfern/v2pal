@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   BG_NOTIFICATIONS_ENABLED: 'v2ex_bg_notifications_enabled',
   AUTO_CHECKIN_ENABLED: 'v2ex_auto_checkin_enabled',
   AUTO_CHECKIN_LAST_UTC_DATE: 'v2ex_auto_checkin_last_utc_date',
+  NODE_TOPICS_WIDGET_CACHE: 'v2ex_node_topics_widget_cache_v1',
   LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   SEARCH_HISTORY: 'v2ex_search_history',

@@ -1,8 +1,9 @@
-import type { WidgetTimelineEntry } from 'expo-widgets';
+import type { WidgetConfigurationEnum, WidgetTimelineEntry } from 'expo-widgets';
 
 export interface WidgetHotTopic {
   id: number;
   title: string;
+  nodeName?: string;
   nodeTitle: string;
   replies: number;
   username: string;
@@ -23,6 +24,64 @@ export const HOT_TOPICS_WIDGET_NAME = 'HotTopicsWidget';
 export const INITIAL_HOT_TOPICS_WIDGET_PROPS: HotTopicsWidgetProps = {
   topics: [],
   updatedAt: '',
+};
+
+export interface WidgetNodeTopic {
+  id: number;
+  title: string;
+  replies: number;
+  username: string;
+}
+
+export interface WidgetNodeBucket {
+  nodeName: string;
+  nodeTitle: string;
+  topics: WidgetNodeTopic[];
+  updatedAt: string;
+  syncedAt?: number;
+}
+
+export interface NodeTopicsWidgetConfiguration {
+  node?: string;
+}
+
+export interface NodeTopicsWidgetProps {
+  defaultNodeName: string;
+  nodesByName: Record<string, WidgetNodeBucket>;
+  nodeTitles: Record<string, string>;
+}
+
+export interface NodeTopicsWidgetHandle {
+  updateSnapshot: (props: NodeTopicsWidgetProps) => void;
+  reload: () => void;
+  setConfigurationParameterEnum: (
+    parameterName: keyof NodeTopicsWidgetConfiguration & string,
+    options?: WidgetConfigurationEnum[],
+  ) => void;
+}
+
+export const NODE_TOPICS_WIDGET_NAME = 'NodeTopicsWidget';
+export const DEFAULT_WIDGET_NODE_NAME = 'programmer';
+
+export const DEFAULT_WIDGET_NODES: readonly { name: string; value: string }[] = [
+  { name: '程序员', value: 'programmer' },
+  { name: '分享创造', value: 'create' },
+  { name: '问与答', value: 'qna' },
+  { name: 'Apple', value: 'apple' },
+  { name: '酷工作', value: 'jobs' },
+  { name: '分享发现', value: 'share' },
+  { name: '二手交易', value: 'all4all' },
+  { name: '人工智能', value: 'ai' },
+  { name: 'Python', value: 'python' },
+  { name: 'iOS', value: 'ios' },
+  { name: 'macOS', value: 'macos' },
+  { name: '好玩', value: 'play' },
+];
+
+export const INITIAL_NODE_TOPICS_WIDGET_PROPS: NodeTopicsWidgetProps = {
+  defaultNodeName: DEFAULT_WIDGET_NODE_NAME,
+  nodesByName: {},
+  nodeTitles: Object.fromEntries(DEFAULT_WIDGET_NODES.map((item) => [item.value, item.name])),
 };
 
 export type CheckinWidgetStatus = 'checked_in' | 'not_checked_in' | 'logged_out';
