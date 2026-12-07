@@ -32,6 +32,7 @@ import {
   getCurrentUpdateLabel,
   reloadToApplyUpdate,
 } from "@/services/appUpdates";
+import { useAutoCheckinPreference } from "@/services/autoCheckin";
 import {
   disableBackgroundNotifications,
   enableBackgroundNotifications,
@@ -199,6 +200,10 @@ export default function SettingsScreen() {
   const [currentAppIcon, setCurrentAppIcon] = useState(() =>
     getCurrentAppIconAsset(),
   );
+  const {
+    enabled: autoCheckinEnabled,
+    setEnabled: setAutoCheckinEnabled,
+  } = useAutoCheckinPreference();
   const [bgNotifyEnabled, setBgNotifyEnabled] = useState(false);
   const [togglingNotify, setTogglingNotify] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -213,6 +218,11 @@ export default function SettingsScreen() {
       void getBackgroundNotificationsEnabled().then(setBgNotifyEnabled);
     }, [queryClient]),
   );
+
+  const handleToggleAutoCheckin = async (nextValue: boolean) => {
+    void Haptics.selectionAsync();
+    await setAutoCheckinEnabled(nextValue);
+  };
 
   const handleToggleBgNotifications = async (nextValue: boolean) => {
     if (togglingNotify) return;
@@ -1033,6 +1043,42 @@ export default function SettingsScreen() {
               color={colors.textTertiary}
             />
           </Pressable>
+        </View>
+
+        {/* Auto Check-in */}
+        <Text
+          style={[
+            typography.sectionHeader,
+            styles.sectionTitle,
+            { color: colors.textSecondary },
+          ]}
+        >
+          每日签到
+        </Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <View style={styles.actionRow}>
+            <Ionicons
+              name="calendar-outline"
+              size={18}
+              color={colors.textSecondary}
+            />
+            <Text
+              style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
+            >
+              自动签到
+            </Text>
+            <Switch
+              value={autoCheckinEnabled}
+              onValueChange={(val) => void handleToggleAutoCheckin(val)}
+              trackColor={{ false: colors.surface2, true: colors.brand }}
+              ios_backgroundColor={colors.surface2}
+            />
+          </View>
+          <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+            {hasWebSession
+              ? "按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）在打开应用或返回前台时自动领取登录铜币，已签到时不打扰。"
+              : "按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）自动领取登录铜币，需先完成网页登录。"}
+          </Text>
         </View>
 
         {Platform.OS !== "web" ? (

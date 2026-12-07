@@ -15,6 +15,8 @@ export const STORAGE_KEYS = {
   EXTERNAL_LINK_MODE: 'v2ex_external_link_mode',
   TOKEN_BANNER_DISMISSED: 'v2ex_token_banner_dismissed',
   BG_NOTIFICATIONS_ENABLED: 'v2ex_bg_notifications_enabled',
+  AUTO_CHECKIN_ENABLED: 'v2ex_auto_checkin_enabled',
+  AUTO_CHECKIN_LAST_UTC_DATE: 'v2ex_auto_checkin_last_utc_date',
   LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   SEARCH_HISTORY: 'v2ex_search_history',

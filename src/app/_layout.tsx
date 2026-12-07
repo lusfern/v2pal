@@ -13,6 +13,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { V2exApiError } from '@/api';
 import { useDuo } from '@/hooks/useDuo';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
+import { useAutoCheckin } from '@/services/autoCheckin';
 import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
 import { AuthProvider } from '@/store/AuthProvider';
 import { HomeTabsProvider } from '@/store/HomeTabsProvider';
@@ -34,6 +35,7 @@ function RootNavigator() {
   const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
 
   useNetworkRecovery();
+  useAutoCheckin();
   useHotTopicsWidgetSync();
   useNotificationResponseHandler();
 

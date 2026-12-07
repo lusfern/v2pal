@@ -20,6 +20,7 @@ import {
 } from '@/api';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
+import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme, type ThemeMode } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -40,7 +41,7 @@ const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors, themeMode, setThemeMode } = useAppTheme();
-  const { isAuthenticated, hasWebSession, hasToken, authMode, logout } = useAuth();
+  const { isAuthenticated, hasWebSession, hasToken, authMode, accountKey, logout } = useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -63,6 +64,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const performCheckin = async () => {
     try {
       const result = await checkinMutation.mutateAsync();
+      if (result.checkedIn) {
+        markDailyCheckinCompleted(accountKey, {
+          alreadyCheckedIn: result.alreadyCheckedIn,
+        });
+      }
       if (result.alreadyCheckedIn) {
         toastInfo(
           '今日已签到',
