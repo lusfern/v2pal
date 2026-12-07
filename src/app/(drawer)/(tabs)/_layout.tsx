@@ -71,6 +71,9 @@ export default function TabsLayout() {
       labelVisibilityMode="labeled"
       tintColor={activeColor}
       backgroundColor={colors.tabBarBg}
+      blurEffect="none"
+      shadowColor={colors.divider}
+      disableTransparentOnScrollEdge
       indicatorColor={colors.surface2}
       iconColor={{ default: inactiveColor, selected: activeColor }}
       labelStyle={{
