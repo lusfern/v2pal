@@ -118,11 +118,7 @@ export default function ImageServiceSettingsScreen() {
       >
         {/* Enable switch */}
         <Text
-          style={[
-            typography.sectionHeader,
-            styles.sectionTitle,
-            { color: colors.textSecondary },
-          ]}
+          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
         >
           服务开关
         </Text>
@@ -151,9 +147,7 @@ export default function ImageServiceSettingsScreen() {
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
               <View style={styles.switchRow}>
                 <View style={styles.switchMeta}>
-                  <Text
-                    style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
-                  >
+                  <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
                     自定义取图地址
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textSecondary }]}>
@@ -189,231 +183,234 @@ export default function ImageServiceSettingsScreen() {
             >
               自定义服务器与取图地址
             </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          <View style={styles.fieldHeader}>
-            <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-              取图地址模板
-            </Text>
-            <View style={styles.chipActions}>
-              <Pressable
-                onPress={handleInsertPlaceholder}
-                style={({ pressed }) => [
-                  styles.miniChip,
-                  { backgroundColor: colors.surface2, opacity: pressed ? 0.65 : 1 },
-                ]}
-              >
-                <Text style={[typography.nodePill, { color: colors.brand }]}>
-                  插入 {TOPIC_ID_PLACEHOLDER}
+            <View style={[styles.card, { backgroundColor: colors.card }]}>
+              <View style={styles.fieldHeader}>
+                <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
+                  取图地址模板
                 </Text>
-              </Pressable>
-              {draftTemplate.length > 0 ? (
-                <Pressable
-                  onPress={handleClearTemplate}
-                  style={({ pressed }) => [
-                    styles.miniChip,
-                    { backgroundColor: colors.surface2, opacity: pressed ? 0.65 : 1 },
-                  ]}
-                >
-                  <Text style={[typography.nodePill, { color: colors.textSecondary }]}>清空</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
+                <View style={styles.chipActions}>
+                  <Pressable
+                    onPress={handleInsertPlaceholder}
+                    style={({ pressed }) => [
+                      styles.miniChip,
+                      { backgroundColor: colors.surface2, opacity: pressed ? 0.65 : 1 },
+                    ]}
+                  >
+                    <Text style={[typography.nodePill, { color: colors.brand }]}>
+                      插入 {TOPIC_ID_PLACEHOLDER}
+                    </Text>
+                  </Pressable>
+                  {draftTemplate.length > 0 ? (
+                    <Pressable
+                      onPress={handleClearTemplate}
+                      style={({ pressed }) => [
+                        styles.miniChip,
+                        { backgroundColor: colors.surface2, opacity: pressed ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Text style={[typography.nodePill, { color: colors.textSecondary }]}>
+                        清空
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
 
-          <TextInput
-            value={draftTemplate}
-            onChangeText={(text) => {
-              setDraftTemplate(text);
-              if (previewImageUrl) {
-                setPreviewImageUrl(null);
-                setPreviewStatus('idle');
-              }
-            }}
-            placeholder={`https://your-domain.com/images/${TOPIC_ID_PLACEHOLDER}`}
-            placeholderTextColor={colors.textTertiary}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            multiline
-            style={[
-              styles.urlInput,
-              {
-                color: colors.textPrimary,
-                backgroundColor: colors.surface2,
-                borderColor: !validation.valid ? colors.alert : colors.divider,
-              },
-            ]}
-          />
-
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-            使用{' '}
-            <Text style={[typography.code, { color: colors.brand, fontSize: 12 }]}>
-              {TOPIC_ID_PLACEHOLDER}
-            </Text>{' '}
-            代表固定参数「帖子 ID」，可自由拼接路径与查询参数（iOS 远程地址需使用 https://）。
-          </Text>
-
-          {!validation.valid && validation.error ? (
-            <View style={styles.errorRow}>
-              <Ionicons name="alert-circle-outline" size={15} color={colors.alert} />
-              <Text style={[typography.metadata, { color: colors.alert, flex: 1 }]}>
-                {validation.error}
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          {/* Live URL Preview */}
-          <View style={styles.previewSection}>
-            <View style={styles.sampleIdRow}>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                预览帖子 ID
-              </Text>
               <TextInput
-                value={sampleTopicId}
-                onChangeText={setSampleTopicId}
-                placeholder={DEFAULT_SAMPLE_TOPIC_ID}
+                value={draftTemplate}
+                onChangeText={(text) => {
+                  setDraftTemplate(text);
+                  if (previewImageUrl) {
+                    setPreviewImageUrl(null);
+                    setPreviewStatus('idle');
+                  }
+                }}
+                placeholder={`https://your-domain.com/images/${TOPIC_ID_PLACEHOLDER}`}
                 placeholderTextColor={colors.textTertiary}
-                keyboardType="number-pad"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                multiline
                 style={[
-                  styles.sampleIdInput,
+                  styles.urlInput,
                   {
                     color: colors.textPrimary,
                     backgroundColor: colors.surface2,
-                    borderColor: colors.divider,
+                    borderColor: !validation.valid ? colors.alert : colors.divider,
                   },
                 ]}
               />
-            </View>
 
-            <View
-              style={[
-                styles.previewUrlBox,
-                { backgroundColor: colors.surface2, borderColor: colors.divider },
-              ]}
-            >
-              <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                最终取图地址预览
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                使用{' '}
+                <Text style={[typography.code, { color: colors.brand, fontSize: 12 }]}>
+                  {TOPIC_ID_PLACEHOLDER}
+                </Text>{' '}
+                代表固定参数「帖子 ID」，可自由拼接路径与查询参数（iOS 远程地址需使用 https://）。
               </Text>
-              <Text
-                selectable
-                style={[
-                  typography.code,
-                  {
-                    fontSize: 13,
-                    color: resolvedPreviewUrl ? colors.textPrimary : colors.textTertiary,
-                  },
-                ]}
-              >
-                {resolvedPreviewUrl ?? '输入包含 {id} 的取图地址后显示预览'}
-              </Text>
-            </View>
-          </View>
 
-          <View style={styles.buttonRow}>
-            <Pressable
-              onPress={() => {
-                void handleSave();
-              }}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                {
-                  backgroundColor: colors.brand,
-                  opacity: pressed ? 0.85 : 1,
-                },
-              ]}
-            >
-              <Text style={[typography.button, { color: '#FFFFFF' }]}>
-                {hasUnsavedChanges ? '保存配置' : '已保存'}
-              </Text>
-            </Pressable>
+              {!validation.valid && validation.error ? (
+                <View style={styles.errorRow}>
+                  <Ionicons name="alert-circle-outline" size={15} color={colors.alert} />
+                  <Text style={[typography.metadata, { color: colors.alert, flex: 1 }]}>
+                    {validation.error}
+                  </Text>
+                </View>
+              ) : null}
 
-            <Pressable
-              onPress={handleTestPreview}
-              disabled={!resolvedPreviewUrl}
-              style={({ pressed }) => [
-                styles.secondaryButton,
-                {
-                  borderColor: colors.divider,
-                  backgroundColor: colors.surface2,
-                  opacity: !resolvedPreviewUrl ? 0.45 : pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="image-outline" size={16} color={colors.textPrimary} />
-              <Text style={[typography.button, { color: colors.textPrimary }]}>预览取图</Text>
-            </Pressable>
-          </View>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          {previewImageUrl ? (
-            <View
-              style={[
-                styles.imagePreviewWrap,
-                { backgroundColor: colors.surface2, borderColor: colors.divider },
-              ]}
-            >
-              <Image
-                source={{ uri: previewImageUrl }}
-                style={styles.previewImage}
-                contentFit="contain"
-                cachePolicy="none"
-                onLoad={() => setPreviewStatus('loaded')}
-                onError={() => setPreviewStatus('error')}
-              />
-              {previewStatus === 'loading' ? (
-                <View style={[StyleSheet.absoluteFill, styles.previewOverlay]}>
-                  <ActivityIndicator color={colors.brand} />
+              {/* Live URL Preview */}
+              <View style={styles.previewSection}>
+                <View style={styles.sampleIdRow}>
                   <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                    正在请求图片...
+                    预览帖子 ID
                   </Text>
+                  <TextInput
+                    value={sampleTopicId}
+                    onChangeText={setSampleTopicId}
+                    placeholder={DEFAULT_SAMPLE_TOPIC_ID}
+                    placeholderTextColor={colors.textTertiary}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.sampleIdInput,
+                      {
+                        color: colors.textPrimary,
+                        backgroundColor: colors.surface2,
+                        borderColor: colors.divider,
+                      },
+                    ]}
+                  />
                 </View>
-              ) : null}
-              {previewStatus === 'error' ? (
-                <View style={[StyleSheet.absoluteFill, styles.previewOverlay]}>
-                  <Ionicons name="cloud-offline-outline" size={24} color={colors.alert} />
-                  <Text style={[typography.metadata, { color: colors.alert }]}>
-                    图片加载失败，请检查服务器地址与网络连通性
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
 
-        {/* Format Notes */}
-        <Text
-          style={[
-            typography.sectionHeader,
-            styles.sectionTitle,
-            { color: colors.textSecondary },
-          ]}
-        >
-          地址模板格式说明
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          {IMAGE_SERVICE_FORMAT_NOTES.map((note, index) => (
-            <View key={note}>
-              {index > 0 ? (
                 <View
                   style={[
-                    styles.divider,
-                    { backgroundColor: colors.divider, marginBottom: spacing.md },
+                    styles.previewUrlBox,
+                    { backgroundColor: colors.surface2, borderColor: colors.divider },
                   ]}
-                />
-              ) : null}
-              <View style={styles.exampleMeta}>
-                <Text style={[typography.code, { fontSize: 13, color: colors.textPrimary }]}>
-                  {note}
-                </Text>
+                >
+                  <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                    最终取图地址预览
+                  </Text>
+                  <Text
+                    selectable
+                    style={[
+                      typography.code,
+                      {
+                        fontSize: 13,
+                        color: resolvedPreviewUrl ? colors.textPrimary : colors.textTertiary,
+                      },
+                    ]}
+                  >
+                    {resolvedPreviewUrl ?? '输入包含 {id} 的取图地址后显示预览'}
+                  </Text>
+                </View>
               </View>
+
+              <View style={styles.buttonRow}>
+                <Pressable
+                  onPress={() => {
+                    void handleSave();
+                  }}
+                  style={({ pressed }) => [
+                    styles.primaryButton,
+                    {
+                      backgroundColor: colors.brand,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[typography.button, { color: '#FFFFFF' }]}>
+                    {hasUnsavedChanges ? '保存配置' : '已保存'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleTestPreview}
+                  disabled={!resolvedPreviewUrl}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    {
+                      borderColor: colors.divider,
+                      backgroundColor: colors.surface2,
+                      opacity: !resolvedPreviewUrl ? 0.45 : pressed ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="image-outline" size={16} color={colors.textPrimary} />
+                  <Text style={[typography.button, { color: colors.textPrimary }]}>预览取图</Text>
+                </Pressable>
+              </View>
+
+              {previewImageUrl ? (
+                <View
+                  style={[
+                    styles.imagePreviewWrap,
+                    { backgroundColor: colors.surface2, borderColor: colors.divider },
+                  ]}
+                >
+                  <Image
+                    source={{ uri: previewImageUrl }}
+                    style={styles.previewImage}
+                    contentFit="contain"
+                    cachePolicy="none"
+                    onLoad={() => setPreviewStatus('loaded')}
+                    onError={() => setPreviewStatus('error')}
+                  />
+                  {previewStatus === 'loading' ? (
+                    <View style={[StyleSheet.absoluteFill, styles.previewOverlay]}>
+                      <ActivityIndicator color={colors.brand} />
+                      <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                        正在请求图片...
+                      </Text>
+                    </View>
+                  ) : null}
+                  {previewStatus === 'error' ? (
+                    <View style={[StyleSheet.absoluteFill, styles.previewOverlay]}>
+                      <Ionicons name="cloud-offline-outline" size={24} color={colors.alert} />
+                      <Text style={[typography.metadata, { color: colors.alert }]}>
+                        图片加载失败，请检查服务器地址与网络连通性
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
             </View>
-          ))}
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-          <Text style={[typography.metadata, { color: colors.textSecondary, lineHeight: 19 }]}>
-            请求时客户端会将地址中的 {TOPIC_ID_PLACEHOLDER}（也支持 {'{topicId}'} 或 :id）替换为当前主题的纯数字 ID，不会携带任何账号 Cookie 或 Token。
-          </Text>
-        </View>
+
+            {/* Format Notes */}
+            <Text
+              style={[
+                typography.sectionHeader,
+                styles.sectionTitle,
+                { color: colors.textSecondary },
+              ]}
+            >
+              地址模板格式说明
+            </Text>
+            <View style={[styles.card, { backgroundColor: colors.card }]}>
+              {IMAGE_SERVICE_FORMAT_NOTES.map((note, index) => (
+                <View key={note}>
+                  {index > 0 ? (
+                    <View
+                      style={[
+                        styles.divider,
+                        { backgroundColor: colors.divider, marginBottom: spacing.md },
+                      ]}
+                    />
+                  ) : null}
+                  <View style={styles.exampleMeta}>
+                    <Text style={[typography.code, { fontSize: 13, color: colors.textPrimary }]}>
+                      {note}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              <Text style={[typography.metadata, { color: colors.textSecondary, lineHeight: 19 }]}>
+                请求时客户端会将地址中的 {TOPIC_ID_PLACEHOLDER}（也支持 {'{topicId}'} 或
+                :id）替换为当前主题的纯数字 ID，不会携带任何账号 Cookie 或 Token。
+              </Text>
+            </View>
           </>
         ) : null}
       </ScrollView>

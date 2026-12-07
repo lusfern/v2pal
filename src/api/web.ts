@@ -61,8 +61,7 @@ export interface WebSessionIdentity {
 }
 
 export type SigninResult =
-  | { requires2fa: true; once: string }
-  | { requires2fa: false; session: WebSessionIdentity };
+  { requires2fa: true; once: string } | { requires2fa: false; session: WebSessionIdentity };
 
 export interface TwoStepSigninParams {
   code: string;
@@ -70,8 +69,7 @@ export interface TwoStepSigninParams {
 }
 
 export type TwoStepSigninResult =
-  | { ok: true; session: WebSessionIdentity }
-  | { ok: false; message: string; nextOnce?: string };
+  { ok: true; session: WebSessionIdentity } | { ok: false; message: string; nextOnce?: string };
 
 export interface TopicActionState {
   once?: string;
@@ -123,17 +121,17 @@ function isCloudflareChallenge(html: string): boolean {
   );
 }
 
-function assertNotCloudflare(html: string, hint = '网页请求触发了 Cloudflare 验证，请稍后重试'): void {
+function assertNotCloudflare(
+  html: string,
+  hint = '网页请求触发了 Cloudflare 验证，请稍后重试',
+): void {
   if (isCloudflareChallenge(html)) {
     throw new V2exApiError(hint, 403, 'API_ERROR');
   }
 }
 
 function isTwoFactorPage(html: string): boolean {
-  return (
-    /<title>[^<]*两步验证[^<]*<\/title>/i.test(html) ||
-    /action=["']\/2fa["']/i.test(html)
-  );
+  return /<title>[^<]*两步验证[^<]*<\/title>/i.test(html) || /action=["']\/2fa["']/i.test(html);
 }
 
 function assertWebLoggedIn(html: string): void {
@@ -253,15 +251,9 @@ export const web = {
         skipStoredCookie: true,
       });
 
-      assertNotCloudflare(
-        html,
-        '登录提交触发了 Cloudflare 验证，请点击底部「网页登录」完成登录',
-      );
+      assertNotCloudflare(html, '登录提交触发了 Cloudflare 验证，请点击底部「网页登录」完成登录');
 
-      if (
-        /id=["']otp_code["']/i.test(html) ||
-        isTwoFactorPage(html)
-      ) {
+      if (/id=["']otp_code["']/i.test(html) || isTwoFactorPage(html)) {
         const twoStepOnce = parseOnceFromHtml(html);
         if (!twoStepOnce) {
           throw new V2exApiError(
@@ -341,10 +333,7 @@ export const web = {
         skipStoredCookie: true,
       });
 
-      assertNotCloudflare(
-        html,
-        '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录',
-      );
+      assertNotCloudflare(html, '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录');
 
       const problem = parseProblemFromHtml(html);
       if (problem) {
@@ -608,9 +597,7 @@ export const web = {
         throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
       }
 
-      const actionType: 'unfavorite' | 'favorite' = currentlyCollected
-        ? 'unfavorite'
-        : 'favorite';
+      const actionType: 'unfavorite' | 'favorite' = currentlyCollected ? 'unfavorite' : 'favorite';
       const requestPath =
         favHrefMatch?.[1] && favHrefMatch[1].includes(`/${actionType}/topic/${topicId}`)
           ? favHrefMatch[1].replace(/&amp;/g, '&')
@@ -660,11 +647,7 @@ export const web = {
     },
 
     /** POST /thank/reply/:replyId?once=:once 感谢指定回复 */
-    async thankReply(
-      topicId: number,
-      replyId: number,
-      _onceOverride?: string,
-    ): Promise<void> {
+    async thankReply(topicId: number, replyId: number, _onceOverride?: string): Promise<void> {
       const html = await requestWeb(`/t/${topicId}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
@@ -674,14 +657,11 @@ export const web = {
         throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
       }
 
-      const resText = await requestWeb(
-        `/thank/reply/${replyId}?once=${encodeURIComponent(once)}`,
-        {
-          method: 'POST',
-          refererPath: `/t/${topicId}`,
-          isAjax: true,
-        },
-      );
+      const resText = await requestWeb(`/thank/reply/${replyId}?once=${encodeURIComponent(once)}`, {
+        method: 'POST',
+        refererPath: `/t/${topicId}`,
+        isAjax: true,
+      });
 
       assertNotCloudflare(resText);
       assertWebLoggedIn(resText);
@@ -731,18 +711,14 @@ export const web = {
       assertWebLoggedIn(pageHtml);
 
       const actionType: 'unfollow' | 'follow' = currentlyFollowing ? 'unfollow' : 'follow';
-      const exactMatch = pageHtml.match(
-        new RegExp(`(\\/${actionType}\\/\\d+\\?once=\\d+)`, 'i'),
-      );
+      const exactMatch = pageHtml.match(new RegExp(`(\\/${actionType}\\/\\d+\\?once=\\d+)`, 'i'));
       const anyFollowMatch = pageHtml.match(/\/(?:un)?follow\/(\d+)\?once=(\d+)/i);
 
       let requestPath: string;
       if (exactMatch?.[1]) {
         requestPath = exactMatch[1];
       } else {
-        const resolvedId = anyFollowMatch?.[1]
-          ? Number(anyFollowMatch[1])
-          : memberIdOverride;
+        const resolvedId = anyFollowMatch?.[1] ? Number(anyFollowMatch[1]) : memberIdOverride;
         const freshOnce = anyFollowMatch?.[2] ?? parseOnceFromHtml(pageHtml);
         if (!resolvedId || !freshOnce) {
           throw new V2exApiError('无法获取关注操作凭证，请刷新后重试', 400, 'API_ERROR');

@@ -1,14 +1,5 @@
-import {
-  getWebSession,
-  hasApiToken,
-  hasWebSession,
-  V2exApiError,
-} from '@/api/client';
-import type {
-  BalanceInfo,
-  DailyCheckinResult,
-  DailyCheckinStatus,
-} from '@/api/parsers';
+import { getWebSession, hasApiToken, hasWebSession, V2exApiError } from '@/api/client';
+import type { BalanceInfo, DailyCheckinResult, DailyCheckinStatus } from '@/api/parsers';
 import type {
   Member,
   MemberRepliesResult,
@@ -355,7 +346,11 @@ export const members = {
     if (hasWebSession()) {
       return web.members.favoriteTopics(page);
     }
-    throw new V2exApiError('查看主题收藏需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
+    throw new V2exApiError(
+      '查看主题收藏需要使用 V2EX 网页登录，请先完成网页登录',
+      401,
+      'UNAUTHORIZED',
+    );
   },
 
   /** 获取当前登录用户收藏的节点（仅 Web 会话） */
@@ -363,7 +358,11 @@ export const members = {
     if (hasWebSession()) {
       return web.members.favoriteNodes();
     }
-    throw new V2exApiError('查看节点收藏需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
+    throw new V2exApiError(
+      '查看节点收藏需要使用 V2EX 网页登录，请先完成网页登录',
+      401,
+      'UNAUTHORIZED',
+    );
   },
 
   /** 获取当前用户对指定成员的关注状态（仅 Web 会话） */
@@ -437,7 +436,11 @@ export const notifications = {
 
 export const search = {
   /** 搜索主题（SOV2EX 公开搜索接口） */
-  topics(query: string, page = 1, sort: SearchSortMode = 'sumup'): Promise<PaginatedResult<TopicSummary>> {
+  topics(
+    query: string,
+    page = 1,
+    sort: SearchSortMode = 'sumup',
+  ): Promise<PaginatedResult<TopicSummary>> {
     return web.search.topics(query, page, sort);
   },
 } as const;

@@ -10,13 +10,7 @@ import {
   type RawReply,
   type RawTopic,
 } from '@/api/normalizers';
-import type {
-  Member,
-  NodeSummary,
-  Reply,
-  TopicDetail,
-  TopicSummary,
-} from '@/api/types';
+import type { Member, NodeSummary, Reply, TopicDetail, TopicSummary } from '@/api/types';
 
 /**
  * V2EX 官方 API v1（公开接口，无需 Token）
@@ -78,9 +72,7 @@ export const v1 = {
     /** GET /api/nodes/all.json */
     async list(): Promise<NodeSummary[]> {
       const rawList = await requestV1<RawNode[]>('/nodes/all.json');
-      return (rawList ?? [])
-        .map(normalizeNode)
-        .sort((a, b) => (b.topics ?? 0) - (a.topics ?? 0));
+      return (rawList ?? []).map(normalizeNode).sort((a, b) => (b.topics ?? 0) - (a.topics ?? 0));
     },
 
     /** GET /api/nodes/show.json?name=:nodeName */

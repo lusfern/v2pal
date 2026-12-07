@@ -39,8 +39,7 @@ export function useHotTopicsWidgetSync(): void {
       }
 
       const isFresh =
-        state?.status === 'success' &&
-        Date.now() - state.dataUpdatedAt < HOT_FOREGROUND_REFRESH_MS;
+        state?.status === 'success' && Date.now() - state.dataUpdatedAt < HOT_FOREGROUND_REFRESH_MS;
       if (isFresh) {
         return;
       }

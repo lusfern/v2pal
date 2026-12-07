@@ -1,14 +1,10 @@
-import Ionicons from "@react-native-vector-icons/ionicons";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
-import {
-  GlassContainer,
-  GlassView,
-  isLiquidGlassAvailable,
-} from "expo-glass-effect";
-import * as Haptics from "expo-haptics";
-import { Image } from "expo-image";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Ionicons from '@react-native-vector-icons/ionicons';
+import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,12 +16,9 @@ import {
   Text,
   TextInput,
   View,
-} from "react-native";
-import Animated, {
-  useAnimatedKeyboard,
-  useAnimatedStyle,
-} from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+} from 'react-native';
+import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   useCreateReply,
@@ -36,29 +29,29 @@ import {
   useTopicDetail,
   useTopicReplies,
   type Reply,
-} from "@/api";
-import { Base64EncodeModal } from "@/components/Base64EncodeModal";
-import { EmptyState } from "@/components/EmptyState";
-import { ListFooter } from "@/components/ListFooter";
-import { ProBadge } from "@/components/ProBadge";
-import { ReplyItem } from "@/components/ReplyItem";
-import { RichContent } from "@/components/RichContent";
-import { SafeScreen } from "@/components/SafeScreen";
-import { useDuo } from "@/hooks/useDuo";
-import { useAuth } from "@/store/AuthProvider";
-import { useModeration } from "@/store/ModerationProvider";
-import { useAppTheme } from "@/theme/ThemeProvider";
-import { radius, spacing } from "@/theme/tokens";
-import { openExternalUrl } from "@/utils/externalLink";
-import { formatRelativeTime } from "@/utils/format";
+} from '@/api';
+import { Base64EncodeModal } from '@/components/Base64EncodeModal';
+import { EmptyState } from '@/components/EmptyState';
+import { ListFooter } from '@/components/ListFooter';
+import { ProBadge } from '@/components/ProBadge';
+import { ReplyItem } from '@/components/ReplyItem';
+import { RichContent } from '@/components/RichContent';
+import { SafeScreen } from '@/components/SafeScreen';
+import { useDuo } from '@/hooks/useDuo';
+import { useAuth } from '@/store/AuthProvider';
+import { useModeration } from '@/store/ModerationProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { radius, spacing } from '@/theme/tokens';
+import { openExternalUrl } from '@/utils/externalLink';
+import { formatRelativeTime } from '@/utils/format';
 import {
   promptEulaConsent,
   promptSubmitModerationReport,
   showActionMenu,
   showReportReasonSheet,
-} from "@/utils/moderationActions";
-import { toastError, toastSuccess } from "@/utils/toast";
-import { buildReplyQuotesMap, type QuotedReply } from "@/utils/replyQuotes";
+} from '@/utils/moderationActions';
+import { toastError, toastSuccess } from '@/utils/toast';
+import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 
 export default function TopicDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -77,10 +70,10 @@ export default function TopicDetailScreen() {
   } = useModeration();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
-  const useLiquidGlass = Platform.OS === "ios" && isLiquidGlassAvailable();
-  const glassColorScheme = colors.isDark ? "dark" : "light";
+  const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+  const glassColorScheme = colors.isDark ? 'dark' : 'light';
 
-  const [replyText, setReplyText] = useState("");
+  const [replyText, setReplyText] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
@@ -132,9 +125,7 @@ export default function TopicDetailScreen() {
   const thankReplyMutation = useThankReply(topicId);
 
   const isHiddenTopic = topicId > 0 && isTopicHidden(topicId);
-  const isAuthorBlocked = Boolean(
-    topic?.member?.username && isUserBlocked(topic.member.username),
-  );
+  const isAuthorBlocked = Boolean(topic?.member?.username && isUserBlocked(topic.member.username));
   const isTopicModerated = isHiddenTopic || isAuthorBlocked;
 
   const isCollected = Boolean(actionState?.isCollected);
@@ -153,10 +144,7 @@ export default function TopicDetailScreen() {
   );
 
   const quotedRepliesMap = useMemo(
-    () =>
-      replyQuoteMode
-        ? buildReplyQuotesMap(replies, topic?.member?.username)
-        : null,
+    () => (replyQuoteMode ? buildReplyQuotesMap(replies, topic?.member?.username) : null),
     [replyQuoteMode, replies, topic?.member?.username],
   );
 
@@ -186,34 +174,25 @@ export default function TopicDetailScreen() {
       clearTimeout(highlightTimerRef.current);
     }
     highlightTimerRef.current = setTimeout(() => {
-      setHighlightedReplyId((curr) =>
-        curr === quoted.reply.id ? null : curr,
-      );
+      setHighlightedReplyId((curr) => (curr === quoted.reply.id ? null : curr));
     }, 1400);
   }, []);
 
-  const hasBody = Boolean(
-    topic?.content?.trim() || topic?.contentRendered?.trim(),
-  );
+  const hasBody = Boolean(topic?.content?.trim() || topic?.contentRendered?.trim());
 
   const promptWebLoginForAction = (actionLabel: string) => {
-    Alert.alert(
-      "需要网页登录",
-      `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`,
-      [
-        { text: "取消", style: "cancel" },
-        {
-          text: "去登录",
-          onPress: () =>
-            router.push({ pathname: "/web-signin", params: { mode: "web" } }),
-        },
-      ],
-    );
+    Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '去登录',
+        onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+      },
+    ]);
   };
 
   const handleOpenComposer = () => {
     if (!hasWebSession) {
-      promptWebLoginForAction("发表回复");
+      promptWebLoginForAction('发表回复');
       return;
     }
     setComposerOpen(true);
@@ -221,13 +200,11 @@ export default function TopicDetailScreen() {
 
   const handleReplyToUser = (username: string) => {
     if (!hasWebSession) {
-      promptWebLoginForAction("发表回复");
+      promptWebLoginForAction('发表回复');
       return;
     }
     const mention = `@${username} `;
-    setReplyText((prev) =>
-      prev.includes(mention) ? prev : `${prev}${mention}`,
-    );
+    setReplyText((prev) => (prev.includes(mention) ? prev : `${prev}${mention}`));
     if (!composerOpen) {
       setComposerOpen(true);
     } else {
@@ -240,18 +217,15 @@ export default function TopicDetailScreen() {
     submittingReplyRef.current = true;
     try {
       await createReplyMutation.mutateAsync(trimmed);
-      setReplyText("");
+      setReplyText('');
       setComposerOpen(false);
       Keyboard.dismiss();
-      toastSuccess("回复已发布", {
-        iosIcon: "bubble.left.fill",
+      toastSuccess('回复已发布', {
+        iosIcon: 'bubble.left.fill',
         iosIconColor: colors.brand,
       });
     } catch (err) {
-      toastError(
-        "回复失败",
-        err instanceof Error ? err.message : "请稍后重试",
-      );
+      toastError('回复失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
       submittingReplyRef.current = false;
     }
@@ -262,7 +236,7 @@ export default function TopicDetailScreen() {
     const trimmed = replyText.trim();
     if (!trimmed) return;
     if (!hasWebSession) {
-      promptWebLoginForAction("发表回复");
+      promptWebLoginForAction('发表回复');
       return;
     }
 
@@ -272,7 +246,7 @@ export default function TopicDetailScreen() {
           void acceptEula().then(() => submitReplyNow(trimmed));
         },
         () => {
-          router.push({ pathname: "/legal", params: { tab: "terms" } });
+          router.push({ pathname: '/legal', params: { tab: 'terms' } });
         },
       );
       return;
@@ -285,25 +259,25 @@ export default function TopicDetailScreen() {
     const authorName = topic?.member?.username;
     const isSelfAuthor = Boolean(
       authorName &&
-        webSession?.username &&
-        authorName.toLowerCase() === webSession.username.toLowerCase(),
+      webSession?.username &&
+      authorName.toLowerCase() === webSession.username.toLowerCase(),
     );
 
     const options = [
       {
-        label: "在浏览器中打开",
+        label: '在浏览器中打开',
         onPress: () => {
           void openExternalUrl(`https://www.v2ex.com/t/${topicId}`);
         },
       },
       {
-        label: "举报此主题",
+        label: '举报此主题',
         onPress: () => {
-          showReportReasonSheet("主题", (reason) => {
+          showReportReasonSheet('主题', (reason) => {
             void hideTopic(topicId, topic?.title);
             router.back();
             promptSubmitModerationReport({
-              targetType: "topic",
+              targetType: 'topic',
               targetId: `#${topicId}`,
               targetTitle: topic?.title,
               authorUsername: authorName,
@@ -314,11 +288,11 @@ export default function TopicDetailScreen() {
         },
       },
       {
-        label: "隐藏此主题",
+        label: '隐藏此主题',
         onPress: () => {
           void hideTopic(topicId, topic?.title);
-          toastSuccess("已隐藏该主题", {
-            iosIcon: "eye.slash.fill",
+          toastSuccess('已隐藏该主题', {
+            iosIcon: 'eye.slash.fill',
             iosIconColor: colors.brand,
           });
           router.back();
@@ -333,16 +307,16 @@ export default function TopicDetailScreen() {
         onPress: () => {
           Alert.alert(
             `屏蔽 @${authorName}`,
-            "屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。",
+            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
             [
-              { text: "取消", style: "cancel" },
+              { text: '取消', style: 'cancel' },
               {
-                text: "确认屏蔽",
-                style: "destructive",
+                text: '确认屏蔽',
+                style: 'destructive',
                 onPress: () => {
                   void blockUser(authorName);
                   toastSuccess(`已屏蔽 @${authorName}`, {
-                    iosIcon: "hand.raised.fill",
+                    iosIcon: 'hand.raised.fill',
                     iosIconColor: colors.brand,
                   });
                   router.back();
@@ -354,24 +328,23 @@ export default function TopicDetailScreen() {
       } as (typeof options)[number]);
     }
 
-    showActionMenu(topic?.title ? `主题 #${topicId}` : "更多操作", undefined, options);
+    showActionMenu(topic?.title ? `主题 #${topicId}` : '更多操作', undefined, options);
   };
 
   const handleReplyMore = (reply: Reply) => {
     const authorName = reply.member.username;
     const isSelfAuthor = Boolean(
-      webSession?.username &&
-        authorName.toLowerCase() === webSession.username.toLowerCase(),
+      webSession?.username && authorName.toLowerCase() === webSession.username.toLowerCase(),
     );
 
     const options = [
       {
-        label: "举报此回复",
+        label: '举报此回复',
         onPress: () => {
-          showReportReasonSheet("回复", (reason) => {
+          showReportReasonSheet('回复', (reason) => {
             void hideReply(reply.id);
             promptSubmitModerationReport({
-              targetType: "reply",
+              targetType: 'reply',
               targetId: `#${reply.id}（主题 #${topicId}）`,
               targetTitle: topic?.title,
               authorUsername: authorName,
@@ -390,16 +363,16 @@ export default function TopicDetailScreen() {
         onPress: () => {
           Alert.alert(
             `屏蔽 @${authorName}`,
-            "屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。",
+            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
             [
-              { text: "取消", style: "cancel" },
+              { text: '取消', style: 'cancel' },
               {
-                text: "确认屏蔽",
-                style: "destructive",
+                text: '确认屏蔽',
+                style: 'destructive',
                 onPress: () => {
                   void blockUser(authorName);
                   toastSuccess(`已屏蔽 @${authorName}`, {
-                    iosIcon: "hand.raised.fill",
+                    iosIcon: 'hand.raised.fill',
                     iosIconColor: colors.brand,
                   });
                 },
@@ -415,7 +388,7 @@ export default function TopicDetailScreen() {
 
   const handleToggleFavorite = async () => {
     if (!hasWebSession) {
-      promptWebLoginForAction("收藏主题");
+      promptWebLoginForAction('收藏主题');
       return;
     }
     const nextCollected = !isCollected;
@@ -425,14 +398,14 @@ export default function TopicDetailScreen() {
         currentlyCollected: isCollected,
         once: actionState?.once,
       });
-      toastSuccess(nextCollected ? "已收藏主题" : "已取消收藏", {
-        iosIcon: nextCollected ? "bookmark.fill" : "bookmark.slash",
+      toastSuccess(nextCollected ? '已收藏主题' : '已取消收藏', {
+        iosIcon: nextCollected ? 'bookmark.fill' : 'bookmark.slash',
         iosIconColor: colors.brand,
       });
     } catch (err) {
       toastError(
-        nextCollected ? "收藏失败" : "取消收藏失败",
-        err instanceof Error ? err.message : "请稍后重试",
+        nextCollected ? '收藏失败' : '取消收藏失败',
+        err instanceof Error ? err.message : '请稍后重试',
       );
     }
   };
@@ -440,25 +413,22 @@ export default function TopicDetailScreen() {
   const handleThankTopic = () => {
     if (isTopicThanked) return;
     if (!hasWebSession) {
-      promptWebLoginForAction("感谢主题");
+      promptWebLoginForAction('感谢主题');
       return;
     }
-    Alert.alert("感谢主题作者", "确定使用 10 铜币感谢主题作者吗？", [
-      { text: "取消", style: "cancel" },
+    Alert.alert('感谢主题作者', '确定使用 10 铜币感谢主题作者吗？', [
+      { text: '取消', style: 'cancel' },
       {
-        text: "确认感谢",
+        text: '确认感谢',
         onPress: async () => {
           try {
             await thankTopicMutation.mutateAsync(actionState?.once);
-            toastSuccess("已感谢主题作者", {
-              iosIcon: "heart.fill",
+            toastSuccess('已感谢主题作者', {
+              iosIcon: 'heart.fill',
               iosIconColor: colors.brand,
             });
           } catch (err) {
-            toastError(
-              "感谢失败",
-              err instanceof Error ? err.message : "请稍后重试",
-            );
+            toastError('感谢失败', err instanceof Error ? err.message : '请稍后重试');
           }
         },
       },
@@ -468,47 +438,37 @@ export default function TopicDetailScreen() {
   const handleThankReply = (reply: Reply) => {
     if (Boolean(reply.thanked) || thankedReplySet.has(reply.id)) return;
     if (!hasWebSession) {
-      promptWebLoginForAction("感谢回复");
+      promptWebLoginForAction('感谢回复');
       return;
     }
-    const currentThanks = Math.max(
-      reply.thanks ?? 0,
-      actionState?.replyThanksMap?.[reply.id] ?? 0,
-    );
-    Alert.alert(
-      "感谢回复",
-      `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`,
-      [
-        { text: "取消", style: "cancel" },
-        {
-          text: "确认感谢",
-          onPress: async () => {
-            try {
-              await thankReplyMutation.mutateAsync({
-                replyId: reply.id,
-                once: actionState?.once,
-                currentThanks,
-              });
-              toastSuccess("感谢已发送", {
-                iosIcon: "heart.fill",
-                iosIconColor: colors.brand,
-              });
-            } catch (err) {
-              toastError(
-                "感谢失败",
-                err instanceof Error ? err.message : "请稍后重试",
-              );
-            }
-          },
+    const currentThanks = Math.max(reply.thanks ?? 0, actionState?.replyThanksMap?.[reply.id] ?? 0);
+    Alert.alert('感谢回复', `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确认感谢',
+        onPress: async () => {
+          try {
+            await thankReplyMutation.mutateAsync({
+              replyId: reply.id,
+              once: actionState?.once,
+              currentThanks,
+            });
+            toastSuccess('感谢已发送', {
+              iosIcon: 'heart.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('感谢失败', err instanceof Error ? err.message : '请稍后重试');
+          }
         },
-      ],
-    );
+      },
+    ]);
   };
 
   const handleOpenMember = (username?: string) => {
     if (!username) return;
     void Haptics.selectionAsync();
-    router.push({ pathname: "/member/[username]", params: { username } });
+    router.push({ pathname: '/member/[username]', params: { username } });
   };
 
   const headerComponent = topic ? (
@@ -522,10 +482,7 @@ export default function TopicDetailScreen() {
         <Pressable
           disabled={!topic.member?.username}
           onPress={() => handleOpenMember(topic.member?.username)}
-          style={({ pressed }) => [
-            styles.authorPressable,
-            pressed && { opacity: 0.65 },
-          ]}
+          style={({ pressed }) => [styles.authorPressable, pressed && { opacity: 0.65 }]}
         >
           {topic.member?.avatar ? (
             <Image
@@ -548,13 +505,11 @@ export default function TopicDetailScreen() {
           <View style={styles.authorMeta}>
             <View style={styles.authorNameRow}>
               <Text style={[typography.username, { color: colors.textPrimary }]}>
-                {topic.member?.username ?? "匿名"}
+                {topic.member?.username ?? '匿名'}
               </Text>
               {topic.member?.isPro ? <ProBadge /> : null}
             </View>
-            <Text
-              style={[typography.metadata, { color: colors.textSecondary }]}
-            >
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
               {formatRelativeTime(topic.created)} • {topic.replies} 条回复
             </Text>
           </View>
@@ -564,7 +519,7 @@ export default function TopicDetailScreen() {
           <Pressable
             onPress={() =>
               router.push({
-                pathname: "/node/[name]",
+                pathname: '/node/[name]',
                 params: { name: topic.node!.name },
               })
             }
@@ -577,22 +532,12 @@ export default function TopicDetailScreen() {
         ) : null}
       </View>
 
-      <Text
-        style={[
-          typography.largeTitle,
-          styles.title,
-          { color: colors.textPrimary },
-        ]}
-        selectable
-      >
+      <Text style={[typography.largeTitle, styles.title, { color: colors.textPrimary }]} selectable>
         {topic.title}
       </Text>
 
       {hasBody ? (
-        <RichContent
-          content={topic.content}
-          contentRendered={topic.contentRendered}
-        />
+        <RichContent content={topic.content} contentRendered={topic.contentRendered} />
       ) : null}
 
       {topic.supplements && topic.supplements.length > 0 ? (
@@ -608,24 +553,17 @@ export default function TopicDetailScreen() {
                 },
               ]}
             >
-              <Text
-                style={[typography.metadata, { color: colors.textSecondary }]}
-              >
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                 附言 {idx + 1} • {formatRelativeTime(sup.created)}
               </Text>
-              <RichContent
-                content={sup.content}
-                contentRendered={sup.content_rendered}
-              />
+              <RichContent content={sup.content} contentRendered={sup.content_rendered} />
             </View>
           ))}
         </View>
       ) : null}
 
       <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
-        <Text
-          style={[typography.sectionHeader, { color: colors.textSecondary }]}
-        >
+        <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
           全部回复 ({topic.replies})
         </Text>
         <Pressable
@@ -633,24 +571,18 @@ export default function TopicDetailScreen() {
           onPress={handleToggleQuoteMode}
           accessibilityRole="button"
           accessibilityLabel={
-            replyQuoteMode
-              ? "当前引用模式，点击切换为平铺"
-              : "当前平铺模式，点击切换为引用"
+            replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
           }
           style={({ pressed }) => [
             styles.replyModeBtn,
             {
-              backgroundColor: replyQuoteMode
-                ? `${colors.brand}14`
-                : colors.surface2,
+              backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
               opacity: pressed ? 0.65 : 1,
             },
           ]}
         >
           <Ionicons
-            name={
-              replyQuoteMode ? "return-down-forward-outline" : "list-outline"
-            }
+            name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
             size={14}
             color={replyQuoteMode ? colors.brand : colors.textSecondary}
           />
@@ -661,7 +593,7 @@ export default function TopicDetailScreen() {
             ]}
             allowFontScaling={false}
           >
-            {replyQuoteMode ? "引用" : "平铺"}
+            {replyQuoteMode ? '引用' : '平铺'}
           </Text>
         </Pressable>
       </View>
@@ -672,7 +604,7 @@ export default function TopicDetailScreen() {
     <SafeScreen>
       <Stack.Screen
         options={{
-          title: topic?.node?.title || "主题详情",
+          title: topic?.node?.title || '主题详情',
         }}
       />
       {!isTopicModerated ? (
@@ -707,28 +639,28 @@ export default function TopicDetailScreen() {
           </Stack.Toolbar.Button>
           <Stack.Toolbar.Spacer />
           <Stack.Toolbar.Button
-            icon={isCollected ? "bookmark.fill" : "bookmark"}
+            icon={isCollected ? 'bookmark.fill' : 'bookmark'}
             tintColor={isCollected ? colors.brand : undefined}
             disabled={toggleFavoriteMutation.isPending}
-            accessibilityLabel={isCollected ? "取消收藏" : "收藏"}
+            accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
             onPress={() => {
               void Haptics.selectionAsync();
               void handleToggleFavorite();
             }}
           >
-            {isCollected ? "已收藏" : "收藏"}
+            {isCollected ? '已收藏' : '收藏'}
           </Stack.Toolbar.Button>
           <Stack.Toolbar.Button
-            icon={isTopicThanked ? "heart.fill" : "heart"}
+            icon={isTopicThanked ? 'heart.fill' : 'heart'}
             tintColor={isTopicThanked ? colors.brand : undefined}
             disabled={isTopicThanked || thankTopicMutation.isPending}
-            accessibilityLabel={isTopicThanked ? "已感谢" : "感谢"}
+            accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
             onPress={() => {
               void Haptics.selectionAsync();
               handleThankTopic();
             }}
           >
-            {isTopicThanked ? "已感谢" : "感谢"}
+            {isTopicThanked ? '已感谢' : '感谢'}
           </Stack.Toolbar.Button>
         </Stack.Toolbar>
       ) : null}
@@ -736,11 +668,11 @@ export default function TopicDetailScreen() {
       {isTopicModerated ? (
         <EmptyState
           icon="eye-off-outline"
-          title={isAuthorBlocked ? "已屏蔽该作者" : "已隐藏该主题"}
+          title={isAuthorBlocked ? '已屏蔽该作者' : '已隐藏该主题'}
           description={
             isAuthorBlocked
-              ? "你已屏蔽该主题作者，相关内容已从界面中隐藏。可在「设置 → 屏蔽管理」中取消屏蔽。"
-              : "你已隐藏或举报该主题，相关内容已从界面中隐藏。可在「设置 → 屏蔽管理」中恢复显示。"
+              ? '你已屏蔽该主题作者，相关内容已从界面中隐藏。可在「设置 → 屏蔽管理」中取消屏蔽。'
+              : '你已隐藏或举报该主题，相关内容已从界面中隐藏。可在「设置 → 屏蔽管理」中恢复显示。'
           }
           actionLabel="返回"
           onAction={() => router.back()}
@@ -751,9 +683,7 @@ export default function TopicDetailScreen() {
         <EmptyState
           icon="cloud-offline-outline"
           title="加载主题失败"
-          description={
-            topicError instanceof Error ? topicError.message : "请稍后重试"
-          }
+          description={topicError instanceof Error ? topicError.message : '请稍后重试'}
           actionLabel="重试"
           onAction={() => void refetchTopic()}
         />
@@ -793,14 +723,10 @@ export default function TopicDetailScreen() {
               reply={item}
               floor={item.floor ?? index + 1}
               isOp={Boolean(
-                topic?.member?.username &&
-                item.member.username === topic.member.username,
+                topic?.member?.username && item.member.username === topic.member.username,
               )}
               isThanked={Boolean(item.thanked) || thankedReplySet.has(item.id)}
-              thanksCount={Math.max(
-                item.thanks ?? 0,
-                actionState?.replyThanksMap?.[item.id] ?? 0,
-              )}
+              thanksCount={Math.max(item.thanks ?? 0, actionState?.replyThanksMap?.[item.id] ?? 0)}
               quotedReplies={quotedRepliesMap?.get(item.id)}
               isHighlighted={highlightedReplyId === item.id}
               onPressQuotedReply={handlePressQuotedReply}
@@ -823,20 +749,12 @@ export default function TopicDetailScreen() {
               <EmptyState
                 icon="cloud-offline-outline"
                 title="加载回复失败"
-                description={
-                  repliesError instanceof Error
-                    ? repliesError.message
-                    : "请稍后重试"
-                }
+                description={repliesError instanceof Error ? repliesError.message : '请稍后重试'}
                 actionLabel="重试"
                 onAction={() => void refetchReplies()}
               />
             ) : (
-              <EmptyState
-                icon="chatbubble-outline"
-                title="暂无回复"
-                description="来抢占沙发吧"
-              />
+              <EmptyState icon="chatbubble-outline" title="暂无回复" description="来抢占沙发吧" />
             )
           }
           ListFooterComponent={
@@ -868,7 +786,7 @@ export default function TopicDetailScreen() {
                   <Pressable
                     hitSlop={8}
                     onPress={() => {
-                      setReplyText("");
+                      setReplyText('');
                       setComposerOpen(false);
                       Keyboard.dismiss();
                     }}
@@ -876,11 +794,7 @@ export default function TopicDetailScreen() {
                     accessibilityLabel="关闭回复框"
                     style={styles.glassCirclePress}
                   >
-                    <Ionicons
-                      name="close"
-                      size={20}
-                      color={colors.textSecondary}
-                    />
+                    <Ionicons name="close" size={20} color={colors.textSecondary} />
                   </Pressable>
                 </GlassView>
 
@@ -899,10 +813,7 @@ export default function TopicDetailScreen() {
                     placeholderTextColor={colors.textTertiary}
                     multiline
                     maxLength={2000}
-                    style={[
-                      styles.glassComposerInput,
-                      { color: colors.textPrimary },
-                    ]}
+                    style={[styles.glassComposerInput, { color: colors.textPrimary }]}
                   />
                 </GlassView>
 
@@ -922,11 +833,7 @@ export default function TopicDetailScreen() {
                     accessibilityLabel="Base64 编码插入"
                     style={styles.glassCirclePress}
                   >
-                    <Ionicons
-                      name="lock-closed-outline"
-                      size={19}
-                      color={colors.brand}
-                    />
+                    <Ionicons name="lock-closed-outline" size={19} color={colors.brand} />
                   </Pressable>
                 </GlassView>
 
@@ -938,9 +845,7 @@ export default function TopicDetailScreen() {
                     style={({ pressed }) => [
                       styles.glassSendActiveBtn,
                       {
-                        backgroundColor: pressed
-                          ? colors.brandPressed
-                          : colors.brand,
+                        backgroundColor: pressed ? colors.brandPressed : colors.brand,
                       },
                     ]}
                   >
@@ -956,11 +861,7 @@ export default function TopicDetailScreen() {
                       {createReplyMutation.isPending ? (
                         <ActivityIndicator size="small" color={colors.brand} />
                       ) : (
-                        <Ionicons
-                          name="arrow-up"
-                          size={20}
-                          color={colors.textTertiary}
-                        />
+                        <Ionicons name="arrow-up" size={20} color={colors.textTertiary} />
                       )}
                     </View>
                   </GlassView>
@@ -986,11 +887,7 @@ export default function TopicDetailScreen() {
                       { opacity: pressed ? 0.72 : 1 },
                     ]}
                   >
-                    <Ionicons
-                      name="chatbubble-outline"
-                      size={20}
-                      color={colors.textPrimary}
-                    />
+                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
                 </GlassView>
 
@@ -1005,14 +902,14 @@ export default function TopicDetailScreen() {
                     disabled={toggleFavoriteMutation.isPending}
                     onPress={() => void handleToggleFavorite()}
                     accessibilityRole="button"
-                    accessibilityLabel={isCollected ? "取消收藏" : "收藏"}
+                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
                     style={({ pressed }) => [
                       styles.glassActionItem,
                       { opacity: pressed ? 0.65 : 1 },
                     ]}
                   >
                     <Ionicons
-                      name={isCollected ? "bookmark" : "bookmark-outline"}
+                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
                       size={20}
                       color={isCollected ? colors.brand : colors.textPrimary}
                     />
@@ -1025,14 +922,14 @@ export default function TopicDetailScreen() {
                       handleThankTopic();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={isTopicThanked ? "已感谢" : "感谢"}
+                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
                     style={({ pressed }) => [
                       styles.glassActionItem,
                       { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
                     ]}
                   >
                     <Ionicons
-                      name={isTopicThanked ? "heart" : "heart-outline"}
+                      name={isTopicThanked ? 'heart' : 'heart-outline'}
                       size={21}
                       color={isTopicThanked ? colors.brand : colors.textPrimary}
                     />
@@ -1057,7 +954,7 @@ export default function TopicDetailScreen() {
                 <Pressable
                   hitSlop={8}
                   onPress={() => {
-                    setReplyText("");
+                    setReplyText('');
                     setComposerOpen(false);
                     Keyboard.dismiss();
                   }}
@@ -1065,11 +962,7 @@ export default function TopicDetailScreen() {
                   accessibilityLabel="关闭回复框"
                   style={styles.bottomActionBtn}
                 >
-                  <Ionicons
-                    name="close-circle-outline"
-                    size={22}
-                    color={colors.iconInactive}
-                  />
+                  <Ionicons name="close-circle-outline" size={22} color={colors.iconInactive} />
                 </Pressable>
                 <TextInput
                   ref={inputRef}
@@ -1104,11 +997,7 @@ export default function TopicDetailScreen() {
                     },
                   ]}
                 >
-                  <Ionicons
-                    name="lock-closed-outline"
-                    size={18}
-                    color={colors.brand}
-                  />
+                  <Ionicons name="lock-closed-outline" size={18} color={colors.brand} />
                 </Pressable>
                 <Pressable
                   onPress={() => void handleSubmitReply()}
@@ -1133,7 +1022,7 @@ export default function TopicDetailScreen() {
                     <Ionicons
                       name="arrow-up"
                       size={18}
-                      color={replyText.trim() ? "#FFFFFF" : colors.textTertiary}
+                      color={replyText.trim() ? '#FFFFFF' : colors.textTertiary}
                     />
                   )}
                 </Pressable>
@@ -1156,11 +1045,7 @@ export default function TopicDetailScreen() {
                     },
                   ]}
                 >
-                  <Ionicons
-                    name="chatbubble-outline"
-                    size={20}
-                    color={colors.textPrimary}
-                  />
+                  <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                 </Pressable>
                 <View style={styles.solidIdleRight}>
                   <Pressable
@@ -1168,14 +1053,14 @@ export default function TopicDetailScreen() {
                     disabled={toggleFavoriteMutation.isPending}
                     onPress={() => void handleToggleFavorite()}
                     accessibilityRole="button"
-                    accessibilityLabel={isCollected ? "取消收藏" : "收藏"}
+                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
                     style={({ pressed }) => [
                       styles.bottomActionBtn,
                       { opacity: pressed ? 0.65 : 1 },
                     ]}
                   >
                     <Ionicons
-                      name={isCollected ? "bookmark" : "bookmark-outline"}
+                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
                       size={21}
                       color={isCollected ? colors.brand : colors.textSecondary}
                     />
@@ -1188,14 +1073,14 @@ export default function TopicDetailScreen() {
                       handleThankTopic();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={isTopicThanked ? "已感谢" : "感谢"}
+                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
                     style={({ pressed }) => [
                       styles.bottomActionBtn,
                       { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
                     ]}
                   >
                     <Ionicons
-                      name={isTopicThanked ? "heart" : "heart-outline"}
+                      name={isTopicThanked ? 'heart' : 'heart-outline'}
                       size={22}
                       color={isTopicThanked ? colors.brand : colors.textSecondary}
                     />
@@ -1211,9 +1096,7 @@ export default function TopicDetailScreen() {
         onClose={() => setEncodeModalOpen(false)}
         onConfirm={(encoded) => {
           setReplyText((prev) =>
-            prev && !/\s$/.test(prev)
-              ? `${prev} ${encoded}`
-              : `${prev}${encoded}`,
+            prev && !/\s$/.test(prev) ? `${prev} ${encoded}` : `${prev}${encoded}`,
           );
           setTimeout(() => inputRef.current?.focus(), 60);
         }}
@@ -1235,14 +1118,14 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   authorRow: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
   },
   authorPressable: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.sm,
   },
   avatar: {
@@ -1251,16 +1134,16 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   avatarPlaceholder: {
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   authorMeta: {
     flex: 1,
     gap: 2,
   },
   authorNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
   },
   nodePill: {
@@ -1285,15 +1168,15 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   repliesDivider: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingTop: spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   replyModeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -1301,16 +1184,16 @@ const styles = StyleSheet.create({
   },
   replyModeBtnText: {
     fontSize: 12,
-    fontWeight: "600",
+    fontWeight: '600',
     lineHeight: 16,
   },
   footerLoading: {
     paddingVertical: spacing.lg,
-    alignItems: "center",
+    alignItems: 'center',
   },
   composer: {
-    flexDirection: "row",
-    alignItems: "flex-end",
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
@@ -1332,7 +1215,7 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 19,
     paddingHorizontal: 14,
-    justifyContent: "center",
+    justifyContent: 'center',
   },
   composerPlaceholderText: {
     fontSize: 15,
@@ -1341,18 +1224,18 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sendBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   glassComposerOverlay: {
-    position: "absolute",
+    position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
@@ -1360,33 +1243,33 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
   },
   glassComposerRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
+    flexDirection: 'row',
+    alignItems: 'flex-end',
     gap: 8,
   },
   glassIdleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    width: "100%",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
   },
   solidIdleRow: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   solidIdleRight: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.xs,
   },
   glassInputPill: {
     flex: 1,
     minHeight: 44,
     borderRadius: 22,
-    justifyContent: "center",
-    overflow: "hidden",
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   glassComposerInput: {
     minHeight: 44,
@@ -1400,41 +1283,41 @@ const styles = StyleSheet.create({
   glassPlaceholderPress: {
     height: 44,
     paddingHorizontal: 16,
-    justifyContent: "center",
+    justifyContent: 'center',
   },
   glassActionsPill: {
     height: 44,
     borderRadius: 22,
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 6,
     gap: 2,
-    overflow: "hidden",
+    overflow: 'hidden',
   },
   glassActionItem: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   glassCircleBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    overflow: "hidden",
+    overflow: 'hidden',
   },
   glassCirclePress: {
     width: 44,
     height: 44,
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   glassSendActiveBtn: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    alignItems: "center",
-    justifyContent: "center",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

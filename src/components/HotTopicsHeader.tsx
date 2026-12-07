@@ -1,25 +1,18 @@
-import Ionicons from "@react-native-vector-icons/ionicons";
-import * as Haptics from "expo-haptics";
-import { Image } from "expo-image";
-import { router } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
-import { ScrollViewMarker } from "react-native-screens/experimental";
+import Ionicons from '@react-native-vector-icons/ionicons';
+import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollViewMarker } from 'react-native-screens/experimental';
 
-import { useTopicsFeed, type TopicSummary } from "@/api";
-import { useImageService } from "@/store/ImageServiceProvider";
-import { useModeration } from "@/store/ModerationProvider";
-import { useAppTheme } from "@/theme/ThemeProvider";
-import { radius, spacing, typography } from "@/theme/tokens";
-import { isDrawerGestureBlockingTap } from "@/utils/drawerGestureGuard";
-import { formatCount } from "@/utils/format";
+import { useTopicsFeed, type TopicSummary } from '@/api';
+import { useImageService } from '@/store/ImageServiceProvider';
+import { useModeration } from '@/store/ModerationProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { radius, spacing, typography } from '@/theme/tokens';
+import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { formatCount } from '@/utils/format';
 
 export const HOT_HEADER_HEIGHT = 152;
 
@@ -39,17 +32,15 @@ interface HotTopicCardProps {
 
 function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
   const { colors } = useAppTheme();
-  const [imageStatus, setImageStatus] = useState<"idle" | "loaded" | "error">(
-    "idle",
-  );
+  const [imageStatus, setImageStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
 
   useEffect(() => {
-    setImageStatus("idle");
+    setImageStatus('idle');
   }, [bgUri]);
 
   const isTopThree = index < 3;
-  const shouldRenderImage = Boolean(bgUri) && imageStatus !== "error";
-  const showImageBg = Boolean(bgUri) && imageStatus === "loaded";
+  const shouldRenderImage = Boolean(bgUri) && imageStatus !== 'error';
+  const showImageBg = Boolean(bgUri) && imageStatus === 'loaded';
 
   return (
     <Pressable
@@ -58,7 +49,7 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
         styles.card,
         {
           backgroundColor: pressed ? colors.surface2 : colors.canvas,
-          borderColor: showImageBg ? "transparent" : colors.divider,
+          borderColor: showImageBg ? 'transparent' : colors.divider,
         },
       ]}
     >
@@ -69,22 +60,17 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
           style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
           contentFit="cover"
           transition={150}
-          onLoad={() => setImageStatus("loaded")}
-          onError={() => setImageStatus("error")}
+          onLoad={() => setImageStatus('loaded')}
+          onError={() => setImageStatus('error')}
         />
       ) : null}
-      {showImageBg ? (
-        <View style={[StyleSheet.absoluteFill, styles.bgBottomGradient]} />
-      ) : null}
+      {showImageBg ? <View style={[StyleSheet.absoluteFill, styles.bgBottomGradient]} /> : null}
 
       {showImageBg ? (
         /* 有背景图时：隐藏排名、回复数和板块，仅保留底部渐变与标题，最大化露出图片 */
         <>
           <View style={styles.spacer} />
-          <Text
-            style={[styles.cardTitle, styles.cardTitleOnImage]}
-            numberOfLines={2}
-          >
+          <Text style={[styles.cardTitle, styles.cardTitleOnImage]} numberOfLines={2}>
             {topic.title}
           </Text>
         </>
@@ -96,9 +82,7 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
               style={[
                 styles.rankBadge,
                 {
-                  backgroundColor: isTopThree
-                    ? `${colors.brand}1A`
-                    : colors.surface2,
+                  backgroundColor: isTopThree ? `${colors.brand}1A` : colors.surface2,
                 },
               ]}
             >
@@ -118,11 +102,7 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
             <View style={styles.spacer} />
 
             <View style={styles.repliesWrap}>
-              <Ionicons
-                name="chatbubble-outline"
-                size={11}
-                color={colors.iconInactive}
-              />
+              <Ionicons name="chatbubble-outline" size={11} color={colors.iconInactive} />
               <Text
                 style={[styles.metaText, { color: colors.textSecondary }]}
                 allowFontScaling={false}
@@ -133,10 +113,7 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
           </View>
 
           {/* Title */}
-          <Text
-            style={[styles.cardTitle, { color: colors.textPrimary }]}
-            numberOfLines={3}
-          >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={3}>
             {topic.title}
           </Text>
 
@@ -147,10 +124,7 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
               numberOfLines={1}
               allowFontScaling={false}
             >
-              {topic.node?.title ||
-                topic.node?.name ||
-                topic.member?.username ||
-                "V2EX"}
+              {topic.node?.title || topic.node?.name || topic.member?.username || 'V2EX'}
             </Text>
           </View>
         </>
@@ -161,17 +135,14 @@ function HotTopicCard({ topic, index, bgUri, onPress }: HotTopicCardProps) {
 
 export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
   const { colors } = useAppTheme();
-  const { data, isLoading, isRefetching } = useTopicsFeed("hot");
+  const { data, isLoading, isRefetching } = useTopicsFeed('hot');
   const { getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
 
   const hotTopics = useMemo<TopicSummary[]>(
     () =>
       (data?.pages[0]?.items ?? [])
-        .filter(
-          (item) =>
-            !isTopicHidden(item.id) && !isUserBlocked(item.member?.username),
-        )
+        .filter((item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username))
         .slice(0, 10),
     [data, isTopicHidden, isUserBlocked],
   );
@@ -179,7 +150,7 @@ export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
   const handlePressTopic = (topic: TopicSummary) => {
     if (isDrawerGestureBlockingTap()) return;
     void Haptics.selectionAsync();
-    router.push({ pathname: "/topic/[id]", params: { id: String(topic.id) } });
+    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
   };
 
   const scrollView = (
@@ -203,31 +174,14 @@ export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.skeletonLineShort,
-                  { backgroundColor: colors.divider },
-                ]}
-              />
-              <View
-                style={[
-                  styles.skeletonLineLong,
-                  { backgroundColor: colors.divider },
-                ]}
-              />
-              <View
-                style={[
-                  styles.skeletonLineMed,
-                  { backgroundColor: colors.divider },
-                ]}
-              />
+              <View style={[styles.skeletonLineShort, { backgroundColor: colors.divider }]} />
+              <View style={[styles.skeletonLineLong, { backgroundColor: colors.divider }]} />
+              <View style={[styles.skeletonLineMed, { backgroundColor: colors.divider }]} />
             </View>
           ))
         : hotTopics.map((topic, index) => {
             const bgUri =
-              getBackgroundUri?.(topic, index) ??
-              getTopicImageUrl(topic.id) ??
-              undefined;
+              getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
             return (
               <HotTopicCard
                 key={topic.id}
@@ -253,13 +207,13 @@ export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
         </Text>
       </View>
 
-      {Platform.OS === "ios" ? (
+      {Platform.OS === 'ios' ? (
         <ScrollViewMarker
           scrollEdgeEffects={{
-            top: "hidden",
-            bottom: "hidden",
-            left: "hidden",
-            right: "hidden",
+            top: 'hidden',
+            bottom: 'hidden',
+            left: 'hidden',
+            right: 'hidden',
           }}
         >
           {scrollView}
@@ -276,11 +230,11 @@ const styles = StyleSheet.create({
     height: HOT_HEADER_HEIGHT,
     paddingTop: spacing.sm,
     paddingBottom: spacing.xs,
-    justifyContent: "space-between",
+    justifyContent: 'space-between',
   },
   titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 5,
     paddingHorizontal: spacing.lg,
     marginBottom: 6,
@@ -288,7 +242,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: spacing.lg,
     gap: 8,
-    alignItems: "center",
+    alignItems: 'center',
   },
   card: {
     width: 156,
@@ -296,27 +250,27 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 10,
-    justifyContent: "space-between",
-    overflow: "hidden",
+    justifyContent: 'space-between',
+    overflow: 'hidden',
   },
   bgBottomGradient: {
     backgroundImage:
-      "linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.55) 75%, rgba(0, 0, 0, 0.85) 100%)",
+      'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.55) 75%, rgba(0, 0, 0, 0.85) 100%)',
   },
   hiddenImage: {
     opacity: 0,
   },
   cardTitleOnImage: {
-    color: "#FFFFFF",
+    color: '#FFFFFF',
     fontSize: 12.5,
     lineHeight: 16,
-    textShadowColor: "rgba(0, 0, 0, 0.45)",
+    textShadowColor: 'rgba(0, 0, 0, 0.45)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
   cardTop: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
   },
   rankBadge: {
@@ -326,25 +280,25 @@ const styles = StyleSheet.create({
   },
   rankText: {
     fontSize: 10,
-    fontWeight: "700",
+    fontWeight: '700',
   },
   spacer: {
     flex: 1,
   },
   repliesWrap: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 3,
   },
   cardTitle: {
     fontSize: 13,
-    fontWeight: "600",
+    fontWeight: '600',
     lineHeight: 17,
     letterSpacing: -0.1,
   },
   cardFooter: {
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   metaText: {
     fontSize: 11,
@@ -356,12 +310,12 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   skeletonLineLong: {
-    width: "90%",
+    width: '90%',
     height: 13,
     borderRadius: 4,
   },
   skeletonLineMed: {
-    width: "60%",
+    width: '60%',
     height: 11,
     borderRadius: 4,
   },

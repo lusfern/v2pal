@@ -10,10 +10,7 @@ import {
 import { BlockImage } from '@/components/rich-content/ContentImages';
 import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
-import {
-  extractMarkdownImageUris,
-  prepareMarkdownSource,
-} from '@/components/rich-content/parser';
+import { extractMarkdownImageUris, prepareMarkdownSource } from '@/components/rich-content/parser';
 import {
   imageSizeCache,
   MAX_IMAGE_HEIGHT,
@@ -25,11 +22,7 @@ import { radius, spacing } from '@/theme/tokens';
 
 export type { RichContentProps };
 
-export function RichContent({
-  content,
-  contentRendered,
-  style,
-}: RichContentProps) {
+export function RichContent({ content, contentRendered, style }: RichContentProps) {
   const { colors, typography } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>(Math.max(200, windowWidth - 48));

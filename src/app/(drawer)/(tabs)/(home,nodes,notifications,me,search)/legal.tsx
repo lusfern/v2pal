@@ -15,9 +15,7 @@ type LegalTab = 'privacy' | 'terms';
 export default function LegalScreen() {
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const { colors } = useAppTheme();
-  const [activeTab, setActiveTab] = useState<LegalTab>(
-    tab === 'terms' ? 'terms' : 'privacy',
-  );
+  const [activeTab, setActiveTab] = useState<LegalTab>(tab === 'terms' ? 'terms' : 'privacy');
 
   const sections = activeTab === 'privacy' ? PRIVACY_SECTIONS : TERMS_SECTIONS;
 
@@ -29,20 +27,14 @@ export default function LegalScreen() {
         }}
       />
 
-      <ScrollView
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={styles.content}
-      >
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.content}>
         <View style={[styles.segmentWrap, { backgroundColor: colors.surface2 }]}>
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
               setActiveTab('privacy');
             }}
-            style={[
-              styles.segmentBtn,
-              activeTab === 'privacy' && { backgroundColor: colors.card },
-            ]}
+            style={[styles.segmentBtn, activeTab === 'privacy' && { backgroundColor: colors.card }]}
           >
             <Text
               style={[
@@ -61,10 +53,7 @@ export default function LegalScreen() {
               void Haptics.selectionAsync();
               setActiveTab('terms');
             }}
-            style={[
-              styles.segmentBtn,
-              activeTab === 'terms' && { backgroundColor: colors.card },
-            ]}
+            style={[styles.segmentBtn, activeTab === 'terms' && { backgroundColor: colors.card }]}
           >
             <Text
               style={[
@@ -91,12 +80,7 @@ export default function LegalScreen() {
               >
                 {section.heading}
               </Text>
-              <Text
-                style={[
-                  typography.body,
-                  { color: colors.textSecondary, lineHeight: 22 },
-                ]}
-              >
+              <Text style={[typography.body, { color: colors.textSecondary, lineHeight: 22 }]}>
                 {section.body}
               </Text>
             </View>
@@ -117,10 +101,7 @@ export default function LegalScreen() {
             <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
               问题反馈与内容举报
             </Text>
-            <Text
-              style={[typography.metadata, { color: colors.textSecondary }]}
-              numberOfLines={1}
-            >
+            <Text style={[typography.metadata, { color: colors.textSecondary }]} numberOfLines={1}>
               {SUPPORT_FORM_URL}
             </Text>
           </View>

@@ -56,7 +56,9 @@ export function SafeScreen({
         >
           {children}
         </View>
-      ) : children}
+      ) : (
+        children
+      )}
     </View>
   );
 }

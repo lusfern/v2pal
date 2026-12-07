@@ -2,9 +2,7 @@ import * as Updates from 'expo-updates';
 import { Platform } from 'react-native';
 
 export type UpdateCheckOutcome =
-  | { status: 'downloaded' }
-  | { status: 'up_to_date' }
-  | { status: 'unsupported'; reason: string };
+  { status: 'downloaded' } | { status: 'up_to_date' } | { status: 'unsupported'; reason: string };
 
 export function getCurrentUpdateLabel(): string | null {
   if (Platform.OS !== 'android' || __DEV__ || !Updates.isEnabled) {

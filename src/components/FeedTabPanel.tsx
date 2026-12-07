@@ -125,11 +125,7 @@ export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
             onAction={() => void refetch()}
           />
         ) : (
-          <EmptyState
-            icon="newspaper-outline"
-            title="暂无主题"
-            description="稍后下拉刷新试试"
-          />
+          <EmptyState icon="newspaper-outline" title="暂无主题" description="稍后下拉刷新试试" />
         )
       }
       ListFooterComponent={

@@ -19,10 +19,7 @@ export function ProBadge() {
       accessibilityLabel="V2EX Pro 会员"
     >
       <Text
-        style={[
-          styles.text,
-          { color: colors.isDark ? colors.brand : '#FFFFFF' },
-        ]}
+        style={[styles.text, { color: colors.isDark ? colors.brand : '#FFFFFF' }]}
         allowFontScaling={false}
       >
         PRO

@@ -17,10 +17,7 @@ import {
   type HotTopicsWidgetProps,
 } from './types';
 
-function HotTopicsWidgetLayout(
-  props: HotTopicsWidgetProps,
-  environment: WidgetEnvironment,
-) {
+function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetEnvironment) {
   'widget';
 
   const isDark = environment?.colorScheme === 'dark';
@@ -44,47 +41,24 @@ function HotTopicsWidgetLayout(
   };
 
   return (
-    <Column
-      modifiers={[
-        fillMaxSize(),
-        background(bgColor),
-        cornerRadius(16),
-        paddingAll(12),
-      ]}
-    >
+    <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
       <Row modifiers={[fillMaxWidth()]} verticalAlignment="center">
         <Box
           contentAlignment="center"
-          modifiers={[
-            background(brandColor),
-            cornerRadius(4),
-            padding(5, 2, 5, 2),
-          ]}
+          modifiers={[background(brandColor), cornerRadius(4), padding(5, 2, 5, 2)]}
         >
-          <Text
-            color="#FFFFFF"
-            style={{ fontSize: 9, fontWeight: 'bold' }}
-            maxLines={1}
-          >
+          <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
             HOT
           </Text>
         </Box>
         <Spacer modifiers={[width(6)]} />
-        <Text
-          color={textPrimary}
-          style={{ fontSize: 13, fontWeight: 'bold' }}
-          maxLines={1}
-        >
+        <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
           今日热帖
         </Text>
         {updatedAt ? (
           <>
             <Spacer modifiers={[width(6)]} />
-            <Text
-              color={textSecondary}
-              style={{ fontSize: 10 }}
-              maxLines={1}
-            >
+            <Text color={textSecondary} style={{ fontSize: 10 }} maxLines={1}>
               {updatedAt}
             </Text>
           </>
@@ -94,24 +68,15 @@ function HotTopicsWidgetLayout(
       <Spacer modifiers={[height(8)]} />
 
       {topics.length === 0 ? (
-        <Box
-          contentAlignment="center"
-          modifiers={[fillMaxSize()]}
-        >
-          <Text
-            color={textSecondary}
-            style={{ fontSize: 12, textAlign: 'center' }}
-          >
+        <Box contentAlignment="center" modifiers={[fillMaxSize()]}>
+          <Text color={textSecondary} style={{ fontSize: 12, textAlign: 'center' }}>
             打开 App 同步今日热帖
           </Text>
         </Box>
       ) : (
         <LazyColumn modifiers={[fillMaxSize()]}>
           {topics.map((topic, index) => (
-            <Column
-              key={String(topic.id)}
-              modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}
-            >
+            <Column key={String(topic.id)} modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}>
               <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
                 <Box
                   contentAlignment="center"
@@ -140,11 +105,7 @@ function HotTopicsWidgetLayout(
                     {topic.title}
                   </Text>
                   <Spacer modifiers={[height(2)]} />
-                  <Text
-                    color={textSecondary}
-                    style={{ fontSize: 11 }}
-                    maxLines={1}
-                  >
+                  <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
                     {`${topic.nodeTitle} · ${topic.replies} 回复`}
                   </Text>
                 </Column>
@@ -152,13 +113,7 @@ function HotTopicsWidgetLayout(
               {index < topics.length - 1 ? (
                 <>
                   <Spacer modifiers={[height(6)]} />
-                  <Box
-                    modifiers={[
-                      fillMaxWidth(),
-                      height(1),
-                      background(dividerColor),
-                    ]}
-                  />
+                  <Box modifiers={[fillMaxWidth(), height(1), background(dividerColor)]} />
                 </>
               ) : null}
             </Column>

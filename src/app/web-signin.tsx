@@ -16,20 +16,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import {
-  WebView,
-  type WebViewMessageEvent,
-  type WebViewProps,
-} from 'react-native-webview';
+import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  auth,
-  ENABLE_MULTI_ACCOUNT,
-  V2EX_TOKEN_SETTINGS_URL,
-  type SigninInfo,
-} from '@/api';
+import { auth, ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL, type SigninInfo } from '@/api';
 import { SafeScreen } from '@/components/SafeScreen';
 import { PRIVACY_SECTIONS, TERMS_SECTIONS } from '@/constants/legalContent';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
@@ -54,10 +45,7 @@ function isV2exHost(hostname: string): boolean {
   return hostname === 'v2ex.com' || hostname.endsWith('.v2ex.com');
 }
 
-function classifySigninRequest(
-  rawUrl: string,
-  isTopFrame: boolean,
-): SigninNavigationDecision {
+function classifySigninRequest(rawUrl: string, isTopFrame: boolean): SigninNavigationDecision {
   const trimmed = rawUrl.trim();
   if (!trimmed) return 'block_other';
 
@@ -246,13 +234,8 @@ true;
 export default function SigninScreen() {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const {
-    host,
-    savedTokenAccounts,
-    loginWithWebSession,
-    loginWithToken,
-    switchTokenAccount,
-  } = useAuth();
+  const { host, savedTokenAccounts, loginWithWebSession, loginWithToken, switchTokenAccount } =
+    useAuth();
   const webViewRef = useRef<WebView<WebViewProps>>(null);
   const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const captchaInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -515,17 +498,11 @@ export default function SigninScreen() {
     >
       <Text style={[styles.legalText, { color: colors.textSecondary }]}>
         继续登录即表示你已阅读并同意
-        <Text
-          style={{ color: colors.link }}
-          onPress={() => handleOpenLegal('terms')}
-        >
+        <Text style={{ color: colors.link }} onPress={() => handleOpenLegal('terms')}>
           《用户协议与社区规范》
         </Text>
         与
-        <Text
-          style={{ color: colors.link }}
-          onPress={() => handleOpenLegal('privacy')}
-        >
+        <Text style={{ color: colors.link }} onPress={() => handleOpenLegal('privacy')}>
           《隐私政策》
         </Text>
       </Text>
@@ -663,7 +640,11 @@ export default function SigninScreen() {
           avatar: payload.avatar,
           once: payload.once,
         });
-      } else if (payload.type === 'status' && !payload.loggedIn && signingOutStaleWebViewRef.current) {
+      } else if (
+        payload.type === 'status' &&
+        !payload.loggedIn &&
+        signingOutStaleWebViewRef.current
+      ) {
         signingOutStaleWebViewRef.current = false;
         webViewRef.current?.injectJavaScript(
           `window.location.href = ${JSON.stringify(signinUrl)}; true;`,
@@ -691,9 +672,7 @@ export default function SigninScreen() {
     } catch (err) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       const reason = err instanceof Error ? err.message : '请检查 Token 是否正确';
-      setTokenError(
-        fromScan ? `自动验证失败（${reason}），可直接修改上方明文后重试` : reason,
-      );
+      setTokenError(fromScan ? `自动验证失败（${reason}），可直接修改上方明文后重试` : reason);
       setTimeout(() => tokenInputRef.current?.focus(), 80);
     } finally {
       setSubmittingToken(false);
@@ -741,10 +720,7 @@ export default function SigninScreen() {
       <Pressable
         onPress={handleOpenWebView}
         accessibilityRole="button"
-        style={({ pressed }) => [
-          styles.webSigninEntryBtn,
-          { opacity: pressed ? 0.65 : 1 },
-        ]}
+        style={({ pressed }) => [styles.webSigninEntryBtn, { opacity: pressed ? 0.65 : 1 }]}
       >
         <Ionicons name="globe-outline" size={16} color={colors.textSecondary} />
         <Text style={[typography.button, { color: colors.textSecondary }]}>网页登录</Text>
@@ -757,7 +733,8 @@ export default function SigninScreen() {
       return (
         <View style={[styles.webFallback, { backgroundColor: colors.canvas }]}>
           <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
-            Web 预览环境受浏览器跨域限制不支持账号直连登录，请切换到上方的「Token 登录」，或在 iOS / Android 客户端中使用账号登录。
+            Web 预览环境受浏览器跨域限制不支持账号直连登录，请切换到上方的「Token 登录」，或在 iOS /
+            Android 客户端中使用账号登录。
           </Text>
         </View>
       );
@@ -924,10 +901,7 @@ export default function SigninScreen() {
           keyboardDismissMode="on-drag"
         >
           <View
-            style={[
-              styles.formCard,
-              { backgroundColor: colors.card, borderColor: colors.divider },
-            ]}
+            style={[styles.formCard, { backgroundColor: colors.card, borderColor: colors.divider }]}
           >
             <View style={styles.fieldGroup}>
               <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>用户名</Text>
@@ -1165,10 +1139,7 @@ export default function SigninScreen() {
               <Pressable
                 onPress={handleBackToAccountForm}
                 hitSlop={8}
-                style={({ pressed }) => [
-                  styles.backToFormBtn,
-                  { opacity: pressed ? 0.65 : 1 },
-                ]}
+                style={({ pressed }) => [styles.backToFormBtn, { opacity: pressed ? 0.65 : 1 }]}
               >
                 <Ionicons name="chevron-back" size={16} color={colors.link} />
                 <Text style={[typography.metadata, { color: colors.link, fontWeight: '600' }]}>
@@ -1176,7 +1147,10 @@ export default function SigninScreen() {
                 </Text>
               </Pressable>
               <Text
-                style={[typography.metadata, { color: colors.textSecondary, flex: 1, textAlign: 'right' }]}
+                style={[
+                  typography.metadata,
+                  { color: colors.textSecondary, flex: 1, textAlign: 'right' },
+                ]}
                 numberOfLines={1}
               >
                 登录成功后自动同步会话
@@ -1335,7 +1309,8 @@ export default function SigninScreen() {
                     Personal Access Token
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                    使用官方 API v2 接口，支持完整分页、提醒管理与更快更稳定的数据加载（注：发新主题仍需账号登录）。
+                    使用官方 API v2
+                    接口，支持完整分页、提醒管理与更快更稳定的数据加载（注：发新主题仍需账号登录）。
                   </Text>
 
                   <View style={styles.tokenInputRow}>
@@ -1387,9 +1362,7 @@ export default function SigninScreen() {
                   </View>
 
                   {tokenError ? (
-                    <Text style={[typography.metadata, { color: colors.alert }]}>
-                      {tokenError}
-                    </Text>
+                    <Text style={[typography.metadata, { color: colors.alert }]}>{tokenError}</Text>
                   ) : null}
 
                   <Pressable
@@ -1536,10 +1509,7 @@ export default function SigninScreen() {
                       {section.heading}
                     </Text>
                     <Text
-                      style={[
-                        typography.body,
-                        { color: colors.textSecondary, lineHeight: 22 },
-                      ]}
+                      style={[typography.body, { color: colors.textSecondary, lineHeight: 22 }]}
                     >
                       {section.body}
                     </Text>

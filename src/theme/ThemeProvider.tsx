@@ -19,10 +19,7 @@ import {
   type FontSizeMode,
 } from '@/theme/tokens';
 
-import {
-  setRuntimeExternalLinkMode,
-  type ExternalLinkMode,
-} from '@/utils/externalLink';
+import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/externalLink';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'card' | 'classic';
@@ -102,12 +99,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           ? savedTheme
           : 'system',
       );
-      setViewModeState(
-        savedView === 'card' || savedView === 'classic' ? savedView : 'card',
-      );
-      setReplyQuoteModeState(
-        savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1',
-      );
+      setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : 'card');
+      setReplyQuoteModeState(savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1');
       setFontSizeModeState(
         savedFontSize === 'small' ||
           savedFontSize === 'standard' ||
@@ -154,11 +147,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const setReplyQuoteMode = useCallback(
     (enabled: boolean) => {
       setReplyQuoteModeState(enabled);
-      void setScopedPrefItem(
-        STORAGE_KEYS.REPLY_QUOTE_MODE,
-        accountKey,
-        enabled ? 'quote' : 'flat',
-      );
+      void setScopedPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey, enabled ? 'quote' : 'flat');
     },
     [accountKey],
   );
@@ -206,8 +195,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setRuntimeExternalLinkMode('in_app');
   }, []);
 
-  const resolvedDark =
-    themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
+  const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
   const fontScale = FONT_SIZE_SCALE[fontSizeMode];
 
   const value = useMemo<AppThemeContextValue>(() => {

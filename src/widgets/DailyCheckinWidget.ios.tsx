@@ -23,28 +23,19 @@ import {
   type DailyCheckinWidgetProps,
 } from './types';
 
-function DailyCheckinWidgetLayout(
-  props: DailyCheckinWidgetProps,
-  environment: WidgetEnvironment,
-) {
+function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: WidgetEnvironment) {
   'widget';
 
   const isDark = environment?.colorScheme === 'dark';
   const status = props?.status ?? 'logged_out';
   const streakDays =
-    typeof props?.streakDays === 'number' && props.streakDays > 0
-      ? props.streakDays
-      : 0;
-  const amount =
-    typeof props?.amount === 'number' && props.amount > 0 ? props.amount : 0;
+    typeof props?.streakDays === 'number' && props.streakDays > 0 ? props.streakDays : 0;
+  const amount = typeof props?.amount === 'number' && props.amount > 0 ? props.amount : 0;
   const avatarUri =
     typeof props?.avatarUri === 'string' && props.avatarUri.startsWith('file://')
       ? props.avatarUri
       : '';
-  const balance =
-    props?.balance && typeof props.balance.bronze === 'number'
-      ? props.balance
-      : null;
+  const balance = props?.balance && typeof props.balance.bronze === 'number' ? props.balance : null;
 
   const bgColor = isDark ? '#1C1C1E' : '#FFFFFF';
   const surfaceColor = isDark ? '#2C2C2E' : '#F2F3F5';
@@ -174,8 +165,7 @@ function DailyCheckinWidgetLayout(
   }
 
   if (isNotCheckedIn) {
-    const pendingSubtitle =
-      streakDays > 0 ? `已连续登录 ${streakDays} 天` : '今日铜币待领取';
+    const pendingSubtitle = streakDays > 0 ? `已连续登录 ${streakDays} 天` : '今日铜币待领取';
 
     return (
       <VStack
@@ -306,12 +296,7 @@ function DailyCheckinWidgetLayout(
           ]}
         />
         <Spacer />
-        <Text
-          modifiers={[
-            font({ size: 10, weight: 'semibold' }),
-            foregroundStyle(textSecondary),
-          ]}
-        >
+        <Text modifiers={[font({ size: 10, weight: 'semibold' }), foregroundStyle(textSecondary)]}>
           V2Pal
         </Text>
       </HStack>

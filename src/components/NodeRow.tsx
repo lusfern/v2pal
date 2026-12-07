@@ -40,11 +40,7 @@ export function NodeRow({ node, onPress }: NodeRowProps) {
         />
       ) : (
         <View
-          style={[
-            styles.avatar,
-            styles.avatarPlaceholder,
-            { backgroundColor: colors.surface2 },
-          ]}
+          style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}
         >
           <Text style={[styles.avatarLetter, { color: colors.textSecondary }]}>
             {(node.title || node.name).slice(0, 1).toUpperCase()}
@@ -69,10 +65,7 @@ export function NodeRow({ node, onPress }: NodeRowProps) {
           </Text>
         </View>
         {node.header ? (
-          <Text
-            style={[typography.metadata, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
+          <Text style={[typography.metadata, { color: colors.textSecondary }]} numberOfLines={1}>
             {node.header}
           </Text>
         ) : null}

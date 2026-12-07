@@ -210,13 +210,7 @@ export default function NodesScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(NODES_PAGE_SIZE);
 
-  const {
-    data: allNodes = [],
-    isLoading,
-    isRefetching,
-    error,
-    refetch,
-  } = useAllNodes();
+  const { data: allNodes = [], isLoading, isRefetching, error, refetch } = useAllNodes();
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 

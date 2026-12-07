@@ -19,28 +19,19 @@ import {
   type DailyCheckinWidgetProps,
 } from './types';
 
-function DailyCheckinWidgetLayout(
-  props: DailyCheckinWidgetProps,
-  environment: WidgetEnvironment,
-) {
+function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: WidgetEnvironment) {
   'widget';
 
   const isDark = environment?.colorScheme === 'dark';
   const status = props?.status ?? 'logged_out';
   const streakDays =
-    typeof props?.streakDays === 'number' && props.streakDays > 0
-      ? props.streakDays
-      : 0;
-  const amount =
-    typeof props?.amount === 'number' && props.amount > 0 ? props.amount : 0;
+    typeof props?.streakDays === 'number' && props.streakDays > 0 ? props.streakDays : 0;
+  const amount = typeof props?.amount === 'number' && props.amount > 0 ? props.amount : 0;
   const avatarUri =
     typeof props?.avatarUri === 'string' && props.avatarUri.startsWith('file://')
       ? props.avatarUri
       : '';
-  const balance =
-    props?.balance && typeof props.balance.bronze === 'number'
-      ? props.balance
-      : null;
+  const balance = props?.balance && typeof props.balance.bronze === 'number' ? props.balance : null;
 
   const bgColor = isDark ? '#1A1A1B' : '#FFFFFF';
   const surfaceColor = isDark ? '#272729' : '#F2F3F5';
@@ -74,14 +65,7 @@ function DailyCheckinWidgetLayout(
             : '今日奖励已领取';
 
     return (
-      <Column
-        modifiers={[
-          fillMaxSize(),
-          background(bgColor),
-          cornerRadius(16),
-          paddingAll(12),
-        ]}
-      >
+      <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
         <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
           {avatarUri ? (
             <Image
@@ -102,11 +86,7 @@ function DailyCheckinWidgetLayout(
           <Spacer modifiers={[weight(1)]} />
           <Box
             contentAlignment="center"
-            modifiers={[
-              background(successColor),
-              cornerRadius(10),
-              padding(6, 2, 6, 2),
-            ]}
+            modifiers={[background(successColor), cornerRadius(10), padding(6, 2, 6, 2)]}
           >
             <Text color="#FFFFFF" style={{ fontSize: 10, fontWeight: 'bold' }} maxLines={1}>
               ✓
@@ -129,11 +109,7 @@ function DailyCheckinWidgetLayout(
             <Spacer modifiers={[height(8)]} />
             <Row
               verticalAlignment="center"
-              modifiers={[
-                background(surfaceColor),
-                cornerRadius(999),
-                padding(8, 3, 8, 3),
-              ]}
+              modifiers={[background(surfaceColor), cornerRadius(999), padding(8, 3, 8, 3)]}
             >
               {coins.map((coin, index) => (
                 <Row key={coin.key} verticalAlignment="center">
@@ -146,13 +122,7 @@ function DailyCheckinWidgetLayout(
                     {String(coin.value)}
                   </Text>
                   <Spacer modifiers={[width(3)]} />
-                  <Box
-                    modifiers={[
-                      size(7, 7),
-                      background(coin.color),
-                      cornerRadius(4),
-                    ]}
-                  />
+                  <Box modifiers={[size(7, 7), background(coin.color), cornerRadius(4)]} />
                 </Row>
               ))}
             </Row>
@@ -169,14 +139,7 @@ function DailyCheckinWidgetLayout(
     : '完成网页登录后同步';
 
   return (
-    <Column
-      modifiers={[
-        fillMaxSize(),
-        background(bgColor),
-        cornerRadius(16),
-        paddingAll(12),
-      ]}
-    >
+    <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
       <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
         {isNotCheckedIn && avatarUri ? (
           <Image
@@ -214,30 +177,16 @@ function DailyCheckinWidgetLayout(
       {isNotCheckedIn && coins.length > 0 ? (
         <Row
           verticalAlignment="center"
-          modifiers={[
-            background(surfaceColor),
-            cornerRadius(999),
-            padding(8, 2, 8, 2),
-          ]}
+          modifiers={[background(surfaceColor), cornerRadius(999), padding(8, 2, 8, 2)]}
         >
           {coins.map((coin, index) => (
             <Row key={coin.key} verticalAlignment="center">
               {index > 0 ? <Spacer modifiers={[width(6)]} /> : null}
-              <Text
-                color={textPrimary}
-                style={{ fontSize: 11, fontWeight: 'bold' }}
-                maxLines={1}
-              >
+              <Text color={textPrimary} style={{ fontSize: 11, fontWeight: 'bold' }} maxLines={1}>
                 {String(coin.value)}
               </Text>
               <Spacer modifiers={[width(3)]} />
-              <Box
-                modifiers={[
-                  size(7, 7),
-                  background(coin.color),
-                  cornerRadius(4),
-                ]}
-              />
+              <Box modifiers={[size(7, 7), background(coin.color), cornerRadius(4)]} />
             </Row>
           ))}
         </Row>
@@ -282,11 +231,7 @@ function getWidgetInstance(): Widget<DailyCheckinWidgetProps> | null {
   } catch (error) {
     if (__DEV__) {
       const err = error as { code?: string; message?: string };
-      console.warn(
-        '[DailyCheckinWidget.android] createWidget failed:',
-        err?.code,
-        err?.message,
-      );
+      console.warn('[DailyCheckinWidget.android] createWidget failed:', err?.code, err?.message);
     }
     return null;
   }

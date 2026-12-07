@@ -3,14 +3,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   useAllNodes,
@@ -286,142 +279,142 @@ export default function SearchScreen() {
               onSelect={(key) => setScope(key as SearchScope)}
             />
           }
-              refreshControl={
-                <RefreshControl
-                  refreshing={isRefetchingNodes}
-                  onRefresh={() => {
-                    setVisibleNodeCount(NODES_PAGE_SIZE);
-                    void refetchNodes();
-                  }}
-                  tintColor={colors.brand}
-                />
-              }
-              renderItem={({ item }) => (
-                <NodeRow node={item} onPress={(node) => handleOpenNode(node.name)} />
-              )}
-              onEndReached={() => {
-                if (hasMoreNodes) {
-                  setVisibleNodeCount((prev) => prev + NODES_PAGE_SIZE);
-                }
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefetchingNodes}
+              onRefresh={() => {
+                setVisibleNodeCount(NODES_PAGE_SIZE);
+                void refetchNodes();
               }}
-              onEndReachedThreshold={0.4}
-              ListEmptyComponent={
-                isLoadingNodes ? (
-                  <EmptyState loading title="正在加载节点..." />
-                ) : (
-                  <EmptyState
-                    icon="albums-outline"
-                    title="未找到相关节点"
-                    description={`没有匹配「${activeQuery}」的节点`}
-                  />
-                )
-              }
-              ListFooterComponent={
-                <ListFooter
-                  isLoadingMore={false}
-                  hasMore={hasMoreNodes}
-                  hasItems={visibleNodes.length > 0}
-                  endLabel="已加载全部匹配节点"
-                />
-              }
+              tintColor={colors.brand}
             />
-          ) : (
-            <LegendList
-              data={topics}
-              keyExtractor={(item) => String(item.id)}
-              estimatedItemSize={120}
-              recycleItems
-              contentInsetAdjustmentBehavior="automatic"
-              keyboardDismissMode="on-drag"
-              contentContainerStyle={
-                viewMode === 'card' ? styles.cardListContent : styles.classicListContent
-              }
-              ListHeaderComponent={
-                <View>
-                  <FilterPills
-                    options={SEARCH_SCOPES}
-                    selectedKey={scope}
-                    onSelect={(key) => setScope(key as SearchScope)}
-                  />
-                  {directTopicId > 0 ? (
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        router.push({
-                          pathname: '/topic/[id]',
-                          params: { id: String(directTopicId) },
-                        });
-                      }}
-                      style={({ pressed }) => [
-                        styles.memberShortcut,
-                        {
-                          backgroundColor: pressed ? colors.surface2 : colors.card,
-                          borderBottomColor: colors.divider,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="document-text-outline" size={20} color={colors.brand} />
-                      <Text
-                        style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
-                        numberOfLines={1}
-                      >
-                        查看主题 #{directTopicId}
-                      </Text>
-                      <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
-                    </Pressable>
-                  ) : null}
-                </View>
-              }
-              refreshControl={
-                <RefreshControl
-                  refreshing={isRefetchingTopics && !isFetchingMoreTopics}
-                  onRefresh={() => void refetchTopics()}
-                  tintColor={colors.brand}
-                />
-              }
-              renderItem={({ item }) => (
-                <TopicCard
-                  topic={item}
-                  onPress={handleOpenTopic}
-                  onPressNode={handleOpenNode}
-                  onPressMember={handleOpenMember}
-                />
-              )}
-              onEndReached={() => {
-                if (hasMoreTopics && !isFetchingMoreTopics) {
-                  void fetchMoreTopics();
-                }
-              }}
-              onEndReachedThreshold={0.4}
-              ListEmptyComponent={
-                isLoadingTopics ? (
-                  <EmptyState loading title={`正在搜索「${activeQuery}」...`} />
-                ) : topicsError ? (
-                  <EmptyState
-                    icon="cloud-offline-outline"
-                    title="搜索失败"
-                    description={topicsError instanceof Error ? topicsError.message : '请稍后重试'}
-                    actionLabel="重试"
-                    onAction={() => void refetchTopics()}
-                  />
-                ) : (
-                  <EmptyState
-                    icon="search-outline"
-                    title="未找到相关主题"
-                    description={`试试更换关键词，或切换到「节点」查找`}
-                  />
-                )
-              }
-              ListFooterComponent={
-                <ListFooter
-                  isLoadingMore={isFetchingMoreTopics}
-                  hasMore={Boolean(hasMoreTopics)}
-                  hasItems={topics.length > 0}
-                  endLabel="已加载全部搜索结果"
-                />
-              }
+          }
+          renderItem={({ item }) => (
+            <NodeRow node={item} onPress={(node) => handleOpenNode(node.name)} />
+          )}
+          onEndReached={() => {
+            if (hasMoreNodes) {
+              setVisibleNodeCount((prev) => prev + NODES_PAGE_SIZE);
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          ListEmptyComponent={
+            isLoadingNodes ? (
+              <EmptyState loading title="正在加载节点..." />
+            ) : (
+              <EmptyState
+                icon="albums-outline"
+                title="未找到相关节点"
+                description={`没有匹配「${activeQuery}」的节点`}
+              />
+            )
+          }
+          ListFooterComponent={
+            <ListFooter
+              isLoadingMore={false}
+              hasMore={hasMoreNodes}
+              hasItems={visibleNodes.length > 0}
+              endLabel="已加载全部匹配节点"
+            />
+          }
+        />
+      ) : (
+        <LegendList
+          data={topics}
+          keyExtractor={(item) => String(item.id)}
+          estimatedItemSize={120}
+          recycleItems
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={
+            viewMode === 'card' ? styles.cardListContent : styles.classicListContent
+          }
+          ListHeaderComponent={
+            <View>
+              <FilterPills
+                options={SEARCH_SCOPES}
+                selectedKey={scope}
+                onSelect={(key) => setScope(key as SearchScope)}
+              />
+              {directTopicId > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    router.push({
+                      pathname: '/topic/[id]',
+                      params: { id: String(directTopicId) },
+                    });
+                  }}
+                  style={({ pressed }) => [
+                    styles.memberShortcut,
+                    {
+                      backgroundColor: pressed ? colors.surface2 : colors.card,
+                      borderBottomColor: colors.divider,
+                    },
+                  ]}
+                >
+                  <Ionicons name="document-text-outline" size={20} color={colors.brand} />
+                  <Text
+                    style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
+                    numberOfLines={1}
+                  >
+                    查看主题 #{directTopicId}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
+                </Pressable>
+              ) : null}
+            </View>
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefetchingTopics && !isFetchingMoreTopics}
+              onRefresh={() => void refetchTopics()}
+              tintColor={colors.brand}
+            />
+          }
+          renderItem={({ item }) => (
+            <TopicCard
+              topic={item}
+              onPress={handleOpenTopic}
+              onPressNode={handleOpenNode}
+              onPressMember={handleOpenMember}
             />
           )}
+          onEndReached={() => {
+            if (hasMoreTopics && !isFetchingMoreTopics) {
+              void fetchMoreTopics();
+            }
+          }}
+          onEndReachedThreshold={0.4}
+          ListEmptyComponent={
+            isLoadingTopics ? (
+              <EmptyState loading title={`正在搜索「${activeQuery}」...`} />
+            ) : topicsError ? (
+              <EmptyState
+                icon="cloud-offline-outline"
+                title="搜索失败"
+                description={topicsError instanceof Error ? topicsError.message : '请稍后重试'}
+                actionLabel="重试"
+                onAction={() => void refetchTopics()}
+              />
+            ) : (
+              <EmptyState
+                icon="search-outline"
+                title="未找到相关主题"
+                description={`试试更换关键词，或切换到「节点」查找`}
+              />
+            )
+          }
+          ListFooterComponent={
+            <ListFooter
+              isLoadingMore={isFetchingMoreTopics}
+              hasMore={Boolean(hasMoreTopics)}
+              hasItems={topics.length > 0}
+              endLabel="已加载全部搜索结果"
+            />
+          }
+        />
+      )}
     </SafeScreen>
   );
 }

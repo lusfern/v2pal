@@ -136,11 +136,7 @@ export function AppIconPicker() {
               ]}
             >
               <View style={[styles.iconWrap, { borderColor: colors.divider }]}>
-                <Image
-                  source={icon.source}
-                  contentFit="cover"
-                  style={styles.iconImage}
-                />
+                <Image source={icon.source} contentFit="cover" style={styles.iconImage} />
                 {pending ? (
                   <View style={[StyleSheet.absoluteFill, styles.pendingOverlay]}>
                     <ActivityIndicator size="small" color="#FFFFFF" />
@@ -158,12 +154,10 @@ export function AppIconPicker() {
       </View>
 
       {readError ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={refreshIcon}
-          style={styles.retryBtn}
-        >
-          <Text style={[typography.metadata, { color: colors.link }]}>无法读取当前图标，点按重试</Text>
+        <Pressable accessibilityRole="button" onPress={refreshIcon} style={styles.retryBtn}>
+          <Text style={[typography.metadata, { color: colors.link }]}>
+            无法读取当前图标，点按重试
+          </Text>
         </Pressable>
       ) : null}
 

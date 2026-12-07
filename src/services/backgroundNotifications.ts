@@ -5,12 +5,7 @@ import * as TaskManager from 'expo-task-manager';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
-import {
-  configureApiClient,
-  v2,
-  web,
-  type WebSession,
-} from '@/api';
+import { configureApiClient, v2, web, type WebSession } from '@/api';
 import { loadModerationSnapshot } from '@/store/ModerationProvider';
 import {
   deletePrefItem,
@@ -148,9 +143,7 @@ export async function checkAndNotifyNewMessages(): Promise<boolean> {
         ? first.payload || first.summary
         : `${first.actorUsername}：${first.payload || first.summary}`;
     const route =
-      visibleNewItems.length === 1 && first.topicId
-        ? `/topic/${first.topicId}`
-        : '/notifications';
+      visibleNewItems.length === 1 && first.topicId ? `/topic/${first.topicId}` : '/notifications';
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -315,9 +308,7 @@ export function useNotificationResponseHandler(): void {
     if (Platform.OS === 'web') return;
 
     const handleResponse = (response: Notifications.NotificationResponse | null) => {
-      const data = response?.notification.request.content.data as
-        | { route?: string }
-        | undefined;
+      const data = response?.notification.request.content.data as { route?: string } | undefined;
       const route = data?.route;
       if (typeof route === 'string' && route.startsWith('/')) {
         if (route === '/notifications') {

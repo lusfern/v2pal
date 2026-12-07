@@ -220,34 +220,44 @@ export function useAutoCheckin(): void {
     isLoaded,
     successColor: colors.success,
   });
-  latestRef.current = {
-    isHydrated,
-    hasWebSession,
-    username: webSession?.username,
-    avatarUrl: webSession?.avatar,
-    balance: myBalance ?? null,
+
+  useEffect(() => {
+    latestRef.current = {
+      isHydrated,
+      hasWebSession,
+      username: webSession?.username,
+      avatarUrl: webSession?.avatar,
+      balance: myBalance ?? null,
+      accountKey,
+      enabled,
+      isLoaded,
+      successColor: colors.success,
+    };
+  }, [
     accountKey,
+    colors.success,
     enabled,
+    hasWebSession,
+    isHydrated,
     isLoaded,
-    successColor: colors.success,
-  };
+    myBalance,
+    webSession?.avatar,
+    webSession?.username,
+  ]);
 
   const getLatestAvatarUrl = useCallback(
-    () =>
-      queryClient.getQueryData<Member>(v2exKeys.me())?.avatar ??
-      latestRef.current.avatarUrl,
+    () => queryClient.getQueryData<Member>(v2exKeys.me())?.avatar ?? latestRef.current.avatarUrl,
     [queryClient],
   );
 
   const getLatestBalance = useCallback(
     () =>
-      queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance()) ??
-      latestRef.current.balance,
+      queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance()) ?? latestRef.current.balance,
     [queryClient],
   );
 
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
-  const [pendingWidgetCheckinTick, setPendingWidgetCheckinTick] = useState(0);
+  const pendingWidgetCheckinRef = useRef(false);
 
   /** 启动或复用同一账号的在途签到请求，避免自动签到与小组件点击并发重复签到 */
   const runSharedCheckin = useCallback(
@@ -265,13 +275,10 @@ export function useAutoCheckin(): void {
             now: finishedAt,
           });
 
-          queryClient.setQueryData<DailyCheckinStatus | null>(
-            v2exKeys.checkinStatus(),
-            (prev) => ({
-              checkedIn: result.checkedIn,
-              streakDays: result.streakDays ?? prev?.streakDays,
-            }),
-          );
+          queryClient.setQueryData<DailyCheckinStatus | null>(v2exKeys.checkinStatus(), (prev) => ({
+            checkedIn: result.checkedIn,
+            streakDays: result.streakDays ?? prev?.streakDays,
+          }));
 
           if (result.balance) {
             queryClient.setQueryData(v2exKeys.balance(), result.balance);
@@ -379,10 +386,7 @@ export function useAutoCheckin(): void {
             return;
           }
 
-          queryClient.setQueryData<DailyCheckinStatus | null>(
-            v2exKeys.checkinStatus(),
-            status,
-          );
+          queryClient.setQueryData<DailyCheckinStatus | null>(v2exKeys.checkinStatus(), status);
 
           if (status.checkedIn) {
             markDailyCheckinCompleted(targetAccount, { alreadyCheckedIn: true });
@@ -484,7 +488,11 @@ export function useAutoCheckin(): void {
         }
 
         const beforeReq = latestRef.current;
-        if (!beforeReq.enabled || !beforeReq.hasWebSession || beforeReq.accountKey !== targetAccount) {
+        if (
+          !beforeReq.enabled ||
+          !beforeReq.hasWebSession ||
+          beforeReq.accountKey !== targetAccount
+        ) {
           return;
         }
 
@@ -511,7 +519,13 @@ export function useAutoCheckin(): void {
         }
       }
     },
-    [getLatestAvatarUrl, getLatestBalance, queryClient, runSharedCheckin, syncReadOnlyStatusToWidget],
+    [
+      getLatestAvatarUrl,
+      getLatestBalance,
+      queryClient,
+      runSharedCheckin,
+      syncReadOnlyStatusToWidget,
+    ],
   );
 
   /** 由桌面小组件点击「未签到」触发：进入首页后立即执行签到（无视自动签到开关与本地日期缓存） */
@@ -569,7 +583,11 @@ export function useAutoCheckin(): void {
     const handleIncomingUrl = (url: string | null | undefined) => {
       if (!isWidgetCheckinUrl(url)) return;
       navigateToHomeForWidgetCheckin();
-      setPendingWidgetCheckinTick((tick) => tick + 1);
+      if (latestRef.current.isHydrated) {
+        void runExplicitWidgetCheckin();
+      } else {
+        pendingWidgetCheckinRef.current = true;
+      }
     };
 
     if (!hasHandledInitialUrl) {
@@ -590,16 +608,16 @@ export function useAutoCheckin(): void {
     return () => {
       sub.remove();
     };
-  }, []);
+  }, [runExplicitWidgetCheckin]);
 
   // AuthProvider 完成水合后立即消费待执行的小组件签到动作
   useEffect(() => {
-    if (!isHydrated || pendingWidgetCheckinTick <= 0) {
+    if (!isHydrated || !pendingWidgetCheckinRef.current) {
       return;
     }
-    setPendingWidgetCheckinTick(0);
+    pendingWidgetCheckinRef.current = false;
     void runExplicitWidgetCheckin();
-  }, [isHydrated, pendingWidgetCheckinTick, runExplicitWidgetCheckin]);
+  }, [isHydrated, runExplicitWidgetCheckin]);
 
   // 冷启动、刚登录、开启/关闭开关时同步签到状态或执行自动签到
   useEffect(() => {
@@ -617,8 +635,7 @@ export function useAutoCheckin(): void {
     const cachedStatus = queryClient.getQueryData<DailyCheckinStatus | null>(
       v2exKeys.checkinStatus(),
     );
-    const isCompletedToday =
-      completedUtcDayByAccount.get(accountKey) === getUtcDateKey();
+    const isCompletedToday = completedUtcDayByAccount.get(accountKey) === getUtcDateKey();
     if (!cachedStatus && !isCompletedToday) {
       return;
     }

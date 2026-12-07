@@ -56,9 +56,7 @@ export function ReplyItem({
         },
       ]}
     >
-      {isOp ? (
-        <View style={[styles.indentBar, { backgroundColor: colors.brand }]} />
-      ) : null}
+      {isOp ? <View style={[styles.indentBar, { backgroundColor: colors.brand }]} /> : null}
       <View style={styles.content}>
         <View style={styles.header}>
           <Pressable
@@ -83,7 +81,13 @@ export function ReplyItem({
                 transition={120}
               />
             ) : (
-              <View style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}>
+              <View
+                style={[
+                  styles.avatar,
+                  styles.avatarPlaceholder,
+                  { backgroundColor: colors.surface2 },
+                ]}
+              >
                 <Ionicons name="person" size={11} color={colors.textSecondary} />
               </View>
             )}
@@ -231,10 +235,7 @@ export function ReplyItem({
           </View>
         ) : null}
 
-        <RichContent
-          content={reply.content}
-          contentRendered={reply.contentRendered}
-        />
+        <RichContent content={reply.content} contentRendered={reply.contentRendered} />
 
         {onReplyToUser || onThankReply || onMore ? (
           <View style={styles.actions}>
@@ -297,16 +298,9 @@ export function ReplyItem({
                     void Haptics.selectionAsync();
                     onMore(reply);
                   }}
-                  style={({ pressed }) => [
-                    styles.replyAction,
-                    pressed ? { opacity: 0.65 } : null,
-                  ]}
+                  style={({ pressed }) => [styles.replyAction, pressed ? { opacity: 0.65 } : null]}
                 >
-                  <Ionicons
-                    name="ellipsis-horizontal"
-                    size={15}
-                    color={colors.iconInactive}
-                  />
+                  <Ionicons name="ellipsis-horizontal" size={15} color={colors.iconInactive} />
                 </Pressable>
               </>
             ) : null}

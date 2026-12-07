@@ -42,14 +42,13 @@ const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors, themeMode, setThemeMode } = useAppTheme();
-  const { isAuthenticated, hasWebSession, webSession, hasToken, authMode, accountKey, logout } = useAuth();
+  const { isAuthenticated, hasWebSession, webSession, hasToken, authMode, accountKey, logout } =
+    useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
-  const {
-    data: checkinStatus,
-    refetch: refetchCheckinStatus,
-  } = useDailyCheckinStatus(isDrawerOpen);
+  const { data: checkinStatus, refetch: refetchCheckinStatus } =
+    useDailyCheckinStatus(isDrawerOpen);
   const checkinMutation = useDailyCheckin();
   const [isRechecking, setIsRechecking] = useState(false);
   const insets = useSafeAreaInsets();
@@ -66,7 +65,14 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       username: webSession?.username,
       avatarUrl: member?.avatar ?? webSession?.avatar,
     });
-  }, [hasWebSession, checkinStatus, myBalance, member?.avatar, webSession?.avatar, webSession?.username]);
+  }, [
+    hasWebSession,
+    checkinStatus,
+    myBalance,
+    member?.avatar,
+    webSession?.avatar,
+    webSession?.username,
+  ]);
 
   const closeAndRun = (action: () => void) => {
     props.navigation.closeDrawer();
@@ -140,10 +146,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           return;
         }
         const streakDays = refreshed.data?.streakDays ?? checkinStatus?.streakDays;
-        toastInfo(
-          '今日已签到',
-          streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取',
-        );
+        toastInfo('今日已签到', streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取');
       } finally {
         setIsRechecking(false);
       }
@@ -155,9 +158,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
   const handlePromptApiToken = () => {
     void Haptics.selectionAsync();
-    closeAndRun(() =>
-      router.push({ pathname: '/web-signin', params: { mode: 'token' } }),
-    );
+    closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'token' } }));
   };
 
   const handleLogout = () => {
@@ -342,10 +343,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
               <View style={styles.checkinTextWrap}>
                 <Text
-                  style={[
-                    typography.metadata,
-                    { color: colors.textPrimary, fontWeight: '600' },
-                  ]}
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
                   numberOfLines={1}
                 >
                   {checkinMutation.isPending
@@ -379,12 +377,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               {!hasWebSession ? (
                 <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
               ) : isCheckedIn ? (
-                <View
-                  style={[
-                    styles.checkinPill,
-                    { backgroundColor: `${colors.success}22` },
-                  ]}
-                >
+                <View style={[styles.checkinPill, { backgroundColor: `${colors.success}22` }]}>
                   <Text
                     style={[styles.checkinPillText, { color: colors.success }]}
                     allowFontScaling={false}
@@ -393,12 +386,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                   </Text>
                 </View>
               ) : (
-                <View
-                  style={[
-                    styles.checkinPill,
-                    { backgroundColor: colors.brand },
-                  ]}
-                >
+                <View style={[styles.checkinPill, { backgroundColor: colors.brand }]}>
                   <Text
                     style={[styles.checkinPillText, { color: '#FFFFFF' }]}
                     allowFontScaling={false}
@@ -449,7 +437,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           <>
             <View style={styles.menuSection}>
               <Text
-                style={[typography.sectionHeader, styles.sectionLabel, { color: colors.textTertiary }]}
+                style={[
+                  typography.sectionHeader,
+                  styles.sectionLabel,
+                  { color: colors.textTertiary },
+                ]}
               >
                 用户管理
               </Text>
@@ -520,10 +512,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                     setThemeMode(opt.key);
                   }
                 }}
-                style={[
-                  styles.themeSegmentItem,
-                  active && { backgroundColor: colors.card },
-                ]}
+                style={[styles.themeSegmentItem, active && { backgroundColor: colors.card }]}
               >
                 <Text
                   style={[
@@ -565,10 +554,7 @@ function DrawerMenuRow({ icon, label, badge, destructive, onPress }: DrawerMenuR
         void Haptics.selectionAsync();
         onPress();
       }}
-      style={({ pressed }) => [
-        styles.menuRow,
-        pressed && { backgroundColor: colors.surface2 },
-      ]}
+      style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: colors.surface2 }]}
     >
       <Ionicons name={icon} size={19} color={iconColor} />
       <Text style={[typography.body, styles.menuLabel, { color: tint }]} numberOfLines={1}>

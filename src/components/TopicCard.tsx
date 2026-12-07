@@ -72,7 +72,13 @@ export function TopicCard({
               transition={150}
             />
           ) : (
-            <View style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}>
+            <View
+              style={[
+                styles.avatar,
+                styles.avatarPlaceholder,
+                { backgroundColor: colors.surface2 },
+              ]}
+            >
               <Ionicons name="person" size={12} color={colors.textSecondary} />
             </View>
           )}
@@ -131,10 +137,7 @@ export function TopicCard({
 
       {/* Optional Body Preview */}
       {previewText.length > 0 ? (
-        <Text
-          style={[typography.body, { color: colors.textSecondary }]}
-          numberOfLines={2}
-        >
+        <Text style={[typography.body, { color: colors.textSecondary }]} numberOfLines={2}>
           {previewText}
         </Text>
       ) : null}

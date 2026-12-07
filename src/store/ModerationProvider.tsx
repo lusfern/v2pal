@@ -52,10 +52,7 @@ function syncModerationSnapshot(next: ModerationState): void {
   hiddenTopicSnapshot = new Set(next.hiddenTopics.map((t) => t.id));
 }
 
-export function isTopicModeratedSnapshot(
-  topicId: number,
-  authorUsername?: string | null,
-): boolean {
+export function isTopicModeratedSnapshot(topicId: number, authorUsername?: string | null): boolean {
   if (hiddenTopicSnapshot.has(topicId)) return true;
   if (authorUsername && blockedUserSnapshot.has(authorUsername.trim().toLowerCase())) {
     return true;
@@ -118,9 +115,7 @@ function sanitizeState(raw: unknown): ModerationState {
 
   const hiddenReplyIds = Array.isArray(data.hiddenReplyIds)
     ? Array.from(
-        new Set(
-          data.hiddenReplyIds.filter((id): id is number => typeof id === 'number' && id > 0),
-        ),
+        new Set(data.hiddenReplyIds.filter((id): id is number => typeof id === 'number' && id > 0)),
       )
     : [];
 
@@ -204,10 +199,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     [state.hiddenTopics],
   );
 
-  const hiddenReplySet = useMemo(
-    () => new Set(state.hiddenReplyIds),
-    [state.hiddenReplyIds],
-  );
+  const hiddenReplySet = useMemo(() => new Set(state.hiddenReplyIds), [state.hiddenReplyIds]);
 
   const isUserBlocked = useCallback(
     (username?: string | null) => {

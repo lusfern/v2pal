@@ -42,7 +42,9 @@ function parseFloorHint(hashNum?: string, louNum?: string): number | undefined {
  * 提取回复中的 @ 提及列表（支持 `@username`、`@username #12`、`@username 12楼`），
  * 优先解析 V2EX 服务端已校验的 `contentRendered` HTML 链接，缺失时兜底解析纯文本。
  */
-export function extractReplyMentions(reply: Pick<Reply, 'content' | 'contentRendered'>): ReplyMention[] {
+export function extractReplyMentions(
+  reply: Pick<Reply, 'content' | 'contentRendered'>,
+): ReplyMention[] {
   const mentions: ReplyMention[] = [];
 
   if (reply.contentRendered) {

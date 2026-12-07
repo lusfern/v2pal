@@ -211,11 +211,7 @@ export function useThankReply(topicId: number) {
       const prevReplyThanks = existingReply?.thanks;
 
       const alreadyThanked = Boolean(prevReplyThanked) || prevActionThanked;
-      const baseCount = Math.max(
-        prevMapCount ?? 0,
-        prevReplyThanks ?? 0,
-        currentThanks ?? 0,
-      );
+      const baseCount = Math.max(prevMapCount ?? 0, prevReplyThanks ?? 0, currentThanks ?? 0);
       const nextCount = alreadyThanked ? baseCount : baseCount + 1;
 
       queryClient.setQueryData<TopicActionState>(actionStateKey, (prev) => {

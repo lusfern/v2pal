@@ -26,7 +26,10 @@ const HTML_ENTITY_MAP: Record<string, string> = {
 
 export function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|rsaquo|raquo|middot);/g, (m) => HTML_ENTITY_MAP[m] ?? m)
+    .replace(
+      /&(?:amp|lt|gt|quot|#39|apos|nbsp|rsaquo|raquo|middot);/g,
+      (m) => HTML_ENTITY_MAP[m] ?? m,
+    )
     .replace(/&#(\d+);/g, (_, num: string) => String.fromCharCode(Number(num)))
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
@@ -291,7 +294,9 @@ export function parseWebNotificationsHtml(
     const avatarMatch =
       blockHtml.match(/<img[^>]+src=["']([^"']+)["'][^>]*class=["'][^"']*avatar[^"']*["']/i) ||
       blockHtml.match(/<img[^>]+class=["'][^"']*avatar[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
-      blockHtml.match(/<a[^>]+href=["']\/member\/[^"']+["'][^>]*>\s*<img[^>]+src=["']([^"']+)["']/i);
+      blockHtml.match(
+        /<a[^>]+href=["']\/member\/[^"']+["'][^>]*>\s*<img[^>]+src=["']([^"']+)["']/i,
+      );
     const actorAvatar = normalizeAvatarUrl(avatarMatch?.[1]);
 
     const topicMatch =
@@ -301,7 +306,9 @@ export function parseWebNotificationsHtml(
     const topicTitle = topicMatch ? stripHtml(topicMatch[2]) : undefined;
 
     const payloadMatch =
-      blockHtml.match(/<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i) ||
+      blockHtml.match(
+        /<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i,
+      ) ||
       blockHtml.match(/<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
     const payload = payloadMatch ? stripHtml(payloadMatch[1]) : undefined;
 
@@ -445,18 +452,28 @@ export function parseWebTopicsHtml(
       chunk.match(/href="\/member\/([^"#?]+)"/i);
     const username = memberMatch?.[1];
 
-    const nodeMatch = chunk.match(/<a[^>]+class="node"[^>]+href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    const nodeMatch = chunk.match(
+      /<a[^>]+class="node"[^>]+href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i,
+    );
     const nodeName = nodeMatch?.[1] ?? defaultNode?.name;
-    const nodeTitle = nodeMatch ? stripHtml(nodeMatch[2]) : (defaultNode?.title ?? defaultNode?.name);
+    const nodeTitle = nodeMatch
+      ? stripHtml(nodeMatch[2])
+      : (defaultNode?.title ?? defaultNode?.name);
 
-    const lastReplyMatch = chunk.match(/最后回复来自\s*<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i);
+    const lastReplyMatch = chunk.match(
+      /最后回复来自\s*<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i,
+    );
     const lastReplyBy = lastReplyMatch?.[1];
 
     // Parse timestamp from <span title="2026-12-03 18:20:00 +08:00">
-    const timeTitleMatch = chunk.match(/<span[^>]+title="(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[^"]*)"/i);
+    const timeTitleMatch = chunk.match(
+      /<span[^>]+title="(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[^"]*)"/i,
+    );
     let created = 0;
     if (timeTitleMatch?.[1]) {
-      const parsed = Date.parse(timeTitleMatch[1].replace(' ', 'T').replace(' +', '+').replace(' -', '-'));
+      const parsed = Date.parse(
+        timeTitleMatch[1].replace(' ', 'T').replace(' +', '+').replace(' -', '-'),
+      );
       if (!Number.isNaN(parsed)) {
         created = Math.floor(parsed / 1000);
       }
@@ -489,7 +506,9 @@ export function parseWebTopicsHtml(
  * 网页端「我收藏的节点」解析：`/my/nodes`
  */
 export function parseMyNodesHtml(html: string): NodeSummary[] {
-  const containerMatch = html.match(/id=["']my-nodes["'][^>]*>([\s\S]*?)(?:<\/div>\s*<\/div>|<div class=["'](?:inner|cell|box)["']|$)/i);
+  const containerMatch = html.match(
+    /id=["']my-nodes["'][^>]*>([\s\S]*?)(?:<\/div>\s*<\/div>|<div class=["'](?:inner|cell|box)["']|$)/i,
+  );
   const scope = containerMatch?.[1] ?? html;
 
   const anchorRegex = /<a[^>]+href=["']\/go\/([^"'#?]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
@@ -507,13 +526,17 @@ export function parseMyNodesHtml(html: string): NodeSummary[] {
     const avatar = normalizeAvatarUrl(imgMatch?.[1]);
 
     const countMatch =
-      innerHtml.match(/<span[^>]+class=["'][^"']*fav-node-count[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) ||
-      innerHtml.match(/<span[^>]+class=["'][^"']*fade[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+      innerHtml.match(
+        /<span[^>]+class=["'][^"']*fav-node-count[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
+      ) || innerHtml.match(/<span[^>]+class=["'][^"']*fade[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
     const countText = countMatch ? stripHtml(countMatch[1]).replace(/[^\d]/g, '') : '';
     const topics = countText ? Number(countText) : undefined;
 
     const titleOnlyHtml = innerHtml
-      .replace(/<span[^>]+class=["'][^"']*(?:fav-node-count|fade)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, '')
+      .replace(
+        /<span[^>]+class=["'][^"']*(?:fav-node-count|fade)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi,
+        '',
+      )
       .replace(/<img[^>]*>/gi, '');
     const title = stripHtml(titleOnlyHtml).replace(/\s+/g, ' ').trim() || name;
 
@@ -585,8 +608,7 @@ export function parseDailyMissionHtml(html: string): DailyCheckinStatus {
   return {
     checkedIn: !redeemPath && hasOkSign,
     redeemPath,
-    streakDays:
-      streakDays !== undefined && Number.isFinite(streakDays) ? streakDays : undefined,
+    streakDays: streakDays !== undefined && Number.isFinite(streakDays) ? streakDays : undefined,
   };
 }
 
@@ -633,8 +655,7 @@ export function parseDailyCheckinAmountFromBalanceHtml(html: string): number {
 }
 
 export function parseUnreadNotificationsFromHtml(html: string): number | undefined {
-  const match =
-    html.match(/<a[^>]+href=["'][^"']*\/notifications["'][^>]*>([\s\S]*?)<\/a>/i);
+  const match = html.match(/<a[^>]+href=["'][^"']*\/notifications["'][^>]*>([\s\S]*?)<\/a>/i);
   if (!match?.[1]) return undefined;
   const text = stripHtml(match[1]).trim();
   const numMatch = text.match(/(\d+)/);
@@ -704,10 +725,7 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
     const contentMatch =
       block.match(
         /<div[^>]+class=["'][^"']*reply_content[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i,
-      ) ||
-      block.match(
-        /<div[^>]+class=["'][^"']*reply_content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-      );
+      ) || block.match(/<div[^>]+class=["'][^"']*reply_content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
     const contentRendered = contentMatch?.[1]?.trim() ?? '';
     const content = stripHtml(contentRendered);
 
@@ -734,7 +752,9 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
     const created = parseV2exTimestamp(titleAttrMatch?.[1]);
     const createdText = agoMatch?.[2] ? stripHtml(agoMatch[2]).trim() || undefined : undefined;
 
-    const floorMatch = headerScope.match(/<span[^>]+class=["'][^"']*\bno\b[^"']*["'][^>]*>(\d+)<\/span>/i);
+    const floorMatch = headerScope.match(
+      /<span[^>]+class=["'][^"']*\bno\b[^"']*["'][^>]*>(\d+)<\/span>/i,
+    );
     const floor = floorMatch ? Number(floorMatch[1]) : undefined;
 
     const thanked = /class=["'][^"']*\bthanked\b[^"']*["']/i.test(headerScope);

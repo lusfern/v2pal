@@ -20,9 +20,7 @@ export const IMAGE_SERVICE_FORMAT_NOTES = [
  * 内置默认生图服务模板，通过环境变量注入（本地写在 .env.local，构建时在 EAS 环境变量配置），
  * 不硬编码在代码仓库中，也不在客户端 UI 中展示。
  */
-const BUILT_IN_IMAGE_SERVICE_TEMPLATE = (
-  process.env.EXPO_PUBLIC_IMAGE_SERVICE_URL ?? ''
-).trim();
+const BUILT_IN_IMAGE_SERVICE_TEMPLATE = (process.env.EXPO_PUBLIC_IMAGE_SERVICE_URL ?? '').trim();
 
 export const DEFAULT_IMAGE_SERVICE_CONFIG: ImageServiceConfig = {
   enabled: true,
@@ -76,10 +74,7 @@ export function validateImageServiceTemplate(raw: string): {
 /**
  * 根据模板和帖子 ID 拼接取图地址；未启用或模板无效时返回 null。
  */
-export function buildTopicImageUrl(
-  template: string,
-  topicId: number | string,
-): string | null {
+export function buildTopicImageUrl(template: string, topicId: number | string): string | null {
   const trimmed = template.trim();
   const protocolOk =
     Platform.OS === 'ios' ? /^https:\/\//i.test(trimmed) : /^https?:\/\//i.test(trimmed);
@@ -127,9 +122,7 @@ function parseSavedConfig(raw: string | null): ImageServiceConfig {
         : DEFAULT_IMAGE_SERVICE_CONFIG.urlTemplate;
     return {
       enabled:
-        typeof parsed.enabled === 'boolean'
-          ? parsed.enabled
-          : DEFAULT_IMAGE_SERVICE_CONFIG.enabled,
+        typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_IMAGE_SERVICE_CONFIG.enabled,
       useCustomServer:
         typeof parsed.useCustomServer === 'boolean'
           ? parsed.useCustomServer
@@ -224,11 +217,7 @@ export function ImageServiceProvider({ children }: { children: React.ReactNode }
     ],
   );
 
-  return (
-    <ImageServiceContext.Provider value={value}>
-      {children}
-    </ImageServiceContext.Provider>
-  );
+  return <ImageServiceContext.Provider value={value}>{children}</ImageServiceContext.Provider>;
 }
 
 export function useImageService() {

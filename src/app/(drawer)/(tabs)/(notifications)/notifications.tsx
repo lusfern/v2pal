@@ -3,11 +3,7 @@ import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { Alert, RefreshControl, StyleSheet } from 'react-native';
-import {
-  DefaultTabBar,
-  Tabs,
-  type TabBarRenderProps,
-} from 'react-native-collapsible-tab';
+import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -87,10 +83,7 @@ export default function NotificationsScreen() {
 
         // API v2 不会清除网页端未读提醒计数；若当前有未读且拉取走的不是网页端，顺带触发网页端已读
         const prevBalance = queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance());
-        if (
-          result.data.pages[0]?.source !== 'web' &&
-          (prevBalance?.unreadNotifications ?? 0) > 0
-        ) {
+        if (result.data.pages[0]?.source !== 'web' && (prevBalance?.unreadNotifications ?? 0) > 0) {
           await web.notifications.list(1).catch(() => {
             // Best-effort server-side web unread clear
           });
@@ -98,9 +91,7 @@ export default function NotificationsScreen() {
 
         if (!active) return;
         queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
-          prev && (prev.unreadNotifications ?? 0) > 0
-            ? { ...prev, unreadNotifications: 0 }
-            : prev,
+          prev && (prev.unreadNotifications ?? 0) > 0 ? { ...prev, unreadNotifications: 0 } : prev,
         );
       })();
 
@@ -116,8 +107,7 @@ export default function NotificationsScreen() {
     () =>
       (data?.pages.flatMap((p) => p.items) ?? []).filter(
         (item) =>
-          !isUserBlocked(item.actorUsername) &&
-          !(item.topicId && isTopicHidden(item.topicId)),
+          !isUserBlocked(item.actorUsername) && !(item.topicId && isTopicHidden(item.topicId)),
       ),
     [data, isUserBlocked, isTopicHidden],
   );

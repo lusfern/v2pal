@@ -60,9 +60,7 @@ export default function CreateTopicScreen() {
     const q = nodeSearch.trim().toLowerCase();
     if (!q) return allNodes.slice(0, 60);
     return allNodes
-      .filter(
-        (n) => n.title.toLowerCase().includes(q) || n.name.toLowerCase().includes(q),
-      )
+      .filter((n) => n.title.toLowerCase().includes(q) || n.name.toLowerCase().includes(q))
       .slice(0, 60);
   }, [allNodes, nodeSearch]);
 
@@ -207,7 +205,9 @@ export default function CreateTopicScreen() {
               ]}
             >
               <Ionicons name="pricetag-outline" size={16} color={colors.brand} />
-              <Text style={[typography.body, styles.selectedNodeTitle, { color: colors.textPrimary }]}>
+              <Text
+                style={[typography.body, styles.selectedNodeTitle, { color: colors.textPrimary }]}
+              >
                 {selectedNode.title}
               </Text>
               <Text style={[typography.metadata, { color: colors.textTertiary }]}>
@@ -380,13 +380,15 @@ export default function CreateTopicScreen() {
           </Pressable>
         </ScrollView>
         <Base64EncodeModal
-        visible={encodeModalOpen}
-        onClose={() => setEncodeModalOpen(false)}
-        onConfirm={(encoded) => {
-          setContent((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${encoded}` : `${prev}${encoded}`));
-        }}
-      />
-    </KeyboardAvoidingView>
+          visible={encodeModalOpen}
+          onClose={() => setEncodeModalOpen(false)}
+          onConfirm={(encoded) => {
+            setContent((prev) =>
+              prev && !/\s$/.test(prev) ? `${prev} ${encoded}` : `${prev}${encoded}`,
+            );
+          }}
+        />
+      </KeyboardAvoidingView>
 
       {/* Full Node Picker Modal */}
       <Modal
@@ -448,7 +450,9 @@ export default function CreateTopicScreen() {
                   ]}
                 >
                   <View style={styles.flex}>
-                    <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
+                    <Text
+                      style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
+                    >
                       {node.title || node.name}
                     </Text>
                     <Text style={[typography.metadata, { color: colors.textTertiary }]}>

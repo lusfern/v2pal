@@ -21,10 +21,7 @@ import {
   type HotTopicsWidgetProps,
 } from './types';
 
-function HotTopicsWidgetLayout(
-  props: HotTopicsWidgetProps,
-  environment: WidgetEnvironment,
-) {
+function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetEnvironment) {
   'widget';
 
   const isDark = environment?.colorScheme === 'dark';
@@ -59,12 +56,7 @@ function HotTopicsWidgetLayout(
         ]}
       >
         <Image systemName="flame.fill" size={22} color={brandColor} />
-        <Text
-          modifiers={[
-            font({ size: 13, weight: 'semibold' }),
-            foregroundStyle(textPrimary),
-          ]}
-        >
+        <Text modifiers={[font({ size: 13, weight: 'semibold' }), foregroundStyle(textPrimary)]}>
           今日热帖
         </Text>
         <Text
@@ -94,20 +86,12 @@ function HotTopicsWidgetLayout(
       >
         <HStack alignment="center" spacing={4}>
           <Image systemName="flame.fill" size={11} color={brandColor} />
-          <Text
-            modifiers={[
-              font({ size: 11, weight: 'bold' }),
-              foregroundStyle(textPrimary),
-            ]}
-          >
+          <Text modifiers={[font({ size: 11, weight: 'bold' }), foregroundStyle(textPrimary)]}>
             今日热帖
           </Text>
           <Spacer />
           <Text
-            modifiers={[
-              font({ size: 10, weight: 'semibold' }),
-              foregroundStyle(textSecondary),
-            ]}
+            modifiers={[font({ size: 10, weight: 'semibold' }), foregroundStyle(textSecondary)]}
           >
             V2Pal
           </Text>
@@ -158,12 +142,7 @@ function HotTopicsWidgetLayout(
       >
         <HStack alignment="center" spacing={5}>
           <Image systemName="flame.fill" size={12} color={brandColor} />
-          <Text
-            modifiers={[
-              font({ size: 12, weight: 'bold' }),
-              foregroundStyle(textPrimary),
-            ]}
-          >
+          <Text modifiers={[font({ size: 12, weight: 'bold' }), foregroundStyle(textPrimary)]}>
             今日热帖
           </Text>
           <Spacer />
@@ -250,12 +229,7 @@ function HotTopicsWidgetLayout(
     >
       <HStack alignment="center" spacing={6}>
         <Image systemName="flame.fill" size={14} color={brandColor} />
-        <Text
-          modifiers={[
-            font({ size: 15, weight: 'bold' }),
-            foregroundStyle(textPrimary),
-          ]}
-        >
+        <Text modifiers={[font({ size: 15, weight: 'bold' }), foregroundStyle(textPrimary)]}>
           V2EX 今日热帖
         </Text>
         <Spacer />
@@ -308,9 +282,7 @@ function HotTopicsWidgetLayout(
                       lineLimit(1),
                     ]}
                   >
-                    {topic.username
-                      ? `${topic.nodeTitle} · ${topic.username}`
-                      : topic.nodeTitle}
+                    {topic.username ? `${topic.nodeTitle} · ${topic.username}` : topic.nodeTitle}
                   </Text>
                 </VStack>
                 <Spacer />

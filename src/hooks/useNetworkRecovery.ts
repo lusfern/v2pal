@@ -102,26 +102,29 @@ export function useNetworkRecovery(): void {
       }
     });
 
-    const appStateSubscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      const prevState = prevAppStateRef.current;
-      prevAppStateRef.current = nextState;
+    const appStateSubscription = AppState.addEventListener(
+      'change',
+      (nextState: AppStateStatus) => {
+        const prevState = prevAppStateRef.current;
+        prevAppStateRef.current = nextState;
 
-      if (prevState !== 'active' && nextState === 'active') {
-        void Network.getNetworkStateAsync()
-          .then((state) => {
-            const online = isNetworkOnline(state);
-            onlineManager.setOnline(online);
-            if (online) {
+        if (prevState !== 'active' && nextState === 'active') {
+          void Network.getNetworkStateAsync()
+            .then((state) => {
+              const online = isNetworkOnline(state);
+              onlineManager.setOnline(online);
+              if (online) {
+                scheduleRecovery();
+              }
+            })
+            .catch(() => {
               scheduleRecovery();
-            }
-          })
-          .catch(() => {
-            scheduleRecovery();
-          });
-      } else if (nextState !== 'active') {
-        clearTimers();
-      }
-    });
+            });
+        } else if (nextState !== 'active') {
+          clearTimers();
+        }
+      },
+    );
 
     return () => {
       clearTimers();

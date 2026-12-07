@@ -2,8 +2,7 @@ import { decodeHtmlEntities, stripHtml } from '@/api';
 
 const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
 
-const IMAGE_EXT_REGEX =
-  /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg)(?:[?#][^\s]*|![^\s]*)?$/i;
+const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg)(?:[?#][^\s]*|![^\s]*)?$/i;
 
 const TRAILING_PUNCT_REGEX = /[.,;:!?)}\]>，。；：！？）】》」』]+$/;
 
@@ -202,7 +201,10 @@ function parseMarkdownDestination(rawDest: string): string {
 }
 
 function formatMarkdownImage(alt: string, url: string): string {
-  const safeAlt = alt.replace(/[\r\n]+/g, ' ').replace(/[[\]]/g, '').trim();
+  const safeAlt = alt
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[[\]]/g, '')
+    .trim();
   return `![${safeAlt}](${url})`;
 }
 
@@ -387,9 +389,7 @@ function promoteBlockImages(markdown: string): string {
       }
 
       const prefix = quotePrefix.endsWith(' ') ? quotePrefix : `${quotePrefix} `;
-      const joined = segments
-        .map((seg) => `${prefix}${seg.value}`)
-        .join(`\n${bareQuote}\n`);
+      const joined = segments.map((seg) => `${prefix}${seg.value}`).join(`\n${bareQuote}\n`);
       const prevLine = output[output.length - 1];
       const prevIsQuoteContent =
         typeof prevLine === 'string' &&

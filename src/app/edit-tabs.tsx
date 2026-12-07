@@ -143,10 +143,7 @@ function DraggableTabRow({
       : withSpring(slot * ROW_HEIGHT, SPRING_CONFIG);
 
     return {
-      transform: [
-        { translateY },
-        { scale: withSpring(isActive ? 1.02 : 1, SPRING_CONFIG) },
-      ],
+      transform: [{ translateY }, { scale: withSpring(isActive ? 1.02 : 1, SPRING_CONFIG) }],
       zIndex: isActive ? 100 : 1,
       shadowOpacity: withSpring(isActive ? 0.16 : 0, SPRING_CONFIG),
       elevation: isActive ? 6 : 0,
@@ -184,19 +181,13 @@ function DraggableTabRow({
         >
           {tab.label}
         </Text>
-        <Text
-          style={[typography.metadata, { color: colors.textTertiary }]}
-          numberOfLines={1}
-        >
+        <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
           {tab.type === 'node' ? `/go/${tab.nodeName}` : '系统频道'}
         </Text>
       </View>
 
       <GestureDetector gesture={panGesture}>
-        <View
-          style={styles.dragHandle}
-          accessibilityLabel={`拖动排序 ${tab.label}`}
-        >
+        <View style={styles.dragHandle} accessibilityLabel={`拖动排序 ${tab.label}`}>
           <Ionicons name="reorder-three-outline" size={24} color={colors.textTertiary} />
         </View>
       </GestureDetector>
@@ -428,10 +419,7 @@ export default function EditTabsScreen() {
         </View>
 
         <View
-          style={[
-            styles.searchBox,
-            { backgroundColor: colors.card, borderColor: colors.divider },
-          ]}
+          style={[styles.searchBox, { backgroundColor: colors.card, borderColor: colors.divider }]}
         >
           <Ionicons name="search" size={16} color={colors.textTertiary} />
           <TextInput

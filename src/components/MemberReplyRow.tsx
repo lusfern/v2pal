@@ -48,14 +48,20 @@ export function MemberReplyRow({ item, onPress }: MemberReplyRowProps) {
       <View style={styles.footer}>
         {item.nodeTitle ? (
           <View style={[styles.nodePill, { backgroundColor: colors.surface2 }]}>
-            <Text style={[typography.nodePill, { color: colors.textSecondary }]} allowFontScaling={false}>
+            <Text
+              style={[typography.nodePill, { color: colors.textSecondary }]}
+              allowFontScaling={false}
+            >
               {item.nodeTitle}
             </Text>
           </View>
         ) : null}
         <View style={styles.spacer} />
         {item.timeText ? (
-          <Text style={[typography.metadata, { color: colors.textTertiary }]} allowFontScaling={false}>
+          <Text
+            style={[typography.metadata, { color: colors.textTertiary }]}
+            allowFontScaling={false}
+          >
             {item.timeText}
           </Text>
         ) : null}

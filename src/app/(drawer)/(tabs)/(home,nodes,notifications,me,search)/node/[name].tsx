@@ -53,7 +53,12 @@ export default function NodeDetailScreen() {
   };
 
   const headerComponent = node ? (
-    <View style={[styles.nodeBanner, { backgroundColor: colors.card, borderBottomColor: colors.divider }]}>
+    <View
+      style={[
+        styles.nodeBanner,
+        { backgroundColor: colors.card, borderBottomColor: colors.divider },
+      ]}
+    >
       {node.avatar ? (
         <Image
           source={{ uri: node.avatar }}
@@ -115,11 +120,7 @@ export default function NodeDetailScreen() {
             />
           }
           renderItem={({ item }) => (
-            <TopicCard
-              topic={item}
-              onPress={handleOpenTopic}
-              onPressMember={handleOpenMember}
-            />
+            <TopicCard topic={item} onPress={handleOpenTopic} onPressMember={handleOpenMember} />
           )}
           onEndReached={() => {
             if (hasNextPage && !isFetchingNextPage) {
@@ -127,9 +128,7 @@ export default function NodeDetailScreen() {
             }
           }}
           onEndReachedThreshold={0.4}
-          ListEmptyComponent={
-            <EmptyState icon="albums-outline" title="该节点暂无主题" />
-          }
+          ListEmptyComponent={<EmptyState icon="albums-outline" title="该节点暂无主题" />}
           ListFooterComponent={
             <ListFooter
               isLoadingMore={isFetchingNextPage}

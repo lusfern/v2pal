@@ -10,18 +10,11 @@ import { useAuth } from '@/store/AuthProvider';
 export default function MeScreen() {
   const { isAuthenticated } = useAuth();
 
-  const {
-    data: member,
-    isLoading: isLoadingMe,
-    refetch: refetchMe,
-  } = useCurrentMember();
+  const { data: member, isLoading: isLoadingMe, refetch: refetchMe } = useCurrentMember();
 
   const toolbar = (
     <Stack.Toolbar placement="right">
-      <Stack.Toolbar.Button
-        icon="gearshape"
-        onPress={() => router.push('/settings')}
-      >
+      <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push('/settings')}>
         设置
       </Stack.Toolbar.Button>
     </Stack.Toolbar>

@@ -1,11 +1,5 @@
 import { stripHtml } from '@/api/parsers';
-import type {
-  Member,
-  NodeSummary,
-  Reply,
-  TopicDetail,
-  TopicSummary,
-} from '@/api/types';
+import type { Member, NodeSummary, Reply, TopicDetail, TopicSummary } from '@/api/types';
 import { normalizeAvatarUrl } from '@/utils/format';
 
 export interface RawMember {

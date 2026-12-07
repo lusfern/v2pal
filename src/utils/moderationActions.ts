@@ -154,9 +154,11 @@ export function showReportReasonSheet(
  * Prompt user to confirm community EULA before publishing UGC for the first time.
  */
 export function promptEulaConsent(onAccept: () => void, onViewTerms?: () => void) {
-  const buttons: { text: string; style?: 'cancel' | 'default' | 'destructive'; onPress?: () => void }[] = [
-    { text: '暂不同意', style: 'cancel' },
-  ];
+  const buttons: {
+    text: string;
+    style?: 'cancel' | 'default' | 'destructive';
+    onPress?: () => void;
+  }[] = [{ text: '暂不同意', style: 'cancel' }];
   if (onViewTerms) {
     buttons.push({
       text: '查看条款',

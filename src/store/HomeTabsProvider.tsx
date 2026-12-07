@@ -38,11 +38,15 @@ function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
     if (candidate.type !== 'latest' && candidate.type !== 'hot' && candidate.type !== 'node') {
       continue;
     }
-    if (candidate.type === 'node' && (!candidate.nodeName || typeof candidate.nodeName !== 'string')) {
+    if (
+      candidate.type === 'node' &&
+      (!candidate.nodeName || typeof candidate.nodeName !== 'string')
+    ) {
       continue;
     }
     // 旧版本误把网站分类标识 creative 当作节点名；分享创造的节点名是 create。
-    const isLegacyCreative = candidate.type === 'node' &&
+    const isLegacyCreative =
+      candidate.type === 'node' &&
       (candidate.key === 'node:creative' || candidate.nodeName === 'creative');
     const key = isLegacyCreative ? 'node:create' : candidate.key;
     const nodeName = isLegacyCreative ? 'create' : candidate.nodeName;

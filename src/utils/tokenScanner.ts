@@ -1,4 +1,1 @@
-export {
-  isTokenScannerAvailable,
-  scanTokenWithCamera,
-} from '../../modules/token-scanner';
+export { isTokenScannerAvailable, scanTokenWithCamera } from '../../modules/token-scanner';

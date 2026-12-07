@@ -104,7 +104,9 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Icon
           renderingMode="template"
           sf={{ default: 'bell', selected: 'bell.fill' }}
-          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="notifications-outline" />}
+          src={
+            <NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="notifications-outline" />
+          }
         />
         <NativeTabs.Trigger.Badge hidden={!unreadBadge}>{unreadBadge}</NativeTabs.Trigger.Badge>
       </NativeTabs.Trigger>

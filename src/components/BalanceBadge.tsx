@@ -21,9 +21,7 @@ const COIN_ITEMS: { key: CoinKey; color: string; label: string }[] = [
 export function BalanceBadge({ balance, compact = false }: BalanceBadgeProps) {
   const { colors } = useAppTheme();
 
-  const visibleCoins = COIN_ITEMS.filter(
-    (coin) => balance[coin.key] > 0 || coin.key === 'bronze',
-  );
+  const visibleCoins = COIN_ITEMS.filter((coin) => balance[coin.key] > 0 || coin.key === 'bronze');
 
   return (
     <View

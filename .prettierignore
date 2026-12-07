@@ -1,0 +1,9 @@
+node_modules
+dist
+web-build
+.expo
+ios
+android
+pnpm-lock.yaml
+expo-env.d.ts
+*.ipa

@@ -1,5 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   auth,
@@ -137,20 +145,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const upsertSavedAccount = useCallback(
-    async (nextAccount: SavedTokenAccount) => {
-      const filtered = savedTokenAccountsRef.current.filter(
-        (item) =>
-          item.token !== nextAccount.token &&
-          item.username.toLowerCase() !== nextAccount.username.toLowerCase(),
-      );
-      const updated = [nextAccount, ...filtered];
-      savedTokenAccountsRef.current = updated;
-      setSavedTokenAccounts(updated);
-      await setSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, JSON.stringify(updated));
-    },
-    [],
-  );
+  const upsertSavedAccount = useCallback(async (nextAccount: SavedTokenAccount) => {
+    const filtered = savedTokenAccountsRef.current.filter(
+      (item) =>
+        item.token !== nextAccount.token &&
+        item.username.toLowerCase() !== nextAccount.username.toLowerCase(),
+    );
+    const updated = [nextAccount, ...filtered];
+    savedTokenAccountsRef.current = updated;
+    setSavedTokenAccounts(updated);
+    await setSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, JSON.stringify(updated));
+  }, []);
 
   const logoutToken = useCallback(async () => {
     setToken(null);
@@ -240,7 +245,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Backfill active token into saved accounts list if it was added before multi-account support
         if (savedToken && !parsedAccounts.some((acc) => acc.token === savedToken)) {
-          void auth.me(savedToken)
+          void auth
+            .me(savedToken)
             .then((member) => {
               if (!active) return;
               return upsertSavedAccount({
@@ -279,10 +285,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('请输入有效的 Personal Access Token');
       }
 
-      const [tokenInfo, member] = await Promise.all([
-        auth.tokenInfo(trimmed),
-        auth.me(trimmed),
-      ]);
+      const [tokenInfo, member] = await Promise.all([auth.tokenInfo(trimmed), auth.me(trimmed)]);
 
       await setSecureItem(STORAGE_KEYS.TOKEN, trimmed);
       configureApiClient({ token: trimmed });
@@ -378,10 +381,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore network errors when clearing server/webview cookies
       } finally {
-        await Promise.allSettled([
-          disableBackgroundNotifications(),
-          clearAllStorage(),
-        ]);
+        await Promise.allSettled([disableBackgroundNotifications(), clearAllStorage()]);
         configureApiClient({
           token: null,
           webSession: null,

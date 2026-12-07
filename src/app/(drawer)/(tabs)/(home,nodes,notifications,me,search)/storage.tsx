@@ -65,10 +65,7 @@ export default function StorageScreen() {
   };
 
   const segments = useMemo(() => {
-    const total =
-      breakdown.imageCacheBytes +
-      breakdown.otherCacheBytes +
-      breakdown.queryCacheBytes;
+    const total = breakdown.imageCacheBytes + breakdown.otherCacheBytes + breakdown.queryCacheBytes;
 
     const items = [
       {
@@ -171,10 +168,7 @@ export default function StorageScreen() {
               ]);
             } catch (err) {
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-              Alert.alert(
-                '重置失败',
-                err instanceof Error ? err.message : '请稍后重试',
-              );
+              Alert.alert('重置失败', err instanceof Error ? err.message : '请稍后重试');
             } finally {
               setResettingApp(false);
             }
@@ -213,9 +207,7 @@ export default function StorageScreen() {
         >
           <View style={styles.overviewHeader}>
             <View style={{ gap: 2 }}>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                可清理缓存
-              </Text>
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>可清理缓存</Text>
               <Text style={[styles.heroBytes, { color: colors.textPrimary }]}>
                 {formatBytes(breakdown.clearableBytes)}
               </Text>
@@ -251,10 +243,7 @@ export default function StorageScreen() {
                   {seg.label}
                 </Text>
                 <Text
-                  style={[
-                    typography.metadata,
-                    { color: colors.textPrimary, fontWeight: '600' },
-                  ]}
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
                 >
                   {formatBytes(seg.bytes)}
                 </Text>
@@ -299,15 +288,12 @@ export default function StorageScreen() {
         </View>
 
         {/* Detailed Breakdown List */}
-        <Text style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}>
+        <Text
+          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
+        >
           缓存明细
         </Text>
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.card, borderColor: colors.divider },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.divider }]}>
           {/* Image Cache */}
           <View style={styles.row}>
             <View style={[styles.iconBox, { backgroundColor: `${colors.brand}16` }]}>
@@ -318,7 +304,9 @@ export default function StorageScreen() {
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
                   图片磁盘缓存
                 </Text>
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   {formatBytes(breakdown.imageCacheBytes)}
                 </Text>
               </View>
@@ -335,18 +323,16 @@ export default function StorageScreen() {
                   borderColor: colors.divider,
                   backgroundColor: colors.surface2,
                   opacity:
-                    cleaning !== null || breakdown.imageCacheBytes <= 0
-                      ? 0.45
-                      : pressed
-                        ? 0.7
-                        : 1,
+                    cleaning !== null || breakdown.imageCacheBytes <= 0 ? 0.45 : pressed ? 0.7 : 1,
                 },
               ]}
             >
               {cleaning === 'image' ? (
                 <ActivityIndicator size="small" color={colors.brand} />
               ) : (
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   清理
                 </Text>
               )}
@@ -365,7 +351,9 @@ export default function StorageScreen() {
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
                   临时与网络缓存
                 </Text>
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   {formatBytes(breakdown.otherCacheBytes)}
                 </Text>
               </View>
@@ -382,18 +370,16 @@ export default function StorageScreen() {
                   borderColor: colors.divider,
                   backgroundColor: colors.surface2,
                   opacity:
-                    cleaning !== null || breakdown.otherCacheBytes <= 0
-                      ? 0.45
-                      : pressed
-                        ? 0.7
-                        : 1,
+                    cleaning !== null || breakdown.otherCacheBytes <= 0 ? 0.45 : pressed ? 0.7 : 1,
                 },
               ]}
             >
               {cleaning === 'other' ? (
                 <ActivityIndicator size="small" color={colors.brand} />
               ) : (
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   清理
                 </Text>
               )}
@@ -412,7 +398,9 @@ export default function StorageScreen() {
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
                   接口内存缓存
                 </Text>
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   {formatBytes(breakdown.queryCacheBytes)}
                 </Text>
               </View>
@@ -429,18 +417,16 @@ export default function StorageScreen() {
                   borderColor: colors.divider,
                   backgroundColor: colors.surface2,
                   opacity:
-                    cleaning !== null || breakdown.queryCacheCount <= 0
-                      ? 0.45
-                      : pressed
-                        ? 0.7
-                        : 1,
+                    cleaning !== null || breakdown.queryCacheCount <= 0 ? 0.45 : pressed ? 0.7 : 1,
                 },
               ]}
             >
               {cleaning === 'query' ? (
                 <ActivityIndicator size="small" color={colors.brand} />
               ) : (
-                <Text style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                >
                   清理
                 </Text>
               )}
@@ -450,20 +436,11 @@ export default function StorageScreen() {
 
         {/* Danger Zone: Reset App */}
         <Text
-          style={[
-            typography.sectionHeader,
-            styles.sectionTitle,
-            { color: colors.textSecondary },
-          ]}
+          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
         >
           重置
         </Text>
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.card, borderColor: colors.divider },
-          ]}
-        >
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.divider }]}>
           <Pressable
             disabled={resettingApp || cleaning !== null}
             onPress={handleResetApp}

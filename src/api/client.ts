@@ -228,10 +228,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
   return json as unknown as T;
 }
 
-export async function requestV1<T>(
-  path: string,
-  options?: { timeoutMs?: number },
-): Promise<T> {
+export async function requestV1<T>(path: string, options?: { timeoutMs?: number }): Promise<T> {
   const url = `${runtimeConfig.host}/api${path}`;
   let res: Response;
   try {
@@ -413,11 +410,7 @@ export async function requestWebImageDataUri(
 
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('text/html')) {
-    throw new V2exApiError(
-      '验证码加载受阻，请刷新重试或点击底部「网页登录」',
-      403,
-      'API_ERROR',
-    );
+    throw new V2exApiError('验证码加载受阻，请刷新重试或点击底部「网页登录」', 403, 'API_ERROR');
   }
 
   const blob = await res.blob();

@@ -34,11 +34,7 @@ interface Base64EncodeModalProps {
   onConfirm: (encoded: string) => void;
 }
 
-export function Base64EncodeModal({
-  visible,
-  onClose,
-  onConfirm,
-}: Base64EncodeModalProps) {
+export function Base64EncodeModal({ visible, onClose, onConfirm }: Base64EncodeModalProps) {
   const { colors, typography } = useAppTheme();
   const [rawText, setRawText] = useState('');
 
@@ -81,10 +77,7 @@ export function Base64EncodeModal({
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
 
         <View
-          style={[
-            styles.dialog,
-            { backgroundColor: colors.card, borderColor: colors.divider },
-          ]}
+          style={[styles.dialog, { backgroundColor: colors.card, borderColor: colors.divider }]}
         >
           <View style={styles.header}>
             <Ionicons name="lock-closed-outline" size={18} color={colors.brand} />

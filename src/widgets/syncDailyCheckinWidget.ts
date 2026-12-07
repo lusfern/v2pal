@@ -3,11 +3,7 @@ import { widgetsDirectory } from 'expo-widgets';
 import { Platform } from 'react-native';
 
 import { DailyCheckinWidget } from './DailyCheckinWidget';
-import type {
-  CheckinWidgetStatus,
-  DailyCheckinWidgetProps,
-  WidgetBalance,
-} from './types';
+import type { CheckinWidgetStatus, DailyCheckinWidgetProps, WidgetBalance } from './types';
 
 function isWidgetPlatform(): boolean {
   return Platform.OS === 'ios' || Platform.OS === 'android';
@@ -127,16 +123,7 @@ async function ensureLocalAvatarUri(
  * 留出 5 秒余量，确保系统切到新条目后点开 App 时服务端已完成跨天重置。
  */
 export function getNextUtcMidnightDate(now = new Date()): Date {
-  return new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() + 1,
-      0,
-      0,
-      5,
-    ),
-  );
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 5));
 }
 
 export interface SyncDailyCheckinWidgetInput {

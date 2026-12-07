@@ -23,26 +23,21 @@ export default function ModerationScreen() {
     clearAllModeration,
   } = useModeration();
 
-  const hasAny =
-    blockedUsers.length > 0 || hiddenTopics.length > 0 || hiddenReplyIds.length > 0;
+  const hasAny = blockedUsers.length > 0 || hiddenTopics.length > 0 || hiddenReplyIds.length > 0;
 
   const handleClearAll = () => {
-    Alert.alert(
-      '清空全部屏蔽记录',
-      '确定解除所有已屏蔽用户、已隐藏主题和回复吗？',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '确认清空',
-          style: 'destructive',
-          onPress: async () => {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            await clearAllModeration();
-            toastSuccess('已清空全部屏蔽记录');
-          },
+    Alert.alert('清空全部屏蔽记录', '确定解除所有已屏蔽用户、已隐藏主题和回复吗？', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确认清空',
+        style: 'destructive',
+        onPress: async () => {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          await clearAllModeration();
+          toastSuccess('已清空全部屏蔽记录');
         },
-      ],
-    );
+      },
+    ]);
   };
 
   return (
@@ -80,7 +75,10 @@ export default function ModerationScreen() {
                     <View style={styles.row}>
                       <View style={styles.rowInfo}>
                         <Text
-                          style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
+                          style={[
+                            typography.body,
+                            { color: colors.textPrimary, fontWeight: '600' },
+                          ]}
                           numberOfLines={1}
                         >
                           @{item.username}

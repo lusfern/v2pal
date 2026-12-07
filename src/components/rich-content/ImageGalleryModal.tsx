@@ -183,10 +183,7 @@ export function ImageGalleryModal({
         {uris.length > 1 ? (
           <View
             pointerEvents="box-none"
-            style={[
-              styles.thumbBarWrap,
-              { bottom: Math.max(insets.bottom, 14) + 8 },
-            ]}
+            style={[styles.thumbBarWrap, { bottom: Math.max(insets.bottom, 14) + 8 }]}
           >
             <FlatList
               ref={thumbsRef}

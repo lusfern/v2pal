@@ -5,11 +5,7 @@ import { router, Stack, useNavigation } from 'expo-router';
 import { useVerticalBarEdgeIOS } from 'expo-status-bar';
 import React, { useCallback, useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import {
-  DefaultTabBar,
-  Tabs,
-  type TabBarRenderProps,
-} from 'react-native-collapsible-tab';
+import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 
 import { useCurrentMember } from '@/api';
 import { ApiTokenBanner } from '@/components/ApiTokenBanner';
@@ -205,10 +201,7 @@ export default function HomeScreen() {
         renderHeader={renderHeader}
         renderTabBar={renderTabBar}
         headerBackgroundColor={colors.card}
-        headerContainerStyle={[
-          styles.headerContainer,
-          { backgroundColor: colors.card },
-        ]}
+        headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
         onTabChange={() => {
           void Haptics.selectionAsync();
         }}

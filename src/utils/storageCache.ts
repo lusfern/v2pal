@@ -24,11 +24,7 @@ const IMAGE_CACHE_PATTERNS = [
   'fresco',
 ];
 
-const PROTECTED_CACHE_PREFIXES = [
-  'exponentasset-',
-  'exponentexperiencedata',
-  'com.apple.',
-];
+const PROTECTED_CACHE_PREFIXES = ['exponentasset-', 'exponentexperiencedata', 'com.apple.'];
 
 const PROTECTED_CACHE_EXTENSIONS = ['.ttf', '.otf', '.woff', '.woff2'];
 

@@ -12,11 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import {
-  DefaultTabBar,
-  Tabs,
-  type TabBarRenderProps,
-} from 'react-native-collapsible-tab';
+import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -100,10 +96,7 @@ function FavoriteNodeRow({
         >
           {node.title || node.name}
         </Text>
-        <Text
-          style={[typography.metadata, { color: colors.textTertiary }]}
-          numberOfLines={1}
-        >
+        <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
           /go/{node.name}
         </Text>
       </View>
@@ -147,8 +140,8 @@ export function MemberProfileContent({
     isSelf ||
     Boolean(
       webSession?.username &&
-        targetUsername &&
-        webSession.username.toLowerCase() === targetUsername.toLowerCase(),
+      targetUsername &&
+      webSession.username.toLowerCase() === targetUsername.toLowerCase(),
     );
 
   const { data: memberActionState } = useMemberActionState(targetUsername, !isOwnProfile);
@@ -217,17 +210,13 @@ export function MemberProfileContent({
   const handleToggleFollow = useCallback(async () => {
     if (!targetUsername || isOwnProfile || toggleFollowMutation.isPending) return;
     if (!hasWebSession) {
-      Alert.alert(
-        '需要网页登录',
-        '关注用户需要使用 V2EX 网页登录，是否立即前往登录？',
-        [
-          { text: '取消', style: 'cancel' },
-          {
-            text: '去登录',
-            onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
-          },
-        ],
-      );
+      Alert.alert('需要网页登录', '关注用户需要使用 V2EX 网页登录，是否立即前往登录？', [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '去登录',
+          onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+        },
+      ]);
       return;
     }
 
@@ -360,7 +349,9 @@ export function MemberProfileContent({
             transition={150}
           />
         ) : (
-          <View style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}>
+          <View
+            style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}
+          >
             <Ionicons name="person" size={28} color={colors.textSecondary} />
           </View>
         )}
@@ -617,7 +608,9 @@ export function MemberProfileContent({
                     {isFetchingMoreTopics ? (
                       <ActivityIndicator size="small" color={colors.brand} />
                     ) : (
-                      <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
+                      <Text
+                        style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}
+                      >
                         查看更多主题
                       </Text>
                     )}
@@ -638,12 +631,7 @@ export function MemberProfileContent({
                     ]}
                   >
                     <Ionicons name="globe-outline" size={16} color={colors.brand} />
-                    <Text
-                      style={[
-                        typography.metadata,
-                        { color: colors.textSecondary, flex: 1 },
-                      ]}
-                    >
+                    <Text style={[typography.metadata, { color: colors.textSecondary, flex: 1 }]}>
                       如需查看更多主题，请使用网页登录
                     </Text>
                     <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
@@ -685,9 +673,7 @@ export function MemberProfileContent({
               tintColor={colors.brand}
             />
           }
-          renderItem={({ item }) => (
-            <MemberReplyRow item={item} onPress={handleOpenReplyTopic} />
-          )}
+          renderItem={({ item }) => <MemberReplyRow item={item} onPress={handleOpenReplyTopic} />}
           onEndReached={() => {
             if (hasMoreReplies && !isFetchingMoreReplies) {
               void fetchMoreReplies();
@@ -731,9 +717,7 @@ export function MemberProfileContent({
                 icon="chatbubbles-outline"
                 title="暂无回复记录"
                 description={
-                  isSelf
-                    ? '你在 V2EX 发布的公开回复会显示在这里'
-                    : '该用户暂无公开回复记录'
+                  isSelf ? '你在 V2EX 发布的公开回复会显示在这里' : '该用户暂无公开回复记录'
                 }
               />
             )
@@ -793,9 +777,7 @@ export function MemberProfileContent({
                   title="需要网页登录"
                   description="查看收藏的主题需要使用 V2EX 网页登录"
                   actionLabel="前往网页登录"
-                  onAction={() =>
-                    router.push({ pathname: '/web-signin', params: { mode: 'web' } })
-                  }
+                  onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
                 />
               ) : isLoadingFavTopics ? (
                 <EmptyState loading title="正在加载收藏的主题..." />
@@ -864,9 +846,7 @@ export function MemberProfileContent({
                   title="需要网页登录"
                   description="查看收藏的节点需要使用 V2EX 网页登录"
                   actionLabel="前往网页登录"
-                  onAction={() =>
-                    router.push({ pathname: '/web-signin', params: { mode: 'web' } })
-                  }
+                  onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
                 />
               ) : isLoadingFavNodes ? (
                 <EmptyState loading title="正在加载收藏的节点..." />
