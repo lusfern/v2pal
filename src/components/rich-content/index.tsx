@@ -1,0 +1,251 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+  EnrichedMarkdownText,
+  type MarkdownImageBlock,
+  type MarkdownRenderers,
+  type MarkdownStyle,
+} from 'react-native-enriched-markdown';
+
+import { BlockImage } from '@/components/rich-content/ContentImages';
+import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
+import { openRichContentLink } from '@/components/rich-content/linkHandler';
+import {
+  extractMarkdownImageUris,
+  prepareMarkdownSource,
+} from '@/components/rich-content/parser';
+import {
+  imageSizeCache,
+  MAX_IMAGE_HEIGHT,
+  type ImageSize,
+  type RichContentProps,
+} from '@/components/rich-content/types';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { radius, spacing } from '@/theme/tokens';
+
+export type { RichContentProps };
+
+export function RichContent({
+  content,
+  contentRendered,
+  style,
+}: RichContentProps) {
+  const { colors, typography } = useAppTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const [containerWidth, setContainerWidth] = useState<number>(Math.max(200, windowWidth - 48));
+  const [initialPreviewIndex, setInitialPreviewIndex] = useState<number | null>(null);
+  const [previewIndex, setPreviewIndex] = useState<number>(0);
+  const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
+
+  const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
+    const prev = imageSizeCache.get(uri);
+    if (prev && prev.width === size.width && prev.height === size.height) {
+      return;
+    }
+    imageSizeCache.set(uri, size);
+    setKnownSizes((curr) => ({ ...curr, [uri]: size }));
+  }, []);
+
+  const markdown = useMemo(
+    () => prepareMarkdownSource(content, contentRendered),
+    [content, contentRendered],
+  );
+
+  const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
+
+  const handleOpenPreview = useCallback(
+    (uri: string) => {
+      const idx = allImageUris.indexOf(uri);
+      const resolved = idx >= 0 ? idx : 0;
+      setPreviewIndex(resolved);
+      setInitialPreviewIndex(resolved);
+    },
+    [allImageUris],
+  );
+
+  const handleClosePreview = useCallback(() => {
+    setInitialPreviewIndex(null);
+  }, []);
+
+  const markdownStyle = useMemo<MarkdownStyle>(() => {
+    const bodySize = typography.body.fontSize ?? 16;
+    const bodyLineHeight = typography.body.lineHeight ?? 25;
+    const codeSize = typography.code.fontSize ?? 14;
+    const codeLineHeight = typography.code.lineHeight ?? 21;
+
+    return {
+      paragraph: {
+        fontSize: bodySize,
+        lineHeight: bodyLineHeight,
+        color: colors.textPrimary,
+        marginBottom: spacing.sm,
+      },
+      h1: {
+        fontSize: Math.round(bodySize * 1.35),
+        lineHeight: Math.round(bodySize * 1.35 * 1.38),
+        fontWeight: '700',
+        color: colors.textPrimary,
+        marginTop: spacing.sm,
+        marginBottom: spacing.xs,
+      },
+      h2: {
+        fontSize: Math.round(bodySize * 1.22),
+        lineHeight: Math.round(bodySize * 1.22 * 1.38),
+        fontWeight: '700',
+        color: colors.textPrimary,
+        marginTop: spacing.sm,
+        marginBottom: spacing.xs,
+      },
+      h3: {
+        fontSize: Math.round(bodySize * 1.12),
+        lineHeight: Math.round(bodySize * 1.12 * 1.38),
+        fontWeight: '700',
+        color: colors.textPrimary,
+        marginTop: spacing.xs,
+        marginBottom: spacing.xs,
+      },
+      h4: {
+        fontSize: Math.round(bodySize * 1.04),
+        lineHeight: Math.round(bodySize * 1.04 * 1.38),
+        fontWeight: '700',
+        color: colors.textPrimary,
+        marginTop: spacing.xs,
+        marginBottom: spacing.xs,
+      },
+      blockquote: {
+        fontSize: bodySize,
+        lineHeight: bodyLineHeight,
+        color: colors.textSecondary,
+        borderColor: colors.brand,
+        borderWidth: 3,
+        backgroundColor: colors.surface2,
+        borderRadius: radius.soft,
+        padding: spacing.sm,
+        gapWidth: spacing.sm,
+        marginTop: spacing.xs,
+        marginBottom: spacing.sm,
+      },
+      list: {
+        fontSize: bodySize,
+        lineHeight: bodyLineHeight,
+        color: colors.textPrimary,
+        bulletColor: colors.textSecondary,
+        markerColor: colors.textSecondary,
+        marginBottom: spacing.sm,
+        itemSpacing: 4,
+      },
+      code: {
+        fontSize: codeSize,
+        color: colors.textPrimary,
+        backgroundColor: colors.surface2,
+      },
+      codeBlock: {
+        fontSize: codeSize,
+        lineHeight: codeLineHeight,
+        color: colors.textPrimary,
+        backgroundColor: colors.surface2,
+        borderColor: colors.divider,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: radius.md,
+        padding: spacing.md,
+        marginTop: spacing.xs,
+        marginBottom: spacing.sm,
+      },
+      link: {
+        color: colors.link,
+        underline: true,
+      },
+      thematicBreak: {
+        color: colors.divider,
+        height: StyleSheet.hairlineWidth,
+        marginTop: spacing.sm,
+        marginBottom: spacing.sm,
+      },
+      inlineImage: {
+        size: 24,
+      },
+      image: {
+        maxHeight: MAX_IMAGE_HEIGHT,
+        resizeMode: 'contain',
+        borderRadius: radius.md,
+      },
+      table: {
+        fontSize: Math.max(13, bodySize - 1),
+        color: colors.textPrimary,
+        borderColor: colors.divider,
+        headerBackgroundColor: colors.surface2,
+        headerTextColor: colors.textPrimary,
+        marginTop: spacing.xs,
+        marginBottom: spacing.sm,
+      },
+    };
+  }, [colors, typography]);
+
+  const renderers = useMemo<MarkdownRenderers>(
+    () => ({
+      image: (block: MarkdownImageBlock) => {
+        const cached = knownSizes[block.url] ?? imageSizeCache.get(block.url);
+        return (
+          <View key={block.id} style={styles.imageSlot}>
+            <BlockImage
+              uri={block.url}
+              alt={block.altText || undefined}
+              maxWidth={containerWidth}
+              cachedSize={cached}
+              onMeasure={handleMeasureImage}
+              onPress={handleOpenPreview}
+            />
+          </View>
+        );
+      },
+    }),
+    [knownSizes, containerWidth, handleMeasureImage, handleOpenPreview],
+  );
+
+  if (!markdown) {
+    return null;
+  }
+
+  return (
+    <View
+      style={[styles.container, style]}
+      onLayout={(e) => {
+        const w = Math.floor(e.nativeEvent.layout.width);
+        if (w > 0 && Math.abs(w - containerWidth) > 2) {
+          setContainerWidth(w);
+        }
+      }}
+    >
+      <EnrichedMarkdownText
+        flavor="github"
+        markdown={markdown}
+        markdownStyle={markdownStyle}
+        selectable
+        allowTrailingMargin={false}
+        md4cFlags={{ hardSoftBreaks: true, latexMath: false }}
+        onLinkPress={({ url }) => openRichContentLink(url)}
+        onImagePress={({ url }) => handleOpenPreview(url)}
+        renderers={renderers}
+      />
+
+      <ImageGalleryModal
+        uris={allImageUris}
+        initialIndex={initialPreviewIndex}
+        activeIndex={previewIndex}
+        knownSizes={knownSizes}
+        onIndexChange={setPreviewIndex}
+        onMeasureImage={handleMeasureImage}
+        onClose={handleClosePreview}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    width: '100%',
+  },
+  imageSlot: {
+    marginVertical: spacing.xs,
+  },
+});

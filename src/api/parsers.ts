@@ -1,0 +1,660 @@
+import type {
+  MemberRepliesResult,
+  MemberReplyItem,
+  NodeSummary,
+  NotificationItem,
+  NotificationKind,
+  PaginatedResult,
+  RawNotification,
+  Reply,
+  TopicSummary,
+} from '@/api/types';
+import { normalizeAvatarUrl } from '@/utils/format';
+
+const HTML_ENTITY_MAP: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' ',
+  '&rsaquo;': '›',
+  '&raquo;': '»',
+  '&middot;': '·',
+};
+
+export function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|rsaquo|raquo|middot);/g, (m) => HTML_ENTITY_MAP[m] ?? m)
+    .replace(/&#(\d+);/g, (_, num: string) => String.fromCharCode(Number(num)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+export function stripHtml(html?: string | null): string {
+  if (!html) return '';
+  return decodeHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<[^>]+>/g, ''),
+  )
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function detectNotificationKind(plainText: string): NotificationKind {
+  const lower = plainText.toLowerCase();
+  if (plainText.includes('感谢') || lower.includes('thank')) return 'thank';
+  if (plainText.includes('收藏') || lower.includes('favorite') || lower.includes('collect')) {
+    return 'collect';
+  }
+  if (plainText.includes('提到') || lower.includes('mention')) return 'mention';
+  if (plainText.includes('回复') || lower.includes('repl')) return 'reply';
+  return 'other';
+}
+
+export function parseNotification(raw: RawNotification): NotificationItem {
+  const html = raw.text ?? '';
+  const plainText = stripHtml(html).replace(/\s+/g, ' ').trim();
+  const kind = detectNotificationKind(plainText);
+
+  const memberMatch = html.match(/href="\/member\/([^"#?]+)"/i);
+  const actorUsername = raw.member?.username || memberMatch?.[1] || 'V2EX 用户';
+
+  const topicMatch = html.match(/href="\/t\/(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+  const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
+  const topicTitle = topicMatch ? stripHtml(topicMatch[2]) : undefined;
+
+  const payload = raw.payload
+    ? decodeHtmlEntities(raw.payload).trim()
+    : raw.payload_rendered
+      ? stripHtml(raw.payload_rendered)
+      : undefined;
+
+  return {
+    id: raw.id,
+    kind,
+    actorUsername,
+    actorAvatar: normalizeAvatarUrl(raw.member?.avatar),
+    topicId,
+    topicTitle,
+    summary: plainText,
+    payload: payload || undefined,
+    created: raw.created,
+    rawText: html,
+  };
+}
+
+/**
+ * 从 V2EX 网页 HTML 中提取当前登录用户信息和 anti-CSRF `once` 参数
+ */
+export function parseOnceFromHtml(html: string): string | undefined {
+  const inputMatch =
+    html.match(/name=["']once["']\s+value=["'](\d+)["']/i) ||
+    html.match(/value=["'](\d+)["']\s+name=["']once["']/i) ||
+    html.match(/\/(?:un)?favorite\/topic\/\d+\?once=(\d+)/i) ||
+    html.match(/\/signout\?once=(\d+)/i) ||
+    html.match(/deleteNotification\(\d+,\s*(\d+)\)/i) ||
+    html.match(/[?&]once=(\d+)/i);
+  return inputMatch?.[1];
+}
+
+export function parseWebUserFromHtml(html: string): {
+  username?: string;
+  avatar?: string;
+  once?: string;
+} {
+  const once = parseOnceFromHtml(html);
+
+  // Logged-in top bar or right sidebar contains /member/<username> and /signout
+  const isLoggedIn = html.includes('/signout') || html.includes('登出');
+  if (!isLoggedIn) {
+    return { once };
+  }
+
+  const topMemberMatch =
+    html.match(/<a[^>]+href="\/member\/([^"#?]+)"[^>]*class="top"/i) ||
+    html.match(/<span class="bigger">\s*<a[^>]+href="\/member\/([^"#?]+)"/i) ||
+    html.match(/href="\/member\/([^"#?]+)"[^>]*>\s*<img[^>]+class="avatar"/i);
+
+  const avatarMatch = html.match(/<img[^>]+src="([^"]+)"[^>]*class="avatar"/i);
+
+  return {
+    username: topMemberMatch?.[1],
+    avatar: normalizeAvatarUrl(avatarMatch?.[1]),
+    once,
+  };
+}
+
+/**
+ * 网页端提醒解析：`/notifications?p=<page>`（在无 API v2 Token、仅网页登录时使用）
+ */
+export function parseWebNotificationsHtml(
+  html: string,
+  page: number,
+): PaginatedResult<NotificationItem> {
+  const items: NotificationItem[] = [];
+  const seen = new Set<number>();
+
+  const startRegex = /<div[^>]+id=["']n_(\d+)["'][^>]*>/gi;
+  const starts: { id: number; index: number }[] = [];
+  let startMatch: RegExpExecArray | null;
+  while ((startMatch = startRegex.exec(html)) !== null) {
+    const id = Number(startMatch[1]);
+    if (id > 0) {
+      starts.push({ id, index: startMatch.index });
+    }
+  }
+
+  for (let i = 0; i < starts.length; i += 1) {
+    const { id, index } = starts[i];
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const endIndex = i + 1 < starts.length ? starts[i + 1].index : html.length;
+    const rawBlock = html.slice(index, endIndex);
+    const tableEndIdx = rawBlock.indexOf('</table>');
+    const blockHtml = tableEndIdx !== -1 ? rawBlock.slice(0, tableEndIdx + 8) : rawBlock;
+
+    const fadeMatch = blockHtml.match(
+      /<span[^>]+class=["'][^"']*\bfade\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
+    );
+    const fadeHtml = fadeMatch?.[1] ?? blockHtml;
+    const summary = stripHtml(fadeHtml).replace(/\s+/g, ' ').trim();
+    const kind = detectNotificationKind(summary);
+
+    const memberMatch =
+      fadeHtml.match(/href=["']\/member\/([^"'#?]+)["']/i) ||
+      blockHtml.match(/href=["']\/member\/([^"'#?]+)["']/i);
+    const actorUsername = memberMatch?.[1] || 'V2EX 用户';
+
+    const avatarMatch =
+      blockHtml.match(/<img[^>]+src=["']([^"']+)["'][^>]*class=["'][^"']*avatar[^"']*["']/i) ||
+      blockHtml.match(/<img[^>]+class=["'][^"']*avatar[^"']*["'][^>]*src=["']([^"']+)["']/i) ||
+      blockHtml.match(/<a[^>]+href=["']\/member\/[^"']+["'][^>]*>\s*<img[^>]+src=["']([^"']+)["']/i);
+    const actorAvatar = normalizeAvatarUrl(avatarMatch?.[1]);
+
+    const topicMatch =
+      fadeHtml.match(/href=["']\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i) ||
+      blockHtml.match(/href=["']\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
+    const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
+    const topicTitle = topicMatch ? stripHtml(topicMatch[2]) : undefined;
+
+    const payloadMatch =
+      blockHtml.match(/<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i) ||
+      blockHtml.match(/<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+    const payload = payloadMatch ? stripHtml(payloadMatch[1]) : undefined;
+
+    const timeMatch = blockHtml.match(
+      /<span[^>]+class=["'][^"']*\bsnow\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
+    );
+    const timeText = timeMatch ? stripHtml(timeMatch[1]).trim() || undefined : undefined;
+
+    const onceMatch = blockHtml.match(/deleteNotification\(\d+,\s*['"]?(\d+)['"]?\)/i);
+
+    items.push({
+      id,
+      kind,
+      actorUsername,
+      actorAvatar,
+      topicId,
+      topicTitle,
+      summary: summary || '收到一条新提醒',
+      payload: payload || undefined,
+      created: 0,
+      timeText,
+      rawText: fadeHtml,
+      once: onceMatch?.[1],
+    });
+  }
+
+  const nextPageRegex = new RegExp(`[?&]p=${page + 1}(?:["'&#]|\\b)`, 'i');
+  const maxPageMatch =
+    html.match(/<input[^>]+class=["'][^"']*page_input[^"']*["'][^>]+max=["'](\d+)["']/i) ||
+    html.match(/<input[^>]+max=["'](\d+)["'][^>]+class=["'][^"']*page_input[^"']*["']/i);
+  const maxPage = maxPageMatch ? Number(maxPageMatch[1]) : page;
+  const hasMore = items.length > 0 && (nextPageRegex.test(html) || maxPage > page);
+
+  return {
+    items,
+    page,
+    hasMore,
+    source: 'web',
+  };
+}
+
+/**
+ * 方案 A：解析公开个人回复页 `/member/<username>/replies?p=<page>`
+ * 若用户设置了隐藏公开回复且当前无对应网页会话，返回 `isPrivate: true` 供 UI 优雅降级。
+ */
+export function parseMemberRepliesHtml(html: string, page: number): MemberRepliesResult {
+  const isPrivate =
+    html.includes('回复列表被隐藏') ||
+    (html.includes('根据') && html.includes('的设置') && html.includes('隐藏')) ||
+    (!html.includes('topic_content') && !html.includes('dock_area') && html.includes('登录'));
+
+  const items: MemberReplyItem[] = [];
+  const blockRegex =
+    /<div class="dock_area">([\s\S]*?)<\/div>\s*<div class="(?:inner|cell)">\s*<div class="reply_content">([\s\S]*?)<\/div>\s*<\/div>/gi;
+
+  let match: RegExpExecArray | null;
+  let index = 0;
+  while ((match = blockRegex.exec(html)) !== null) {
+    const dockHtml = match[1];
+    const replyHtml = match[2];
+
+    const timeMatch = dockHtml.match(/<span class="fade">([\s\S]*?)<\/span>/i);
+    const timeText = timeMatch ? stripHtml(timeMatch[1]) : '';
+
+    const topicMatch = dockHtml.match(/href="\/t\/(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!topicMatch) continue;
+
+    const topicId = Number(topicMatch[1]);
+    const topicTitle = stripHtml(topicMatch[2]);
+
+    const authorMatch = dockHtml.match(/href="\/member\/([^"#?]+)"/i);
+    const topicAuthor = authorMatch?.[1];
+
+    const nodeMatch = dockHtml.match(/href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    const nodeName = nodeMatch?.[1];
+    const nodeTitle = nodeMatch ? stripHtml(nodeMatch[2]) : undefined;
+
+    const content = stripHtml(replyHtml);
+    items.push({
+      id: `${topicId}-${page}-${index}`,
+      topicId,
+      topicTitle,
+      topicAuthor,
+      nodeName,
+      nodeTitle,
+      content,
+      timeText,
+    });
+    index += 1;
+  }
+
+  const nextPageRegex = new RegExp(`[?&]p=${page + 1}(?:["'&]|\\b)`, 'i');
+  const hasMore = items.length > 0 && nextPageRegex.test(html);
+
+  return {
+    items,
+    isPrivate: items.length === 0 && isPrivate,
+    page,
+    hasMore,
+  };
+}
+
+/**
+ * 解析 V2EX 网页主题列表（适用于 `/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
+ * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页。
+ */
+export function parseWebTopicsHtml(
+  html: string,
+  page: number,
+  defaultNode?: { name: string; title?: string },
+): PaginatedResult<TopicSummary> {
+  const items: TopicSummary[] = [];
+  const seen = new Set<number>();
+
+  // Split by topic cell containers (<div class="cell item"...> or <div class="cell from_..."...>)
+  const chunks = html.split(/<div class="cell (?:item|from_\d+[^"]*)"[^>]*>/i).slice(1);
+
+  for (const rawChunk of chunks) {
+    // Limit chunk to before the next non-topic section if any
+    const chunk = rawChunk.split(/<div class="inner"[^>]*>/i)[0] ?? rawChunk;
+
+    const titleMatch = chunk.match(
+      /<span class="item_title"[^>]*>[\s\S]*?<a[^>]+href="\/t\/(\d+)(?:#reply(\d+))?"[^>]*>([\s\S]*?)<\/a>/i,
+    );
+    if (!titleMatch) continue;
+
+    const id = Number(titleMatch[1]);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    const title = stripHtml(titleMatch[3]);
+    const repliesFromHash = titleMatch[2] ? Number(titleMatch[2]) : 0;
+    const countMatch = chunk.match(/class="count_(?:livid|orange)"[^>]*>(\d+)<\/a>/i);
+    const replies = countMatch ? Number(countMatch[1]) : repliesFromHash;
+
+    const avatarMatch = chunk.match(/<img[^>]+src="([^"]+)"[^>]*class="avatar"/i);
+    const avatar = normalizeAvatarUrl(avatarMatch?.[1]);
+
+    const memberMatch =
+      chunk.match(/<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i) ||
+      chunk.match(/href="\/member\/([^"#?]+)"/i);
+    const username = memberMatch?.[1];
+
+    const nodeMatch = chunk.match(/<a[^>]+class="node"[^>]+href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    const nodeName = nodeMatch?.[1] ?? defaultNode?.name;
+    const nodeTitle = nodeMatch ? stripHtml(nodeMatch[2]) : (defaultNode?.title ?? defaultNode?.name);
+
+    const lastReplyMatch = chunk.match(/最后回复来自\s*<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i);
+    const lastReplyBy = lastReplyMatch?.[1];
+
+    // Parse timestamp from <span title="2026-12-03 18:20:00 +08:00">
+    const timeTitleMatch = chunk.match(/<span[^>]+title="(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[^"]*)"/i);
+    let created = 0;
+    if (timeTitleMatch?.[1]) {
+      const parsed = Date.parse(timeTitleMatch[1].replace(' ', 'T').replace(' +', '+').replace(' -', '-'));
+      if (!Number.isNaN(parsed)) {
+        created = Math.floor(parsed / 1000);
+      }
+    }
+
+    items.push({
+      id,
+      title,
+      replies,
+      created,
+      lastTouched: created || undefined,
+      lastReplyBy,
+      member: username ? { username, avatar } : undefined,
+      node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
+    });
+  }
+
+  const nextPageRegex = new RegExp(`[?&]p=${page + 1}(?:["'&]|\\b)`, 'i');
+  const hasMore = items.length > 0 && nextPageRegex.test(html);
+
+  return {
+    items,
+    page,
+    hasMore,
+    source: 'web',
+  };
+}
+
+/**
+ * 网页端「我收藏的节点」解析：`/my/nodes`
+ */
+export function parseMyNodesHtml(html: string): NodeSummary[] {
+  const containerMatch = html.match(/id=["']my-nodes["'][^>]*>([\s\S]*?)(?:<\/div>\s*<\/div>|<div class=["'](?:inner|cell|box)["']|$)/i);
+  const scope = containerMatch?.[1] ?? html;
+
+  const anchorRegex = /<a[^>]+href=["']\/go\/([^"'#?]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const seen = new Set<string>();
+  const nodes: NodeSummary[] = [];
+
+  let match: RegExpExecArray | null;
+  while ((match = anchorRegex.exec(scope)) !== null) {
+    const name = match[1].trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+
+    const innerHtml = match[2];
+    const imgMatch = innerHtml.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const avatar = normalizeAvatarUrl(imgMatch?.[1]);
+
+    const countMatch =
+      innerHtml.match(/<span[^>]+class=["'][^"']*fav-node-count[^"']*["'][^>]*>([\s\S]*?)<\/span>/i) ||
+      innerHtml.match(/<span[^>]+class=["'][^"']*fade[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+    const countText = countMatch ? stripHtml(countMatch[1]).replace(/[^\d]/g, '') : '';
+    const topics = countText ? Number(countText) : undefined;
+
+    const titleOnlyHtml = innerHtml
+      .replace(/<span[^>]+class=["'][^"']*(?:fav-node-count|fade)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, '')
+      .replace(/<img[^>]*>/gi, '');
+    const title = stripHtml(titleOnlyHtml).replace(/\s+/g, ' ').trim() || name;
+
+    nodes.push({
+      name,
+      title,
+      avatar,
+      topics,
+    });
+  }
+
+  return nodes;
+}
+
+export interface BalanceInfo {
+  gold: number;
+  silver: number;
+  bronze: number;
+  unreadNotifications?: number;
+}
+
+export interface DailyCheckinStatus {
+  checkedIn: boolean;
+  redeemPath?: string;
+  streakDays?: number;
+}
+
+export interface DailyCheckinResult {
+  checkedIn: boolean;
+  alreadyCheckedIn: boolean;
+  amount: number;
+  streakDays?: number;
+  balance?: BalanceInfo | null;
+}
+
+/**
+ * 解析 `/mission/daily` 页面：提取领取路径、是否已签到及连续登录天数
+ * 参考 liaoliao666/v2ex servicies/member.ts checkin
+ */
+export function parseDailyMissionHtml(html: string): DailyCheckinStatus {
+  let redeemPath: string | undefined;
+
+  const inputTagRegex = /<input\b[^>]*>/gi;
+  let inputMatch: RegExpExecArray | null;
+  while ((inputMatch = inputTagRegex.exec(html)) !== null) {
+    const tag = inputMatch[0];
+    if (/\bvalue=["']领取[^"']*["']/i.test(tag)) {
+      const linkMatch = tag.match(/\/mission\/daily\/redeem\?once=\d+/i);
+      if (linkMatch?.[0]) {
+        redeemPath = linkMatch[0];
+        break;
+      }
+    }
+  }
+
+  if (!redeemPath) {
+    redeemPath = html.match(/\/mission\/daily\/redeem\?once=\d+/i)?.[0];
+  }
+
+  const hasOkSign =
+    /<(?:li|i|span)\b[^>]*class=["'][^"']*\bfa-ok-sign\b[^"']*["'][^>]*>/i.test(html) ||
+    /每日登录奖励已领取|已成功领取每日登录奖励/.test(html);
+
+  const streakMatch =
+    html.match(/已连续登录\s*(?:<[^>]+>\s*)*(\d+)(?:\s*<\/[^>]+>)*\s*天/) ||
+    html.match(/(\d+)\s*consecutive\s*days/i);
+  const streakDays = streakMatch ? Number(streakMatch[1]) : undefined;
+
+  return {
+    checkedIn: !redeemPath && hasOkSign,
+    redeemPath,
+    streakDays:
+      streakDays !== undefined && Number.isFinite(streakDays) ? streakDays : undefined,
+  };
+}
+
+/**
+ * 解析 `/balance` 账单表格中最近一条「每日登录」奖励的铜币数额
+ * 对应 liaoliao666/v2ex: `table>tbody>tr:contains("每日登录"):first>td:nth(2)`
+ */
+export function parseDailyCheckinAmountFromBalanceHtml(html: string): number {
+  const rowRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rowMatch: RegExpExecArray | null;
+  while ((rowMatch = rowRegex.exec(html)) !== null) {
+    const rowHtml = rowMatch[1];
+    if (!rowHtml.includes('每日登录') && !/daily\s+login/i.test(rowHtml)) continue;
+
+    const tdRegex = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+    const cells: string[] = [];
+    let tdMatch: RegExpExecArray | null;
+    while ((tdMatch = tdRegex.exec(rowHtml)) !== null) {
+      cells.push(stripHtml(tdMatch[1]).replace(/\s+/g, ' ').trim());
+    }
+
+    if (cells.length >= 3) {
+      const amountMatch = cells[2].match(/\d+/);
+      if (amountMatch) {
+        const parsed = Number(amountMatch[0]);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          return parsed;
+        }
+      }
+    }
+
+    const descMatch = stripHtml(rowHtml).match(/每日登录奖励\s*(\d+)\s*铜币/);
+    if (descMatch) {
+      const parsed = Number(descMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+
+    break;
+  }
+
+  return 0;
+}
+
+export function parseUnreadNotificationsFromHtml(html: string): number | undefined {
+  const match =
+    html.match(/<a[^>]+href=["'][^"']*\/notifications["'][^>]*>([\s\S]*?)<\/a>/i);
+  if (!match?.[1]) return undefined;
+  const text = stripHtml(match[1]).trim();
+  const numMatch = text.match(/(\d+)/);
+  return numMatch ? Number(numMatch[1]) : 0;
+}
+
+/**
+ * 从桌面版 V2EX HTML 的 `.balance_area` / `#money` 解析金、银、铜币余额及未读提醒数
+ */
+export function parseBalanceFromHtml(html: string): BalanceInfo | null {
+  const areaMatch =
+    html.match(/class=["'][^"']*balance_area[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div|span)>/i) ||
+    html.match(/id=["']money["'][^>]*>([\s\S]*?)<\/div>/i);
+  const scope = areaMatch?.[1] ?? html;
+
+  const goldMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/gold/i);
+  const silverMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/silver/i);
+  const bronzeMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/bronze/i);
+
+  if (!goldMatch && !silverMatch && !bronzeMatch) {
+    return null;
+  }
+
+  return {
+    gold: goldMatch ? Number(goldMatch[1]) : 0,
+    silver: silverMatch ? Number(silverMatch[1]) : 0,
+    bronze: bronzeMatch ? Number(bronzeMatch[1]) : 0,
+    unreadNotifications: parseUnreadNotificationsFromHtml(html),
+  };
+}
+
+function parseV2exTimestamp(titleText?: string): number {
+  if (!titleText) return 0;
+  const normalized = titleText.trim().replace(' ', 'T').replace(' +', '+').replace(' -', '-');
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? 0 : Math.floor(parsed / 1000);
+}
+
+/**
+ * 解析 V2EX 主题详情页 HTML 中的回复列表（`/t/:topicId?p=:page`），
+ * 统一输出为 `PaginatedResult<Reply>`，与 API v1 / v2 格式保持一致。
+ */
+export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<Reply> {
+  const items: Reply[] = [];
+  const seen = new Set<number>();
+
+  const startRegex = /<div[^>]+id=["']r_(\d+)["'][^>]*>/gi;
+  const starts: { id: number; index: number }[] = [];
+  let startMatch: RegExpExecArray | null;
+  while ((startMatch = startRegex.exec(html)) !== null) {
+    const id = Number(startMatch[1]);
+    if (id > 0) {
+      starts.push({ id, index: startMatch.index });
+    }
+  }
+
+  for (let i = 0; i < starts.length; i += 1) {
+    const { id, index } = starts[i];
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const endIndex = i + 1 < starts.length ? starts[i + 1].index : html.length;
+    const rawBlock = html.slice(index, endIndex);
+    const tableEndIdx = rawBlock.indexOf('</table>');
+    const block = tableEndIdx !== -1 ? rawBlock.slice(0, tableEndIdx + 8) : rawBlock;
+
+    const contentMatch =
+      block.match(
+        /<div[^>]+class=["'][^"']*reply_content[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i,
+      ) ||
+      block.match(
+        /<div[^>]+class=["'][^"']*reply_content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+      );
+    const contentRendered = contentMatch?.[1]?.trim() ?? '';
+    const content = stripHtml(contentRendered);
+
+    const avatarMatch =
+      block.match(/<img[^>]+src=["']([^"']+)["'][^>]*class=["'][^"']*avatar[^"']*["']/i) ||
+      block.match(/<img[^>]+class=["'][^"']*avatar[^"']*["'][^>]*src=["']([^"']+)["']/i);
+    const avatar = normalizeAvatarUrl(avatarMatch?.[1]);
+
+    const memberMatch =
+      block.match(/<strong>\s*<a[^>]+href=["']\/member\/([^"'#?]+)["'][^>]*>/i) ||
+      block.match(/href=["']\/member\/([^"'#?]+)["']/i);
+    const username = memberMatch?.[1] ?? '未知用户';
+
+    const replyContentOffset = block.indexOf('reply_content');
+    const headerScope = replyContentOffset > 0 ? block.slice(0, replyContentOffset) : block;
+    const isPro =
+      /class=["'][^"']*(?:\bbadge[-_]?pro\b|\bbadge\b[^"']*\bpro\b)[^"']*["']/i.test(headerScope) ||
+      />PRO<\/span>/i.test(headerScope);
+
+    const agoMatch = headerScope.match(
+      /<span([^>]*class=["'][^"']*ago[^"']*["'][^>]*)>([\s\S]*?)<\/span>/i,
+    );
+    const titleAttrMatch = agoMatch?.[1]?.match(/title=["']([^"']+)["']/i);
+    const created = parseV2exTimestamp(titleAttrMatch?.[1]);
+    const createdText = agoMatch?.[2] ? stripHtml(agoMatch[2]).trim() || undefined : undefined;
+
+    const floorMatch = headerScope.match(/<span[^>]+class=["'][^"']*\bno\b[^"']*["'][^>]*>(\d+)<\/span>/i);
+    const floor = floorMatch ? Number(floorMatch[1]) : undefined;
+
+    const thanked = /class=["'][^"']*\bthanked\b[^"']*["']/i.test(headerScope);
+    const thanksSpanMatch = headerScope.match(
+      /<span[^>]+class=["'][^"']*\bsmall\b[^"']*\bfade\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
+    );
+    const thanksNumMatch = thanksSpanMatch?.[1]
+      ? stripHtml(thanksSpanMatch[1]).match(/(\d+)/)
+      : null;
+    const thanks = thanksNumMatch ? Number(thanksNumMatch[1]) : undefined;
+
+    items.push({
+      id,
+      content,
+      contentRendered: contentRendered || undefined,
+      created,
+      createdText,
+      floor,
+      thanks,
+      thanked,
+      member: {
+        username,
+        avatar,
+        isPro,
+      },
+    });
+  }
+
+  const nextPageRegex = new RegExp(`[?&]p=${page + 1}(?:["'&#]|\\b)`, 'i');
+  const maxPageMatch =
+    html.match(/<input[^>]+class=["'][^"']*page_input[^"']*["'][^>]+max=["'](\d+)["']/i) ||
+    html.match(/<input[^>]+max=["'](\d+)["'][^>]+class=["'][^"']*page_input[^"']*["']/i);
+  const maxPage = maxPageMatch ? Number(maxPageMatch[1]) : page;
+  const hasMore = items.length > 0 && (nextPageRegex.test(html) || maxPage > page);
+
+  return {
+    items,
+    page,
+    hasMore,
+    source: 'web',
+  };
+}

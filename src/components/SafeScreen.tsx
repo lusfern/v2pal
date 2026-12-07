@@ -1,0 +1,68 @@
+import React from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useDuo } from '@/hooks/useDuo';
+import { useAppTheme } from '@/theme/ThemeProvider';
+
+interface SafeScreenProps {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  includeTop?: boolean;
+  includeBottom?: boolean;
+}
+
+/**
+ * 统一屏幕安全区容器：
+ * 默认处理左右安全区（`insets.left` / `insets.right`），适配 iPhone Duo 折叠/横屏态下
+ * 系统垂直导航栏（Vertical Rail）位于屏幕左侧或右侧时的避让；
+ * Duo 外层用导航栏背景色铺满侧边安全区，内层保留内容画布背景色。
+ * 上下安全区默认交由原生 Stack Header、NativeTabs 与 Stack.Toolbar 自动管理。
+ */
+export function SafeScreen({
+  children,
+  style,
+  includeTop = false,
+  includeBottom = false,
+}: SafeScreenProps) {
+  const { colors } = useAppTheme();
+  const { isDuo } = useDuo();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: isDuo ? colors.card : colors.canvas,
+          paddingLeft: isDuo ? 0 : insets.left,
+          paddingRight: isDuo ? 0 : insets.right,
+          paddingTop: includeTop ? insets.top : 0,
+          paddingBottom: includeBottom ? insets.bottom : 0,
+        },
+        style,
+      ]}
+    >
+      {isDuo ? (
+        <View
+          style={[
+            styles.container,
+            {
+              backgroundColor: colors.canvas,
+              marginLeft: insets.left,
+              marginRight: insets.right,
+            },
+          ]}
+        >
+          {children}
+        </View>
+      ) : children}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+});

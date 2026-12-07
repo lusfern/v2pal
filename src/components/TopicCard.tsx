@@ -1,0 +1,237 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
+import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { stripHtml, type TopicSummary } from '@/api';
+import { ProBadge } from '@/components/ProBadge';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { radius, spacing } from '@/theme/tokens';
+import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { formatCount, formatRelativeTime } from '@/utils/format';
+
+interface TopicCardProps {
+  topic: TopicSummary;
+  onPress: (topic: TopicSummary) => void;
+  onPressNode?: (nodeName: string) => void;
+  onPressMember?: (username: string) => void;
+  showPreview?: boolean;
+}
+
+export function TopicCard({
+  topic,
+  onPress,
+  onPressNode,
+  onPressMember,
+  showPreview = true,
+}: TopicCardProps) {
+  const { colors, viewMode, typography } = useAppTheme();
+  const isCard = viewMode === 'card';
+  const previewText = showPreview
+    ? (topic.content || stripHtml(topic.contentRendered)).replace(/\s+/g, ' ').trim()
+    : '';
+
+  return (
+    <Pressable
+      onPress={() => {
+        if (isDrawerGestureBlockingTap()) return;
+        onPress(topic);
+      }}
+      style={({ pressed }) => [
+        styles.base,
+        isCard ? styles.cardContainer : styles.classicContainer,
+        {
+          backgroundColor: pressed ? colors.surface2 : colors.card,
+          borderBottomColor: colors.divider,
+        },
+      ]}
+    >
+      {/* Header: Avatar + Author + Node Pill + Timestamp */}
+      <View style={styles.header}>
+        <Pressable
+          hitSlop={6}
+          disabled={!topic.member?.username || !onPressMember}
+          onPress={() => {
+            if (isDrawerGestureBlockingTap()) return;
+            if (topic.member?.username && onPressMember) {
+              void Haptics.selectionAsync();
+              onPressMember(topic.member.username);
+            }
+          }}
+          style={({ pressed }) => [
+            styles.authorTrigger,
+            pressed && onPressMember ? styles.authorTriggerPressed : null,
+          ]}
+        >
+          {topic.member?.avatar ? (
+            <Image
+              source={{ uri: topic.member.avatar }}
+              style={[styles.avatar, { backgroundColor: colors.surface2 }]}
+              contentFit="cover"
+              transition={150}
+            />
+          ) : (
+            <View style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}>
+              <Ionicons name="person" size={12} color={colors.textSecondary} />
+            </View>
+          )}
+
+          <Text
+            style={[typography.username, { color: colors.textPrimary }]}
+            numberOfLines={1}
+            allowFontScaling={false}
+          >
+            {topic.member?.username ?? '匿名'}
+          </Text>
+          {topic.member?.isPro ? <ProBadge /> : null}
+        </Pressable>
+
+        <Text style={[styles.dot, { color: colors.textSecondary }]} allowFontScaling={false}>
+          •
+        </Text>
+
+        <Text
+          style={[typography.metadata, { color: colors.textSecondary }]}
+          numberOfLines={1}
+          allowFontScaling={false}
+        >
+          {formatRelativeTime(topic.lastTouched || topic.created)}
+        </Text>
+
+        <View style={styles.spacer} />
+
+        {topic.node ? (
+          <Pressable
+            hitSlop={8}
+            onPress={() => {
+              if (isDrawerGestureBlockingTap()) return;
+              if (topic.node?.name && onPressNode) {
+                void Haptics.selectionAsync();
+                onPressNode(topic.node.name);
+              }
+            }}
+            style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
+          >
+            <Text
+              style={[typography.nodePill, { color: colors.textSecondary }]}
+              numberOfLines={1}
+              allowFontScaling={false}
+            >
+              {topic.node.title || topic.node.name}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Title */}
+      <Text style={[typography.postTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+        {topic.title}
+      </Text>
+
+      {/* Optional Body Preview */}
+      {previewText.length > 0 ? (
+        <Text
+          style={[typography.body, { color: colors.textSecondary }]}
+          numberOfLines={2}
+        >
+          {previewText}
+        </Text>
+      ) : null}
+
+      {/* Footer Actions */}
+      <View style={styles.footer}>
+        <View style={styles.footerItem}>
+          <Ionicons name="chatbubble-outline" size={15} color={colors.iconInactive} />
+          <Text
+            style={[typography.metadata, { color: colors.textSecondary }]}
+            allowFontScaling={false}
+          >
+            {formatCount(topic.replies)} 回复
+          </Text>
+        </View>
+
+        {topic.lastReplyBy ? (
+          <Text
+            style={[typography.metadata, styles.lastReply, { color: colors.textTertiary }]}
+            numberOfLines={1}
+            allowFontScaling={false}
+          >
+            最后回复 {topic.lastReplyBy}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  base: {
+    gap: spacing.sm,
+  },
+  cardContainer: {
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.xs,
+    padding: spacing.md,
+    borderRadius: radius.card,
+  },
+  classicContainer: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderRadius: radius.none,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  authorTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  authorTriggerPressed: {
+    opacity: 0.65,
+  },
+  avatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+  },
+  avatarPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dot: {
+    fontSize: 12,
+  },
+  spacer: {
+    flex: 1,
+  },
+  nodePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.soft,
+    maxWidth: 120,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: 2,
+  },
+  footerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  lastReply: {
+    flexShrink: 1,
+  },
+  shareBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+});

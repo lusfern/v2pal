@@ -1,0 +1,142 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+export const STORAGE_KEYS = {
+  TOKEN: 'v2ex_personal_access_token',
+  SAVED_TOKEN_ACCOUNTS: 'v2ex_saved_token_accounts',
+  WEB_SESSION: 'v2ex_web_session',
+  API_HOST: 'v2ex_api_host',
+  THEME_MODE: 'v2ex_theme_mode',
+  VIEW_MODE: 'v2ex_view_mode',
+  REPLY_QUOTE_MODE: 'v2ex_reply_quote_mode',
+  FONT_SIZE: 'v2ex_font_size',
+  ACCENT_COLOR: 'v2ex_accent_color',
+  EXTERNAL_LINK_MODE: 'v2ex_external_link_mode',
+  TOKEN_BANNER_DISMISSED: 'v2ex_token_banner_dismissed',
+  BG_NOTIFICATIONS_ENABLED: 'v2ex_bg_notifications_enabled',
+  LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
+  LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
+  SEARCH_HISTORY: 'v2ex_search_history',
+  HOME_TABS: 'v2ex_home_tabs',
+  IMAGE_SERVICE: 'v2ex_image_service',
+  MODERATION: 'v2ex_moderation_v1',
+  EULA_ACCEPTED: 'v2ex_eula_accepted_v1',
+} as const;
+
+export async function getSecureItem(key: string): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    try {
+      return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch (err) {
+    console.warn(`[storage] Failed to read secure item "${key}":`, err);
+    return null;
+  }
+}
+
+export async function setSecureItem(key: string, value: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, value);
+      }
+    } catch {
+      // ignore storage errors on web
+    }
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(key, value);
+  } catch (err) {
+    console.warn(`[storage] Failed to write secure item "${key}":`, err);
+  }
+}
+
+export async function deleteSecureItem(key: string): Promise<void> {
+  if (Platform.OS === 'web') {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  try {
+    await SecureStore.deleteItemAsync(key);
+  } catch (err) {
+    console.warn(`[storage] Failed to delete secure item "${key}":`, err);
+  }
+}
+
+export async function getPrefItem(key: string): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export async function setPrefItem(key: string, value: string): Promise<void> {
+  try {
+    await AsyncStorage.setItem(key, value);
+  } catch {
+    // ignore
+  }
+}
+
+export async function deletePrefItem(key: string): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+export function scopedPrefKey(baseKey: string, accountKey: string): string {
+  return `${baseKey}::${accountKey}`;
+}
+
+export async function getScopedPrefItem(
+  baseKey: string,
+  accountKey: string,
+): Promise<string | null> {
+  const scoped = await getPrefItem(scopedPrefKey(baseKey, accountKey));
+  if (scoped !== null) {
+    return scoped;
+  }
+  // Only fall back to legacy unscoped keys for guest mode so distinct accounts stay isolated
+  if (accountKey === 'guest') {
+    return getPrefItem(baseKey);
+  }
+  return null;
+}
+
+export async function setScopedPrefItem(
+  baseKey: string,
+  accountKey: string,
+  value: string,
+): Promise<void> {
+  await setPrefItem(scopedPrefKey(baseKey, accountKey), value);
+}
+
+export async function clearAllStorage(): Promise<void> {
+  await Promise.all([
+    deleteSecureItem(STORAGE_KEYS.TOKEN),
+    deleteSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS),
+    deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
+  ]);
+
+  try {
+    await AsyncStorage.clear();
+  } catch (err) {
+    console.warn('[storage] Failed to clear AsyncStorage:', err);
+  }
+}

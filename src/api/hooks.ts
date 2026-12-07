@@ -1,0 +1,554 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+
+import { auth, members, nodes, notifications, search, topics } from '@/api/api';
+import { QUERY_STALE_TIME } from '@/api/config';
+import type { DailyCheckinStatus } from '@/api/parsers';
+import { v2exKeys } from '@/api/queryKeys';
+import type { NotificationItem, PaginatedResult, Reply } from '@/api/types';
+import type {
+  CreateTopicParams,
+  MemberActionState,
+  SearchSortMode,
+  TopicActionState,
+} from '@/api/web';
+import { useAuth } from '@/store/AuthProvider';
+
+export function useTokenInfo() {
+  const { hasToken } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.token(),
+    queryFn: () => auth.tokenInfo(),
+    enabled: hasToken,
+    staleTime: QUERY_STALE_TIME.MEMBER,
+  });
+}
+
+export function useCurrentMember() {
+  const { isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.me(),
+    queryFn: () => auth.me(),
+    enabled: isAuthenticated,
+    staleTime: QUERY_STALE_TIME.MEMBER,
+  });
+}
+
+export function useTopicsFeed(feedKey: string) {
+  const { hasToken, isHydrated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.feed(feedKey, hasToken),
+    queryFn: ({ pageParam }) => topics.feed(feedKey, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: isHydrated,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useAllNodes() {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.allNodes(),
+    queryFn: () => nodes.list(),
+    enabled: isHydrated,
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
+}
+
+export function useNodeDetail(nodeName: string) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.node(nodeName),
+    queryFn: () => nodes.get(nodeName),
+    enabled: isHydrated && Boolean(nodeName),
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
+}
+
+export function useNodeTopics(nodeName: string) {
+  const { hasToken, isHydrated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.nodeTopics(nodeName, hasToken),
+    queryFn: ({ pageParam }) => nodes.topics(nodeName, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: isHydrated && Boolean(nodeName),
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useTopicDetail(topicId: number) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.topic(topicId),
+    queryFn: () => topics.get(topicId),
+    enabled: isHydrated && topicId > 0,
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+  });
+}
+
+export function useTopicReplies(topicId: number) {
+  const { hasToken, isHydrated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.topicReplies(topicId, hasToken),
+    queryFn: ({ pageParam }) => topics.replies(topicId, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: isHydrated && topicId > 0,
+    staleTime: QUERY_STALE_TIME.REPLIES,
+  });
+}
+
+export function useTopicActionState(topicId: number) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.topicActionState(topicId),
+    queryFn: () => topics.actionState(topicId),
+    enabled: isHydrated && hasWebSession && topicId > 0,
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+  });
+}
+
+export function useToggleFavoriteTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const key = v2exKeys.topicActionState(topicId);
+
+  return useMutation({
+    mutationFn: (params: { currentlyCollected: boolean; once?: string }) =>
+      topics.toggleFavorite(topicId, params.currentlyCollected, params.once),
+    onMutate: async ({ currentlyCollected }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<TopicActionState>(key);
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        once: prev?.once,
+        isCollected: !currentlyCollected,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(key, ctx?.previous);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteTopics() });
+    },
+  });
+}
+
+export function useThankTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const key = v2exKeys.topicActionState(topicId);
+
+  return useMutation({
+    mutationKey: ['thankTopic', topicId],
+    mutationFn: (once?: string) => topics.thank(topicId, once),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<TopicActionState>(key);
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        once: prev?.once,
+        isCollected: prev?.isCollected ?? false,
+        isThanked: true,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(key, ctx?.previous);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
+    },
+  });
+}
+
+export function useThankReply(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken } = useAuth();
+  const actionStateKey = v2exKeys.topicActionState(topicId);
+  const repliesKey = v2exKeys.topicReplies(topicId, hasToken);
+
+  return useMutation({
+    mutationKey: ['thankReply', topicId],
+    mutationFn: (params: { replyId: number; once?: string; currentThanks?: number }) =>
+      topics.thankReply(topicId, params.replyId, params.once),
+    onMutate: async ({ replyId, currentThanks }) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: actionStateKey }),
+        queryClient.cancelQueries({ queryKey: repliesKey }),
+      ]);
+
+      const previousActionState = queryClient.getQueryData<TopicActionState>(actionStateKey);
+      const previousReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+
+      let existingReply: Reply | undefined;
+      if (previousReplies) {
+        for (const page of previousReplies.pages) {
+          const found = page.items.find((item) => item.id === replyId);
+          if (found) {
+            existingReply = found;
+            break;
+          }
+        }
+      }
+
+      const hadActionState = previousActionState !== undefined;
+      const prevActionThanked = (previousActionState?.thankedReplyIds ?? []).includes(replyId);
+      const prevMapCount = previousActionState?.replyThanksMap?.[replyId];
+      const prevReplyThanked = existingReply?.thanked;
+      const prevReplyThanks = existingReply?.thanks;
+
+      const alreadyThanked = Boolean(prevReplyThanked) || prevActionThanked;
+      const baseCount = Math.max(
+        prevMapCount ?? 0,
+        prevReplyThanks ?? 0,
+        currentThanks ?? 0,
+      );
+      const nextCount = alreadyThanked ? baseCount : baseCount + 1;
+
+      queryClient.setQueryData<TopicActionState>(actionStateKey, (prev) => {
+        const prevMap = prev?.replyThanksMap ?? {};
+        return {
+          once: prev?.once,
+          isCollected: prev?.isCollected ?? false,
+          isThanked: prev?.isThanked ?? false,
+          thankedReplyIds: Array.from(new Set([...(prev?.thankedReplyIds ?? []), replyId])),
+          replyThanksMap: { ...prevMap, [replyId]: nextCount },
+        };
+      });
+
+      if (previousReplies) {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            pages: prev.pages.map((page) => {
+              const hasTarget = page.items.some((item) => item.id === replyId);
+              if (!hasTarget) return page;
+              return {
+                ...page,
+                items: page.items.map((item) =>
+                  item.id === replyId
+                    ? {
+                        ...item,
+                        thanked: true,
+                        thanks: nextCount,
+                      }
+                    : item,
+                ),
+              };
+            }),
+          };
+        });
+      }
+
+      return {
+        replyId,
+        hadActionState,
+        prevActionThanked,
+        prevMapCount,
+        prevReplyThanked,
+        prevReplyThanks,
+      };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (!ctx) return;
+
+      queryClient.setQueryData<TopicActionState | undefined>(actionStateKey, (current) => {
+        if (!current) return current;
+        if (!ctx.hadActionState && !current.once && !current.isCollected && !current.isThanked) {
+          const remainingIds = current.thankedReplyIds.filter((id) => id !== ctx.replyId);
+          if (remainingIds.length === 0) return undefined;
+        }
+
+        const nextIds = ctx.prevActionThanked
+          ? Array.from(new Set([...current.thankedReplyIds, ctx.replyId]))
+          : current.thankedReplyIds.filter((id) => id !== ctx.replyId);
+
+        const nextMap = { ...current.replyThanksMap };
+        if (ctx.prevMapCount === undefined) {
+          delete nextMap[ctx.replyId];
+        } else {
+          nextMap[ctx.replyId] = ctx.prevMapCount;
+        }
+
+        return {
+          ...current,
+          thankedReplyIds: nextIds,
+          replyThanksMap: nextMap,
+        };
+      });
+
+      queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, (current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          pages: current.pages.map((page) => {
+            const hasTarget = page.items.some((item) => item.id === ctx.replyId);
+            if (!hasTarget) return page;
+            return {
+              ...page,
+              items: page.items.map((item) =>
+                item.id === ctx.replyId
+                  ? {
+                      ...item,
+                      thanked: ctx.prevReplyThanked,
+                      thanks: ctx.prevReplyThanks,
+                    }
+                  : item,
+              ),
+            };
+          }),
+        };
+      });
+    },
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: ['thankReply', topicId] }) <= 1) {
+        void queryClient.invalidateQueries({ queryKey: actionStateKey });
+        void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
+      }
+    },
+  });
+}
+
+export function useCreateReply(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken } = useAuth();
+
+  return useMutation({
+    mutationFn: (content: string) => topics.reply(topicId, content),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.topicReplies(topicId, hasToken),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.topic(topicId),
+      });
+    },
+  });
+}
+
+export function useCreateTopic() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (params: CreateTopicParams) => topics.create(params),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.feeds() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
+    },
+  });
+}
+
+export function useNotifications() {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.notifications(),
+    queryFn: ({ pageParam }) => notifications.list(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: isAuthenticated,
+    staleTime: QUERY_STALE_TIME.NOTIFICATIONS,
+  });
+}
+
+export function useDeleteNotification() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (params: { id: number; once?: string } | number) => {
+      if (typeof params === 'number') {
+        return notifications.remove(params);
+      }
+      return notifications.remove(params.id, params.once);
+    },
+    onMutate: async (params) => {
+      const notificationId = typeof params === 'number' ? params : params.id;
+      await queryClient.cancelQueries({ queryKey: v2exKeys.notifications() });
+      const previous = queryClient.getQueryData<InfiniteData<PaginatedResult<NotificationItem>>>(
+        v2exKeys.notifications(),
+      );
+
+      if (previous) {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<NotificationItem>>>(
+          v2exKeys.notifications(),
+          {
+            ...previous,
+            pages: previous.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((item) => item.id !== notificationId),
+            })),
+          },
+        );
+      }
+
+      return { previous };
+    },
+    onError: (_err, _id, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(v2exKeys.notifications(), context.previous);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.notifications() });
+    },
+  });
+}
+
+export function useMemberProfile(username?: string) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.member(username ?? ''),
+    queryFn: () => members.get(username!),
+    enabled: isHydrated && Boolean(username),
+    staleTime: QUERY_STALE_TIME.MEMBER,
+  });
+}
+
+export function useMemberTopics(username?: string) {
+  return useInfiniteQuery({
+    queryKey: v2exKeys.memberTopics(username ?? ''),
+    queryFn: ({ pageParam }) => members.topics(username!, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: Boolean(username),
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useMemberReplies(username?: string) {
+  return useInfiniteQuery({
+    queryKey: v2exKeys.memberReplies(username ?? ''),
+    queryFn: ({ pageParam }) => members.replies(username!, pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: Boolean(username),
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useFavoriteTopics(enabled = true) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.favoriteTopics(),
+    queryFn: ({ pageParam }) => members.favoriteTopics(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: isHydrated && hasWebSession && enabled,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useFavoriteNodes(enabled = true) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.favoriteNodes(),
+    queryFn: () => members.favoriteNodes(),
+    enabled: isHydrated && hasWebSession && enabled,
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
+}
+
+export function useMyBalance(enabled = true) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.balance(),
+    queryFn: () => members.balance(),
+    enabled: isHydrated && hasWebSession && enabled,
+    staleTime: 2 * 60 * 1000,
+    refetchInterval: 5 * 60 * 1000,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useDailyCheckinStatus(enabled = true) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.checkinStatus(),
+    queryFn: () => members.checkinStatus(),
+    enabled: isHydrated && hasWebSession && enabled,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useDailyCheckin() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ['dailyCheckin'],
+    mutationFn: () => members.checkin(),
+    onSuccess: (result) => {
+      queryClient.setQueryData<DailyCheckinStatus | null>(v2exKeys.checkinStatus(), (prev) => ({
+        checkedIn: result.checkedIn,
+        streakDays: result.streakDays ?? prev?.streakDays,
+      }));
+      if (result.balance) {
+        queryClient.setQueryData(v2exKeys.balance(), result.balance);
+      } else {
+        void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
+      }
+    },
+  });
+}
+
+export function useMemberActionState(username?: string, enabled = true) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.memberActionState(username ?? ''),
+    queryFn: () => members.actionState(username!),
+    enabled: isHydrated && hasWebSession && Boolean(username) && enabled,
+    staleTime: 60 * 1000,
+  });
+}
+
+export function useToggleFollowMember(username: string) {
+  const queryClient = useQueryClient();
+  const key = v2exKeys.memberActionState(username);
+
+  return useMutation({
+    mutationFn: (params: { currentlyFollowing: boolean; memberId?: number }) =>
+      members.toggleFollow(username, params.currentlyFollowing, params.memberId),
+    onMutate: async ({ currentlyFollowing }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<MemberActionState>(key);
+      queryClient.setQueryData<MemberActionState>(key, (prev) => ({
+        memberId: prev?.memberId,
+        once: prev?.once,
+        isFollowing: !currentlyFollowing,
+      }));
+      return { previous };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(key, ctx.previous);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+export function useSearchTopics(query: string, sort: SearchSortMode = 'sumup') {
+  const trimmed = query.trim();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.searchTopics(trimmed, sort),
+    queryFn: ({ pageParam }) => search.topics(trimmed, pageParam, sort),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: trimmed.length > 0,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}

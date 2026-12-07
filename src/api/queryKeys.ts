@@ -1,0 +1,30 @@
+export const v2exKeys = {
+  all: ['v2ex'] as const,
+  token: () => [...v2exKeys.all, 'token'] as const,
+  me: () => [...v2exKeys.all, 'me'] as const,
+  feeds: () => [...v2exKeys.all, 'feed'] as const,
+  feed: (feedKey: string, isAuthenticated: boolean) =>
+    [...v2exKeys.feeds(), feedKey, isAuthenticated ? 'v2' : 'v1'] as const,
+  nodes: () => [...v2exKeys.all, 'node'] as const,
+  allNodes: () => [...v2exKeys.nodes(), 'all'] as const,
+  node: (nodeName: string) => [...v2exKeys.nodes(), nodeName] as const,
+  nodeTopics: (nodeName: string, isAuthenticated: boolean) =>
+    [...v2exKeys.nodes(), nodeName, 'topics', isAuthenticated ? 'v2' : 'v1'] as const,
+  topics: () => [...v2exKeys.all, 'topic'] as const,
+  topic: (topicId: number) => [...v2exKeys.topics(), topicId] as const,
+  topicActionState: (topicId: number) => [...v2exKeys.topics(), topicId, 'actionState'] as const,
+  topicReplies: (topicId: number, isAuthenticated: boolean) =>
+    [...v2exKeys.topics(), topicId, 'replies', isAuthenticated ? 'v2' : 'v1'] as const,
+  notifications: () => [...v2exKeys.all, 'notifications'] as const,
+  member: (username: string) => [...v2exKeys.all, 'member', username] as const,
+  memberActionState: (username: string) =>
+    [...v2exKeys.all, 'member', username, 'actionState'] as const,
+  memberTopics: (username: string) => [...v2exKeys.all, 'member', username, 'topics'] as const,
+  memberReplies: (username: string) => [...v2exKeys.all, 'member', username, 'replies'] as const,
+  favoriteTopics: () => [...v2exKeys.all, 'my', 'favoriteTopics'] as const,
+  favoriteNodes: () => [...v2exKeys.all, 'my', 'favoriteNodes'] as const,
+  balance: () => [...v2exKeys.all, 'my', 'balance'] as const,
+  checkinStatus: () => [...v2exKeys.all, 'my', 'checkinStatus'] as const,
+  searchTopics: (query: string, sort: 'sumup' | 'created') =>
+    [...v2exKeys.all, 'search', query, sort] as const,
+} as const;

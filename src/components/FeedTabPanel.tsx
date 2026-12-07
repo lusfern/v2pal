@@ -1,0 +1,157 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { router } from 'expo-router';
+import React, { useCallback, useMemo } from 'react';
+import { RefreshControl, StyleSheet } from 'react-native';
+import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useTopicsFeed, v2exKeys, type TopicSummary } from '@/api';
+import { EmptyState } from '@/components/EmptyState';
+import { ListFooter } from '@/components/ListFooter';
+import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { useAuth } from '@/store/AuthProvider';
+import { useModeration } from '@/store/ModerationProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { spacing } from '@/theme/tokens';
+
+/** 非热门 Tab 下拉刷新时，联动刷新顶部「今日热议」的最小冷却间隔，避免连续下拉触发限流 */
+const HOT_PULL_REFRESH_COOLDOWN_MS = 30 * 1000;
+
+interface FeedTabPanelProps {
+  feedKey: string;
+}
+
+export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
+  const { colors, viewMode } = useAppTheme();
+  const { hasToken } = useAuth();
+  const { isUserBlocked, isTopicHidden } = useModeration();
+  const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
+
+  const {
+    data,
+    isLoading,
+    isRefetching,
+    isFetchingNextPage,
+    hasNextPage,
+    error,
+    refetch,
+    fetchNextPage,
+  } = useTopicsFeed(feedKey);
+
+  const handleRefresh = useCallback(() => {
+    void refetch();
+
+    if (feedKey !== 'hot') {
+      const hotKey = v2exKeys.feed('hot', hasToken);
+      const hotState = queryClient.getQueryState(hotKey);
+      const isFetching = hotState?.fetchStatus === 'fetching';
+      const isCoolingDown =
+        hotState?.status === 'success' &&
+        Date.now() - hotState.dataUpdatedAt < HOT_PULL_REFRESH_COOLDOWN_MS;
+
+      if (!isFetching && !isCoolingDown) {
+        void queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
+      }
+    }
+  }, [feedKey, hasToken, queryClient, refetch]);
+
+  const topics = useMemo<TopicSummary[]>(() => {
+    const all = data?.pages.flatMap((p) => p.items) ?? [];
+    const seen = new Set<number>();
+    return all.filter((item) => {
+      if (seen.has(item.id)) return false;
+      if (isTopicHidden(item.id)) return false;
+      if (isUserBlocked(item.member?.username)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [data, isTopicHidden, isUserBlocked]);
+
+  const handleOpenTopic = (topic: TopicSummary) => {
+    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
+  };
+
+  const handleOpenNode = (nodeName: string) => {
+    router.push({ pathname: '/node/[name]', params: { name: nodeName } });
+  };
+
+  const handleOpenMember = (username: string) => {
+    router.push({ pathname: '/member/[username]', params: { username } });
+  };
+
+  return (
+    <TabLegendList
+      data={topics}
+      keyExtractor={(item) => String(item.id)}
+      recycleItems
+      estimatedItemSize={viewMode === 'card' ? 116 : 84}
+      style={{ backgroundColor: colors.canvas }}
+      contentContainerStyle={[
+        viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
+        { paddingBottom: insets.bottom + spacing.lg },
+      ]}
+      refreshControl={
+        <RefreshControl
+          refreshing={isRefetching && !isFetchingNextPage}
+          onRefresh={handleRefresh}
+          tintColor={colors.brand}
+        />
+      }
+      renderItem={({ item }) => (
+        <TopicCard
+          topic={item}
+          onPress={handleOpenTopic}
+          onPressNode={handleOpenNode}
+          onPressMember={handleOpenMember}
+        />
+      )}
+      onEndReached={() => {
+        if (hasNextPage && !isFetchingNextPage) {
+          void fetchNextPage();
+        }
+      }}
+      onEndReachedThreshold={0.4}
+      ListEmptyComponent={
+        isLoading || isRefetching ? (
+          <TopicListSkeleton count={6} />
+        ) : error ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="加载失败"
+            description={error instanceof Error ? error.message : '请检查网络后重试'}
+            actionLabel="重新加载"
+            onAction={() => void refetch()}
+          />
+        ) : (
+          <EmptyState
+            icon="newspaper-outline"
+            title="暂无主题"
+            description="稍后下拉刷新试试"
+          />
+        )
+      }
+      ListFooterComponent={
+        <ListFooter
+          isLoadingMore={isFetchingNextPage}
+          hasMore={Boolean(hasNextPage)}
+          hasItems={topics.length > 0}
+        />
+      }
+    />
+  );
+}
+
+const styles = StyleSheet.create({
+  cardListContent: {
+    paddingVertical: spacing.sm,
+  },
+  classicListContent: {
+    paddingBottom: spacing.lg,
+  },
+  footerLoading: {
+    paddingVertical: spacing.lg,
+    alignItems: 'center',
+  },
+});

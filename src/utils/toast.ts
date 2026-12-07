@@ -1,0 +1,73 @@
+import * as Burnt from 'burnt';
+
+interface ToastSuccessOptions {
+  message?: string;
+  /** Optional iOS SF Symbol name for custom icon toast */
+  iosIcon?: string;
+  /** Custom icon tint color on iOS */
+  iosIconColor?: string;
+  duration?: number;
+}
+
+export function toastSuccess(title: string, options: ToastSuccessOptions = {}): void {
+  const { message, iosIcon, iosIconColor, duration = 2 } = options;
+  try {
+    if (iosIcon) {
+      Burnt.toast({
+        title,
+        message,
+        preset: 'custom',
+        icon: {
+          ios: {
+            name: iosIcon,
+            color: iosIconColor ?? '#34C759',
+          },
+        },
+        haptic: 'success',
+        from: 'top',
+        duration,
+      });
+    } else {
+      Burnt.toast({
+        title,
+        message,
+        preset: 'done',
+        haptic: 'success',
+        from: 'top',
+        duration,
+      });
+    }
+  } catch {
+    // Ignore when native module is unavailable in an older dev build
+  }
+}
+
+export function toastError(title: string, message?: string, duration = 2.5): void {
+  try {
+    Burnt.toast({
+      title,
+      message,
+      preset: 'error',
+      haptic: 'error',
+      from: 'top',
+      duration,
+    });
+  } catch {
+    // Ignore when native module is unavailable
+  }
+}
+
+export function toastInfo(title: string, message?: string, duration = 2): void {
+  try {
+    Burnt.toast({
+      title,
+      message,
+      preset: 'none',
+      haptic: 'none',
+      from: 'top',
+      duration,
+    });
+  } catch {
+    // Ignore when native module is unavailable
+  }
+}

@@ -1,0 +1,668 @@
+import { clearNativeCookies, getWebSession, requestWeb, V2exApiError } from '@/api/client';
+import {
+  parseBalanceFromHtml,
+  parseDailyCheckinAmountFromBalanceHtml,
+  parseDailyMissionHtml,
+  parseMemberRepliesHtml,
+  parseMyNodesHtml,
+  parseOnceFromHtml,
+  parseTopicRepliesHtml,
+  parseWebNotificationsHtml,
+  parseWebTopicsHtml,
+  parseWebUserFromHtml,
+  stripHtml,
+  type BalanceInfo,
+  type DailyCheckinResult,
+  type DailyCheckinStatus,
+} from '@/api/parsers';
+import type {
+  MemberRepliesResult,
+  NodeSummary,
+  NotificationItem,
+  PaginatedResult,
+  Reply,
+  TopicSummary,
+} from '@/api/types';
+
+export interface TopicActionState {
+  once?: string;
+  isCollected: boolean;
+  isThanked: boolean;
+  thankedReplyIds: number[];
+  replyThanksMap: Record<number, number>;
+}
+
+export interface MemberActionState {
+  memberId?: number;
+  once?: string;
+  isFollowing: boolean;
+}
+
+export interface CreateTopicParams {
+  title: string;
+  content: string;
+  nodeName: string;
+  syntax?: 'default' | 'markdown';
+}
+
+export type SearchSortMode = 'sumup' | 'created';
+
+interface Sov2exHit {
+  _id: string;
+  _source: {
+    id: number;
+    title: string;
+    content?: string;
+    member?: string;
+    replies?: number;
+    created?: string;
+  };
+}
+
+interface Sov2exResponse {
+  total?: number;
+  hits?: Sov2exHit[];
+}
+
+const SEARCH_PAGE_SIZE = 20;
+
+function isCloudflareChallenge(html: string): boolean {
+  return (
+    html.includes('cf-browser-verification') ||
+    html.includes('challenge-platform') ||
+    /<title>\s*Just a moment/i.test(html)
+  );
+}
+
+function assertNotCloudflare(html: string, hint = '网页请求触发了 Cloudflare 验证，请稍后重试'): void {
+  if (isCloudflareChallenge(html)) {
+    throw new V2exApiError(hint, 403, 'API_ERROR');
+  }
+}
+
+function isTwoFactorPage(html: string): boolean {
+  return (
+    /<title>[^<]*两步验证[^<]*<\/title>/i.test(html) ||
+    /action=["']\/2fa["']/i.test(html)
+  );
+}
+
+function assertWebLoggedIn(html: string): void {
+  if (isTwoFactorPage(html)) {
+    throw new V2exApiError(
+      '当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证',
+      401,
+      'UNAUTHORIZED',
+    );
+  }
+  if (html.includes('/signin') && !html.includes('/signout')) {
+    throw new V2exApiError('网页登录态已过期，请重新登录', 401, 'UNAUTHORIZED');
+  }
+}
+
+function assertAjaxSuccessJson(resText: string, fallbackMessage: string): void {
+  let parsed: { success?: boolean; message?: string } | null = null;
+  try {
+    parsed = JSON.parse(resText) as { success?: boolean; message?: string };
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || parsed.success !== true) {
+    throw new V2exApiError(parsed?.message || fallbackMessage, 400, 'API_ERROR');
+  }
+}
+
+/**
+ * 网页端 & 第三方公开通道（参考 liaoliao666/v2ex 网页服务方式）：
+ * 承接官方 API 未提供的能力（发帖、用户历史回复、全站搜索）及无 Token 时的分页/提醒/回复兜底。
+ */
+export const web = {
+  auth: {
+    /** GET / 解析当前网页登录状态与 once */
+    async sessionStatus(): Promise<{ username?: string; avatar?: string; once?: string }> {
+      const html = await requestWeb('/');
+      return parseWebUserFromHtml(html);
+    },
+
+    /** GET /signout?once=:once 退出网页登录态并清理原生 Cookie */
+    async signout(): Promise<void> {
+      try {
+        let once: string | undefined;
+        try {
+          const html = await requestWeb('/');
+          once = parseOnceFromHtml(html);
+        } catch {
+          once = getWebSession()?.once;
+        }
+        if (once) {
+          await requestWeb(`/signout?once=${encodeURIComponent(once)}`, {
+            method: 'GET',
+            refererPath: '/',
+          });
+        }
+      } catch {
+        // Best-effort remote signout; local cookies and session will still be cleared
+      } finally {
+        await clearNativeCookies();
+      }
+    },
+  },
+
+  topics: {
+    /** GET /recent?p=:page */
+    async recent(page = 1): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/recent?p=${page}`);
+      return parseWebTopicsHtml(html, page);
+    },
+
+    /** GET /go/:nodeName?p=:page */
+    async byNode(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`);
+      return parseWebTopicsHtml(html, page, { name: nodeName });
+    },
+
+    /** GET /member/:username/topics?p=:page */
+    async byUsername(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/member/${encodeURIComponent(username)}/topics?p=${page}`);
+      return parseWebTopicsHtml(html, page);
+    },
+
+    /** POST /new/:nodeName 发布新主题 */
+    async create({
+      title,
+      content,
+      nodeName,
+      syntax = 'default',
+    }: CreateTopicParams): Promise<{ topicId?: number }> {
+      const writeHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`);
+      if (writeHtml.includes('/signin') && !writeHtml.includes('/signout')) {
+        throw new V2exApiError('网页登录态已过期，请重新登录', 401, 'UNAUTHORIZED');
+      }
+
+      const once = parseOnceFromHtml(writeHtml);
+      if (!once) {
+        throw new V2exApiError('无法获取发帖凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`, {
+        method: 'POST',
+        formBody: {
+          title: title.trim(),
+          content: content.trim(),
+          syntax: syntax === 'markdown' ? '1' : '0',
+          once,
+        },
+        refererPath: `/new/${encodeURIComponent(nodeName)}`,
+      });
+
+      const problemMatch = resHtml.match(/<div class="problem">([\s\S]*?)<\/div>/i);
+      if (problemMatch) {
+        const reason = stripHtml(problemMatch[1]).replace(/\s+/g, ' ').trim();
+        throw new V2exApiError(reason || '发帖被 V2EX 拒绝，请检查内容后重试', 400, 'API_ERROR');
+      }
+
+      const topicMatch =
+        resHtml.match(/<link[^>]+rel="canonical"[^>]+href="[^"]*\/t\/(\d+)"/i) ||
+        resHtml.match(/action="\/t\/(\d+)"/i);
+      const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
+
+      return { topicId };
+    },
+
+    /** GET /t/:topicId?p=:page 网页 HTML 解析主题回复列表 */
+    async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
+      const path = page > 1 ? `/t/${topicId}?p=${page}` : `/t/${topicId}`;
+      const html = await requestWeb(path);
+      if (
+        html.includes('cf-browser-verification') ||
+        html.includes('challenge-platform') ||
+        /<title>\s*Just a moment/i.test(html)
+      ) {
+        throw new V2exApiError(
+          '网页请求触发了 Cloudflare 验证，请稍后重试或配置 API Token',
+          403,
+          'API_ERROR',
+        );
+      }
+      return parseTopicRepliesHtml(html, page);
+    },
+
+    /** POST /t/:topicId 发表主题回复 */
+    async reply(topicId: number, content: string): Promise<Reply> {
+      const topicHtml = await requestWeb(`/t/${topicId}`);
+      const once = parseOnceFromHtml(topicHtml);
+      if (!once) {
+        throw new V2exApiError('网页登录态已失效或无法获取 once，请重新登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resHtml = await requestWeb(`/t/${topicId}`, {
+        method: 'POST',
+        formBody: {
+          content,
+          once,
+        },
+        refererPath: `/t/${topicId}`,
+      });
+
+      if (resHtml.includes('problem') && resHtml.includes('请解决以下问题')) {
+        throw new V2exApiError('回复提交被 V2EX 拒绝，请检查内容或稍后再试', 400, 'API_ERROR');
+      }
+
+      const session = getWebSession();
+      return {
+        id: Date.now(),
+        content,
+        created: Math.floor(Date.now() / 1000),
+        member: {
+          username: session?.username ?? '我',
+          avatar: session?.avatar,
+        },
+      };
+    },
+
+    /** GET /t/:topicId 解析当前用户对该主题的收藏、感谢及回复感谢状态 */
+    async actionState(topicId: number): Promise<TopicActionState> {
+      const html = await requestWeb(`/t/${topicId}`);
+      const once = parseOnceFromHtml(html);
+      const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
+
+      const topicThankBlock =
+        html.match(/<div[^>]+id=["']topic_thank["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '';
+      const isThanked =
+        /class=["'][^"']*\btopic_thanked\b[^"']*["']/i.test(html) ||
+        /(?:感谢已发送|thanked)/i.test(topicThankBlock);
+
+      const parsedReplies = parseTopicRepliesHtml(html, 1);
+      const thankedReplyIds: number[] = [];
+      const replyThanksMap: Record<number, number> = {};
+      for (const reply of parsedReplies.items) {
+        if (reply.thanked) {
+          thankedReplyIds.push(reply.id);
+        }
+        if (typeof reply.thanks === 'number' && reply.thanks > 0) {
+          replyThanksMap[reply.id] = reply.thanks;
+        }
+      }
+
+      return { once, isCollected, isThanked, thankedReplyIds, replyThanksMap };
+    },
+
+    /** GET /favorite/topic/:id 或 /unfavorite/topic/:id 收藏/取消收藏主题 */
+    async toggleFavorite(
+      topicId: number,
+      currentlyCollected: boolean,
+      _onceOverride?: string,
+    ): Promise<boolean> {
+      const pageHtml = await requestWeb(`/t/${topicId}`);
+      assertNotCloudflare(pageHtml);
+      assertWebLoggedIn(pageHtml);
+
+      const expectedCollected = !currentlyCollected;
+      const unfavoriteRegex = new RegExp(`\\/unfavorite\\/topic\\/${topicId}\\b`, 'i');
+      const favoriteRegex = new RegExp(`\\/favorite\\/topic\\/${topicId}\\b`, 'i');
+
+      // 页面实际状态已与目标一致时直接返回
+      if (expectedCollected && unfavoriteRegex.test(pageHtml)) {
+        return true;
+      }
+      if (!expectedCollected && favoriteRegex.test(pageHtml) && !unfavoriteRegex.test(pageHtml)) {
+        return false;
+      }
+
+      const freshOnce = parseOnceFromHtml(pageHtml);
+      const favHrefMatch = pageHtml.match(
+        new RegExp(`href=["'](\\/(?:un)?favorite\\/topic\\/${topicId}[^"']*)["']`, 'i'),
+      );
+      if (!freshOnce && !favHrefMatch?.[1]) {
+        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const actionType: 'unfavorite' | 'favorite' = currentlyCollected
+        ? 'unfavorite'
+        : 'favorite';
+      const requestPath =
+        favHrefMatch?.[1] && favHrefMatch[1].includes(`/${actionType}/topic/${topicId}`)
+          ? favHrefMatch[1].replace(/&amp;/g, '&')
+          : `/${actionType}/topic/${topicId}?once=${encodeURIComponent(freshOnce!)}`;
+
+      const resHtml = await requestWeb(requestPath, {
+        method: 'GET',
+        refererPath: `/t/${topicId}`,
+      });
+
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+
+      const nowCollected = unfavoriteRegex.test(resHtml);
+      const nowUncollected = favoriteRegex.test(resHtml) && !nowCollected;
+      if ((expectedCollected && !nowCollected) || (!expectedCollected && !nowUncollected)) {
+        throw new V2exApiError(
+          expectedCollected ? '收藏操作未生效，请刷新后重试' : '取消收藏未生效，请刷新后重试',
+          400,
+          'API_ERROR',
+        );
+      }
+
+      return expectedCollected;
+    },
+
+    /** POST /thank/topic/:id?once=:once 感谢主题作者 */
+    async thank(topicId: number, _onceOverride?: string): Promise<void> {
+      const html = await requestWeb(`/t/${topicId}`);
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+
+      const once = parseOnceFromHtml(html);
+      if (!once) {
+        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resText = await requestWeb(`/thank/topic/${topicId}?once=${encodeURIComponent(once)}`, {
+        method: 'POST',
+        refererPath: `/t/${topicId}`,
+        isAjax: true,
+      });
+
+      assertNotCloudflare(resText);
+      assertWebLoggedIn(resText);
+      assertAjaxSuccessJson(resText, '感谢操作未生效，请刷新后重试');
+    },
+
+    /** POST /thank/reply/:replyId?once=:once 感谢指定回复 */
+    async thankReply(
+      topicId: number,
+      replyId: number,
+      _onceOverride?: string,
+    ): Promise<void> {
+      const html = await requestWeb(`/t/${topicId}`);
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+
+      const once = parseOnceFromHtml(html);
+      if (!once) {
+        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resText = await requestWeb(
+        `/thank/reply/${replyId}?once=${encodeURIComponent(once)}`,
+        {
+          method: 'POST',
+          refererPath: `/t/${topicId}`,
+          isAjax: true,
+        },
+      );
+
+      assertNotCloudflare(resText);
+      assertWebLoggedIn(resText);
+      assertAjaxSuccessJson(resText, '感谢回复未生效，请刷新后重试');
+    },
+  },
+
+  members: {
+    /** GET /member/:username/replies?p=:page */
+    async replies(username: string, page = 1): Promise<MemberRepliesResult> {
+      const html = await requestWeb(`/member/${encodeURIComponent(username)}/replies?p=${page}`);
+      return parseMemberRepliesHtml(html, page);
+    },
+
+    /** GET /my/topics?p=:page 我收藏的主题 */
+    async favoriteTopics(page = 1): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/my/topics?p=${page}`);
+      assertWebLoggedIn(html);
+      return parseWebTopicsHtml(html, page);
+    },
+
+    /** GET /my/nodes 我收藏的节点 */
+    async favoriteNodes(): Promise<NodeSummary[]> {
+      const html = await requestWeb('/my/nodes');
+      assertWebLoggedIn(html);
+      return parseMyNodesHtml(html);
+    },
+
+    /** GET /member/:username 解析当前用户对该成员的关注状态与 once */
+    async actionState(username: string): Promise<MemberActionState> {
+      const html = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      assertWebLoggedIn(html);
+      const followMatch = html.match(/\/(un)?follow\/(\d+)\?once=(\d+)/i);
+      const isFollowing = Boolean(followMatch?.[1]) || /\/unfollow\/\d+/i.test(html);
+      const memberId = followMatch?.[2] ? Number(followMatch[2]) : undefined;
+      const once = followMatch?.[3] ?? parseOnceFromHtml(html);
+      return { memberId, once, isFollowing };
+    },
+
+    /** GET /follow/:memberId?once=:once 或 /unfollow/:memberId?once=:once 关注/取消关注用户 */
+    async toggleFollow(
+      username: string,
+      currentlyFollowing: boolean,
+      memberIdOverride?: number,
+    ): Promise<boolean> {
+      const pageHtml = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      assertWebLoggedIn(pageHtml);
+
+      const actionType: 'unfollow' | 'follow' = currentlyFollowing ? 'unfollow' : 'follow';
+      const exactMatch = pageHtml.match(
+        new RegExp(`(\\/${actionType}\\/\\d+\\?once=\\d+)`, 'i'),
+      );
+      const anyFollowMatch = pageHtml.match(/\/(?:un)?follow\/(\d+)\?once=(\d+)/i);
+
+      let requestPath: string;
+      if (exactMatch?.[1]) {
+        requestPath = exactMatch[1];
+      } else {
+        const resolvedId = anyFollowMatch?.[1]
+          ? Number(anyFollowMatch[1])
+          : memberIdOverride;
+        const freshOnce = anyFollowMatch?.[2] ?? parseOnceFromHtml(pageHtml);
+        if (!resolvedId || !freshOnce) {
+          throw new V2exApiError('无法获取关注操作凭证，请刷新后重试', 400, 'API_ERROR');
+        }
+        requestPath = `/${actionType}/${resolvedId}?once=${encodeURIComponent(freshOnce)}`;
+      }
+
+      const resHtml = await requestWeb(requestPath, {
+        method: 'GET',
+        refererPath: `/member/${encodeURIComponent(username)}`,
+      });
+      assertWebLoggedIn(resHtml);
+
+      return !currentlyFollowing;
+    },
+
+    /** GET / 或 /balance 解析当前账号金/银/铜币余额 */
+    async balance(): Promise<BalanceInfo | null> {
+      const homeHtml = await requestWeb('/');
+      assertWebLoggedIn(homeHtml);
+      const fromHome = parseBalanceFromHtml(homeHtml);
+      if (fromHome) {
+        return fromHome;
+      }
+
+      const balanceHtml = await requestWeb('/balance');
+      assertWebLoggedIn(balanceHtml);
+      return parseBalanceFromHtml(balanceHtml);
+    },
+
+    /** GET /mission/daily 检查当前账号今日签到状态 */
+    async checkinStatus(): Promise<DailyCheckinStatus> {
+      const html = await requestWeb('/mission/daily');
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+      return parseDailyMissionHtml(html);
+    },
+
+    /**
+     * 每日签到领取铜币（参考 liaoliao666/v2ex servicies/member.ts checkin）：
+     * 1. GET /mission/daily 解析领取链接 `/mission/daily/redeem?once=...`
+     * 2. GET /mission/daily/redeem?once=... 验证 `li.fa.fa-ok-sign` / 领取成功标记
+     * 3. GET /balance 解析最新一条「每日登录」奖励铜币数与最新余额
+     */
+    async checkin(): Promise<DailyCheckinResult> {
+      const missionHtml = await requestWeb('/mission/daily');
+      assertNotCloudflare(missionHtml);
+      assertWebLoggedIn(missionHtml);
+
+      const status = parseDailyMissionHtml(missionHtml);
+      if (!status.redeemPath) {
+        if (status.checkedIn) {
+          return {
+            checkedIn: true,
+            alreadyCheckedIn: true,
+            amount: 0,
+            streakDays: status.streakDays,
+          };
+        }
+        throw new V2exApiError('未能获取签到链接，请稍后重试', 400, 'API_ERROR');
+      }
+
+      const redeemHtml = await requestWeb(status.redeemPath, {
+        method: 'GET',
+        refererPath: '/mission/daily',
+      });
+      assertNotCloudflare(redeemHtml);
+      assertWebLoggedIn(redeemHtml);
+
+      const redeemedStatus = parseDailyMissionHtml(redeemHtml);
+      if (!redeemedStatus.checkedIn) {
+        throw new V2exApiError('签到失败，请稍后重试', 400, 'API_ERROR');
+      }
+
+      let amount = 0;
+      let balance: BalanceInfo | null = null;
+      try {
+        const balanceHtml = await requestWeb('/balance', {
+          refererPath: '/mission/daily',
+        });
+        assertNotCloudflare(balanceHtml);
+        assertWebLoggedIn(balanceHtml);
+        amount = parseDailyCheckinAmountFromBalanceHtml(balanceHtml);
+        balance = parseBalanceFromHtml(balanceHtml);
+      } catch {
+        // 签到已成功，忽略余额页查询异常
+      }
+
+      return {
+        checkedIn: true,
+        alreadyCheckedIn: false,
+        amount,
+        streakDays: redeemedStatus.streakDays ?? status.streakDays,
+        balance,
+      };
+    },
+  },
+
+  notifications: {
+    /** GET /notifications?p=:page */
+    async list(page = 1): Promise<PaginatedResult<NotificationItem>> {
+      const path = page > 1 ? `/notifications?p=${page}` : '/notifications';
+      const html = await requestWeb(path);
+      if (
+        html.includes('cf-browser-verification') ||
+        html.includes('challenge-platform') ||
+        /<title>\s*Just a moment/i.test(html)
+      ) {
+        throw new V2exApiError(
+          '网页请求触发了 Cloudflare 验证，请稍后重试或绑定 API Token',
+          403,
+          'API_ERROR',
+        );
+      }
+      assertWebLoggedIn(html);
+      return parseWebNotificationsHtml(html, page);
+    },
+
+    /** POST /delete/notification/:id?once=:once */
+    async remove(notificationId: number, _onceOverride?: string): Promise<void> {
+      const html = await requestWeb('/notifications');
+      assertNotCloudflare(html, '网页请求触发了 Cloudflare 验证，请稍后重试或绑定 API Token');
+      assertWebLoggedIn(html);
+
+      const itemOnceMatch = html.match(
+        new RegExp(`deleteNotification\\(${notificationId},\\s*['"]?(\\d+)['"]?\\)`, 'i'),
+      );
+      const once = itemOnceMatch?.[1] ?? parseOnceFromHtml(html);
+      if (!once) {
+        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resText = await requestWeb(
+        `/delete/notification/${notificationId}?once=${encodeURIComponent(once)}`,
+        {
+          method: 'POST',
+          refererPath: '/notifications',
+          isAjax: true,
+        },
+      );
+
+      assertNotCloudflare(resText);
+      assertWebLoggedIn(resText);
+
+      const trimmed = resText.trim();
+      if (trimmed.startsWith('{')) {
+        let parsed: { success?: boolean; message?: string } | null = null;
+        try {
+          parsed = JSON.parse(trimmed) as { success?: boolean; message?: string };
+        } catch {
+          throw new V2exApiError('删除提醒响应异常，请刷新后重试', 400, 'API_ERROR');
+        }
+        if (parsed.success === false) {
+          throw new V2exApiError(parsed.message || '删除提醒失败，请刷新后重试', 400, 'API_ERROR');
+        }
+      } else if (
+        /<(?:!doctype|html|head|body)\b/i.test(trimmed) ||
+        new RegExp(`id=["']n_${notificationId}["']`, 'i').test(trimmed)
+      ) {
+        throw new V2exApiError('删除提醒未生效，请刷新后重试', 400, 'API_ERROR');
+      }
+    },
+  },
+
+  search: {
+    /** GET https://www.sov2ex.com/api/search */
+    async topics(
+      query: string,
+      page = 1,
+      sort: SearchSortMode = 'sumup',
+    ): Promise<PaginatedResult<TopicSummary>> {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        return { items: [], page: 1, hasMore: false, source: 'web' };
+      }
+
+      const from = (page - 1) * SEARCH_PAGE_SIZE;
+      const url = `https://www.sov2ex.com/api/search?q=${encodeURIComponent(trimmed)}&from=${from}&size=${SEARCH_PAGE_SIZE}&sort=${sort}`;
+
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+      });
+
+      if (!res.ok) {
+        throw new V2exApiError(`搜索服务暂不可用 (${res.status})`, res.status, 'API_ERROR');
+      }
+
+      const json = (await res.json()) as Sov2exResponse;
+      const hits = json.hits ?? [];
+      const total = json.total ?? 0;
+
+      const items: TopicSummary[] = hits.map((hit) => {
+        const src = hit._source;
+        const parsedTime = src.created ? Date.parse(src.created) : NaN;
+        const created = Number.isNaN(parsedTime) ? 0 : Math.floor(parsedTime / 1000);
+        return {
+          id: src.id || Number(hit._id),
+          title: src.title ?? '',
+          content: src.content,
+          replies: src.replies ?? 0,
+          created,
+          member: src.member ? { username: src.member } : undefined,
+        };
+      });
+
+      return {
+        items,
+        page,
+        hasMore: from + items.length < total && items.length >= SEARCH_PAGE_SIZE,
+        source: 'web',
+      };
+    },
+  },
+} as const;

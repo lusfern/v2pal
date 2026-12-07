@@ -1,0 +1,45 @@
+# EAS Build ignore rules (overrides .gitignore for EAS archives)
+# Intentionally includes .env*.local so local/EAS builds read EXPO_PUBLIC_* variables.
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# typescript
+*.tsbuildinfo
+
+example
+
+# generated native folders
+/ios
+/android
+
+AGENTS.md
+DESIGN*.md
+*.ipa

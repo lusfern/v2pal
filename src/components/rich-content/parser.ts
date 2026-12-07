@@ -1,0 +1,595 @@
+import { decodeHtmlEntities, stripHtml } from '@/api';
+
+const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
+
+const IMAGE_EXT_REGEX =
+  /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg)(?:[?#][^\s]*|![^\s]*)?$/i;
+
+const TRAILING_PUNCT_REGEX = /[.,;:!?)}\]>，。；：！？）】》」』]+$/;
+
+// Matches a Markdown link/image destination: either <...> or balanced single-level parentheses
+const MD_DEST_PATTERN = '(?:<[^<>\\n]+>|(?:[^()\\n]|\\([^()\\n]*\\))+)';
+
+// Matches fenced code blocks, inline code, HTML <a><img></a>, raw HTML <img>,
+// linked markdown images [![alt](img)](link), markdown images ![alt](img),
+// markdown links [text](url), bare http(s) URLs, or /go/<node> paths
+const PREPROCESS_REGEX = new RegExp(
+  [
+    '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
+    '(<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*<\\/a>)',
+    '(<img\\b[^>]*>)',
+    `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(\\[[^\\]]+\\]\\(${MD_DEST_PATTERN}\\))`,
+    '(https?:\\/\\/[^\\s<>"{}|\\\\^`[\\]，。；：、！？（）【】《》「」『』]+)',
+    '(\\/go\\/[a-zA-Z0-9_-]+)',
+  ].join('|'),
+  'gi',
+);
+
+const LINKED_MD_IMAGE_EXACT_REGEX = new RegExp(
+  `^\\[!\\[([^\\]]*)\\]\\((${MD_DEST_PATTERN})\\)\\]\\((${MD_DEST_PATTERN})\\)$`,
+);
+
+const MD_IMAGE_EXACT_REGEX = new RegExp(`^!\\[([^\\]]*)\\]\\((${MD_DEST_PATTERN})\\)$`);
+
+const LINE_IMAGE_TOKEN_REGEX = new RegExp(
+  [
+    '(`[^`\\n]+`)',
+    `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
+  ].join('|'),
+  'g',
+);
+
+const EXTRACT_IMAGE_REGEX = new RegExp(
+  [
+    '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
+    `!\\[[^\\]]*\\]\\((${MD_DEST_PATTERN})\\)`,
+  ].join('|'),
+  'gi',
+);
+
+const IMAGE_HOST_VIEWER_DOMAINS = [
+  'postimg.cc',
+  'postimages.org',
+  'ibb.co',
+  'imgbb.com',
+  'sm.ms',
+  'loli.net',
+  'imgur.com',
+  'imgse.com',
+  'imgtu.com',
+  'imgloc.com',
+  'z4a.net',
+  'picui.cn',
+  'freeimage.host',
+  'iili.io',
+  'catbox.moe',
+  'imgurl.org',
+  'picgo.net',
+  'imgchr.com',
+  'tuchuang.org',
+  'bmp.ovh',
+  'sda1.dev',
+  'v2ex.com',
+  'v2ex.co',
+];
+
+const INLINE_EMOJI_PATH_REGEX =
+  /(?:^|\/)(?:twemoji|emoji|emojis|emoticon|emoticons|smiley|smilies|emotions)(?:\/|$)/i;
+
+const SEPARATOR_ONLY_REGEX = /^[\s,，、;；。.|/·•]+$/;
+
+export function isImageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (IMAGE_EXT_REGEX.test(parsed.pathname)) {
+      return true;
+    }
+    const formatParam = parsed.searchParams.get('format') || parsed.searchParams.get('fm');
+    if (formatParam && /^(?:png|jpe?g|gif|webp|avif)$/i.test(formatParam)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return IMAGE_EXT_REGEX.test(url);
+  }
+}
+
+function hostMatchesDomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function isLikelyInlineEmoji(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+
+    if (hostMatchesDomain(host, 'v2ex.com') && pathname.startsWith('/static/img/')) {
+      return true;
+    }
+    if (host === 'img.shields.io' || host === 'badgen.net' || host === 'badge.fury.io') {
+      return true;
+    }
+    if (host === 'face.t.sinajs.cn') {
+      return true;
+    }
+    if (host === 'img.t.sinajs.cn' && pathname.includes('/expression/')) {
+      return true;
+    }
+    if (host === 'abs.twimg.com' && pathname.startsWith('/emoji/')) {
+      return true;
+    }
+    if (
+      (host === 'github.githubassets.com' || host === 'assets-cdn.github.com') &&
+      pathname.includes('/images/icons/emoji/')
+    ) {
+      return true;
+    }
+    return INLINE_EMOJI_PATH_REGEX.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isRedundantImageLink(imgUrl: string, linkUrl: string): boolean {
+  if (!linkUrl) return true;
+  if (linkUrl === imgUrl) return true;
+  if (isImageUrl(linkUrl)) return true;
+
+  try {
+    const host = new URL(linkUrl).hostname.toLowerCase();
+    return IMAGE_HOST_VIEWER_DOMAINS.some((domain) => hostMatchesDomain(host, domain));
+  } catch {
+    return false;
+  }
+}
+
+function stripTrailingPunct(raw: string): { url: string; trailing: string } {
+  let url = raw;
+  let trailing = '';
+
+  const match = url.match(TRAILING_PUNCT_REGEX);
+  if (match) {
+    let suffix = match[0];
+    while (suffix.startsWith(')')) {
+      const openCount = (url.slice(0, url.length - suffix.length).match(/\(/g) ?? []).length;
+      const closeCount = (url.slice(0, url.length - suffix.length).match(/\)/g) ?? []).length;
+      if (openCount > closeCount) {
+        suffix = suffix.slice(1);
+      } else {
+        break;
+      }
+    }
+    if (suffix.length > 0) {
+      url = url.slice(0, url.length - suffix.length);
+      trailing = suffix;
+    }
+  }
+
+  return { url, trailing };
+}
+
+function resolveUrl(rawSrc: string): string {
+  const decoded = decodeHtmlEntities(rawSrc.trim());
+  if (!decoded) return '';
+  if (decoded.startsWith('//')) return `https:${decoded}`;
+  if (decoded.startsWith('/')) return `https://www.v2ex.com${decoded}`;
+  return decoded;
+}
+
+function parseMarkdownDestination(rawDest: string): string {
+  const trimmed = rawDest.trim();
+  if (!trimmed) return '';
+
+  let rawUrl = trimmed;
+  if (trimmed.startsWith('<')) {
+    const closeIdx = trimmed.indexOf('>');
+    if (closeIdx > 1) {
+      rawUrl = trimmed.slice(1, closeIdx).trim();
+    }
+  } else {
+    const spaceIdx = trimmed.search(/\s/);
+    if (spaceIdx > 0) {
+      rawUrl = trimmed.slice(0, spaceIdx);
+    }
+  }
+
+  const resolved = resolveUrl(rawUrl).replace(/ /g, '%20');
+  return /^https?:\/\//i.test(resolved) ? resolved : '';
+}
+
+function formatMarkdownImage(alt: string, url: string): string {
+  const safeAlt = alt.replace(/[\r\n]+/g, ' ').replace(/[[\]]/g, '').trim();
+  return `![${safeAlt}](${url})`;
+}
+
+function extractHtmlAttr(tag: string, attrName: string): string {
+  const regex = new RegExp(
+    `\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>` + '`]+))',
+    'i',
+  );
+  const match = tag.match(regex);
+  return match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
+}
+
+function convertHtmlImgTag(tag: string): string {
+  const src = resolveUrl(extractHtmlAttr(tag, 'src'));
+  if (!src || !/^https?:\/\//i.test(src)) return '';
+  const alt = decodeHtmlEntities(extractHtmlAttr(tag, 'alt'));
+  return formatMarkdownImage(alt, src);
+}
+
+function htmlToMarkdownWithImages(html: string): string {
+  const withMdImages = html.replace(HTML_IMG_TAG_REGEX, (tag) => {
+    const mdImg = convertHtmlImgTag(tag);
+    return mdImg ? `\n${mdImg}\n` : '';
+  });
+  return stripHtml(withMdImages);
+}
+
+function extractHtmlImageUris(html: string): string[] {
+  const uris: string[] = [];
+  const seen = new Set<string>();
+  HTML_IMG_TAG_REGEX.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = HTML_IMG_TAG_REGEX.exec(html)) !== null) {
+    const resolved = resolveUrl(extractHtmlAttr(match[0], 'src'));
+    if (resolved && /^https?:\/\//i.test(resolved) && !seen.has(resolved)) {
+      seen.add(resolved);
+      uris.push(resolved);
+    }
+  }
+  return uris;
+}
+
+function sourceContainsImageUri(source: string, uri: string): boolean {
+  if (source.includes(uri)) return true;
+  const protocolRelative = uri.replace(/^https:/i, '');
+  if (protocolRelative !== uri && source.includes(protocolRelative)) return true;
+  if (uri.includes('&') && source.includes(uri.replace(/&/g, '&amp;'))) return true;
+  return false;
+}
+
+interface LineSegment {
+  type: 'text' | 'image';
+  value: string;
+}
+
+function splitLineOnPromotableImages(text: string): LineSegment[] | null {
+  LINE_IMAGE_TOKEN_REGEX.lastIndex = 0;
+  const segments: LineSegment[] = [];
+  let lastIndex = 0;
+  let hasPromoted = false;
+
+  let match: RegExpExecArray | null;
+  while ((match = LINE_IMAGE_TOKEN_REGEX.exec(text)) !== null) {
+    const [fullMatch, inlineCode, linkedImg, mdImg] = match;
+    if (inlineCode) continue;
+
+    let imgUrl = '';
+    if (linkedImg) {
+      const inner = linkedImg.match(LINKED_MD_IMAGE_EXACT_REGEX);
+      imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
+    } else if (mdImg) {
+      const inner = mdImg.match(MD_IMAGE_EXACT_REGEX);
+      imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
+    }
+
+    if (!imgUrl) continue;
+
+    const beforeText = text.slice(0, match.index).trim();
+    const afterText = text.slice(match.index + fullMatch.length).trim();
+    const sharesLineWithText = beforeText.length > 0 || afterText.length > 0;
+
+    // Keep known small emoji / badge images inline when they sit mid-sentence.
+    if (sharesLineWithText && isLikelyInlineEmoji(imgUrl)) {
+      continue;
+    }
+
+    const preceding = text.slice(lastIndex, match.index);
+    if (preceding.trim()) {
+      segments.push({ type: 'text', value: preceding.trim() });
+    }
+    segments.push({ type: 'image', value: fullMatch });
+    lastIndex = match.index + fullMatch.length;
+    hasPromoted = true;
+  }
+
+  if (!hasPromoted) return null;
+
+  const tail = text.slice(lastIndex);
+  if (tail.trim()) {
+    segments.push({ type: 'text', value: tail.trim() });
+  }
+
+  // Drop pure-separator glue (like `,` / `、` / `。`) sitting between or after promoted images
+  const cleaned: LineSegment[] = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (
+      seg.type === 'text' &&
+      SEPARATOR_ONLY_REGEX.test(seg.value) &&
+      (cleaned[cleaned.length - 1]?.type === 'image' || segments[i + 1]?.type === 'image')
+    ) {
+      continue;
+    }
+    cleaned.push(seg);
+  }
+
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/**
+ * In CommonMark/GFM, EnrichedMarkdownText only routes an image to renderers.image
+ * (BlockImage) when it is the sole child of a paragraph at root or blockquote level.
+ * Any image sharing a line with text, punctuation, or another image falls back to
+ * native inlineImage (24x24px). Promote all non-emoji images into standalone blocks
+ * while preserving fenced code blocks, tables, blockquotes, and list numbering.
+ */
+function promoteBlockImages(markdown: string): string {
+  const lines = markdown.split('\n');
+  const output: string[] = [];
+
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+  let inList = false;
+
+  for (const line of lines) {
+    // Track fenced code blocks so code examples are never modified
+    if (fenceChar) {
+      output.push(line);
+      const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    const openFence = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (openFence && !(openFence[1][0] === '`' && openFence[2].includes('`'))) {
+      fenceChar = openFence[1][0] as '`' | '~';
+      fenceLen = openFence[1].length;
+      inList = false;
+      output.push(line);
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed) {
+      inList = false;
+      output.push(line);
+      continue;
+    }
+
+    // Do not split GFM table rows
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      inList = false;
+      output.push(line);
+      continue;
+    }
+
+    // Blockquote lines (`> ...`, `> > ...`)
+    const quoteMatch = line.match(/^(\s*(?:>\s*)+)(.*)$/);
+    if (quoteMatch) {
+      inList = false;
+      const quotePrefix = quoteMatch[1];
+      const bareQuote = quotePrefix.trimEnd();
+      const body = quoteMatch[2];
+      const segments = splitLineOnPromotableImages(body);
+      if (!segments) {
+        output.push(line);
+        continue;
+      }
+
+      const prefix = quotePrefix.endsWith(' ') ? quotePrefix : `${quotePrefix} `;
+      const joined = segments
+        .map((seg) => `${prefix}${seg.value}`)
+        .join(`\n${bareQuote}\n`);
+      const prevLine = output[output.length - 1];
+      const prevIsQuoteContent =
+        typeof prevLine === 'string' &&
+        prevLine.trimStart().startsWith('>') &&
+        prevLine.trim() !== bareQuote;
+      const leading = segments[0].type === 'image' && prevIsQuoteContent ? `${bareQuote}\n` : '';
+      const trailing = segments[segments.length - 1].type === 'image' ? `\n${bareQuote}` : '';
+      output.push(`${leading}${joined}${trailing}`);
+      continue;
+    }
+
+    // List item lines (`- ...`, `* ...`, `1. ...`, `- [ ] ...`)
+    const listMatch = line.match(/^( *)((?:[-*+]|\d+[.)]) +(?:\[[ xX]\] +)?)(.*)$/);
+    if (listMatch) {
+      inList = true;
+      const listPrefix = `${listMatch[1]}${listMatch[2]}`;
+      const continuationIndent = ' '.repeat(listPrefix.length);
+      const body = listMatch[3];
+      const segments = splitLineOnPromotableImages(body);
+      if (!segments) {
+        output.push(line);
+        continue;
+      }
+
+      const rendered = segments
+        .map((seg, idx) => `${idx === 0 ? listPrefix : continuationIndent}${seg.value}`)
+        .join('\n');
+      output.push(rendered);
+      continue;
+    }
+
+    // Indented continuation line inside an active list item
+    const indentMatch = line.match(/^(\s+)(\S.*)$/);
+    if (inList && indentMatch) {
+      const indent = indentMatch[1];
+      const body = indentMatch[2];
+      const segments = splitLineOnPromotableImages(body);
+      if (!segments) {
+        output.push(line);
+        continue;
+      }
+      output.push(segments.map((seg) => `${indent}${seg.value}`).join('\n'));
+      continue;
+    }
+
+    inList = false;
+
+    const segments = splitLineOnPromotableImages(line);
+    if (!segments) {
+      output.push(line);
+      continue;
+    }
+
+    const joined = segments.map((seg) => seg.value).join('\n\n');
+    const leading = segments[0].type === 'image' ? '\n' : '';
+    const trailing = segments[segments.length - 1].type === 'image' ? '\n' : '';
+    output.push(`${leading}${joined}${trailing}`);
+  }
+
+  return output
+    .join('\n')
+    .replace(/\n((?:>[ \t]*)+)(?:\n\1)+(?=\n|$)/g, '\n$1')
+    .replace(/\n(?:>[ \t]*)+(?=\n(?![ \t]*>)|$)/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Prepare V2EX post/reply content for EnrichedMarkdownText:
+ * 1. Preserves <img src="..."> from HTML payloads (including web-parsed replies and
+ *    raw HTML pasted into Markdown posts) as standard Markdown images.
+ * 2. Unwraps image-host linked images ([![alt](img)](viewer)) and normalizes image syntax.
+ * 3. Promotes bare image URLs outside code/links into ![](url).
+ * 4. Isolates non-emoji images into standalone blocks so they render via BlockImage
+ *    instead of shrinking to 24px inlineImages.
+ */
+export function prepareMarkdownSource(
+  content?: string | null,
+  contentRendered?: string | null,
+): string {
+  const renderedImages = contentRendered ? extractHtmlImageUris(contentRendered) : [];
+  const renderedImageSet = new Set(renderedImages);
+
+  let source = content?.trim() ?? '';
+  if (contentRendered) {
+    if (!source) {
+      source = htmlToMarkdownWithImages(contentRendered);
+    } else if (renderedImages.length > 0) {
+      if (source === stripHtml(contentRendered)) {
+        source = htmlToMarkdownWithImages(contentRendered);
+      } else {
+        const missingImages = renderedImages.filter((uri) => !sourceContainsImageUri(source, uri));
+        if (missingImages.length > 0) {
+          source = `${source}\n\n${missingImages.map((uri) => `![](${uri})`).join('\n\n')}`;
+        }
+      }
+    }
+  }
+
+  if (!source) return '';
+
+  const normalized = source.replace(/\r\n/g, '\n');
+
+  const withMarkdownImages = normalized.replace(
+    PREPROCESS_REGEX,
+    (
+      fullMatch,
+      codeSegment?: string,
+      htmlLinkedImg?: string,
+      htmlImg?: string,
+      linkedMdImg?: string,
+      mdImg?: string,
+      mdLink?: string,
+      bareUrl?: string,
+      goPath?: string,
+      offset?: number,
+      fullStr?: string,
+    ) => {
+      if (codeSegment || mdLink) {
+        return fullMatch;
+      }
+
+      if (htmlLinkedImg) {
+        const imgTagMatch = htmlLinkedImg.match(/<img\b[^>]*>/i);
+        const mdImage = imgTagMatch ? convertHtmlImgTag(imgTagMatch[0]) : '';
+        if (!mdImage) return fullMatch;
+
+        const href = resolveUrl(extractHtmlAttr(htmlLinkedImg, 'href'));
+        const imgSrc = imgTagMatch ? resolveUrl(extractHtmlAttr(imgTagMatch[0], 'src')) : '';
+        if (!href || isRedundantImageLink(imgSrc, href)) {
+          return mdImage;
+        }
+        return `[${mdImage}](${href})`;
+      }
+
+      if (htmlImg) {
+        return convertHtmlImgTag(htmlImg) || fullMatch;
+      }
+
+      if (linkedMdImg) {
+        const parts = linkedMdImg.match(LINKED_MD_IMAGE_EXACT_REGEX);
+        if (!parts) return fullMatch;
+        const alt = parts[1];
+        const imgUrl = parseMarkdownDestination(parts[2]);
+        const linkUrl = parseMarkdownDestination(parts[3]);
+        if (!imgUrl) return fullMatch;
+
+        const normalizedImg = formatMarkdownImage(alt, imgUrl);
+        if (!linkUrl || isRedundantImageLink(imgUrl, linkUrl)) {
+          return normalizedImg;
+        }
+        return `[${normalizedImg}](${linkUrl})`;
+      }
+
+      if (mdImg) {
+        const parts = mdImg.match(MD_IMAGE_EXACT_REGEX);
+        if (!parts) return fullMatch;
+        const imgUrl = parseMarkdownDestination(parts[2]);
+        return imgUrl ? formatMarkdownImage(parts[1], imgUrl) : fullMatch;
+      }
+
+      if (bareUrl) {
+        const { url, trailing } = stripTrailingPunct(bareUrl);
+        if (isImageUrl(url) || renderedImageSet.has(url)) {
+          return `![](${url})${trailing}`;
+        }
+        return fullMatch;
+      }
+
+      if (goPath) {
+        const prevChar =
+          typeof offset === 'number' && offset > 0 && fullStr ? fullStr[offset - 1] : '';
+        if (prevChar && /[a-zA-Z0-9_./:-]/.test(prevChar)) {
+          return fullMatch;
+        }
+        return `[${goPath}](https://www.v2ex.com${goPath})`;
+      }
+
+      return fullMatch;
+    },
+  );
+
+  return promoteBlockImages(withMarkdownImages);
+}
+
+/** Extract all unique image URLs in document order for gallery preview */
+export function extractMarkdownImageUris(markdown: string): string[] {
+  if (!markdown) return [];
+  const uris: string[] = [];
+  const seen = new Set<string>();
+  EXTRACT_IMAGE_REGEX.lastIndex = 0;
+
+  let match: RegExpExecArray | null;
+  while ((match = EXTRACT_IMAGE_REGEX.exec(markdown)) !== null) {
+    if (match[1]) continue; // Skip code blocks & inline code
+    const uri = match[2] ? parseMarkdownDestination(match[2]) : '';
+    if (uri && !seen.has(uri)) {
+      seen.add(uri);
+      uris.push(uri);
+    }
+  }
+  return uris;
+}
