@@ -273,6 +273,9 @@ export interface WebRequestOptions {
   formBody?: Record<string, string>;
   refererPath?: string;
   isAjax?: boolean;
+  includeOrigin?: boolean;
+  skipStoredCookie?: boolean;
+  timeoutMs?: number;
 }
 
 /**
@@ -288,6 +291,7 @@ const WEB_USER_AGENT =
 
 export async function requestWeb(path: string, options: WebRequestOptions = {}): Promise<string> {
   const url = `${runtimeConfig.host}${path}`;
+  const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     Accept: options.isAjax
       ? 'application/json, text/javascript, */*; q=0.01'
@@ -296,13 +300,19 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
     Referer: `${runtimeConfig.host}${options.refererPath ?? path}`,
   };
 
+  if (options.includeOrigin || method === 'POST') {
+    headers.Origin = runtimeConfig.host;
+  }
+
   if (options.isAjax) {
     headers['X-Requested-With'] = 'XMLHttpRequest';
   }
 
-  const storedCookie = runtimeConfig.webSession?.cookie;
-  if (storedCookie && /(?:^|;\s*)A2=/.test(storedCookie)) {
-    headers.Cookie = storedCookie;
+  if (!options.skipStoredCookie) {
+    const storedCookie = runtimeConfig.webSession?.cookie;
+    if (storedCookie && /(?:^|;\s*)A2=/.test(storedCookie)) {
+      headers.Cookie = storedCookie;
+    }
   }
 
   let body: string | undefined;
@@ -315,15 +325,19 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
 
   let res: Response;
   try {
-    res = await fetchWithTimeout(url, {
-      method: options.method ?? 'GET',
-      headers,
-      body,
-      credentials: 'include',
-    });
+    res = await fetchWithTimeout(
+      url,
+      {
+        method,
+        headers,
+        body,
+        credentials: 'include',
+      },
+      options.timeoutMs,
+    );
   } catch (err) {
     if (__DEV__) {
-      console.warn(`[V2EX Web] ${options.method ?? 'GET'} ${url} failed:`, err);
+      console.warn(`[V2EX Web] ${method} ${url} failed:`, err);
     }
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
@@ -339,14 +353,88 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');
-    console.warn(`[V2EX Web] ${options.method ?? 'GET'} ${url} -> HTTP ${res.status}`, {
+    console.warn(`[V2EX Web] ${method} ${url} -> HTTP ${res.status}`, {
       finalUrl: res.url,
       bodySnippet: errBody.slice(0, 300),
     });
+    if (
+      res.status === 403 &&
+      (errBody.includes('cf-browser-verification') ||
+        errBody.includes('challenge-platform') ||
+        /<title>\s*Just a moment/i.test(errBody))
+    ) {
+      throw new V2exApiError(
+        '请求触发了 Cloudflare 验证，请稍后重试或使用网页登录',
+        403,
+        'API_ERROR',
+      );
+    }
     throw new V2exApiError(`网页请求失败 (${res.status})`, res.status, 'API_ERROR');
   }
 
   return res.text();
+}
+
+/**
+ * 使用与 `requestWeb` 相同的原生 Cookie 会话抓取图片并转为 Data URI（用于登录验证码，
+ * 避免图片组件独立请求时丢失或重置 `PB3_SESSION` Cookie）。
+ */
+export async function requestWebImageDataUri(
+  pathOrUrl: string,
+  options: { refererPath?: string } = {},
+): Promise<string> {
+  const url = /^https?:\/\//i.test(pathOrUrl)
+    ? pathOrUrl
+    : `${runtimeConfig.host}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+
+  let res: Response;
+  try {
+    res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        'User-Agent': WEB_USER_AGENT,
+        Referer: `${runtimeConfig.host}${options.refererPath ?? '/signin'}`,
+      },
+      credentials: 'include',
+    });
+  } catch (err) {
+    if (err instanceof V2exApiError) throw err;
+    throw new V2exApiError(
+      err instanceof Error ? `验证码加载失败：${err.message}` : '验证码加载失败，请检查网络连接',
+      0,
+      'NETWORK_ERROR',
+    );
+  }
+
+  if (!res.ok) {
+    throw new V2exApiError(`验证码加载失败 (${res.status})`, res.status, 'API_ERROR');
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) {
+    throw new V2exApiError(
+      '验证码加载受阻，请刷新重试或点击底部「网页登录」',
+      403,
+      'API_ERROR',
+    );
+  }
+
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        resolve(reader.result);
+      } else {
+        reject(new V2exApiError('验证码图片解析失败，请点击刷新重试', 0, 'API_ERROR'));
+      }
+    };
+    reader.onerror = () => {
+      reject(new V2exApiError('验证码图片读取失败，请点击刷新重试', 0, 'API_ERROR'));
+    };
+    reader.readAsDataURL(blob);
+  });
 }
 
 export const requestHtml = requestWeb;

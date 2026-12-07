@@ -128,6 +128,125 @@ export function parseWebUserFromHtml(html: string): {
 }
 
 /**
+ * 提取 V2EX 页面中 `<div class="problem">` 的首条报错提示
+ */
+export function parseProblemFromHtml(html: string): string | undefined {
+  const blockMatch = html.match(
+    /<div[^>]+class=["'][^"']*\bproblem\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
+  );
+  if (!blockMatch) return undefined;
+  const firstItem = blockMatch[1].match(/<li[^>]*>([\s\S]*?)<\/li>/i);
+  const raw = firstItem ? firstItem[1] : blockMatch[1];
+  const text = stripHtml(raw).replace(/\s+/g, ' ').trim();
+  return text || undefined;
+}
+
+export interface ParsedSigninForm {
+  isRateLimited: boolean;
+  alreadyLoggedIn?: {
+    username?: string;
+    avatar?: string;
+    once?: string;
+  };
+  captchaPath?: string;
+  once?: string;
+  next: string;
+  usernameField?: string;
+  passwordField?: string;
+  codeField?: string;
+  problem?: string;
+}
+
+/**
+ * 解析 V2EX `/signin` 表单中的动态字段名、once、验证码图片路径及限流状态
+ * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
+ */
+export function parseSigninFormHtml(html: string): ParsedSigninForm {
+  const problem = parseProblemFromHtml(html);
+  const formMatch = html.match(/<form[^>]+action=["']\/signin["'][^>]*>([\s\S]*?)<\/form>/i);
+
+  if (!formMatch && (html.includes('/signout') || html.includes('登出'))) {
+    return {
+      isRateLimited: false,
+      alreadyLoggedIn: parseWebUserFromHtml(html),
+      next: '/',
+      problem,
+    };
+  }
+
+  const formHtml = formMatch ? formMatch[1] : html;
+
+  let captchaPath: string | undefined;
+  const captchaTagMatch = formHtml.match(/<[^>]+id=["']captcha-image["'][^>]*>/i);
+  if (captchaTagMatch) {
+    const tag = captchaTagMatch[0];
+    const srcMatch = tag.match(/\bsrc=["']([^"']+)["']/i);
+    const bgMatch = tag.match(/url\(\s*['"]?([^'")]+)['"]?\s*\)/i);
+    captchaPath = srcMatch?.[1] ?? bgMatch?.[1];
+  }
+  if (!captchaPath) {
+    const fallbackMatch = formHtml.match(/(\/_captcha(?:\?[^"'\s)]*)?)/i);
+    captchaPath = fallbackMatch?.[1];
+  }
+  if (captchaPath) {
+    captchaPath = decodeHtmlEntities(captchaPath);
+  }
+
+  const once = parseOnceFromHtml(formHtml) ?? parseOnceFromHtml(html);
+
+  const nextMatch =
+    formHtml.match(/<input[^>]+name=["']next["'][^>]+value=["']([^"']*)["']/i) ||
+    formHtml.match(/<input[^>]+value=["']([^"']*)["'][^>]+name=["']next["']/i);
+  const next = nextMatch ? decodeHtmlEntities(nextMatch[1]) || '/' : '/';
+
+  const visibleInputs: { type: string; name: string }[] = [];
+  const inputRegex = /<input\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = inputRegex.exec(formHtml)) !== null) {
+    const tag = match[0];
+    const nameMatch = tag.match(/\bname=["']([^"']+)["']/i);
+    if (!nameMatch) continue;
+    const typeMatch = tag.match(/\btype=["']([^"']+)["']/i);
+    const type = (typeMatch?.[1] ?? 'text').toLowerCase();
+    if (type === 'hidden' || type === 'submit' || type === 'button' || type === 'checkbox') {
+      continue;
+    }
+    visibleInputs.push({ type, name: nameMatch[1] });
+  }
+
+  const passwordIndex = visibleInputs.findIndex((item) => item.type === 'password');
+  const passwordField = passwordIndex >= 0 ? visibleInputs[passwordIndex].name : undefined;
+  const usernameField =
+    passwordIndex > 0
+      ? visibleInputs
+          .slice(0, passwordIndex)
+          .find((item) => item.type === 'text' || item.type === 'email')?.name
+      : visibleInputs[0]?.name;
+  const codeField =
+    passwordIndex >= 0
+      ? visibleInputs.slice(passwordIndex + 1).find((item) => item.type === 'text')?.name
+      : undefined;
+
+  const isRateLimited =
+    !captchaPath ||
+    !usernameField ||
+    !passwordField ||
+    html.includes('登录尝试次数太多') ||
+    html.includes('Too many');
+
+  return {
+    isRateLimited,
+    captchaPath,
+    once,
+    next,
+    usernameField,
+    passwordField,
+    codeField,
+    problem,
+  };
+}
+
+/**
  * 网页端提醒解析：`/notifications?p=<page>`（在无 API v2 Token、仅网页登录时使用）
  */
 export function parseWebNotificationsHtml(

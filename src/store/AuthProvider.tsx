@@ -122,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [webSession, setWebSession] = useState<WebSession | null>(null);
   const [savedTokenAccounts, setSavedTokenAccounts] = useState<SavedTokenAccount[]>([]);
   const savedTokenAccountsRef = useRef<SavedTokenAccount[]>([]);
+  const loggingOutRef = useRef<Promise<void> | null>(null);
   const [host, setHostState] = useState<ApiHost>(DEFAULT_API_HOST);
   const [isHydrated, setIsHydrated] = useState(false);
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | null>(null);
@@ -159,21 +160,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   const logout = useCallback(async () => {
-    if (webSession) {
-      await auth.signout();
-    } else {
-      await clearNativeCookies();
+    if (loggingOutRef.current) {
+      return loggingOutRef.current;
     }
-    await Promise.all([
-      deleteSecureItem(STORAGE_KEYS.TOKEN),
-      deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
-      deletePrefItem(STORAGE_KEYS.TOKEN_BANNER_DISMISSED),
-      clearNotificationTrackingState(),
-    ]);
-    setToken(null);
-    setWebSession(null);
-    configureApiClient({ token: null, webSession: null });
-    queryClient.clear();
+
+    const hadWebSession = Boolean(webSession);
+    const cachedOnce = webSession?.once;
+
+    const task = (async () => {
+      try {
+        await queryClient.cancelQueries();
+        if (hadWebSession) {
+          await auth.signout(cachedOnce);
+        } else {
+          await clearNativeCookies();
+        }
+      } catch {
+        // Best-effort remote signout; always clear local credentials below
+      } finally {
+        await Promise.allSettled([
+          deleteSecureItem(STORAGE_KEYS.TOKEN),
+          deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
+          deletePrefItem(STORAGE_KEYS.TOKEN_BANNER_DISMISSED),
+          clearNotificationTrackingState(),
+        ]);
+        setToken(null);
+        setWebSession(null);
+        configureApiClient({ token: null, webSession: null });
+        queryClient.clear();
+        loggingOutRef.current = null;
+      }
+    })();
+
+    loggingOutRef.current = task;
+    return task;
   }, [queryClient, webSession]);
 
   useEffect(() => {
@@ -250,6 +270,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithToken = useCallback(
     async (rawToken: string): Promise<Member> => {
+      if (loggingOutRef.current) {
+        await loggingOutRef.current;
+      }
+
       const trimmed = rawToken.trim();
       if (!trimmed) {
         throw new Error('请输入有效的 Personal Access Token');
@@ -301,6 +325,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithWebSession = useCallback(
     async (input: Omit<WebSession, 'loggedInAt'>): Promise<Member> => {
+      if (loggingOutRef.current) {
+        await loggingOutRef.current;
+      }
+
       const nextSession: WebSession = {
         ...input,
         loggedInAt: Date.now(),
@@ -338,26 +366,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetAppAuth = useCallback(async () => {
-    try {
-      await auth.signout();
-    } catch {
-      // Ignore network errors when clearing server/webview cookies
+    if (loggingOutRef.current) {
+      await loggingOutRef.current;
     }
-    await disableBackgroundNotifications();
-    await clearAllStorage();
-    configureApiClient({
-      token: null,
-      webSession: null,
-      host: DEFAULT_API_HOST,
-    });
-    setToken(null);
-    setWebSession(null);
-    savedTokenAccountsRef.current = [];
-    setSavedTokenAccounts([]);
-    setHostState(DEFAULT_API_HOST);
-    setRateLimit(null);
-    queryClient.clear();
-  }, [queryClient]);
+
+    const cachedOnce = webSession?.once;
+    const task = (async () => {
+      try {
+        await queryClient.cancelQueries();
+        await auth.signout(cachedOnce);
+      } catch {
+        // Ignore network errors when clearing server/webview cookies
+      } finally {
+        await Promise.allSettled([
+          disableBackgroundNotifications(),
+          clearAllStorage(),
+        ]);
+        configureApiClient({
+          token: null,
+          webSession: null,
+          host: DEFAULT_API_HOST,
+        });
+        setToken(null);
+        setWebSession(null);
+        savedTokenAccountsRef.current = [];
+        setSavedTokenAccounts([]);
+        setHostState(DEFAULT_API_HOST);
+        setRateLimit(null);
+        queryClient.clear();
+        loggingOutRef.current = null;
+      }
+    })();
+
+    loggingOutRef.current = task;
+    return task;
+  }, [queryClient, webSession]);
 
   const setHost = useCallback(
     async (_nextHost: ApiHost) => {

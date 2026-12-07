@@ -28,7 +28,12 @@ import {
   type CreateTopicParams,
   type MemberActionState,
   type SearchSortMode,
+  type SigninInfo,
+  type SigninParams,
+  type SigninResult,
   type TopicActionState,
+  type TwoStepSigninParams,
+  type TwoStepSigninResult,
 } from '@/api/web';
 
 /**
@@ -78,9 +83,24 @@ export const auth = {
     return web.auth.sessionStatus();
   },
 
+  /** 获取原生表单登录所需的动态字段与验证码 */
+  signinInfo(): Promise<SigninInfo> {
+    return web.auth.signinInfo();
+  },
+
+  /** 账号密码 + 图形验证码直连登录 */
+  signin(params: SigninParams): Promise<SigninResult> {
+    return web.auth.signin(params);
+  },
+
+  /** 两步验证提交 */
+  twoStepSignin(params: TwoStepSigninParams): Promise<TwoStepSigninResult> {
+    return web.auth.twoStepSignin(params);
+  },
+
   /** 退出网页登录态 */
-  signout(): Promise<void> {
-    return web.auth.signout();
+  signout(onceFallback?: string): Promise<void> {
+    return web.auth.signout(onceFallback);
   },
 } as const;
 

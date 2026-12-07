@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,7 +24,12 @@ import {
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL } from '@/api';
+import {
+  auth,
+  ENABLE_MULTI_ACCOUNT,
+  V2EX_TOKEN_SETTINGS_URL,
+  type SigninInfo,
+} from '@/api';
 import { SafeScreen } from '@/components/SafeScreen';
 import { PRIVACY_SECTIONS, TERMS_SECTIONS } from '@/constants/legalContent';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
@@ -249,9 +254,16 @@ export default function SigninScreen() {
     switchTokenAccount,
   } = useAuth();
   const webViewRef = useRef<WebView<WebViewProps>>(null);
+  const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const captchaInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const tokenInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const completedRef = useRef(false);
+  const visitedSigninFormRef = useRef(false);
+  const manualCheckRef = useRef(false);
+  const staleSessionPromptedRef = useRef(false);
+  const signingOutStaleWebViewRef = useRef(false);
   const lastBlockedAlertAtRef = useRef(0);
+  const signinInfoReqIdRef = useRef(0);
   const bridgeSecretRef = useRef(
     `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
   );
@@ -260,10 +272,31 @@ export default function SigninScreen() {
 
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
   const [mode, setMode] = useState<SigninMode>(initialMode === 'token' ? 'token' : 'web');
-  const [webViewKey, setWebViewKey] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [completing, setCompleting] = useState(false);
+  const [showWebView, setShowWebView] = useState(initialMode === 'webview');
 
+  // Native form signin state (liaoliao666/v2ex servicies/auth.ts style)
+  const [signinInfo, setSigninInfo] = useState<SigninInfo | null>(null);
+  const [loadingSigninInfo, setLoadingSigninInfo] = useState(false);
+  const [signinInfoError, setSigninInfoError] = useState<string | null>(null);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [captchaCode, setCaptchaCode] = useState('');
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [submittingAccount, setSubmittingAccount] = useState(false);
+
+  // 2FA state
+  const [twoStepOnce, setTwoStepOnce] = useState('');
+  const [twoStepCode, setTwoStepCode] = useState('');
+  const [twoStepError, setTwoStepError] = useState<string | null>(null);
+  const [submitting2fa, setSubmitting2fa] = useState(false);
+
+  // Fallback WebView state
+  const [webViewKey, setWebViewKey] = useState(0);
+  const [loadingWebView, setLoadingWebView] = useState(true);
+  const [completingWebView, setCompletingWebView] = useState(false);
+
+  // Token login state
   const [tokenInput, setTokenInput] = useState('');
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [submittingToken, setSubmittingToken] = useState(false);
@@ -271,6 +304,173 @@ export default function SigninScreen() {
   const [legalSheetTab, setLegalSheetTab] = useState<'terms' | 'privacy' | null>(null);
 
   const signinUrl = `${host}/signin`;
+
+  const loadSigninInfo = useCallback(async (options?: { keepError?: boolean }) => {
+    if (Platform.OS === 'web') return;
+    const reqId = ++signinInfoReqIdRef.current;
+    setLoadingSigninInfo(true);
+    setSigninInfoError(null);
+    if (!options?.keepError) {
+      setAccountError(null);
+    }
+
+    try {
+      const info = await auth.signinInfo();
+      if (reqId !== signinInfoReqIdRef.current) return;
+      setSigninInfo(info);
+    } catch (err) {
+      if (reqId !== signinInfoReqIdRef.current) return;
+      setSigninInfoError(
+        err instanceof Error ? err.message : '加载登录验证码失败，请重试或使用底部网页登录',
+      );
+    } finally {
+      if (reqId === signinInfoReqIdRef.current) {
+        setLoadingSigninInfo(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'web' && !showWebView && !twoStepOnce && !signinInfo && Platform.OS !== 'web') {
+      void loadSigninInfo();
+    }
+  }, [mode, showWebView, twoStepOnce, signinInfo, loadSigninInfo]);
+
+  const handleOpenWebView = () => {
+    void Haptics.selectionAsync();
+    completedRef.current = false;
+    visitedSigninFormRef.current = false;
+    manualCheckRef.current = false;
+    staleSessionPromptedRef.current = false;
+    signingOutStaleWebViewRef.current = false;
+    currentWebUrlRef.current = signinUrl;
+    setCompletingWebView(false);
+    setLoadingWebView(true);
+    setWebViewKey((k) => k + 1);
+    setShowWebView(true);
+  };
+
+  const handleBackToAccountForm = () => {
+    void Haptics.selectionAsync();
+    setShowWebView(false);
+  };
+
+  const handleRefreshCaptcha = () => {
+    if (loadingSigninInfo) return;
+    void Haptics.selectionAsync();
+    setCaptchaCode('');
+    void loadSigninInfo();
+  };
+
+  const handleSubmitAccount = async () => {
+    if (submittingAccount) return;
+
+    const trimmedUser = username.trim();
+    const trimmedCode = captchaCode.trim();
+
+    if (!trimmedUser) {
+      setAccountError('请输入用户名或电子邮箱地址');
+      return;
+    }
+    if (!password) {
+      setAccountError('请输入密码');
+      return;
+    }
+    if (!trimmedCode) {
+      setAccountError('请输入图形验证码');
+      captchaInputRef.current?.focus();
+      return;
+    }
+    if (
+      !signinInfo ||
+      !signinInfo.once ||
+      !signinInfo.usernameField ||
+      !signinInfo.passwordField ||
+      !signinInfo.codeField
+    ) {
+      setAccountError('登录验证码尚未就绪，正在重新加载');
+      void loadSigninInfo({ keepError: true });
+      return;
+    }
+
+    setAccountError(null);
+    setSubmittingAccount(true);
+    try {
+      const result = await auth.signin({
+        username: trimmedUser,
+        password,
+        code: trimmedCode,
+        once: signinInfo.once,
+        next: signinInfo.next,
+        usernameField: signinInfo.usernameField,
+        passwordField: signinInfo.passwordField,
+        codeField: signinInfo.codeField,
+      });
+
+      if (result.requires2fa) {
+        void Haptics.selectionAsync();
+        setTwoStepOnce(result.once);
+        setTwoStepCode('');
+        setTwoStepError(null);
+        return;
+      }
+
+      await loginWithWebSession({
+        username: result.session.username,
+        avatar: result.session.avatar,
+        once: result.session.once,
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    } catch (err) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setAccountError(err instanceof Error ? err.message : '登录失败，请重试');
+      setCaptchaCode('');
+      void loadSigninInfo({ keepError: true });
+    } finally {
+      setSubmittingAccount(false);
+    }
+  };
+
+  const handleSubmit2fa = async () => {
+    if (submitting2fa) return;
+    const trimmedCode = twoStepCode.trim();
+    if (!trimmedCode) {
+      setTwoStepError('请输入两步验证码');
+      return;
+    }
+
+    setTwoStepError(null);
+    setSubmitting2fa(true);
+    try {
+      const result = await auth.twoStepSignin({
+        code: trimmedCode,
+        once: twoStepOnce,
+      });
+
+      if (!result.ok) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        if (result.nextOnce) {
+          setTwoStepOnce(result.nextOnce);
+        }
+        setTwoStepError(result.message);
+        return;
+      }
+
+      await loginWithWebSession({
+        username: result.session.username,
+        avatar: result.session.avatar,
+        once: result.session.once,
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    } catch (err) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setTwoStepError(err instanceof Error ? err.message : '两步验证失败，请重试');
+    } finally {
+      setSubmitting2fa(false);
+    }
+  };
 
   const handleShouldStartLoad = (request: ShouldStartLoadRequest): boolean => {
     const decision = classifySigninRequest(request.url, request.isTopFrame !== false);
@@ -332,12 +532,15 @@ export default function SigninScreen() {
     </View>
   );
 
-  const triggerCheck = () => {
+  const triggerCheck = (manual = false) => {
     if (!isTrustedV2exUrl(currentWebUrlRef.current)) return;
+    if (manual) {
+      manualCheckRef.current = true;
+    }
     webViewRef.current?.injectJavaScript(buildDetectLoginJs(bridgeSecretRef.current));
   };
 
-  const handleReload = () => {
+  const handleReloadWebView = () => {
     const currentUrl = currentWebUrlRef.current || '';
     if (
       !isTrustedV2exUrl(currentUrl) ||
@@ -345,7 +548,7 @@ export default function SigninScreen() {
       currentUrl.includes('/cdn-cgi/')
     ) {
       currentWebUrlRef.current = signinUrl;
-      setLoading(true);
+      setLoadingWebView(true);
       setWebViewKey((k) => k + 1);
       return;
     }
@@ -368,7 +571,29 @@ export default function SigninScreen() {
     }
   };
 
-  const handleMessage = async (event: WebViewMessageEvent) => {
+  const completeWebViewLogin = async (session: {
+    username: string;
+    avatar?: string;
+    once?: string;
+  }) => {
+    if (completedRef.current) return;
+    completedRef.current = true;
+    setCompletingWebView(true);
+    try {
+      await loginWithWebSession({
+        username: session.username,
+        avatar: normalizeAvatarUrl(session.avatar),
+        once: session.once || undefined,
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    } catch {
+      completedRef.current = false;
+      setCompletingWebView(false);
+    }
+  };
+
+  const handleWebViewMessage = async (event: WebViewMessageEvent) => {
     if (completedRef.current) return;
     if (!isTrustedV2exUrl(event.nativeEvent.url)) return;
 
@@ -384,27 +609,69 @@ export default function SigninScreen() {
 
       if (payload.secret !== bridgeSecretRef.current) return;
 
-      const username = typeof payload.username === 'string' ? payload.username.trim() : '';
+      const parsedUsername = typeof payload.username === 'string' ? payload.username.trim() : '';
       if (
         payload.type === 'status' &&
         payload.loggedIn &&
-        /^[a-zA-Z0-9_-]{1,64}$/.test(username)
+        /^[a-zA-Z0-9_-]{1,64}$/.test(parsedUsername)
       ) {
-        completedRef.current = true;
-        setCompleting(true);
+        const isManual = manualCheckRef.current;
+        manualCheckRef.current = false;
 
-        await loginWithWebSession({
-          username,
-          avatar: normalizeAvatarUrl(payload.avatar),
-          once: payload.once || undefined,
+        // 若 WebView 未经过 /signin 表单就直接处于已登录态，说明 iOS WKWebView 残留了旧 Cookie，
+        // 避免静默重新登录回旧账号，改为提示用户选择「退出并重新登录」或「直接使用」。
+        if (!visitedSigninFormRef.current && !isManual) {
+          if (staleSessionPromptedRef.current || signingOutStaleWebViewRef.current) return;
+          staleSessionPromptedRef.current = true;
+
+          const staleOnce = typeof payload.once === 'string' ? payload.once : '';
+          Alert.alert(
+            '检测到浏览器残留登录态',
+            `内置浏览器中仍保留账号「${parsedUsername}」的会话，是否先退出再重新登录？`,
+            [
+              {
+                text: '退出并重新登录',
+                style: 'destructive',
+                onPress: () => {
+                  signingOutStaleWebViewRef.current = true;
+                  staleSessionPromptedRef.current = false;
+                  const targetPath = staleOnce
+                    ? `/signout?once=${encodeURIComponent(staleOnce)}`
+                    : '/signin';
+                  webViewRef.current?.injectJavaScript(
+                    `window.location.href = ${JSON.stringify(`${host}${targetPath}`)}; true;`,
+                  );
+                },
+              },
+              {
+                text: '直接使用该账号',
+                onPress: () => {
+                  void completeWebViewLogin({
+                    username: parsedUsername,
+                    avatar: payload.avatar,
+                    once: payload.once,
+                  });
+                },
+              },
+            ],
+          );
+          return;
+        }
+
+        await completeWebViewLogin({
+          username: parsedUsername,
+          avatar: payload.avatar,
+          once: payload.once,
         });
-
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        router.back();
+      } else if (payload.type === 'status' && !payload.loggedIn && signingOutStaleWebViewRef.current) {
+        signingOutStaleWebViewRef.current = false;
+        webViewRef.current?.injectJavaScript(
+          `window.location.href = ${JSON.stringify(signinUrl)}; true;`,
+        );
       }
     } catch {
       completedRef.current = false;
-      setCompleting(false);
+      setCompletingWebView(false);
     }
   };
 
@@ -468,88 +735,451 @@ export default function SigninScreen() {
     }
   };
 
+  const renderWebSigninButton = () => {
+    if (Platform.OS === 'web') return null;
+    return (
+      <Pressable
+        onPress={handleOpenWebView}
+        accessibilityRole="button"
+        style={({ pressed }) => [
+          styles.webSigninEntryBtn,
+          { opacity: pressed ? 0.65 : 1 },
+        ]}
+      >
+        <Ionicons name="globe-outline" size={16} color={colors.textSecondary} />
+        <Text style={[typography.button, { color: colors.textSecondary }]}>网页登录</Text>
+      </Pressable>
+    );
+  };
+
+  const renderAccountForm = () => {
+    if (Platform.OS === 'web') {
+      return (
+        <View style={[styles.webFallback, { backgroundColor: colors.canvas }]}>
+          <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
+            Web 预览环境受浏览器跨域限制不支持账号直连登录，请切换到上方的「Token 登录」，或在 iOS / Android 客户端中使用账号登录。
+          </Text>
+        </View>
+      );
+    }
+
+    if (signinInfo?.isRateLimited && !twoStepOnce) {
+      return (
+        <View style={styles.formWrap}>
+          <ScrollView
+            style={styles.formScroll}
+            contentContainerStyle={styles.formContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View
+              style={[
+                styles.formCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              <Text style={[typography.largeTitle, { color: colors.textPrimary }]}>登录受限</Text>
+              <Text style={[typography.body, { color: colors.textSecondary }]}>
+                {signinInfo.problem ||
+                  '由于当前 IP 在短时间内的登录尝试次数太多，目前暂时不能继续尝试。'}
+              </Text>
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                你可能需要稍后再试，或尝试切换网络 / 使用下方「网页登录」。
+              </Text>
+
+              <Pressable
+                onPress={() => void loadSigninInfo()}
+                disabled={loadingSigninInfo}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                    opacity: loadingSigninInfo ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {loadingSigninInfo ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={[typography.button, { color: '#FFFFFF' }]}>重试</Text>
+                )}
+              </Pressable>
+            </View>
+
+            {renderWebSigninButton()}
+          </ScrollView>
+          {legalFooter}
+        </View>
+      );
+    }
+
+    if (twoStepOnce) {
+      return (
+        <KeyboardAvoidingView
+          style={styles.formWrap}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <ScrollView
+            style={styles.formScroll}
+            contentContainerStyle={styles.formContent}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+          >
+            <View
+              style={[
+                styles.formCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              <Text style={[typography.navTitle, { color: colors.textPrimary }]}>两步验证</Text>
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                你的 V2EX 账号已开启两步验证，请输入 6 位动态验证码继续。
+              </Text>
+
+              <TextInput
+                value={twoStepCode}
+                onChangeText={(text) => {
+                  setTwoStepCode(text);
+                  if (twoStepError) setTwoStepError(null);
+                }}
+                placeholder="请输入 6 位动态验证码"
+                placeholderTextColor={colors.textTertiary}
+                keyboardType="number-pad"
+                textContentType="oneTimeCode"
+                autoComplete="one-time-code"
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={() => void handleSubmit2fa()}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surface2,
+                    color: colors.textPrimary,
+                    borderColor: twoStepError ? colors.alert : colors.divider,
+                  },
+                ]}
+              />
+
+              {twoStepError ? (
+                <Text style={[typography.metadata, { color: colors.alert }]}>{twoStepError}</Text>
+              ) : null}
+
+              <Pressable
+                onPress={() => void handleSubmit2fa()}
+                disabled={submitting2fa}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                    opacity: submitting2fa ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {submitting2fa ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={[typography.button, { color: '#FFFFFF' }]}>验证并登录</Text>
+                )}
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setTwoStepOnce('');
+                  setTwoStepCode('');
+                  setTwoStepError(null);
+                  setCaptchaCode('');
+                  void loadSigninInfo();
+                }}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  { borderColor: colors.divider, opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text style={[typography.button, { color: colors.textSecondary }]}>
+                  返回账号密码登录
+                </Text>
+              </Pressable>
+
+              <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                出于安全考虑，开启两步验证后需每两周输入一次两步验证码。
+              </Text>
+            </View>
+
+            {renderWebSigninButton()}
+          </ScrollView>
+          {legalFooter}
+        </KeyboardAvoidingView>
+      );
+    }
+
+    return (
+      <KeyboardAvoidingView
+        style={styles.formWrap}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          style={styles.formScroll}
+          contentContainerStyle={styles.formContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          <View
+            style={[
+              styles.formCard,
+              { backgroundColor: colors.card, borderColor: colors.divider },
+            ]}
+          >
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>用户名</Text>
+              <TextInput
+                value={username}
+                onChangeText={(text) => {
+                  setUsername(text);
+                  if (accountError) setAccountError(null);
+                }}
+                placeholder="用户名或电子邮箱地址"
+                placeholderTextColor={colors.textTertiary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                textContentType="username"
+                autoComplete="username"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surface2,
+                    color: colors.textPrimary,
+                    borderColor: colors.divider,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>密码</Text>
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  ref={passwordInputRef}
+                  value={password}
+                  onChangeText={(text) => {
+                    setPassword(text);
+                    if (accountError) setAccountError(null);
+                  }}
+                  placeholder="请输入密码"
+                  placeholderTextColor={colors.textTertiary}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  textContentType="password"
+                  autoComplete="password"
+                  returnKeyType="next"
+                  onSubmitEditing={() => captchaInputRef.current?.focus()}
+                  style={[
+                    styles.input,
+                    styles.passwordInput,
+                    {
+                      backgroundColor: colors.surface2,
+                      color: colors.textPrimary,
+                      borderColor: colors.divider,
+                    },
+                  ]}
+                />
+                <Pressable
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? '隐藏密码' : '显示密码'}
+                  style={styles.passwordEyeBtn}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color={colors.textSecondary}
+                  />
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <View style={styles.captchaLabelRow}>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                  你是机器人吗？
+                </Text>
+                <Pressable
+                  onPress={handleRefreshCaptcha}
+                  disabled={loadingSigninInfo}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.captchaRefreshInline,
+                    { opacity: pressed || loadingSigninInfo ? 0.5 : 1 },
+                  ]}
+                >
+                  <Ionicons name="refresh-outline" size={14} color={colors.link} />
+                  <Text style={[typography.metadata, { color: colors.link }]}>换一张</Text>
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={handleRefreshCaptcha}
+                disabled={loadingSigninInfo}
+                accessibilityRole="button"
+                accessibilityLabel="点击刷新验证码图片"
+                style={({ pressed }) => [
+                  styles.captchaBox,
+                  {
+                    backgroundColor: colors.surface2,
+                    borderColor: signinInfoError ? colors.alert : colors.divider,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                {signinInfo?.captchaDataUri ? (
+                  <>
+                    <Image
+                      source={{ uri: signinInfo.captchaDataUri }}
+                      style={styles.captchaImage}
+                      contentFit="contain"
+                      cachePolicy="none"
+                    />
+                    {loadingSigninInfo ? (
+                      <View
+                        style={[
+                          StyleSheet.absoluteFill,
+                          styles.captchaOverlay,
+                          { backgroundColor: `${colors.surface2}B8` },
+                        ]}
+                      >
+                        <ActivityIndicator size="small" color={colors.brand} />
+                      </View>
+                    ) : null}
+                  </>
+                ) : loadingSigninInfo ? (
+                  <View style={styles.captchaPlaceholder}>
+                    <ActivityIndicator size="small" color={colors.brand} />
+                    <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                      正在加载验证码...
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.captchaPlaceholder}>
+                    <Ionicons name="refresh-circle-outline" size={20} color={colors.alert} />
+                    <Text
+                      style={[
+                        typography.metadata,
+                        { color: colors.alert, textAlign: 'center', paddingHorizontal: spacing.sm },
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {signinInfoError || '验证码加载失败，点击重试'}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+
+              <TextInput
+                ref={captchaInputRef}
+                value={captchaCode}
+                onChangeText={(text) => {
+                  setCaptchaCode(text);
+                  if (accountError) setAccountError(null);
+                }}
+                placeholder="请输入上图中的验证码，点击图片可更换"
+                placeholderTextColor={colors.textTertiary}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="done"
+                onSubmitEditing={() => void handleSubmitAccount()}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surface2,
+                    color: colors.textPrimary,
+                    borderColor: accountError ? colors.alert : colors.divider,
+                  },
+                ]}
+              />
+            </View>
+
+            {accountError ? (
+              <Text style={[typography.metadata, { color: colors.alert }]}>{accountError}</Text>
+            ) : null}
+
+            <Pressable
+              onPress={() => void handleSubmitAccount()}
+              disabled={submittingAccount || (loadingSigninInfo && !signinInfo)}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                {
+                  backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                  opacity: submittingAccount || (loadingSigninInfo && !signinInfo) ? 0.7 : 1,
+                },
+              ]}
+            >
+              {submittingAccount ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Text style={[typography.button, { color: '#FFFFFF' }]}>登录</Text>
+              )}
+            </Pressable>
+          </View>
+
+          {renderWebSigninButton()}
+        </ScrollView>
+        {legalFooter}
+      </KeyboardAvoidingView>
+    );
+  };
+
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '登录 V2EX' }} />
+      <Stack.Screen options={{ title: showWebView ? '网页登录' : '登录 V2EX' }} />
 
-      {mode === 'web' && Platform.OS !== 'web' ? (
+      {showWebView && Platform.OS !== 'web' ? (
         <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button icon="arrow.clockwise" onPress={handleReload}>
+          <Stack.Toolbar.Button icon="arrow.clockwise" onPress={handleReloadWebView}>
             刷新
           </Stack.Toolbar.Button>
-          <Stack.Toolbar.Button icon="checkmark.circle" onPress={triggerCheck}>
+          <Stack.Toolbar.Button icon="checkmark.circle" onPress={() => triggerCheck(true)}>
             检测登录
           </Stack.Toolbar.Button>
         </Stack.Toolbar>
       ) : null}
 
-      {/* Mode Switcher: Web Login vs Token Login */}
-      <View
-        style={[
-          styles.modeBar,
-          { backgroundColor: colors.card, borderBottomColor: colors.divider },
-        ]}
-      >
-        <View style={[styles.segmented, { backgroundColor: colors.surface2 }]}>
-          {(
-            [
-              { key: 'web', label: '网页登录', icon: 'globe-outline' },
-              { key: 'token', label: 'Token 登录', icon: 'key-outline' },
-            ] as const
-          ).map((item) => {
-            const active = mode === item.key;
-            return (
-              <Pressable
-                key={item.key}
-                onPress={() => {
-                  if (mode === item.key) return;
-                  void Haptics.selectionAsync();
-                  setMode(item.key);
-                }}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                style={[
-                  styles.segmentItem,
-                  active && [styles.segmentActive, { backgroundColor: colors.card }],
-                ]}
-              >
-                <Ionicons
-                  name={item.icon}
-                  size={15}
-                  color={active ? colors.brand : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.segmentText,
-                    { color: active ? colors.textPrimary : colors.textSecondary },
-                  ]}
-                  allowFontScaling={false}
-                >
-                  {item.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {mode === 'web' ? (
+      {showWebView ? (
         Platform.OS === 'web' ? (
           <View style={[styles.webFallback, { backgroundColor: colors.canvas }]}>
             <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
-              Web 预览环境不支持嵌入式 WebView 登录，请切换到上方的「Token 登录」，或在 iOS / Android 客户端中使用网页登录。
+              Web 预览环境不支持嵌入式 WebView 登录，请切换至「Token 登录」。
             </Text>
           </View>
         ) : (
           <>
             <View
               style={[
-                styles.tipBar,
-                { backgroundColor: colors.surface2, borderBottomColor: colors.divider },
+                styles.webSubBar,
+                { backgroundColor: colors.card, borderBottomColor: colors.divider },
               ]}
             >
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                支持发帖、回复及验证码/两步验证，登录成功后将自动同步会话
+              <Pressable
+                onPress={handleBackToAccountForm}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.backToFormBtn,
+                  { opacity: pressed ? 0.65 : 1 },
+                ]}
+              >
+                <Ionicons name="chevron-back" size={16} color={colors.link} />
+                <Text style={[typography.metadata, { color: colors.link, fontWeight: '600' }]}>
+                  返回账号登录
+                </Text>
+              </Pressable>
+              <Text
+                style={[typography.metadata, { color: colors.textSecondary, flex: 1, textAlign: 'right' }]}
+                numberOfLines={1}
+              >
+                登录成功后自动同步会话
               </Text>
             </View>
 
@@ -585,18 +1215,29 @@ export default function SigninScreen() {
                 onLoad={(e) => {
                   const url = e.nativeEvent.url || '';
                   currentWebUrlRef.current = url;
+                  if (isTrustedV2exUrl(url)) {
+                    try {
+                      const pathname = new URL(url).pathname.toLowerCase();
+                      if (pathname.startsWith('/signin')) {
+                        visitedSigninFormRef.current = true;
+                        signingOutStaleWebViewRef.current = false;
+                      }
+                    } catch {
+                      // ignore malformed URL
+                    }
+                  }
                   if (shouldAutoCheckUrl(url)) {
-                    triggerCheck();
+                    triggerCheck(false);
                   }
                 }}
                 onLoadEnd={() => {
-                  setLoading(false);
+                  setLoadingWebView(false);
                 }}
-                onMessage={(e: WebViewMessageEvent) => void handleMessage(e)}
+                onMessage={(e: WebViewMessageEvent) => void handleWebViewMessage(e)}
                 style={styles.webview}
               />
 
-              {loading || completing ? (
+              {loadingWebView || completingWebView ? (
                 <View
                   style={[
                     StyleSheet.absoluteFill,
@@ -611,7 +1252,7 @@ export default function SigninScreen() {
                       { color: colors.textSecondary, marginTop: spacing.xs },
                     ]}
                   >
-                    {completing ? '正在同步登录状态...' : '正在加载登录页...'}
+                    {completingWebView ? '正在同步登录状态...' : '正在加载登录页...'}
                   </Text>
                 </View>
               ) : null}
@@ -620,178 +1261,236 @@ export default function SigninScreen() {
           </>
         )
       ) : (
-        <KeyboardAvoidingView
-          style={styles.tokenWrap}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
-            style={styles.tokenScroll}
-            contentContainerStyle={styles.tokenContent}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
+        <>
+          {/* Mode Switcher: Account Login vs Token Login */}
+          <View
+            style={[
+              styles.modeBar,
+              { backgroundColor: colors.card, borderBottomColor: colors.divider },
+            ]}
           >
-            <View
-              style={[
-                styles.tokenCard,
-                { backgroundColor: colors.card, borderColor: colors.divider },
-              ]}
-            >
-              <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-                Personal Access Token
-              </Text>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                使用官方 API v2 接口，支持完整分页、提醒管理与更快更稳定的数据加载（注：发新主题仍需网页登录）。
-              </Text>
-
-              <View style={styles.tokenInputRow}>
-                <TextInput
-                  ref={tokenInputRef}
-                  value={tokenInput}
-                  onChangeText={(text) => {
-                    setTokenInput(text);
-                    if (tokenError) setTokenError(null);
-                  }}
-                  placeholder={
-                    canScanToken
-                      ? '粘贴或扫描 Personal Access Token'
-                      : '粘贴 Personal Access Token'
-                  }
-                  placeholderTextColor={colors.textTertiary}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleSubmitToken()}
-                  style={[
-                    styles.input,
-                    styles.tokenInputFlex,
-                    {
-                      backgroundColor: colors.surface2,
-                      color: colors.textPrimary,
-                      borderColor: tokenError ? colors.alert : colors.divider,
-                    },
-                  ]}
-                />
-                {canScanToken ? (
+            <View style={[styles.segmented, { backgroundColor: colors.surface2 }]}>
+              {(
+                [
+                  { key: 'web', label: '账号登录', icon: 'person-outline' },
+                  { key: 'token', label: 'Token 登录', icon: 'key-outline' },
+                ] as const
+              ).map((item) => {
+                const active = mode === item.key;
+                return (
                   <Pressable
-                    onPress={() => void handleScanToken()}
-                    disabled={submittingToken}
-                    accessibilityRole="button"
-                    accessibilityLabel="相机扫描识别 Token"
-                    style={({ pressed }) => [
-                      styles.scanBtn,
-                      {
-                        backgroundColor: colors.surface2,
-                        borderColor: colors.divider,
-                        opacity: pressed ? 0.65 : 1,
-                      },
+                    key={item.key}
+                    onPress={() => {
+                      if (mode === item.key) return;
+                      void Haptics.selectionAsync();
+                      setMode(item.key);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.segmentItem,
+                      active && [styles.segmentActive, { backgroundColor: colors.card }],
                     ]}
                   >
-                    <Ionicons name="scan-outline" size={20} color={colors.brand} />
+                    <Ionicons
+                      name={item.icon}
+                      size={15}
+                      color={active ? colors.brand : colors.textSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        { color: active ? colors.textPrimary : colors.textSecondary },
+                      ]}
+                      allowFontScaling={false}
+                    >
+                      {item.label}
+                    </Text>
                   </Pressable>
-                ) : null}
-              </View>
-
-              {tokenError ? (
-                <Text style={[typography.metadata, { color: colors.alert }]}>
-                  {tokenError}
-                </Text>
-              ) : null}
-
-              <Pressable
-                onPress={() => void handleSubmitToken()}
-                disabled={submittingToken}
-                style={({ pressed }) => [
-                  styles.primaryBtn,
-                  {
-                    backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                    opacity: submittingToken ? 0.7 : 1,
-                  },
-                ]}
-              >
-                {submittingToken ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Text style={[typography.button, { color: '#FFFFFF' }]}>验证并登录</Text>
-                )}
-              </Pressable>
-
-              <Pressable
-                onPress={() => void openExternalUrl(V2EX_TOKEN_SETTINGS_URL)}
-                style={({ pressed }) => [
-                  styles.secondaryBtn,
-                  { borderColor: colors.divider, opacity: pressed ? 0.7 : 1 },
-                ]}
-              >
-                <Ionicons name="open-outline" size={15} color={colors.link} />
-                <Text style={[typography.button, { color: colors.link }]}>
-                  前往 V2EX 生成 Token
-                </Text>
-              </Pressable>
+                );
+              })}
             </View>
+          </View>
 
-            {ENABLE_MULTI_ACCOUNT && savedTokenAccounts.length > 0 ? (
-              <View
-                style={[
-                  styles.tokenCard,
-                  { backgroundColor: colors.card, borderColor: colors.divider },
-                ]}
+          {mode === 'web' ? (
+            renderAccountForm()
+          ) : (
+            <KeyboardAvoidingView
+              style={styles.formWrap}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            >
+              <ScrollView
+                style={styles.formScroll}
+                contentContainerStyle={styles.formContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
               >
-                <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                  已保存的 Token 账号
-                </Text>
-                <View style={styles.savedList}>
-                  {savedTokenAccounts.map((acc) => {
-                    const isBusy = switchingToken === acc.token;
-                    return (
+                <View
+                  style={[
+                    styles.formCard,
+                    { backgroundColor: colors.card, borderColor: colors.divider },
+                  ]}
+                >
+                  <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
+                    Personal Access Token
+                  </Text>
+                  <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                    使用官方 API v2 接口，支持完整分页、提醒管理与更快更稳定的数据加载（注：发新主题仍需账号登录）。
+                  </Text>
+
+                  <View style={styles.tokenInputRow}>
+                    <TextInput
+                      ref={tokenInputRef}
+                      value={tokenInput}
+                      onChangeText={(text) => {
+                        setTokenInput(text);
+                        if (tokenError) setTokenError(null);
+                      }}
+                      placeholder={
+                        canScanToken
+                          ? '粘贴或扫描 Personal Access Token'
+                          : '粘贴 Personal Access Token'
+                      }
+                      placeholderTextColor={colors.textTertiary}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      returnKeyType="done"
+                      onSubmitEditing={() => void handleSubmitToken()}
+                      style={[
+                        styles.input,
+                        styles.tokenInputFlex,
+                        {
+                          backgroundColor: colors.surface2,
+                          color: colors.textPrimary,
+                          borderColor: tokenError ? colors.alert : colors.divider,
+                        },
+                      ]}
+                    />
+                    {canScanToken ? (
                       <Pressable
-                        key={acc.token}
-                        disabled={Boolean(switchingToken)}
-                        onPress={() => void handleQuickTokenLogin(acc)}
+                        onPress={() => void handleScanToken()}
+                        disabled={submittingToken}
+                        accessibilityRole="button"
+                        accessibilityLabel="相机扫描识别 Token"
                         style={({ pressed }) => [
-                          styles.savedRow,
+                          styles.scanBtn,
                           {
-                            backgroundColor: pressed ? colors.surface2 : 'transparent',
+                            backgroundColor: colors.surface2,
                             borderColor: colors.divider,
+                            opacity: pressed ? 0.65 : 1,
                           },
                         ]}
                       >
-                        {acc.avatar ? (
-                          <Image
-                            source={{ uri: acc.avatar }}
-                            style={[styles.savedAvatar, { backgroundColor: colors.surface2 }]}
-                            contentFit="cover"
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.savedAvatar,
-                              styles.avatarPlaceholder,
-                              { backgroundColor: colors.surface2 },
+                        <Ionicons name="scan-outline" size={20} color={colors.brand} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {tokenError ? (
+                    <Text style={[typography.metadata, { color: colors.alert }]}>
+                      {tokenError}
+                    </Text>
+                  ) : null}
+
+                  <Pressable
+                    onPress={() => void handleSubmitToken()}
+                    disabled={submittingToken}
+                    style={({ pressed }) => [
+                      styles.primaryBtn,
+                      {
+                        backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                        opacity: submittingToken ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    {submittingToken ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Text style={[typography.button, { color: '#FFFFFF' }]}>验证并登录</Text>
+                    )}
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void openExternalUrl(V2EX_TOKEN_SETTINGS_URL)}
+                    style={({ pressed }) => [
+                      styles.secondaryBtn,
+                      { borderColor: colors.divider, opacity: pressed ? 0.7 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="open-outline" size={15} color={colors.link} />
+                    <Text style={[typography.button, { color: colors.link }]}>
+                      前往 V2EX 生成 Token
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {ENABLE_MULTI_ACCOUNT && savedTokenAccounts.length > 0 ? (
+                  <View
+                    style={[
+                      styles.formCard,
+                      { backgroundColor: colors.card, borderColor: colors.divider },
+                    ]}
+                  >
+                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                      已保存的 Token 账号
+                    </Text>
+                    <View style={styles.savedList}>
+                      {savedTokenAccounts.map((acc) => {
+                        const isBusy = switchingToken === acc.token;
+                        return (
+                          <Pressable
+                            key={acc.token}
+                            disabled={Boolean(switchingToken)}
+                            onPress={() => void handleQuickTokenLogin(acc)}
+                            style={({ pressed }) => [
+                              styles.savedRow,
+                              {
+                                backgroundColor: pressed ? colors.surface2 : 'transparent',
+                                borderColor: colors.divider,
+                              },
                             ]}
                           >
-                            <Ionicons name="person" size={14} color={colors.textSecondary} />
-                          </View>
-                        )}
-                        <Text
-                          style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
-                          numberOfLines={1}
-                        >
-                          {acc.username}
-                        </Text>
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color={colors.brand} />
-                        ) : (
-                          <Text style={[typography.metadata, { color: colors.brand }]}>登录</Text>
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-          </ScrollView>
-          {legalFooter}
-        </KeyboardAvoidingView>
+                            {acc.avatar ? (
+                              <Image
+                                source={{ uri: acc.avatar }}
+                                style={[styles.savedAvatar, { backgroundColor: colors.surface2 }]}
+                                contentFit="cover"
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.savedAvatar,
+                                  styles.avatarPlaceholder,
+                                  { backgroundColor: colors.surface2 },
+                                ]}
+                              >
+                                <Ionicons name="person" size={14} color={colors.textSecondary} />
+                              </View>
+                            )}
+                            <Text
+                              style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
+                              numberOfLines={1}
+                            >
+                              {acc.username}
+                            </Text>
+                            {isBusy ? (
+                              <ActivityIndicator size="small" color={colors.brand} />
+                            ) : (
+                              <Text style={[typography.metadata, { color: colors.brand }]}>
+                                登录
+                              </Text>
+                            )}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+              </ScrollView>
+              {legalFooter}
+            </KeyboardAvoidingView>
+          )}
+        </>
       )}
 
       <Modal
@@ -887,10 +1586,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
-  tipBar: {
+  webSubBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  backToFormBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   webWrap: {
     flex: 1,
@@ -908,22 +1616,86 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 32,
   },
-  tokenWrap: {
+  formWrap: {
     flex: 1,
   },
-  tokenScroll: {
+  formScroll: {
     flex: 1,
   },
-  tokenContent: {
+  formContent: {
     padding: spacing.lg,
     gap: spacing.md,
   },
-  tokenCard: {
+  formCard: {
     borderRadius: radius.card,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: spacing.lg,
     gap: spacing.md,
+  },
+  fieldGroup: {
+    gap: spacing.xs,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 42,
+  },
+  passwordEyeBtn: {
+    position: 'absolute',
+    right: spacing.md,
+    height: '100%',
+    justifyContent: 'center',
+  },
+  captchaLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  captchaRefreshInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  captchaBox: {
+    width: '100%',
+    aspectRatio: 4,
+    minHeight: 74,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  captchaImage: {
+    width: '100%',
+    height: '100%',
+  },
+  captchaOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captchaPlaceholder: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+  },
+  webSigninEntryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    marginTop: spacing.xs,
   },
   tokenInputRow: {
     flexDirection: 'row',

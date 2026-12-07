@@ -1,4 +1,10 @@
-import { clearNativeCookies, getWebSession, requestWeb, V2exApiError } from '@/api/client';
+import {
+  clearNativeCookies,
+  getWebSession,
+  requestWeb,
+  requestWebImageDataUri,
+  V2exApiError,
+} from '@/api/client';
 import {
   parseBalanceFromHtml,
   parseDailyCheckinAmountFromBalanceHtml,
@@ -6,6 +12,8 @@ import {
   parseMemberRepliesHtml,
   parseMyNodesHtml,
   parseOnceFromHtml,
+  parseProblemFromHtml,
+  parseSigninFormHtml,
   parseTopicRepliesHtml,
   parseWebNotificationsHtml,
   parseWebTopicsHtml,
@@ -23,6 +31,47 @@ import type {
   Reply,
   TopicSummary,
 } from '@/api/types';
+
+export interface SigninInfo {
+  isRateLimited: boolean;
+  captchaDataUri?: string;
+  once?: string;
+  next: string;
+  usernameField?: string;
+  passwordField?: string;
+  codeField?: string;
+  problem?: string;
+}
+
+export interface SigninParams {
+  username: string;
+  password: string;
+  code: string;
+  once: string;
+  next?: string;
+  usernameField: string;
+  passwordField: string;
+  codeField: string;
+}
+
+export interface WebSessionIdentity {
+  username: string;
+  avatar?: string;
+  once?: string;
+}
+
+export type SigninResult =
+  | { requires2fa: true; once: string }
+  | { requires2fa: false; session: WebSessionIdentity };
+
+export interface TwoStepSigninParams {
+  code: string;
+  once: string;
+}
+
+export type TwoStepSigninResult =
+  | { ok: true; session: WebSessionIdentity }
+  | { ok: false; message: string; nextOnce?: string };
 
 export interface TopicActionState {
   once?: string;
@@ -124,25 +173,267 @@ export const web = {
       return parseWebUserFromHtml(html);
     },
 
-    /** GET /signout?once=:once 退出网页登录态并清理原生 Cookie */
-    async signout(): Promise<void> {
-      try {
+    /**
+     * GET /signin 获取登录表单动态字段名、once 与同会话验证码图片（Data URI）
+     * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
+     */
+    async signinInfo(): Promise<SigninInfo> {
+      let html = await requestWeb('/signin', {
+        method: 'GET',
+        refererPath: '/',
+        skipStoredCookie: true,
+      });
+      assertNotCloudflare(
+        html,
+        '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
+      );
+
+      let parsed = parseSigninFormHtml(html);
+
+      // 若原生 Cookie 池中残留旧登录态导致 /signin 重定向到首页，清理后再拉一次干净的登录表单
+      if (parsed.alreadyLoggedIn) {
+        await clearNativeCookies();
+        html = await requestWeb('/signin', {
+          method: 'GET',
+          refererPath: '/',
+          skipStoredCookie: true,
+        });
+        assertNotCloudflare(
+          html,
+          '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
+        );
+        parsed = parseSigninFormHtml(html);
+      }
+
+      if (parsed.isRateLimited || !parsed.captchaPath) {
+        return {
+          isRateLimited: true,
+          next: parsed.next,
+          problem: parsed.problem,
+        };
+      }
+
+      const sep = parsed.captchaPath.includes('?') ? '&' : '?';
+      const captchaUrl = `${parsed.captchaPath}${sep}now=${Date.now()}`;
+      const captchaDataUri = await requestWebImageDataUri(captchaUrl, {
+        refererPath: '/signin',
+      });
+
+      return {
+        isRateLimited: false,
+        captchaDataUri,
+        once: parsed.once,
+        next: parsed.next,
+        usernameField: parsed.usernameField,
+        passwordField: parsed.passwordField,
+        codeField: parsed.codeField,
+        problem: parsed.problem,
+      };
+    },
+
+    /**
+     * POST /signin 账号密码 + 图形验证码直连登录（支持 2FA 检测）
+     * （参考 liaoliao666/v2ex servicies/auth.ts signin）
+     */
+    async signin(params: SigninParams): Promise<SigninResult> {
+      const trimmedUsername = params.username.trim();
+      const formBody: Record<string, string> = {
+        [params.usernameField]: trimmedUsername,
+        [params.passwordField]: params.password,
+        [params.codeField]: params.code.trim(),
+        once: params.once,
+        next: params.next || '/',
+      };
+
+      const html = await requestWeb('/signin', {
+        method: 'POST',
+        formBody,
+        refererPath: '/signin',
+        includeOrigin: true,
+        skipStoredCookie: true,
+      });
+
+      assertNotCloudflare(
+        html,
+        '登录提交触发了 Cloudflare 验证，请点击底部「网页登录」完成登录',
+      );
+
+      if (
+        /id=["']otp_code["']/i.test(html) ||
+        isTwoFactorPage(html)
+      ) {
+        const twoStepOnce = parseOnceFromHtml(html);
+        if (!twoStepOnce) {
+          throw new V2exApiError(
+            '需要两步验证但未能解析凭证，请点击底部「网页登录」',
+            400,
+            'API_ERROR',
+          );
+        }
+        return {
+          requires2fa: true,
+          once: twoStepOnce,
+        };
+      }
+
+      const problem = parseProblemFromHtml(html);
+      if (problem) {
+        throw new V2exApiError(problem, 400, 'API_ERROR');
+      }
+
+      if (html.includes('/signout') || html.includes('登出')) {
+        let user = parseWebUserFromHtml(html);
+        if (!user.username) {
+          try {
+            const fresh = await web.auth.sessionStatus();
+            user = {
+              username: fresh.username ?? user.username,
+              avatar: fresh.avatar ?? user.avatar,
+              once: fresh.once ?? user.once,
+            };
+          } catch {
+            // ignore fallback failure
+          }
+        }
+
+        const resolvedUsername =
+          user.username || (!trimmedUsername.includes('@') ? trimmedUsername : '');
+        if (!resolvedUsername) {
+          throw new V2exApiError(
+            '登录成功但未能识别用户名，请点击底部「网页登录」重试',
+            400,
+            'API_ERROR',
+          );
+        }
+
+        return {
+          requires2fa: false,
+          session: {
+            username: resolvedUsername,
+            avatar: user.avatar,
+            once: user.once,
+          },
+        };
+      }
+
+      const hasCaptcha = /id=["']captcha-image["']|\/_captcha/i.test(html);
+      throw new V2exApiError(
+        hasCaptcha
+          ? '登录失败，请检查账号、密码和验证码后重试'
+          : '由于当前 IP 在短时间内的登录尝试次数太多，目前暂时不能继续尝试。',
+        400,
+        'API_ERROR',
+      );
+    },
+
+    /**
+     * POST /2fa 两步验证提交（参考 liaoliao666/v2ex servicies/auth.ts twoStepSignin）
+     */
+    async twoStepSignin({ code, once }: TwoStepSigninParams): Promise<TwoStepSigninResult> {
+      const html = await requestWeb('/2fa', {
+        method: 'POST',
+        formBody: {
+          code: code.trim(),
+          once,
+        },
+        refererPath: '/2fa',
+        includeOrigin: true,
+        skipStoredCookie: true,
+      });
+
+      assertNotCloudflare(
+        html,
+        '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录',
+      );
+
+      const problem = parseProblemFromHtml(html);
+      if (problem) {
+        return {
+          ok: false,
+          message: problem,
+          nextOnce: parseOnceFromHtml(html),
+        };
+      }
+
+      if (/id=["']otp_code["']/i.test(html) || isTwoFactorPage(html)) {
+        return {
+          ok: false,
+          message: '两步验证码不正确或已过期，请重试',
+          nextOnce: parseOnceFromHtml(html),
+        };
+      }
+
+      if (html.includes('/signout') || html.includes('登出')) {
+        let user = parseWebUserFromHtml(html);
+        if (!user.username) {
+          try {
+            const fresh = await web.auth.sessionStatus();
+            user = {
+              username: fresh.username ?? user.username,
+              avatar: fresh.avatar ?? user.avatar,
+              once: fresh.once ?? user.once,
+            };
+          } catch {
+            // ignore fallback failure
+          }
+        }
+        if (!user.username) {
+          return {
+            ok: false,
+            message: '验证成功但未能识别用户名，请点击底部「网页登录」重试',
+          };
+        }
+        return {
+          ok: true,
+          session: {
+            username: user.username,
+            avatar: user.avatar,
+            once: user.once,
+          },
+        };
+      }
+
+      return {
+        ok: false,
+        message: '两步验证失败，请重试',
+        nextOnce: parseOnceFromHtml(html),
+      };
+    },
+
+    /** GET /signout?once=:once 退出网页登录态并清理原生 Cookie（短超时不阻塞登出） */
+    async signout(onceFallback?: string): Promise<void> {
+      const REMOTE_SIGNOUT_TIMEOUT_MS = 3_500;
+      const remoteSignout = async () => {
         let once: string | undefined;
         try {
-          const html = await requestWeb('/');
+          const html = await requestWeb('/', { timeoutMs: 2_000 });
           once = parseOnceFromHtml(html);
         } catch {
-          once = getWebSession()?.once;
+          once = onceFallback ?? getWebSession()?.once;
         }
         if (once) {
           await requestWeb(`/signout?once=${encodeURIComponent(once)}`, {
             method: 'GET',
             refererPath: '/',
+            timeoutMs: 2_000,
           });
         }
+      };
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          remoteSignout(),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, REMOTE_SIGNOUT_TIMEOUT_MS);
+          }),
+        ]);
       } catch {
         // Best-effort remote signout; local cookies and session will still be cleared
       } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
         await clearNativeCookies();
       }
     },
