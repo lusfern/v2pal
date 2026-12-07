@@ -21,6 +21,7 @@ export const STORAGE_KEYS = {
   LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   SEARCH_HISTORY: 'v2ex_search_history',
+  BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',
   IMAGE_SERVICE: 'v2ex_image_service',
   MODERATION: 'v2ex_moderation_v1',

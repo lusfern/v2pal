@@ -15,6 +15,15 @@ export function formatRelativeTime(timestampSeconds?: number): string {
   return `${y}-${m}-${d}`;
 }
 
+export function formatViewedTime(viewedAtMs?: number): string {
+  if (!viewedAtMs) return '';
+  const rel = formatRelativeTime(Math.floor(viewedAtMs / 1000));
+  if (!rel) return '';
+  if (rel === '刚刚') return '刚刚浏览';
+  if (rel.includes('-')) return `浏览于 ${rel}`;
+  return `${rel}浏览`;
+}
+
 export function formatDate(timestampSeconds?: number): string {
   if (!timestampSeconds) return '-';
   const date = new Date(timestampSeconds * 1000);

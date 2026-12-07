@@ -54,6 +54,13 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
+        name="history"
+        options={{
+          title: '浏览历史',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
         name="app-icon"
         options={{
           title: '应用图标',

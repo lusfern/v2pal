@@ -467,8 +467,13 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           </>
         ) : null}
 
-        {/* Settings Button */}
+        {/* Browsing History & Settings */}
         <View style={styles.menuSection}>
+          <DrawerMenuRow
+            icon="time-outline"
+            label="浏览历史"
+            onPress={() => closeAndRun(() => router.push('/history'))}
+          />
           <DrawerMenuRow
             icon="settings-outline"
             label="设置"

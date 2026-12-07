@@ -16,6 +16,7 @@ import {
 
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -38,6 +39,7 @@ const COLOR_QUERY = '#30D158';
 export default function StorageScreen() {
   const { colors, typography, resetTheme } = useAppTheme();
   const { resetAppAuth } = useAuth();
+  const { clearHistory } = useBrowsingHistory();
   const { resetTabs } = useHomeTabs();
   const queryClient = useQueryClient();
 
@@ -155,6 +157,7 @@ export default function StorageScreen() {
             setResettingApp(true);
             try {
               await resetAppAuth();
+              await clearHistory();
               await clearAllCaches(queryClient);
               resetTheme();
               await resetTabs();

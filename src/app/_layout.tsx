@@ -13,6 +13,7 @@ import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
 import { AuthProvider } from '@/store/AuthProvider';
+import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
@@ -133,15 +134,17 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
-            <HomeTabsProvider>
-              <ImageServiceProvider>
-                <ModerationProvider>
-                  <AppThemeProvider>
-                    <RootNavigator />
-                  </AppThemeProvider>
-                </ModerationProvider>
-              </ImageServiceProvider>
-            </HomeTabsProvider>
+            <BrowsingHistoryProvider>
+              <HomeTabsProvider>
+                <ImageServiceProvider>
+                  <ModerationProvider>
+                    <AppThemeProvider>
+                      <RootNavigator />
+                    </AppThemeProvider>
+                  </ModerationProvider>
+                </ImageServiceProvider>
+              </HomeTabsProvider>
+            </BrowsingHistoryProvider>
           </AuthProvider>
         </QueryClientProvider>
       </SafeAreaProvider>

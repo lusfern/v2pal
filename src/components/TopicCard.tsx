@@ -14,17 +14,21 @@ import { formatCount, formatRelativeTime } from '@/utils/format';
 interface TopicCardProps {
   topic: TopicSummary;
   onPress: (topic: TopicSummary) => void;
+  onLongPress?: (topic: TopicSummary) => void;
   onPressNode?: (nodeName: string) => void;
   onPressMember?: (username: string) => void;
   showPreview?: boolean;
+  timestampLabel?: string;
 }
 
 export function TopicCard({
   topic,
   onPress,
+  onLongPress,
   onPressNode,
   onPressMember,
   showPreview = true,
+  timestampLabel,
 }: TopicCardProps) {
   const { colors, viewMode, typography } = useAppTheme();
   const isCard = viewMode === 'card';
@@ -38,6 +42,15 @@ export function TopicCard({
         if (isDrawerGestureBlockingTap()) return;
         onPress(topic);
       }}
+      onLongPress={
+        onLongPress
+          ? () => {
+              if (isDrawerGestureBlockingTap()) return;
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              onLongPress(topic);
+            }
+          : undefined
+      }
       style={({ pressed }) => [
         styles.base,
         isCard ? styles.cardContainer : styles.classicContainer,
@@ -102,7 +115,7 @@ export function TopicCard({
           numberOfLines={1}
           allowFontScaling={false}
         >
-          {formatRelativeTime(topic.lastTouched || topic.created)}
+          {timestampLabel ?? formatRelativeTime(topic.lastTouched || topic.created)}
         </Text>
 
         <View style={styles.spacer} />

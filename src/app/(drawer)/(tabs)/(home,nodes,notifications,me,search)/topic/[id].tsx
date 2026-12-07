@@ -39,6 +39,7 @@ import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -58,6 +59,7 @@ export default function TopicDetailScreen() {
   const topicId = Number(id ?? 0);
   const { colors, typography, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
   const { hasWebSession, webSession } = useAuth();
+  const { recordTopicView } = useBrowsingHistory();
   const {
     eulaAccepted,
     acceptEula,
@@ -81,6 +83,7 @@ export default function TopicDetailScreen() {
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittingReplyRef = useRef(false);
+  const recordedTopicIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
@@ -127,6 +130,13 @@ export default function TopicDetailScreen() {
   const isHiddenTopic = topicId > 0 && isTopicHidden(topicId);
   const isAuthorBlocked = Boolean(topic?.member?.username && isUserBlocked(topic.member.username));
   const isTopicModerated = isHiddenTopic || isAuthorBlocked;
+
+  useEffect(() => {
+    if (!topic || topic.id !== topicId || isTopicModerated) return;
+    if (recordedTopicIdRef.current === topic.id) return;
+    recordedTopicIdRef.current = topic.id;
+    recordTopicView(topic);
+  }, [topic, topicId, isTopicModerated, recordTopicView]);
 
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicThanked = Boolean(actionState?.isThanked);
