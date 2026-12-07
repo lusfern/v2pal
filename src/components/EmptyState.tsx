@@ -12,6 +12,7 @@ interface EmptyStateProps {
   actionLabel?: string;
   onAction?: () => void;
   loading?: boolean;
+  align?: 'center' | 'top';
 }
 
 export function EmptyState({
@@ -21,12 +22,14 @@ export function EmptyState({
   actionLabel,
   onAction,
   loading = false,
+  align = 'center',
 }: EmptyStateProps) {
   const { colors } = useAppTheme();
+  const containerStyle = align === 'top' ? styles.topContainer : styles.container;
 
   if (loading) {
     return (
-      <View style={styles.container}>
+      <View style={containerStyle}>
         <ActivityIndicator size="small" color={colors.brand} />
         <Text style={[typography.metadata, { color: colors.textSecondary, marginTop: spacing.sm }]}>
           {title}
@@ -36,7 +39,7 @@ export function EmptyState({
   }
 
   return (
-    <View style={styles.container}>
+    <View style={containerStyle}>
       <View style={[styles.iconCircle, { backgroundColor: colors.surface2 }]}>
         <Ionicons name={icon} size={28} color={colors.textSecondary} />
       </View>
@@ -70,6 +73,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 32,
     paddingVertical: 56,
+  },
+  topContainer: {
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingHorizontal: 32,
+    paddingTop: 32,
+    paddingBottom: 24,
   },
   iconCircle: {
     width: 56,
