@@ -22,15 +22,6 @@ export default function MeScreen() {
 
   const toolbar = (
     <Stack.Toolbar placement="right">
-      <Stack.Toolbar.Button
-        icon="clock.arrow.circlepath"
-        onPress={() => {
-          void Haptics.selectionAsync();
-          router.push('/history');
-        }}
-      >
-        浏览历史
-      </Stack.Toolbar.Button>
       <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push('/settings')}>
         设置
       </Stack.Toolbar.Button>
