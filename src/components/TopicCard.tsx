@@ -19,6 +19,7 @@ interface TopicCardProps {
   onPressMember?: (username: string) => void;
   showPreview?: boolean;
   timestampLabel?: string;
+  selected?: boolean;
 }
 
 export function TopicCard({
@@ -29,6 +30,7 @@ export function TopicCard({
   onPressMember,
   showPreview = true,
   timestampLabel,
+  selected = false,
 }: TopicCardProps) {
   const { colors, viewMode, typography } = useAppTheme();
   const isCard = viewMode === 'card';
@@ -54,9 +56,12 @@ export function TopicCard({
       style={({ pressed }) => [
         styles.base,
         isCard ? styles.cardContainer : styles.classicContainer,
+        selected && (isCard ? styles.cardSelected : styles.classicSelected),
         {
-          backgroundColor: pressed ? colors.surface2 : colors.card,
+          backgroundColor: pressed ? colors.surface2 : selected ? `${colors.brand}12` : colors.card,
           borderBottomColor: colors.divider,
+          borderColor: selected ? `${colors.brand}45` : undefined,
+          borderLeftColor: selected && !isCard ? colors.brand : undefined,
         },
       ]}
     >
@@ -196,6 +201,13 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderRadius: radius.none,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  cardSelected: {
+    borderWidth: 1,
+  },
+  classicSelected: {
+    borderLeftWidth: 3,
+    paddingLeft: spacing.lg - 3,
   },
   header: {
     flexDirection: 'row',

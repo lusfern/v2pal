@@ -20,9 +20,15 @@ const HOT_PULL_REFRESH_COOLDOWN_MS = 30 * 1000;
 
 interface FeedTabPanelProps {
   feedKey: string;
+  selectedTopicId?: number | null;
+  onSelectTopic?: (topic: TopicSummary) => void;
 }
 
-export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
+export function FeedTabPanel({
+  feedKey,
+  selectedTopicId = null,
+  onSelectTopic,
+}: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
   const { hasToken } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
@@ -70,6 +76,10 @@ export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
   }, [data, isTopicHidden, isUserBlocked]);
 
   const handleOpenTopic = (topic: TopicSummary) => {
+    if (onSelectTopic) {
+      onSelectTopic(topic);
+      return;
+    }
     router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
   };
 
@@ -84,6 +94,7 @@ export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
   return (
     <TabLegendList
       data={topics}
+      extraData={selectedTopicId}
       keyExtractor={(item) => String(item.id)}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 116 : 84}
@@ -102,6 +113,7 @@ export function FeedTabPanel({ feedKey }: FeedTabPanelProps) {
       renderItem={({ item }) => (
         <TopicCard
           topic={item}
+          selected={selectedTopicId === item.id}
           onPress={handleOpenTopic}
           onPressNode={handleOpenNode}
           onPressMember={handleOpenMember}

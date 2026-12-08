@@ -1,9 +1,29 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppState,
+  type AppStateStatus,
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { ScrollViewMarker } from 'react-native-screens/experimental';
 
 import { useTopicsFeed, type TopicSummary } from '@/api';
@@ -14,219 +34,506 @@ import { radius, spacing, typography } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatCount } from '@/utils/format';
 
-export const HOT_HEADER_HEIGHT = 152;
+export const HOT_HEADER_HEIGHT = 190;
 
-const SKELETON_ITEMS = [0, 1, 2, 3];
+const HORIZONTAL_PADDING = spacing.lg;
+const CARD_GAP = 10;
+const CARD_WIDTH_RATIO = 0.74;
+const MIN_CARD_WIDTH = 224;
+const MAX_CARD_WIDTH = 304;
+const CARD_HEIGHT = 136;
+const AUTO_SCROLL_INTERVAL_MS = 4500;
+const AUTO_SCROLL_TICK_MS = 500;
+const SKELETON_ITEMS = [0, 1];
 
 interface RankedHotTopic {
   topic: TopicSummary;
   rank: number;
 }
 
-function shuffleWithSeed<T>(items: readonly T[], seed: number): T[] {
-  const result = [...items];
-  let state = seed >>> 0;
-  for (let i = result.length - 1; i > 0; i -= 1) {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    const rand = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    const j = Math.floor(rand * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
-}
-
 interface HotTopicsHeaderProps {
   /** 可选：为每条热门主题提供背景图 URI，留空则使用生图服务配置或默认纯色卡片 */
   getBackgroundUri?: (topic: TopicSummary, index: number) => string | undefined;
+  onSelectTopic?: (topic: TopicSummary) => void;
 }
 
 interface HotTopicCardProps {
   topic: TopicSummary;
   rank: number;
   bgUri?: string;
+  cardWidth: number;
+  targetOffset: number;
+  snapInterval: number;
+  scrollX: SharedValue<number>;
   onPress: (topic: TopicSummary) => void;
 }
 
-function HotTopicCard({ topic, rank, bgUri, onPress }: HotTopicCardProps) {
+function HotTopicCard({
+  topic,
+  rank,
+  bgUri,
+  cardWidth,
+  targetOffset,
+  snapInterval,
+  scrollX,
+  onPress,
+}: HotTopicCardProps) {
   const { colors } = useAppTheme();
-  const [imageStatus, setImageStatus] = useState<'idle' | 'loaded' | 'error'>('idle');
+  const [imageState, setImageState] = useState<{
+    uri?: string;
+    status: 'idle' | 'loaded' | 'error';
+  }>({ uri: bgUri, status: 'idle' });
+  const imageStatus = imageState.uri === bgUri ? imageState.status : 'idle';
 
-  useEffect(() => {
-    setImageStatus('idle');
-  }, [bgUri]);
+  const animatedCardStyle = useAnimatedStyle(() => {
+    const distance = Math.abs(scrollX.value - targetOffset);
+    const scale = interpolate(distance, [0, snapInterval], [1, 0.96], Extrapolation.CLAMP);
+    const opacity = interpolate(distance, [0, snapInterval], [1, 0.88], Extrapolation.CLAMP);
+    return {
+      transform: [{ scale }],
+      opacity,
+    };
+  }, [targetOffset, snapInterval]);
 
   const isTopThree = rank <= 3;
   const shouldRenderImage = Boolean(bgUri) && imageStatus !== 'error';
   const showImageBg = Boolean(bgUri) && imageStatus === 'loaded';
+  const nodeLabel = topic.node?.title || topic.node?.name || 'V2EX';
 
   return (
-    <Pressable
-      onPress={() => onPress(topic)}
-      style={({ pressed }) => [
-        styles.card,
-        {
-          backgroundColor: pressed ? colors.surface2 : colors.canvas,
-          borderColor: showImageBg ? 'transparent' : colors.divider,
-        },
-      ]}
-    >
-      {/* 背景图层：仅在图片成功加载后显示原图 + 底部渐变遮罩，上半部分保持完全清晰 */}
-      {shouldRenderImage && bgUri ? (
-        <Image
-          source={{ uri: bgUri }}
-          style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
-          contentFit="cover"
-          transition={150}
-          onLoad={() => setImageStatus('loaded')}
-          onError={() => setImageStatus('error')}
-        />
-      ) : null}
-      {showImageBg ? <View style={[StyleSheet.absoluteFill, styles.bgBottomGradient]} /> : null}
+    <Animated.View style={[{ width: cardWidth }, animatedCardStyle]}>
+      <Pressable
+        onPress={() => onPress(topic)}
+        style={({ pressed }) => [
+          styles.card,
+          {
+            width: cardWidth,
+            backgroundColor: pressed ? colors.surface2 : colors.canvas,
+            borderColor: showImageBg
+              ? colors.isDark
+                ? 'rgba(255, 255, 255, 0.14)'
+                : 'rgba(0, 0, 0, 0.08)'
+              : colors.divider,
+          },
+          pressed && styles.cardPressed,
+        ]}
+      >
+        {shouldRenderImage && bgUri ? (
+          <Image
+            source={{ uri: bgUri }}
+            style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
+            contentFit="cover"
+            transition={150}
+            onLoad={() => setImageState({ uri: bgUri, status: 'loaded' })}
+            onError={() => setImageState({ uri: bgUri, status: 'error' })}
+          />
+        ) : null}
+        {showImageBg ? <View style={[StyleSheet.absoluteFill, styles.bgScrimGradient]} /> : null}
 
-      {showImageBg ? (
-        /* 有背景图时：隐藏排名、回复数和板块，仅保留底部渐变与标题，最大化露出图片 */
-        <>
-          <View style={styles.spacer} />
-          <Text style={[styles.cardTitle, styles.cardTitleOnImage]} numberOfLines={2}>
-            {topic.title}
-          </Text>
-        </>
-      ) : (
-        <>
-          {/* Top row: Rank + Replies */}
-          <View style={styles.cardTop}>
-            <View
-              style={[
-                styles.rankBadge,
-                {
-                  backgroundColor: isTopThree ? `${colors.brand}1A` : colors.surface2,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.rankText,
-                  {
-                    color: isTopThree ? colors.brand : colors.textSecondary,
-                  },
-                ]}
-                allowFontScaling={false}
-              >
-                #{rank}
-              </Text>
+        {showImageBg ? (
+          <>
+            <View style={styles.overlayTopRow}>
+              <View style={styles.overlayPill}>
+                <Text
+                  style={[styles.overlayRankText, isTopThree && styles.overlayTopRankText]}
+                  allowFontScaling={false}
+                >
+                  #{rank}
+                </Text>
+                <Text style={styles.overlayDotText} allowFontScaling={false}>
+                  ·
+                </Text>
+                <Text style={styles.overlayPillText} numberOfLines={1} allowFontScaling={false}>
+                  {nodeLabel}
+                </Text>
+              </View>
+
+              <View style={styles.overlayRepliesPill}>
+                <Ionicons name="chatbubble-outline" size={11} color="#FFFFFF" />
+                <Text style={styles.overlayRepliesText} allowFontScaling={false}>
+                  {formatCount(topic.replies)}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.spacer} />
 
-            <View style={styles.repliesWrap}>
-              <Ionicons name="chatbubble-outline" size={11} color={colors.iconInactive} />
+            <Text style={styles.cardTitleOnImage} numberOfLines={2}>
+              {topic.title}
+            </Text>
+          </>
+        ) : (
+          <>
+            <View style={styles.cardTop}>
+              <View
+                style={[
+                  styles.rankBadge,
+                  {
+                    backgroundColor: isTopThree ? `${colors.brand}1A` : colors.surface2,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.rankText,
+                    {
+                      color: isTopThree ? colors.brand : colors.textSecondary,
+                    },
+                  ]}
+                  allowFontScaling={false}
+                >
+                  #{rank}
+                </Text>
+              </View>
+
+              <View style={[styles.nodeBadge, { backgroundColor: colors.surface2 }]}>
+                <Text
+                  style={[styles.nodeBadgeText, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  allowFontScaling={false}
+                >
+                  {nodeLabel}
+                </Text>
+              </View>
+
+              <View style={styles.spacer} />
+
+              <View style={styles.repliesWrap}>
+                <Ionicons name="chatbubble-outline" size={12} color={colors.iconInactive} />
+                <Text
+                  style={[styles.metaText, { color: colors.textSecondary }]}
+                  allowFontScaling={false}
+                >
+                  {formatCount(topic.replies)}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+              {topic.title}
+            </Text>
+
+            <View style={styles.cardFooter}>
               <Text
-                style={[styles.metaText, { color: colors.textSecondary }]}
+                style={[styles.metaText, { color: colors.textTertiary }]}
+                numberOfLines={1}
                 allowFontScaling={false}
               >
-                {formatCount(topic.replies)}
+                {topic.member?.username ? `@${topic.member.username}` : nodeLabel}
               </Text>
             </View>
-          </View>
+          </>
+        )}
+      </Pressable>
+    </Animated.View>
+  );
+}
 
-          {/* Title */}
-          <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={3}>
-            {topic.title}
-          </Text>
+interface PaginationDotProps {
+  index: number;
+  targetOffset: number;
+  snapInterval: number;
+  scrollX: SharedValue<number>;
+  activeColor: string;
+  inactiveColor: string;
+  onPress: (index: number) => void;
+}
 
-          {/* Footer: Node */}
-          <View style={styles.cardFooter}>
-            <Text
-              style={[styles.metaText, { color: colors.textTertiary }]}
-              numberOfLines={1}
-              allowFontScaling={false}
-            >
-              {topic.node?.title || topic.node?.name || topic.member?.username || 'V2EX'}
-            </Text>
-          </View>
-        </>
-      )}
+function PaginationDot({
+  index,
+  targetOffset,
+  snapInterval,
+  scrollX,
+  activeColor,
+  inactiveColor,
+  onPress,
+}: PaginationDotProps) {
+  const animatedStyle = useAnimatedStyle(() => {
+    const distance = Math.abs(scrollX.value - targetOffset);
+    const width = interpolate(distance, [0, snapInterval], [16, 5], Extrapolation.CLAMP);
+    const opacity = interpolate(distance, [0, snapInterval], [1, 0.35], Extrapolation.CLAMP);
+    return {
+      width,
+      opacity,
+      backgroundColor: distance < snapInterval * 0.5 ? activeColor : inactiveColor,
+    };
+  }, [targetOffset, snapInterval, activeColor, inactiveColor]);
+
+  return (
+    <Pressable
+      onPress={() => onPress(index)}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={`切换到第 ${index + 1} 条今日热议`}
+    >
+      <Animated.View style={[styles.dot, animatedStyle]} />
     </Pressable>
   );
 }
 
-export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
+export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHeaderProps) {
   const { colors } = useAppTheme();
-  const { data, isLoading, isRefetching, dataUpdatedAt } = useTopicsFeed('hot');
+  const { width: windowWidth } = useWindowDimensions();
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const { data, isLoading, isRefetching } = useTopicsFeed('hot');
   const { getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
-  const [mountSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
+
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const scrollX = useSharedValue(0);
+  const lastReportedIndex = useSharedValue(0);
+
+  const activeIndexRef = useRef(0);
+  const isFocusedRef = useRef(true);
+  const isAppActiveRef = useRef(AppState.currentState === 'active');
+  const isDraggingRef = useRef(false);
+  const lastInteractionAtRef = useRef(0);
+
+  const handleWrapperLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextWidth = Math.round(event.nativeEvent.layout.width);
+    if (nextWidth > 0) {
+      setMeasuredWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    }
+  }, []);
 
   const hotTopics = useMemo<RankedHotTopic[]>(() => {
-    const filtered = (data?.pages[0]?.items ?? [])
+    return (data?.pages[0]?.items ?? [])
       .filter((item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username))
       .slice(0, 10)
       .map((topic, index) => ({ topic, rank: index + 1 }));
-    const seed =
-      (mountSeed ^ (dataUpdatedAt >>> 0) ^ Math.floor(dataUpdatedAt / 0x100000000)) >>> 0;
-    return shuffleWithSeed(filtered, seed);
-  }, [data, dataUpdatedAt, isTopicHidden, isUserBlocked, mountSeed]);
+  }, [data, isTopicHidden, isUserBlocked]);
 
-  const handlePressTopic = (topic: TopicSummary) => {
-    if (isDrawerGestureBlockingTap()) return;
-    void Haptics.selectionAsync();
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  };
+  const effectiveWidth = measuredWidth ?? windowWidth;
+  const cardWidth = Math.round(
+    Math.min(
+      Math.max(effectiveWidth * CARD_WIDTH_RATIO, MIN_CARD_WIDTH),
+      Math.min(MAX_CARD_WIDTH, Math.max(MIN_CARD_WIDTH, effectiveWidth - HORIZONTAL_PADDING * 2)),
+    ),
+  );
+  const snapInterval = cardWidth + CARD_GAP;
+
+  const snapOffsets = useMemo(() => {
+    const count = hotTopics.length;
+    if (count === 0) return [];
+    const totalContentWidth =
+      HORIZONTAL_PADDING * 2 + count * cardWidth + Math.max(0, count - 1) * CARD_GAP;
+    const maxScrollX = Math.max(0, totalContentWidth - effectiveWidth);
+    return hotTopics.map((_, index) => Math.min(index * snapInterval, maxScrollX));
+  }, [hotTopics, cardWidth, effectiveWidth, snapInterval]);
+
+  const syncActiveIndex = useCallback((nextIndex: number) => {
+    activeIndexRef.current = nextIndex;
+    setActiveIndex(nextIndex);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      lastInteractionAtRef.current = Date.now();
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, []),
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const isActive = nextState === 'active';
+      isAppActiveRef.current = isActive;
+      if (isActive) {
+        lastInteractionAtRef.current = Date.now();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (snapOffsets.length <= 1) return;
+    lastInteractionAtRef.current = Date.now();
+
+    const timer = setInterval(() => {
+      if (!isFocusedRef.current || !isAppActiveRef.current || isDraggingRef.current) return;
+      if (Date.now() - lastInteractionAtRef.current < AUTO_SCROLL_INTERVAL_MS) return;
+
+      const currentIdx = Math.min(activeIndexRef.current, snapOffsets.length - 1);
+      const currentOffset = snapOffsets[currentIdx] ?? 0;
+
+      let nextIdx = 0;
+      for (let i = currentIdx + 1; i < snapOffsets.length; i += 1) {
+        if (snapOffsets[i] > currentOffset + 1) {
+          nextIdx = i;
+          break;
+        }
+      }
+
+      const nextOffset = snapOffsets[nextIdx] ?? 0;
+      lastInteractionAtRef.current = Date.now();
+      activeIndexRef.current = nextIdx;
+      setActiveIndex(nextIdx);
+      scrollRef.current?.scrollTo({ x: nextOffset, animated: true });
+    }, AUTO_SCROLL_TICK_MS);
+
+    return () => {
+      clearInterval(timer);
+    };
+  }, [snapOffsets, scrollRef]);
+
+  const scrollHandler = useAnimatedScrollHandler(
+    {
+      onScroll: (event) => {
+        const x = event.contentOffset.x;
+        scrollX.value = x;
+
+        const count = snapOffsets.length;
+        if (count === 0) return;
+
+        let nearest = 0;
+        let minDiff = Math.abs(x - snapOffsets[0]);
+        for (let i = 1; i < count; i += 1) {
+          const diff = Math.abs(x - snapOffsets[i]);
+          if (diff < minDiff) {
+            minDiff = diff;
+            nearest = i;
+          }
+        }
+
+        if (nearest !== lastReportedIndex.value) {
+          lastReportedIndex.value = nearest;
+          runOnJS(syncActiveIndex)(nearest);
+        }
+      },
+    },
+    [snapOffsets, syncActiveIndex],
+  );
+
+  const handleScrollBeginDrag = useCallback(() => {
+    isDraggingRef.current = true;
+    lastInteractionAtRef.current = Date.now();
+  }, []);
+
+  const handleScrollEnd = useCallback(() => {
+    isDraggingRef.current = false;
+    lastInteractionAtRef.current = Date.now();
+  }, []);
+
+  const handlePressTopic = useCallback(
+    (topic: TopicSummary) => {
+      if (isDrawerGestureBlockingTap()) return;
+      void Haptics.selectionAsync();
+      if (onSelectTopic) {
+        onSelectTopic(topic);
+        return;
+      }
+      router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
+    },
+    [onSelectTopic],
+  );
+
+  const handlePressDot = useCallback(
+    (index: number) => {
+      const offset = snapOffsets[index];
+      if (offset === undefined) return;
+      void Haptics.selectionAsync();
+      lastInteractionAtRef.current = Date.now();
+      activeIndexRef.current = index;
+      scrollRef.current?.scrollTo({ x: offset, animated: true });
+      setActiveIndex(index);
+    },
+    [snapOffsets, scrollRef],
+  );
+
+  const showSkeleton = (isLoading || isRefetching) && hotTopics.length === 0;
+  const safeActiveIndex = hotTopics.length > 0 ? Math.min(activeIndex, hotTopics.length - 1) : 0;
+  const displayIndex = safeActiveIndex + 1;
 
   const scrollView = (
-    <ScrollView
+    <Animated.ScrollView
+      ref={scrollRef}
       horizontal
       nestedScrollEnabled
+      decelerationRate="fast"
+      disableIntervalMomentum
+      snapToOffsets={snapOffsets.length > 1 ? snapOffsets : undefined}
+      scrollEventThrottle={16}
+      onScroll={scrollHandler}
+      onScrollBeginDrag={handleScrollBeginDrag}
+      onScrollEndDrag={handleScrollEnd}
+      onMomentumScrollEnd={handleScrollEnd}
       contentInsetAdjustmentBehavior="never"
       automaticallyAdjustContentInsets={false}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.scrollContent}
     >
-      {(isLoading || isRefetching) && hotTopics.length === 0
+      {showSkeleton
         ? SKELETON_ITEMS.map((idx) => (
             <View
               key={idx}
               style={[
                 styles.card,
                 {
+                  width: cardWidth,
                   backgroundColor: colors.surface2,
                   borderColor: colors.divider,
                 },
               ]}
             >
-              <View style={[styles.skeletonLineShort, { backgroundColor: colors.divider }]} />
-              <View style={[styles.skeletonLineLong, { backgroundColor: colors.divider }]} />
-              <View style={[styles.skeletonLineMed, { backgroundColor: colors.divider }]} />
+              <View style={styles.cardTop}>
+                <View style={[styles.skeletonPill, { backgroundColor: colors.divider }]} />
+                <View style={styles.spacer} />
+                <View style={[styles.skeletonShortPill, { backgroundColor: colors.divider }]} />
+              </View>
+              <View style={styles.spacer} />
+              <View style={styles.skeletonTitleGroup}>
+                <View style={[styles.skeletonLineLong, { backgroundColor: colors.divider }]} />
+                <View style={[styles.skeletonLineMed, { backgroundColor: colors.divider }]} />
+              </View>
             </View>
           ))
         : hotTopics.map(({ topic, rank }, index) => {
             const bgUri =
               getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
+            const targetOffset = snapOffsets[index] ?? index * snapInterval;
             return (
               <HotTopicCard
                 key={topic.id}
                 topic={topic}
                 rank={rank}
                 bgUri={bgUri}
+                cardWidth={cardWidth}
+                targetOffset={targetOffset}
+                snapInterval={snapInterval}
+                scrollX={scrollX}
                 onPress={handlePressTopic}
               />
             );
           })}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 
   return (
-    <View style={[styles.wrapper, { backgroundColor: colors.card }]}>
+    <View onLayout={handleWrapperLayout} style={[styles.wrapper, { backgroundColor: colors.card }]}>
       <View style={styles.titleRow}>
-        <Ionicons name="flame" size={14} color={colors.brand} />
-        <Text
-          style={[typography.sectionHeader, { color: colors.textPrimary }]}
-          allowFontScaling={false}
-        >
-          今日热议
-        </Text>
+        <View style={styles.titleLeft}>
+          <Ionicons name="flame" size={14} color={colors.brand} />
+          <Text
+            style={[typography.sectionHeader, { color: colors.textPrimary }]}
+            allowFontScaling={false}
+          >
+            今日热议
+          </Text>
+        </View>
+        {hotTopics.length > 1 ? (
+          <Text
+            style={[styles.counterText, { color: colors.textTertiary }]}
+            allowFontScaling={false}
+          >
+            {displayIndex} / {hotTopics.length}
+          </Text>
+        ) : null}
       </View>
 
       {Platform.OS === 'ios' ? (
@@ -243,6 +550,23 @@ export function HotTopicsHeader({ getBackgroundUri }: HotTopicsHeaderProps) {
       ) : (
         scrollView
       )}
+
+      <View style={styles.paginationRow}>
+        {hotTopics.length > 1
+          ? hotTopics.map(({ topic }, index) => (
+              <PaginationDot
+                key={topic.id}
+                index={index}
+                targetOffset={snapOffsets[index] ?? index * snapInterval}
+                snapInterval={snapInterval}
+                scrollX={scrollX}
+                activeColor={colors.brand}
+                inactiveColor={colors.textTertiary}
+                onPress={handlePressDot}
+              />
+            ))
+          : null}
+      </View>
     </View>
   );
 }
@@ -251,58 +575,142 @@ const styles = StyleSheet.create({
   wrapper: {
     height: HOT_HEADER_HEIGHT,
     paddingTop: spacing.sm,
-    paddingBottom: spacing.xs,
+    paddingBottom: 2,
     justifyContent: 'space-between',
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: spacing.lg,
+    justifyContent: 'space-between',
+    paddingHorizontal: HORIZONTAL_PADDING,
     marginBottom: 6,
   },
+  titleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  counterText: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 16,
+    fontVariant: ['tabular-nums'],
+  },
   scrollContent: {
-    paddingHorizontal: spacing.lg,
-    gap: 8,
+    paddingHorizontal: HORIZONTAL_PADDING,
+    gap: CARD_GAP,
     alignItems: 'center',
   },
   card: {
-    width: 156,
-    height: 112,
-    borderRadius: 12,
+    height: CARD_HEIGHT,
+    borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 10,
+    padding: 12,
     justifyContent: 'space-between',
     overflow: 'hidden',
   },
-  bgBottomGradient: {
+  cardPressed: {
+    opacity: 0.92,
+  },
+  bgScrimGradient: {
     backgroundImage:
-      'linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.55) 75%, rgba(0, 0, 0, 0.85) 100%)',
+      'linear-gradient(to bottom, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.02) 30%, rgba(0, 0, 0, 0.6) 70%, rgba(0, 0, 0, 0.9) 100%)',
   },
   hiddenImage: {
     opacity: 0,
   },
+  overlayTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  overlayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    maxWidth: '70%',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(18, 18, 22, 0.58)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  overlayRankText: {
+    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 14,
+  },
+  overlayTopRankText: {
+    color: '#FFAA66',
+  },
+  overlayDotText: {
+    color: 'rgba(255, 255, 255, 0.6)',
+    fontSize: 11,
+    lineHeight: 14,
+  },
+  overlayPillText: {
+    flexShrink: 1,
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 14,
+  },
+  overlayRepliesPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(18, 18, 22, 0.58)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  overlayRepliesText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 14,
+    fontVariant: ['tabular-nums'],
+  },
   cardTitleOnImage: {
     color: '#FFFFFF',
-    fontSize: 12.5,
-    lineHeight: 16,
-    textShadowColor: 'rgba(0, 0, 0, 0.45)',
+    fontSize: 14.5,
+    fontWeight: '600',
+    lineHeight: 19.5,
+    letterSpacing: -0.2,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    textShadowRadius: 4,
   },
   cardTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
   rankBadge: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
     borderRadius: radius.soft,
   },
   rankText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
+    lineHeight: 14,
+  },
+  nodeBadge: {
+    maxWidth: '58%',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.soft,
+  },
+  nodeBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 14,
   },
   spacer: {
     flex: 1,
@@ -313,32 +721,53 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   cardTitle: {
-    fontSize: 13,
+    fontSize: 14.5,
     fontWeight: '600',
-    lineHeight: 17,
-    letterSpacing: -0.1,
+    lineHeight: 20,
+    letterSpacing: -0.2,
   },
   cardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   metaText: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontVariant: ['tabular-nums'],
   },
-  skeletonLineShort: {
-    width: 44,
-    height: 11,
-    borderRadius: 4,
+  paginationRow: {
+    height: 14,
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  dot: {
+    height: 5,
+    borderRadius: radius.pill,
+  },
+  skeletonPill: {
+    width: 78,
+    height: 18,
+    borderRadius: radius.pill,
+  },
+  skeletonShortPill: {
+    width: 42,
+    height: 18,
+    borderRadius: radius.pill,
+  },
+  skeletonTitleGroup: {
+    gap: 6,
   },
   skeletonLineLong: {
-    width: '90%',
-    height: 13,
+    width: '92%',
+    height: 14,
     borderRadius: 4,
   },
   skeletonLineMed: {
-    width: '60%',
-    height: 11,
+    width: '62%',
+    height: 14,
     borderRadius: 4,
   },
 });

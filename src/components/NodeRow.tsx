@@ -11,13 +11,14 @@ import { formatCount } from '@/utils/format';
 export interface NodeRowProps {
   node: NodeSummary;
   onPress: (node: NodeSummary) => void;
+  selected?: boolean;
 }
 
 /**
  * 节点列表行组件：在组件内部订阅 `useAppTheme()`，
  * 避免 `LegendList` 缓存 `renderItem` 元素导致切换深浅色主题时已有行不刷新。
  */
-export function NodeRow({ node, onPress }: NodeRowProps) {
+export function NodeRow({ node, onPress, selected = false }: NodeRowProps) {
   const { colors, typography } = useAppTheme();
 
   return (
@@ -25,9 +26,11 @@ export function NodeRow({ node, onPress }: NodeRowProps) {
       onPress={() => onPress(node)}
       style={({ pressed }) => [
         styles.nodeRow,
+        selected && styles.nodeRowSelected,
         {
-          backgroundColor: pressed ? colors.surface2 : colors.card,
+          backgroundColor: pressed ? colors.surface2 : selected ? `${colors.brand}12` : colors.card,
           borderBottomColor: colors.divider,
+          borderLeftColor: selected ? colors.brand : undefined,
         },
       ]}
     >
@@ -94,6 +97,10 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     gap: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  nodeRowSelected: {
+    borderLeftWidth: 3,
+    paddingLeft: spacing.lg - 3,
   },
   avatar: {
     width: 36,
