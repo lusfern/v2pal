@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import React, { useCallback, useMemo, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
@@ -5,8 +6,10 @@ import {
   type MarkdownImageBlock,
   type MarkdownRenderers,
   type MarkdownStyle,
+  type TextContextMenuItem,
 } from 'react-native-enriched-markdown';
 
+import { openBase64Decode } from '@/components/Base64DecodeModal';
 import { BlockImage } from '@/components/rich-content/ContentImages';
 import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
@@ -21,6 +24,17 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
 export type { RichContentProps };
+
+const RICH_CONTENT_CONTEXT_MENU_ITEMS: TextContextMenuItem[] = [
+  {
+    text: 'Base64 解码',
+    icon: 'lock.open',
+    onPress: ({ text }) => {
+      void Haptics.selectionAsync();
+      openBase64Decode(text);
+    },
+  },
+];
 
 export function RichContent({ content, contentRendered, style }: RichContentProps) {
   const { colors, typography } = useAppTheme();
@@ -214,6 +228,7 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
         markdown={markdown}
         markdownStyle={markdownStyle}
         selectable
+        contextMenuItems={RICH_CONTENT_CONTEXT_MENU_ITEMS}
         allowTrailingMargin={false}
         md4cFlags={{ hardSoftBreaks: true, latexMath: false }}
         onLinkPress={({ url }) => openRichContentLink(url)}

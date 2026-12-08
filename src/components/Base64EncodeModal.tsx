@@ -14,19 +14,9 @@ import {
 
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { encodeTextToBase64 } from '@/utils/base64';
 
-/**
- * Safe UTF-8 -> Base64 encoder using btoa.
- * Produces identical output to btoa() for ASCII strings and also supports Chinese/emoji without throwing.
- */
-export function encodeTextToBase64(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
+export { encodeTextToBase64 };
 
 interface Base64EncodeModalProps {
   visible: boolean;
