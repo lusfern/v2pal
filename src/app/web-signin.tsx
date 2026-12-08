@@ -270,6 +270,7 @@ export default function SigninScreen() {
 
   // 2FA state
   const [twoStepOnce, setTwoStepOnce] = useState('');
+  const [twoStepHost, setTwoStepHost] = useState<string | undefined>(undefined);
   const [twoStepCode, setTwoStepCode] = useState('');
   const [twoStepError, setTwoStepError] = useState<string | null>(null);
   const [submitting2fa, setSubmitting2fa] = useState(false);
@@ -346,7 +347,7 @@ export default function SigninScreen() {
   };
 
   const handleSubmitAccount = async () => {
-    if (submittingAccount) return;
+    if (submittingAccount || loadingSigninInfo) return;
 
     const trimmedUser = username.trim();
     const trimmedCode = captchaCode.trim();
@@ -388,11 +389,13 @@ export default function SigninScreen() {
         usernameField: signinInfo.usernameField,
         passwordField: signinInfo.passwordField,
         codeField: signinInfo.codeField,
+        signinHost: signinInfo.signinHost,
       });
 
       if (result.requires2fa) {
         void Haptics.selectionAsync();
         setTwoStepOnce(result.once);
+        setTwoStepHost(result.signinHost);
         setTwoStepCode('');
         setTwoStepError(null);
         return;
@@ -429,6 +432,7 @@ export default function SigninScreen() {
       const result = await auth.twoStepSignin({
         code: trimmedCode,
         once: twoStepOnce,
+        signinHost: twoStepHost,
       });
 
       if (!result.ok) {
@@ -740,7 +744,7 @@ export default function SigninScreen() {
       );
     }
 
-    if (signinInfo?.isRateLimited && !twoStepOnce) {
+    if ((signinInfo?.formUnavailable || signinInfo?.isRateLimited) && !twoStepOnce) {
       return (
         <View style={styles.formWrap}>
           <ScrollView
@@ -754,13 +758,14 @@ export default function SigninScreen() {
                 { backgroundColor: colors.card, borderColor: colors.divider },
               ]}
             >
-              <Text style={[typography.largeTitle, { color: colors.textPrimary }]}>登录受限</Text>
+              <Text style={[typography.largeTitle, { color: colors.textPrimary }]}>
+                {signinInfo.isRateLimited ? '登录受限' : '暂无法加载登录表单'}
+              </Text>
               <Text style={[typography.body, { color: colors.textSecondary }]}>
-                {signinInfo.problem ||
-                  '由于当前 IP 在短时间内的登录尝试次数太多，目前暂时不能继续尝试。'}
+                {signinInfo.problem || '未能从 V2EX 登录页获取到完整的表单或验证码，请稍后重试。'}
               </Text>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                你可能需要稍后再试，或尝试切换网络 / 使用下方「网页登录」。
+                你可以点击下方重试，或使用底部「网页登录」。
               </Text>
 
               <Pressable
@@ -862,6 +867,7 @@ export default function SigninScreen() {
                 onPress={() => {
                   void Haptics.selectionAsync();
                   setTwoStepOnce('');
+                  setTwoStepHost(undefined);
                   setTwoStepCode('');
                   setTwoStepError(null);
                   setCaptchaCode('');
@@ -1077,17 +1083,29 @@ export default function SigninScreen() {
             </View>
 
             {accountError ? (
-              <Text style={[typography.metadata, { color: colors.alert }]}>{accountError}</Text>
+              <View
+                style={[
+                  styles.errorBox,
+                  {
+                    backgroundColor: `${colors.alert}14`,
+                    borderColor: `${colors.alert}40`,
+                  },
+                ]}
+              >
+                <Text style={[typography.metadata, styles.errorText, { color: colors.alert }]}>
+                  {accountError}
+                </Text>
+              </View>
             ) : null}
 
             <Pressable
               onPress={() => void handleSubmitAccount()}
-              disabled={submittingAccount || (loadingSigninInfo && !signinInfo)}
+              disabled={submittingAccount || loadingSigninInfo || !signinInfo}
               style={({ pressed }) => [
                 styles.primaryBtn,
                 {
                   backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                  opacity: submittingAccount || (loadingSigninInfo && !signinInfo) ? 0.7 : 1,
+                  opacity: submittingAccount || loadingSigninInfo || !signinInfo ? 0.7 : 1,
                 },
               ]}
             >
@@ -1658,6 +1676,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
+  },
+  errorBox: {
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  errorText: {
+    lineHeight: 20,
   },
   webSigninEntryBtn: {
     flexDirection: 'row',

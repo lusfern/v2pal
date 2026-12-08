@@ -7,6 +7,9 @@ export const V2EX_TOKEN_SETTINGS_URL = 'https://www.v2ex.com/settings/tokens';
 /** 临时功能开关：多账号切换（下版本开启） */
 export const ENABLE_MULTI_ACCOUNT = false;
 
+/** 临时功能开关：发帖/回复图片上传（Imgur 图床） */
+export const ENABLE_IMAGE_UPLOAD = false;
+
 export interface FeedTabConfig {
   key: string;
   label: string;

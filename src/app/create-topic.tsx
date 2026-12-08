@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,10 +17,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAllNodes, useCreateTopic, type NodeSummary } from '@/api';
+import { ENABLE_IMAGE_UPLOAD, useAllNodes, useCreateTopic, type NodeSummary } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
 import { SafeScreen } from '@/components/SafeScreen';
+import { useImgurImageUpload } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -55,6 +56,17 @@ export default function CreateTopicScreen() {
   const { data: allNodes = [] } = useAllNodes();
   const createTopicMutation = useCreateTopic();
   const submittingRef = useRef(false);
+
+  const handleImageUploaded = useCallback((imageUrl: string) => {
+    setContent((prev) => {
+      if (!prev) return imageUrl;
+      return prev.endsWith('\n') ? `${prev}${imageUrl}` : `${prev}\n${imageUrl}`;
+    });
+  }, []);
+
+  const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
+    onUploaded: handleImageUploaded,
+  });
 
   const filteredNodes = useMemo<NodeSummary[]>(() => {
     const q = nodeSearch.trim().toLowerCase();
@@ -260,6 +272,28 @@ export default function CreateTopicScreen() {
                 主题内容
               </Text>
               <View style={styles.syntaxToggle}>
+                {ENABLE_IMAGE_UPLOAD ? (
+                  <Pressable
+                    onPress={() => void pickAndUploadImage()}
+                    disabled={isUploadingImage}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="上传图片"
+                    style={({ pressed }) => [
+                      styles.encodeIconBtn,
+                      {
+                        backgroundColor: `${colors.brand}16`,
+                        opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    {isUploadingImage ? (
+                      <ActivityIndicator size="small" color={colors.brand} />
+                    ) : (
+                      <Ionicons name="image-outline" size={15} color={colors.brand} />
+                    )}
+                  </Pressable>
+                ) : null}
                 <Pressable
                   onPress={() => {
                     void Haptics.selectionAsync();

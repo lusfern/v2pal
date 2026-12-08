@@ -24,6 +24,7 @@ export const STORAGE_KEYS = {
   BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',
   IMAGE_SERVICE: 'v2ex_image_service',
+  IMGUR_CLIENT_ID: 'v2ex_imgur_client_id',
   MODERATION: 'v2ex_moderation_v1',
   EULA_ACCEPTED: 'v2ex_eula_accepted_v1',
 } as const;

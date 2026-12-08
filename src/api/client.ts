@@ -1,4 +1,4 @@
-import * as ReactNative from 'react-native';
+import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
 import type { RateLimitInfo, V2ApiResponse, WebSession } from '@/api/types';
@@ -7,10 +7,26 @@ interface NativeNetworkingModule {
   clearCookies?: (callback: (cleared: boolean) => void) => void;
 }
 
-export async function clearNativeCookies(): Promise<void> {
-  if (ReactNative.Platform.OS === 'web') return;
+function getNativeNetworkingModule(): NativeNetworkingModule | null {
+  try {
+    const turbo = TurboModuleRegistry.get('Networking') as NativeNetworkingModule | null;
+    if (turbo && typeof turbo.clearCookies === 'function') {
+      return turbo;
+    }
+  } catch {
+    // fall back to NativeModules
+  }
+  const legacy = (NativeModules as { Networking?: NativeNetworkingModule } | undefined)?.Networking;
+  if (legacy && typeof legacy.clearCookies === 'function') {
+    return legacy;
+  }
+  return null;
+}
 
-  const networking = (ReactNative as unknown as { Networking?: NativeNetworkingModule }).Networking;
+export async function clearNativeCookies(): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  const networking = getNativeNetworkingModule();
   if (typeof networking?.clearCookies === 'function') {
     await new Promise<void>((resolve) => {
       let settled = false;
@@ -273,6 +289,30 @@ export interface WebRequestOptions {
   includeOrigin?: boolean;
   skipStoredCookie?: boolean;
   timeoutMs?: number;
+  /** 仅允许同属 v2ex.com 的 https origin（如登录页被 302 到 edge.v2ex.com 时保持同域提交） */
+  hostOverride?: string;
+}
+
+export interface WebRequestResult {
+  html: string;
+  finalOrigin: string;
+}
+
+function resolveTrustedV2exOrigin(candidate?: string): string {
+  if (!candidate) return runtimeConfig.host;
+  try {
+    const parsed = new URL(candidate);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      (hostname === 'v2ex.com' || hostname.endsWith('.v2ex.com'))
+    ) {
+      return parsed.origin;
+    }
+  } catch {
+    // fall back to configured host
+  }
+  return runtimeConfig.host;
 }
 
 /**
@@ -286,19 +326,89 @@ export interface WebRequestOptions {
 const WEB_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
-export async function requestWeb(path: string, options: WebRequestOptions = {}): Promise<string> {
-  const url = `${runtimeConfig.host}${path}`;
+interface NativeXhrResponse<T> {
+  status: number;
+  url: string;
+  contentType: string;
+  data: T;
+}
+
+/**
+ * 原生端（iOS / Android）通过 React Native `XMLHttpRequest`（`RCTHTTPRequestHandler`）发网页请求：
+ * 与 `liaoliao666/v2ex`（axios）保持完全一致的 `NSHTTPCookieStorage` Cookie 管理与 302 重定向重置行为，
+ * 避免 Expo SDK 58 `expo/fetch` 在 302 重定向时残留旧 Cookie 导致 V2EX 登录报 `CSRF 失效`。
+ */
+function nativeXhrRequest<T extends string | Blob>(options: {
+  url: string;
+  method: 'GET' | 'POST';
+  headers: Record<string, string>;
+  body?: string;
+  responseType: 'text' | 'blob';
+  timeoutMs?: number;
+}): Promise<NativeXhrResponse<T>> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  return new Promise<NativeXhrResponse<T>>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(options.method, options.url, true);
+    xhr.withCredentials = true;
+    xhr.timeout = timeoutMs;
+    if (options.responseType === 'blob') {
+      xhr.responseType = 'blob';
+    }
+
+    for (const [key, value] of Object.entries(options.headers)) {
+      if (value !== undefined) {
+        xhr.setRequestHeader(key, value);
+      }
+    }
+
+    xhr.onload = () => {
+      const contentType = xhr.getResponseHeader('content-type') ?? '';
+      const finalUrl = xhr.responseURL || options.url;
+      const data = (options.responseType === 'blob' ? xhr.response : (xhr.responseText ?? '')) as T;
+      resolve({
+        status: xhr.status,
+        url: finalUrl,
+        contentType,
+        data,
+      });
+    };
+
+    xhr.ontimeout = () => {
+      reject(
+        new V2exApiError(
+          `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
+          0,
+          'NETWORK_ERROR',
+        ),
+      );
+    };
+
+    xhr.onerror = () => {
+      reject(new V2exApiError('网页请求失败，请检查网络连接', 0, 'NETWORK_ERROR'));
+    };
+
+    xhr.send(options.body ?? null);
+  });
+}
+
+export async function requestWebWithMeta(
+  path: string,
+  options: WebRequestOptions = {},
+): Promise<WebRequestResult> {
+  const origin = resolveTrustedV2exOrigin(options.hostOverride);
+  const url = `${origin}${path}`;
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     Accept: options.isAjax
       ? 'application/json, text/javascript, */*; q=0.01'
       : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'User-Agent': WEB_USER_AGENT,
-    Referer: `${runtimeConfig.host}${options.refererPath ?? path}`,
+    Referer: `${origin}${options.refererPath ?? path}`,
   };
 
   if (options.includeOrigin || method === 'POST') {
-    headers.Origin = runtimeConfig.host;
+    headers.Origin = origin;
   }
 
   if (options.isAjax) {
@@ -320,18 +430,38 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
       .join('&');
   }
 
-  let res: Response;
+  let status: number;
+  let finalUrl: string;
+  let responseText: string;
+
   try {
-    res = await fetchWithTimeout(
-      url,
-      {
+    if (Platform.OS !== 'web') {
+      const xhrRes = await nativeXhrRequest<string>({
+        url,
         method,
         headers,
         body,
-        credentials: 'include',
-      },
-      options.timeoutMs,
-    );
+        responseType: 'text',
+        timeoutMs: options.timeoutMs,
+      });
+      status = xhrRes.status;
+      finalUrl = xhrRes.url;
+      responseText = xhrRes.data;
+    } else {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method,
+          headers,
+          body,
+          credentials: 'include',
+        },
+        options.timeoutMs,
+      );
+      status = res.status;
+      finalUrl = res.url || url;
+      responseText = await res.text();
+    }
   } catch (err) {
     if (__DEV__) {
       console.warn(`[V2EX Web] ${method} ${url} failed:`, err);
@@ -344,21 +474,20 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
     );
   }
 
-  if (res.status === 429) {
+  if (status === 429) {
     throw new V2exApiError('请求过于频繁，请稍后再试', 429, 'RATE_LIMITED');
   }
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    console.warn(`[V2EX Web] ${method} ${url} -> HTTP ${res.status}`, {
-      finalUrl: res.url,
-      bodySnippet: errBody.slice(0, 300),
+  if (status < 200 || status >= 300) {
+    console.warn(`[V2EX Web] ${method} ${url} -> HTTP ${status}`, {
+      finalUrl,
+      bodySnippet: responseText.slice(0, 300),
     });
     if (
-      res.status === 403 &&
-      (errBody.includes('cf-browser-verification') ||
-        errBody.includes('challenge-platform') ||
-        /<title>\s*Just a moment/i.test(errBody))
+      status === 403 &&
+      (responseText.includes('cf-browser-verification') ||
+        responseText.includes('challenge-platform') ||
+        /<title>\s*Just a moment/i.test(responseText))
     ) {
       throw new V2exApiError(
         '请求触发了 Cloudflare 验证，请稍后重试或使用网页登录',
@@ -366,10 +495,19 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
         'API_ERROR',
       );
     }
-    throw new V2exApiError(`网页请求失败 (${res.status})`, res.status, 'API_ERROR');
+    throw new V2exApiError(`网页请求失败 (${status})`, status, 'API_ERROR');
   }
 
-  return res.text();
+  const finalOrigin = resolveTrustedV2exOrigin(finalUrl || origin);
+  return {
+    html: responseText,
+    finalOrigin,
+  };
+}
+
+export async function requestWeb(path: string, options: WebRequestOptions = {}): Promise<string> {
+  const { html } = await requestWebWithMeta(path, options);
+  return html;
 }
 
 /**
@@ -378,23 +516,44 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
  */
 export async function requestWebImageDataUri(
   pathOrUrl: string,
-  options: { refererPath?: string } = {},
+  options: { refererPath?: string; hostOverride?: string } = {},
 ): Promise<string> {
+  const origin = resolveTrustedV2exOrigin(options.hostOverride);
   const url = /^https?:\/\//i.test(pathOrUrl)
     ? pathOrUrl
-    : `${runtimeConfig.host}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+    : `${origin}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
 
-  let res: Response;
+  const headers: Record<string, string> = {
+    Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+    'User-Agent': WEB_USER_AGENT,
+    Referer: `${origin}${options.refererPath ?? '/signin'}`,
+  };
+
+  let status: number;
+  let contentType: string;
+  let blob: Blob;
+
   try {
-    res = await fetchWithTimeout(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        'User-Agent': WEB_USER_AGENT,
-        Referer: `${runtimeConfig.host}${options.refererPath ?? '/signin'}`,
-      },
-      credentials: 'include',
-    });
+    if (Platform.OS !== 'web') {
+      const xhrRes = await nativeXhrRequest<Blob>({
+        url,
+        method: 'GET',
+        headers,
+        responseType: 'blob',
+      });
+      status = xhrRes.status;
+      contentType = xhrRes.contentType;
+      blob = xhrRes.data;
+    } else {
+      const res = await fetchWithTimeout(url, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      status = res.status;
+      contentType = res.headers.get('content-type') || '';
+      blob = await res.blob();
+    }
   } catch (err) {
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
@@ -404,16 +563,14 @@ export async function requestWebImageDataUri(
     );
   }
 
-  if (!res.ok) {
-    throw new V2exApiError(`验证码加载失败 (${res.status})`, res.status, 'API_ERROR');
+  if (status < 200 || status >= 300) {
+    throw new V2exApiError(`验证码加载失败 (${status})`, status, 'API_ERROR');
   }
 
-  const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('text/html')) {
     throw new V2exApiError('验证码加载受阻，请刷新重试或点击底部「网页登录」', 403, 'API_ERROR');
   }
 
-  const blob = await res.blob();
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {

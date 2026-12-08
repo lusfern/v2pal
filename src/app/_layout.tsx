@@ -17,6 +17,7 @@ import { AuthProvider } from '@/store/AuthProvider';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
+import { ImgurProvider } from '@/store/ImgurProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 import { useHotTopicsWidgetSync, useNodeTopicsWidgetSync } from '@/widgets';
@@ -87,6 +88,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="imgur-config"
+          options={{
+            title: 'Imgur 图床',
+            headerBackButtonDisplayMode: 'minimal',
+          }}
+        />
+        <Stack.Screen
           name="web-signin"
           options={{
             title: '登录 V2EX',
@@ -139,11 +147,13 @@ export default function RootLayout() {
             <BrowsingHistoryProvider>
               <HomeTabsProvider>
                 <ImageServiceProvider>
-                  <ModerationProvider>
-                    <AppThemeProvider>
-                      <RootNavigator />
-                    </AppThemeProvider>
-                  </ModerationProvider>
+                  <ImgurProvider>
+                    <ModerationProvider>
+                      <AppThemeProvider>
+                        <RootNavigator />
+                      </AppThemeProvider>
+                    </ModerationProvider>
+                  </ImgurProvider>
                 </ImageServiceProvider>
               </HomeTabsProvider>
             </BrowsingHistoryProvider>

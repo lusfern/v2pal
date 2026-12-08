@@ -20,7 +20,7 @@ import {
   View,
 } from 'react-native';
 
-import { ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
+import { ENABLE_IMAGE_UPLOAD, ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
 import { getCurrentAppIconAsset } from '@/components/app-icon-picker';
 import { ApiTokenBanner } from '@/components/ApiTokenBanner';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -38,6 +38,7 @@ import {
 } from '@/services/backgroundNotifications';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useImageService } from '@/store/ImageServiceProvider';
+import { useImgurConfig } from '@/store/ImgurProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import {
   useAppTheme,
@@ -102,6 +103,7 @@ export default function SettingsScreen() {
     urlTemplate: imageServiceUrl,
     hasBuiltInService: imageServiceHasBuiltIn,
   } = useImageService();
+  const { isConfigured: imgurConfigured } = useImgurConfig();
   const { blockedUsers, hiddenTopics } = useModeration();
   const moderationCount = blockedUsers.length + hiddenTopics.length;
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -859,6 +861,29 @@ export default function SettingsScreen() {
             </Text>
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
+
+          {ENABLE_IMAGE_UPLOAD ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/imgur-config');
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="cloud-upload-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  Imgur 图床
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  {imgurConfigured ? '已配置' : '未配置'}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+            </>
+          ) : null}
         </View>
 
         {/* Auto Check-in */}

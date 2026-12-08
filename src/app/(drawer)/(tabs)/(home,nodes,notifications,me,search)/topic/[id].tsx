@@ -21,6 +21,7 @@ import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-re
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  ENABLE_IMAGE_UPLOAD,
   useCreateReply,
   useThankReply,
   useThankTopic,
@@ -38,6 +39,7 @@ import { ReplyItem } from '@/components/ReplyItem';
 import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
+import { useImgurImageUpload } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -84,6 +86,18 @@ export default function TopicDetailScreen() {
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
+
+  const handleReplyImageUploaded = useCallback((imageUrl: string) => {
+    setReplyText((prev) => {
+      if (!prev) return imageUrl;
+      return prev.endsWith('\n') ? `${prev}${imageUrl}` : `${prev}\n${imageUrl}`;
+    });
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
+
+  const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
+    onUploaded: handleReplyImageUploaded,
+  });
 
   useEffect(() => {
     return () => {
@@ -827,6 +841,30 @@ export default function TopicDetailScreen() {
                   />
                 </GlassView>
 
+                {ENABLE_IMAGE_UPLOAD ? (
+                  <GlassView
+                    glassEffectStyle="regular"
+                    isInteractive
+                    colorScheme={glassColorScheme}
+                    style={styles.glassCircleBtn}
+                  >
+                    <Pressable
+                      hitSlop={6}
+                      disabled={isUploadingImage}
+                      onPress={() => void pickAndUploadImage()}
+                      accessibilityRole="button"
+                      accessibilityLabel="上传图片"
+                      style={styles.glassCirclePress}
+                    >
+                      {isUploadingImage ? (
+                        <ActivityIndicator size="small" color={colors.brand} />
+                      ) : (
+                        <Ionicons name="image-outline" size={19} color={colors.brand} />
+                      )}
+                    </Pressable>
+                  </GlassView>
+                ) : null}
+
                 <GlassView
                   glassEffectStyle="regular"
                   isInteractive
@@ -991,6 +1029,28 @@ export default function TopicDetailScreen() {
                     },
                   ]}
                 />
+                {ENABLE_IMAGE_UPLOAD ? (
+                  <Pressable
+                    hitSlop={6}
+                    disabled={isUploadingImage}
+                    onPress={() => void pickAndUploadImage()}
+                    accessibilityRole="button"
+                    accessibilityLabel="上传图片"
+                    style={({ pressed }) => [
+                      styles.bottomActionBtn,
+                      {
+                        backgroundColor: `${colors.brand}16`,
+                        opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    {isUploadingImage ? (
+                      <ActivityIndicator size="small" color={colors.brand} />
+                    ) : (
+                      <Ionicons name="image-outline" size={18} color={colors.brand} />
+                    )}
+                  </Pressable>
+                ) : null}
                 <Pressable
                   hitSlop={6}
                   onPress={() => {

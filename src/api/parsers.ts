@@ -93,14 +93,21 @@ export function parseNotification(raw: RawNotification): NotificationItem {
  * 从 V2EX 网页 HTML 中提取当前登录用户信息和 anti-CSRF `once` 参数
  */
 export function parseOnceFromHtml(html: string): string | undefined {
-  const inputMatch =
-    html.match(/name=["']once["']\s+value=["'](\d+)["']/i) ||
-    html.match(/value=["'](\d+)["']\s+name=["']once["']/i) ||
+  const inputTagRegex = /<input\b[^>]*\bname=["']once["'][^>]*>/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = inputTagRegex.exec(html)) !== null) {
+    const valMatch = tagMatch[0].match(/\bvalue=["'](\d+)["']/i);
+    if (valMatch?.[1]) {
+      return valMatch[1];
+    }
+  }
+
+  const fallbackMatch =
     html.match(/\/(?:un)?favorite\/topic\/\d+\?once=(\d+)/i) ||
     html.match(/\/signout\?once=(\d+)/i) ||
     html.match(/deleteNotification\(\d+,\s*(\d+)\)/i) ||
     html.match(/[?&]once=(\d+)/i);
-  return inputMatch?.[1];
+  return fallbackMatch?.[1];
 }
 
 export function parseWebUserFromHtml(html: string): {
@@ -111,7 +118,8 @@ export function parseWebUserFromHtml(html: string): {
   const once = parseOnceFromHtml(html);
 
   // Logged-in top bar or right sidebar contains /member/<username> and /signout
-  const isLoggedIn = html.includes('/signout') || html.includes('登出');
+  const isLoggedIn =
+    html.includes('/signout') || html.includes('登出') || html.includes('Sign Out');
   if (!isLoggedIn) {
     return { once };
   }
@@ -131,21 +139,110 @@ export function parseWebUserFromHtml(html: string): {
 }
 
 /**
- * 提取 V2EX 页面中 `<div class="problem">` 的首条报错提示
+ * 提取 V2EX 页面中所有非空且可见的 `<div class="problem">` 错误条目。
+ * 注意：V2EX `/signin` 页面会先输出一个空的隐藏占位
+ * `<div id="problem" class="problem ..." style="display: none;"></div>`，
+ * 真正的错误提示在后面的 `<div class="problem">` 节点中，且可能包含多个 `<li>`。
+ */
+export function parseProblemItemsFromHtml(html: string): string[] {
+  const blockRegex = /<div([^>]+class=["'][^"']*\bproblem\b[^"']*["'][^>]*)>([\s\S]*?)<\/div>/gi;
+  const items: string[] = [];
+  let blockMatch: RegExpExecArray | null;
+
+  while ((blockMatch = blockRegex.exec(html)) !== null) {
+    const attrs = blockMatch[1] ?? '';
+    const inner = blockMatch[2] ?? '';
+    if (/style=["'][^"']*display\s*:\s*none/i.test(attrs)) {
+      continue;
+    }
+
+    const liRegex = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+    let liMatch: RegExpExecArray | null;
+    let foundLi = false;
+    while ((liMatch = liRegex.exec(inner)) !== null) {
+      foundLi = true;
+      const itemText = stripHtml(liMatch[1]).replace(/\s+/g, ' ').trim();
+      if (itemText) {
+        items.push(itemText);
+      }
+    }
+
+    if (!foundLi) {
+      const text = stripHtml(inner)
+        .replace(
+          /^(?:请解决以下问题然后再提交|Please fix following problems and submit again)[：:]\s*/i,
+          '',
+        )
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (text) {
+        items.push(text);
+      }
+    }
+  }
+
+  return items;
+}
+
+/**
+ * 将 V2EX `<div class="problem">` 中的错误条目格式化为展示文本（不含前缀提示语）。
  */
 export function parseProblemFromHtml(html: string): string | undefined {
-  const blockMatch = html.match(
-    /<div[^>]+class=["'][^"']*\bproblem\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i,
-  );
-  if (!blockMatch) return undefined;
-  const firstItem = blockMatch[1].match(/<li[^>]*>([\s\S]*?)<\/li>/i);
-  const raw = firstItem ? firstItem[1] : blockMatch[1];
-  const text = stripHtml(raw).replace(/\s+/g, ' ').trim();
-  return text || undefined;
+  const items = parseProblemItemsFromHtml(html);
+  if (items.length === 0) return undefined;
+  if (items.length === 1) return items[0];
+  return items.map((item) => `• ${item}`).join('\n');
+}
+
+/**
+ * 提取 V2EX 页面中非空的 `<div class="message">` 提示信息（用于失败兜底）。
+ */
+export function parseMessageFromHtml(html: string): string | undefined {
+  const regex = /<div([^>]+class=["'][^"']*\bmessage\b[^"']*["'][^>]*)>([\s\S]*?)<\/div>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null) {
+    const attrs = match[1] ?? '';
+    const inner = match[2] ?? '';
+    if (/style=["'][^"']*display\s*:\s*none/i.test(attrs)) {
+      continue;
+    }
+    const text = stripHtml(inner).replace(/\s+/g, ' ').trim();
+    if (text) {
+      return text;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 提取 `#Main` 主体卡片内的可见说明文本（用于 V2EX 未渲染 `.problem`/`.message` 且未提供表单时的实际页面提示）。
+ */
+export function parseMainNoticeFromHtml(html: string): string | undefined {
+  // 首页或节点列表页包含 #Tabs / .item_title，不能把导航标签或帖子标题当成登录报错
+  if (/id=["']Tabs["']/i.test(html) || /class=["'][^"']*\bitem_title\b/i.test(html)) {
+    return undefined;
+  }
+
+  const mainStart = html.search(/<div[^>]+id=["']Main["'][^>]*>/i);
+  if (mainStart < 0) return undefined;
+  const tail = html.slice(mainStart);
+  const bottomIdx = tail.search(/<div[^>]+id=["'](?:Bottom|Rightbar)["'][^>]*>/i);
+  let section = bottomIdx > 0 ? tail.slice(0, bottomIdx) : tail;
+
+  section = section
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
+    .replace(/<form\b[\s\S]*?<\/form>/gi, '')
+    .replace(/<div[^>]+class=["'][^"']*\bheader\b[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, '');
+
+  const text = stripHtml(section).replace(/\s+/g, ' ').trim();
+  if (!text) return undefined;
+  return text.length > 240 ? `${text.slice(0, 240).trim()}…` : text;
 }
 
 export interface ParsedSigninForm {
   isRateLimited: boolean;
+  formUnavailable: boolean;
   alreadyLoggedIn?: {
     username?: string;
     avatar?: string;
@@ -161,16 +258,17 @@ export interface ParsedSigninForm {
 }
 
 /**
- * 解析 V2EX `/signin` 表单中的动态字段名、once、验证码图片路径及限流状态
+ * 解析 V2EX `/signin` 表单中的动态字段名、once、验证码图片路径及页面提示
  * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
  */
 export function parseSigninFormHtml(html: string): ParsedSigninForm {
-  const problem = parseProblemFromHtml(html);
+  const problem = parseProblemFromHtml(html) ?? parseMessageFromHtml(html);
   const formMatch = html.match(/<form[^>]+action=["']\/signin["'][^>]*>([\s\S]*?)<\/form>/i);
 
   if (!formMatch && (html.includes('/signout') || html.includes('登出'))) {
     return {
       isRateLimited: false,
+      formUnavailable: false,
       alreadyLoggedIn: parseWebUserFromHtml(html),
       next: '/',
       problem,
@@ -230,22 +328,20 @@ export function parseSigninFormHtml(html: string): ParsedSigninForm {
       ? visibleInputs.slice(passwordIndex + 1).find((item) => item.type === 'text')?.name
       : undefined;
 
-  const isRateLimited =
-    !captchaPath ||
-    !usernameField ||
-    !passwordField ||
-    html.includes('登录尝试次数太多') ||
-    html.includes('Too many');
+  const isRateLimited = html.includes('登录尝试次数太多') || /too many/i.test(html);
+  const formUnavailable = isRateLimited || !captchaPath || !usernameField || !passwordField;
+  const resolvedProblem = problem ?? (formUnavailable ? parseMainNoticeFromHtml(html) : undefined);
 
   return {
     isRateLimited,
+    formUnavailable,
     captchaPath,
     once,
     next,
     usernameField,
     passwordField,
     codeField,
-    problem,
+    problem: resolvedProblem,
   };
 }
 

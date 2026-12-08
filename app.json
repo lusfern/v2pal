@@ -232,6 +232,14 @@
         }
       ],
       "@react-native-vector-icons/ionicons",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许 V2Pal 访问您的相册，用于发帖和回复时上传图片。",
+          "cameraPermission": "用于通过相机实时识别屏幕上的 V2EX Personal Access Token。",
+          "microphonePermission": false
+        }
+      ],
       "expo-notifications",
       "expo-background-task",
       "./plugins/withProductionCompliance"

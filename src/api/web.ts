@@ -1,15 +1,19 @@
 import {
   clearNativeCookies,
   getWebSession,
+  hasWebSession,
   requestWeb,
   requestWebImageDataUri,
+  requestWebWithMeta,
   V2exApiError,
 } from '@/api/client';
 import {
   parseBalanceFromHtml,
   parseDailyCheckinAmountFromBalanceHtml,
   parseDailyMissionHtml,
+  parseMainNoticeFromHtml,
   parseMemberRepliesHtml,
+  parseMessageFromHtml,
   parseMyNodesHtml,
   parseOnceFromHtml,
   parseProblemFromHtml,
@@ -18,7 +22,6 @@ import {
   parseWebNotificationsHtml,
   parseWebTopicsHtml,
   parseWebUserFromHtml,
-  stripHtml,
   type BalanceInfo,
   type DailyCheckinResult,
   type DailyCheckinStatus,
@@ -34,6 +37,7 @@ import type {
 
 export interface SigninInfo {
   isRateLimited: boolean;
+  formUnavailable: boolean;
   captchaDataUri?: string;
   once?: string;
   next: string;
@@ -41,6 +45,7 @@ export interface SigninInfo {
   passwordField?: string;
   codeField?: string;
   problem?: string;
+  signinHost?: string;
 }
 
 export interface SigninParams {
@@ -52,6 +57,7 @@ export interface SigninParams {
   usernameField: string;
   passwordField: string;
   codeField: string;
+  signinHost?: string;
 }
 
 export interface WebSessionIdentity {
@@ -61,11 +67,13 @@ export interface WebSessionIdentity {
 }
 
 export type SigninResult =
-  { requires2fa: true; once: string } | { requires2fa: false; session: WebSessionIdentity };
+  | { requires2fa: true; once: string; signinHost?: string }
+  | { requires2fa: false; session: WebSessionIdentity };
 
 export interface TwoStepSigninParams {
   code: string;
   once: string;
+  signinHost?: string;
 }
 
 export type TwoStepSigninResult =
@@ -131,7 +139,15 @@ function assertNotCloudflare(
 }
 
 function isTwoFactorPage(html: string): boolean {
-  return /<title>[^<]*两步验证[^<]*<\/title>/i.test(html) || /action=["']\/2fa["']/i.test(html);
+  return (
+    /id=["']otp_code["']/i.test(html) ||
+    /<title>[^<]*(?:两步验证|Two-Factor|Two Factor|2FA)[^<]*<\/title>/i.test(html) ||
+    /action=["'][^"']*\/2fa["']/i.test(html)
+  );
+}
+
+function isSignedInHtml(html: string): boolean {
+  return html.includes('/signout') || html.includes('登出') || html.includes('Sign Out');
 }
 
 function assertWebLoggedIn(html: string): void {
@@ -176,7 +192,12 @@ export const web = {
      * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
      */
     async signinInfo(): Promise<SigninInfo> {
-      let html = await requestWeb('/signin', {
+      // 未登录网页会话时先清理可能残留的旧 PB3_SESSION / 跨子域 Cookie，避免与新登录会话冲突引发 CSRF 失效
+      if (!hasWebSession()) {
+        await clearNativeCookies();
+      }
+
+      let { html, finalOrigin } = await requestWebWithMeta('/signin', {
         method: 'GET',
         refererPath: '/',
         skipStoredCookie: true,
@@ -191,11 +212,11 @@ export const web = {
       // 若原生 Cookie 池中残留旧登录态导致 /signin 重定向到首页，清理后再拉一次干净的登录表单
       if (parsed.alreadyLoggedIn) {
         await clearNativeCookies();
-        html = await requestWeb('/signin', {
+        ({ html, finalOrigin } = await requestWebWithMeta('/signin', {
           method: 'GET',
           refererPath: '/',
           skipStoredCookie: true,
-        });
+        }));
         assertNotCloudflare(
           html,
           '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
@@ -203,11 +224,13 @@ export const web = {
         parsed = parseSigninFormHtml(html);
       }
 
-      if (parsed.isRateLimited || !parsed.captchaPath) {
+      if (parsed.formUnavailable || !parsed.captchaPath) {
         return {
-          isRateLimited: true,
+          isRateLimited: parsed.isRateLimited,
+          formUnavailable: true,
           next: parsed.next,
           problem: parsed.problem,
+          signinHost: finalOrigin,
         };
       }
 
@@ -215,10 +238,12 @@ export const web = {
       const captchaUrl = `${parsed.captchaPath}${sep}now=${Date.now()}`;
       const captchaDataUri = await requestWebImageDataUri(captchaUrl, {
         refererPath: '/signin',
+        hostOverride: finalOrigin,
       });
 
       return {
         isRateLimited: false,
+        formUnavailable: false,
         captchaDataUri,
         once: parsed.once,
         next: parsed.next,
@@ -226,6 +251,7 @@ export const web = {
         passwordField: parsed.passwordField,
         codeField: parsed.codeField,
         problem: parsed.problem,
+        signinHost: finalOrigin,
       };
     },
 
@@ -243,17 +269,44 @@ export const web = {
         next: params.next || '/',
       };
 
-      const html = await requestWeb('/signin', {
+      let { html, finalOrigin } = await requestWebWithMeta('/signin', {
         method: 'POST',
         formBody,
         refererPath: '/signin',
         includeOrigin: true,
         skipStoredCookie: true,
+        hostOverride: params.signinHost,
       });
 
       assertNotCloudflare(html, '登录提交触发了 Cloudflare 验证，请点击底部「网页登录」完成登录');
 
-      if (/id=["']otp_code["']/i.test(html) || isTwoFactorPage(html)) {
+      // iOS 原生网络层在 POST /signin -> 302 跳转那一跳可能尚未附带刚种下的 A2 Cookie，
+      // 导致返回未登录首页（或未把 /2fa 渲染出来）；若已离开 /signin 表单且无报错，补发一次 GET / 确认真实会话/2FA 状态。
+      const hasSigninForm =
+        /action=["']\/signin["']/i.test(html) || /id=["']captcha-image["']|\/_captcha/i.test(html);
+      if (
+        !isTwoFactorPage(html) &&
+        !parseProblemFromHtml(html) &&
+        !isSignedInHtml(html) &&
+        !hasSigninForm
+      ) {
+        try {
+          const check = await requestWebWithMeta('/', {
+            method: 'GET',
+            refererPath: '/signin',
+            skipStoredCookie: true,
+            hostOverride: finalOrigin,
+          });
+          if (!isCloudflareChallenge(check.html)) {
+            html = check.html;
+            finalOrigin = check.finalOrigin;
+          }
+        } catch {
+          // keep original html
+        }
+      }
+
+      if (isTwoFactorPage(html)) {
         const twoStepOnce = parseOnceFromHtml(html);
         if (!twoStepOnce) {
           throw new V2exApiError(
@@ -265,6 +318,7 @@ export const web = {
         return {
           requires2fa: true,
           once: twoStepOnce,
+          signinHost: finalOrigin,
         };
       }
 
@@ -273,7 +327,7 @@ export const web = {
         throw new V2exApiError(problem, 400, 'API_ERROR');
       }
 
-      if (html.includes('/signout') || html.includes('登出')) {
+      if (isSignedInHtml(html)) {
         let user = parseWebUserFromHtml(html);
         if (!user.username) {
           try {
@@ -308,11 +362,18 @@ export const web = {
         };
       }
 
+      const pageMessage = parseMessageFromHtml(html);
+      if (pageMessage) {
+        throw new V2exApiError(pageMessage, 400, 'API_ERROR');
+      }
+
       const hasCaptcha = /id=["']captcha-image["']|\/_captcha/i.test(html);
+      const mainNotice = !hasCaptcha ? parseMainNoticeFromHtml(html) : undefined;
       throw new V2exApiError(
-        hasCaptcha
-          ? '登录失败，请检查账号、密码和验证码后重试'
-          : '由于当前 IP 在短时间内的登录尝试次数太多，目前暂时不能继续尝试。',
+        mainNotice ||
+          (hasCaptcha
+            ? '登录失败，请检查账号、密码和验证码后重试'
+            : '登录失败，未能从 V2EX 页面获取到具体原因，请重试或点击底部「网页登录」'),
         400,
         'API_ERROR',
       );
@@ -321,8 +382,12 @@ export const web = {
     /**
      * POST /2fa 两步验证提交（参考 liaoliao666/v2ex servicies/auth.ts twoStepSignin）
      */
-    async twoStepSignin({ code, once }: TwoStepSigninParams): Promise<TwoStepSigninResult> {
-      const html = await requestWeb('/2fa', {
+    async twoStepSignin({
+      code,
+      once,
+      signinHost,
+    }: TwoStepSigninParams): Promise<TwoStepSigninResult> {
+      let { html, finalOrigin } = await requestWebWithMeta('/2fa', {
         method: 'POST',
         formBody: {
           code: code.trim(),
@@ -331,9 +396,26 @@ export const web = {
         refererPath: '/2fa',
         includeOrigin: true,
         skipStoredCookie: true,
+        hostOverride: signinHost,
       });
 
       assertNotCloudflare(html, '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录');
+
+      if (!parseProblemFromHtml(html) && !isTwoFactorPage(html) && !isSignedInHtml(html)) {
+        try {
+          const check = await requestWebWithMeta('/', {
+            method: 'GET',
+            refererPath: '/2fa',
+            skipStoredCookie: true,
+            hostOverride: finalOrigin,
+          });
+          if (!isCloudflareChallenge(check.html)) {
+            html = check.html;
+          }
+        } catch {
+          // keep original html
+        }
+      }
 
       const problem = parseProblemFromHtml(html);
       if (problem) {
@@ -344,7 +426,7 @@ export const web = {
         };
       }
 
-      if (/id=["']otp_code["']/i.test(html) || isTwoFactorPage(html)) {
+      if (isTwoFactorPage(html)) {
         return {
           ok: false,
           message: '两步验证码不正确或已过期，请重试',
@@ -352,7 +434,7 @@ export const web = {
         };
       }
 
-      if (html.includes('/signout') || html.includes('登出')) {
+      if (isSignedInHtml(html)) {
         let user = parseWebUserFromHtml(html);
         if (!user.username) {
           try {
@@ -475,10 +557,9 @@ export const web = {
         refererPath: `/new/${encodeURIComponent(nodeName)}`,
       });
 
-      const problemMatch = resHtml.match(/<div class="problem">([\s\S]*?)<\/div>/i);
-      if (problemMatch) {
-        const reason = stripHtml(problemMatch[1]).replace(/\s+/g, ' ').trim();
-        throw new V2exApiError(reason || '发帖被 V2EX 拒绝，请检查内容后重试', 400, 'API_ERROR');
+      const problem = parseProblemFromHtml(resHtml);
+      if (problem) {
+        throw new V2exApiError(problem, 400, 'API_ERROR');
       }
 
       const topicMatch =
@@ -524,8 +605,9 @@ export const web = {
         refererPath: `/t/${topicId}`,
       });
 
-      if (resHtml.includes('problem') && resHtml.includes('请解决以下问题')) {
-        throw new V2exApiError('回复提交被 V2EX 拒绝，请检查内容或稍后再试', 400, 'API_ERROR');
+      const replyProblem = parseProblemFromHtml(resHtml);
+      if (replyProblem) {
+        throw new V2exApiError(replyProblem, 400, 'API_ERROR');
       }
 
       const session = getWebSession();
