@@ -182,11 +182,6 @@ export default function NotificationsScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '消息' }} />
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon="arrow.clockwise" onPress={() => void refetch()}>
-          刷新
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
 
       <Tabs.Container
         renderTabBar={renderTabBar}
