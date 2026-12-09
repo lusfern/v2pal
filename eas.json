@@ -17,6 +17,9 @@
     "production": {
       "autoIncrement": true,
       "channel": "production",
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PRODUCTION_BUILD": "1"
       }

@@ -5,6 +5,7 @@ const {
   IOSConfig,
   withBaseMod,
   withFinalizedMod,
+  withGradleProperties,
 } = require('expo/config-plugins');
 const withWidgetLiveFetch = require('./withWidgetLiveFetch');
 
@@ -445,11 +446,36 @@ function withOpaqueAppIcons(config) {
   ]);
 }
 
+function setGradleProperty(properties, key, value) {
+  const existing = properties.find((item) => item.type === 'property' && item.key === key);
+  if (existing) {
+    existing.value = value;
+  } else {
+    properties.push({ type: 'property', key, value });
+  }
+}
+
+/**
+ * Shrink production Android APK size by targeting arm64-v8a and compressing native libraries.
+ */
+function withProductionAndroidApkSize(config) {
+  return withGradleProperties(config, (modConfig) => {
+    if (!isProductionBuild()) {
+      return modConfig;
+    }
+
+    setGradleProperty(modConfig.modResults, 'reactNativeArchitectures', 'arm64-v8a');
+    setGradleProperty(modConfig.modResults, 'expo.useLegacyPackaging', 'true');
+    return modConfig;
+  });
+}
+
 function withProductionCompliance(config) {
   config = withProductionInfoPlistCleanup(config);
   config = withWidgetPrivacyManifest(config);
   config = withWidgetLiveFetch(config);
   config = withOpaqueAppIcons(config);
+  config = withProductionAndroidApkSize(config);
   return config;
 }
 
