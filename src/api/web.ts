@@ -679,7 +679,7 @@ export const web = {
       title,
       content,
       nodeName,
-      syntax = 'default',
+      syntax = 'markdown',
     }: CreateTopicParams): Promise<{ topicId?: number }> {
       const writeHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`);
       if (writeHtml.includes('/signin') && !writeHtml.includes('/signout')) {

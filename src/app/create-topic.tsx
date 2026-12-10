@@ -94,7 +94,6 @@ export default function CreateTopicScreen() {
   const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
   const [recentNodes, setRecentNodes] = useState<NodeOption[]>([]);
   const [selectedNode, setSelectedNode] = useState<NodeOption>(QUICK_NODES[0]);
-  const [syntax, setSyntax] = useState<'default' | 'markdown'>('default');
   const [nodePickerVisible, setNodePickerVisible] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [nodeSearch, setNodeSearch] = useState('');
@@ -178,22 +177,19 @@ export default function CreateTopicScreen() {
     return merged;
   }, [recentNodes]);
 
-  const handleImageUploaded = useCallback(
-    (image: UploadedImageItem) => {
-      const snippet = formatUploadedImageSnippet(image.url, syntax);
-      setContent((prev) => {
-        const { nextText, nextCursor } = insertImageAtSelection(
-          prev,
-          bodySelectionRef.current,
-          snippet,
-        );
-        bodySelectionRef.current = { start: nextCursor, end: nextCursor };
-        return nextText;
-      });
-      setUploadedImages((prev) => [...prev, image]);
-    },
-    [syntax],
-  );
+  const handleImageUploaded = useCallback((image: UploadedImageItem) => {
+    const snippet = formatUploadedImageSnippet(image.url, 'markdown');
+    setContent((prev) => {
+      const { nextText, nextCursor } = insertImageAtSelection(
+        prev,
+        bodySelectionRef.current,
+        snippet,
+      );
+      bodySelectionRef.current = { start: nextCursor, end: nextCursor };
+      return nextText;
+    });
+    setUploadedImages((prev) => [...prev, image]);
+  }, []);
 
   const handleRemoveUploadedImage = useCallback(
     (id: string) => {
@@ -237,7 +233,7 @@ export default function CreateTopicScreen() {
         title: trimmedTitle,
         content,
         nodeName: selectedNode.name,
-        syntax,
+        syntax: 'markdown',
       });
       recordRecentNode(selectedNode);
       toastSuccess('主题已发布');
@@ -426,7 +422,7 @@ export default function CreateTopicScreen() {
               <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
                 主题内容
               </Text>
-              <View style={styles.syntaxToggle}>
+              <View style={styles.contentActions}>
                 {ENABLE_IMAGE_UPLOAD ? (
                   <Pressable
                     onPress={() => void pickAndUploadImage()}
@@ -467,37 +463,6 @@ export default function CreateTopicScreen() {
                 >
                   <Ionicons name="lock-closed-outline" size={15} color={colors.brand} />
                 </Pressable>
-                {(
-                  [
-                    { key: 'default', label: '纯文本' },
-                    { key: 'markdown', label: 'Markdown' },
-                  ] as const
-                ).map((item) => {
-                  const active = syntax === item.key;
-                  return (
-                    <Pressable
-                      key={item.key}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setSyntax(item.key);
-                      }}
-                      style={[
-                        styles.syntaxPill,
-                        { backgroundColor: active ? colors.brand : colors.surface2 },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.syntaxText,
-                          { color: active ? '#FFFFFF' : colors.textSecondary },
-                        ]}
-                        allowFontScaling={false}
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
               </View>
             </View>
 
@@ -523,11 +488,7 @@ export default function CreateTopicScreen() {
               onSelectionChange={(e) => {
                 bodySelectionRef.current = e.nativeEvent.selection;
               }}
-              placeholder={
-                syntax === 'markdown'
-                  ? '输入正文内容（选填，支持 Markdown 语法）...'
-                  : '输入正文内容（选填）...'
-              }
+              placeholder="输入正文内容（选填，支持 Markdown 语法）..."
               placeholderTextColor={colors.textTertiary}
               multiline
               textAlignVertical="top"
@@ -774,14 +735,9 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: radius.pill,
   },
-  syntaxToggle: {
+  contentActions: {
     flexDirection: 'row',
     gap: 6,
-  },
-  syntaxPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.pill,
   },
   encodeIconBtn: {
     width: 28,
@@ -789,10 +745,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  syntaxText: {
-    fontSize: 11,
-    fontWeight: '600',
   },
   titleInput: {
     fontSize: 17,
