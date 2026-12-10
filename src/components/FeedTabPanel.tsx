@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { RefreshControl, StyleSheet } from 'react-native';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,12 +21,14 @@ interface FeedTabPanelProps {
   feedKey: string;
   selectedTopicId?: number | null;
   onSelectTopic?: (topic: TopicSummary) => void;
+  onRegisterRefresh?: (feedKey: string, handler: (() => void) | null) => void;
 }
 
 export function FeedTabPanel({
   feedKey,
   selectedTopicId = null,
   onSelectTopic,
+  onRegisterRefresh,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
   const { isUserBlocked, isTopicHidden } = useModeration();
@@ -45,6 +47,7 @@ export function FeedTabPanel({
   } = useTopicsFeed(feedKey);
 
   const handleRefresh = useCallback(() => {
+    if (isRefetching && !isFetchingNextPage) return;
     void refetch();
 
     if (feedKey !== 'hot' && feedKey !== 'tab:hot') {
@@ -59,7 +62,21 @@ export function FeedTabPanel({
         void queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
       }
     }
-  }, [feedKey, queryClient, refetch]);
+  }, [feedKey, isFetchingNextPage, isRefetching, queryClient, refetch]);
+
+  const latestRefreshRef = useRef(handleRefresh);
+  latestRefreshRef.current = handleRefresh;
+
+  useEffect(() => {
+    if (!onRegisterRefresh) return;
+    const trigger = () => {
+      latestRefreshRef.current();
+    };
+    onRegisterRefresh(feedKey, trigger);
+    return () => {
+      onRegisterRefresh(feedKey, null);
+    };
+  }, [feedKey, onRegisterRefresh]);
 
   const topics = useMemo<TopicSummary[]>(() => {
     const all = data?.pages.flatMap((p) => p.items) ?? [];

@@ -1,25 +1,45 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useAllNodes, type NodeSummary } from '@/api';
+import { useAllNodes, useFavoriteNodes, type NodeSummary } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { FilterPills, type FilterPillOption } from '@/components/FilterPills';
 import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { SafeScreen } from '@/components/SafeScreen';
+import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 
-type NodeCategoryKey = 'hot' | 'tech' | 'creative' | 'apple' | 'play' | 'life' | 'city' | 'all';
+type NodeCategoryKey =
+  | 'hot'
+  | 'favorites'
+  | 'tech'
+  | 'creative'
+  | 'apple'
+  | 'play'
+  | 'life'
+  | 'city'
+  | 'all';
 
 const NODE_CATEGORIES: FilterPillOption[] = [
   { key: 'hot', label: '热门' },
+  { key: 'favorites', label: '已关注' },
   { key: 'tech', label: '技术' },
   { key: 'creative', label: '创意' },
   { key: 'apple', label: 'Apple' },
@@ -29,7 +49,10 @@ const NODE_CATEGORIES: FilterPillOption[] = [
   { key: 'all', label: '全部' },
 ];
 
-const CATEGORY_NODE_NAMES: Record<Exclude<NodeCategoryKey, 'hot' | 'all'>, Set<string>> = {
+const CATEGORY_NODE_NAMES: Record<
+  Exclude<NodeCategoryKey, 'hot' | 'favorites' | 'all'>,
+  Set<string>
+> = {
   tech: new Set([
     'programmer',
     'python',
@@ -218,12 +241,44 @@ export function NodesListContent({
 }: NodesListContentProps) {
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography } = useAppTheme();
+  const { hasWebSession } = useAuth();
   const insets = useSafeAreaInsets();
   const [category, setCategory] = useState<NodeCategoryKey>('hot');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(NODES_PAGE_SIZE);
 
   const { data: allNodes = [], isLoading, isRefetching, error, refetch } = useAllNodes();
+  const {
+    data: favoriteNodes = [],
+    isLoading: isLoadingFavorites,
+    isRefetching: isRefetchingFavorites,
+    error: favoritesError,
+    refetch: refetchFavorites,
+  } = useFavoriteNodes(hasWebSession);
+
+  const allNodesByName = useMemo(() => {
+    const map = new Map<string, NodeSummary>();
+    for (const node of allNodes) {
+      map.set(node.name.toLowerCase(), node);
+    }
+    return map;
+  }, [allNodes]);
+
+  const enrichedFavoriteNodes = useMemo<NodeSummary[]>(() => {
+    if (!hasWebSession || favoriteNodes.length === 0) return [];
+    return favoriteNodes.map((fav) => {
+      const matched = allNodesByName.get(fav.name.toLowerCase());
+      if (!matched) return fav;
+      return {
+        ...matched,
+        ...fav,
+        title: fav.title || matched.title,
+        avatar: fav.avatar ?? matched.avatar,
+        header: fav.header ?? matched.header,
+        topics: fav.topics ?? matched.topics,
+      };
+    });
+  }, [hasWebSession, favoriteNodes, allNodesByName]);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
@@ -239,11 +294,28 @@ export function NodesListContent({
 
   const displayedNodes = useMemo<NodeSummary[]>(() => {
     if (trimmedQuery.length > 0) {
-      return allNodes.filter(
+      const matchedFromAll = allNodes.filter(
         (node) =>
           node.title.toLowerCase().includes(trimmedQuery) ||
           node.name.toLowerCase().includes(trimmedQuery),
       );
+      if (enrichedFavoriteNodes.length === 0) {
+        return matchedFromAll;
+      }
+      const seen = new Set(matchedFromAll.map((n) => n.name.toLowerCase()));
+      const extraFavorites = enrichedFavoriteNodes.filter(
+        (node) =>
+          !seen.has(node.name.toLowerCase()) &&
+          (node.title.toLowerCase().includes(trimmedQuery) ||
+            node.name.toLowerCase().includes(trimmedQuery)),
+      );
+      return extraFavorites.length > 0
+        ? [...matchedFromAll, ...extraFavorites]
+        : matchedFromAll;
+    }
+
+    if (category === 'favorites') {
+      return enrichedFavoriteNodes;
     }
 
     if (category === 'all') {
@@ -260,7 +332,7 @@ export function NodesListContent({
         curatedSet.has(node.name.toLowerCase()) ||
         (node.parentNodeName && curatedSet.has(node.parentNodeName.toLowerCase())),
     );
-  }, [allNodes, category, trimmedQuery]);
+  }, [allNodes, category, enrichedFavoriteNodes, trimmedQuery]);
 
   const visibleNodes = useMemo(
     () => displayedNodes.slice(0, visibleCount),
@@ -276,8 +348,13 @@ export function NodesListContent({
 
   const handleRefresh = useCallback(() => {
     setVisibleCount(NODES_PAGE_SIZE);
-    void refetch();
-  }, [refetch]);
+    if (category !== 'favorites' || allNodes.length === 0) {
+      void refetch();
+    }
+    if (hasWebSession) {
+      void refetchFavorites();
+    }
+  }, [allNodes.length, category, hasWebSession, refetch, refetchFavorites]);
 
   const handleOpenNode = useCallback(
     (node: NodeSummary) => {
@@ -293,6 +370,106 @@ export function NodesListContent({
   );
 
   const activeSelectedNode = isSplitPrimary ? selectedNodeName : null;
+  const isFavoritesCategory = trimmedQuery.length === 0 && category === 'favorites';
+  const showHotFavoritesHeader =
+    trimmedQuery.length === 0 &&
+    category === 'hot' &&
+    hasWebSession &&
+    enrichedFavoriteNodes.length > 0;
+
+  const favoriteHeaderComponent = showHotFavoritesHeader ? (
+    <View
+      style={[
+        styles.favStripSection,
+        { backgroundColor: colors.card, borderBottomColor: colors.divider },
+      ]}
+    >
+      <View style={styles.favStripHeader}>
+        <View style={styles.favStripTitleRow}>
+          <Ionicons name="star" size={14} color={colors.brand} />
+          <Text style={[typography.sectionHeader, { color: colors.textPrimary }]}>已关注节点</Text>
+          <Text
+            style={[typography.metadata, { color: colors.textTertiary }]}
+            allowFontScaling={false}
+          >
+            {enrichedFavoriteNodes.length}
+          </Text>
+        </View>
+        <Pressable
+          hitSlop={8}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            handleSelectCategory('favorites');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="查看全部已关注节点"
+          style={({ pressed }) => [styles.favStripMoreBtn, pressed && { opacity: 0.65 }]}
+        >
+          <Text style={[styles.favStripMoreText, { color: colors.brand }]} allowFontScaling={false}>
+            全部
+          </Text>
+          <Ionicons name="chevron-forward" size={13} color={colors.brand} />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.favStripScroll}
+      >
+        {enrichedFavoriteNodes.map((node) => {
+          const selected = activeSelectedNode === node.name;
+          return (
+            <Pressable
+              key={node.name}
+              onPress={() => handleOpenNode(node)}
+              style={({ pressed }) => [
+                styles.favChip,
+                {
+                  backgroundColor: selected ? `${colors.brand}16` : colors.surface2,
+                  borderColor: selected ? colors.brand : colors.divider,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              {node.avatar ? (
+                <Image
+                  source={{ uri: node.avatar }}
+                  style={[styles.favChipAvatar, { backgroundColor: colors.card }]}
+                  contentFit="cover"
+                  transition={100}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.favChipAvatar,
+                    styles.favChipAvatarPlaceholder,
+                    { backgroundColor: colors.card },
+                  ]}
+                >
+                  <Text
+                    style={[styles.favChipAvatarLetter, { color: colors.textSecondary }]}
+                    allowFontScaling={false}
+                  >
+                    {(node.title || node.name).slice(0, 1).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <Text
+                style={[
+                  styles.favChipLabel,
+                  { color: selected ? colors.brand : colors.textPrimary },
+                ]}
+                numberOfLines={1}
+              >
+                {node.title || node.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  ) : null;
 
   const body = (
     <>
@@ -332,9 +509,27 @@ export function NodesListContent({
         />
       ) : null}
 
-      {isLoading && allNodes.length === 0 ? (
+      {isFavoritesCategory && !hasWebSession ? (
+        <EmptyState
+          icon="person-circle-outline"
+          title="需要网页登录"
+          description="已关注节点依赖 V2EX 网页登录，登录后即可查看并快速访问"
+          actionLabel="去登录"
+          onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
+        />
+      ) : isFavoritesCategory && isLoadingFavorites && enrichedFavoriteNodes.length === 0 ? (
+        <EmptyState loading title="正在加载已关注节点..." />
+      ) : isFavoritesCategory && favoritesError && enrichedFavoriteNodes.length === 0 ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="加载已关注节点失败"
+          description={favoritesError instanceof Error ? favoritesError.message : '请检查网络后重试'}
+          actionLabel="重试"
+          onAction={() => void refetchFavorites()}
+        />
+      ) : !isFavoritesCategory && isLoading && allNodes.length === 0 ? (
         <EmptyState loading title="正在加载节点列表..." />
-      ) : error && allNodes.length === 0 ? (
+      ) : !isFavoritesCategory && error && allNodes.length === 0 ? (
         <EmptyState
           icon="cloud-offline-outline"
           title="加载节点失败"
@@ -351,13 +546,14 @@ export function NodesListContent({
           recycleItems
           contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
           keyboardDismissMode="on-drag"
+          ListHeaderComponent={favoriteHeaderComponent}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + spacing.xl },
           ]}
           refreshControl={
             <RefreshControl
-              refreshing={isRefetching}
+              refreshing={isFavoritesCategory ? isRefetchingFavorites : isRefetching}
               onRefresh={handleRefresh}
               tintColor={colors.brand}
             />
@@ -380,15 +576,25 @@ export function NodesListContent({
             />
           )}
           ListEmptyComponent={
-            <EmptyState
-              icon="search-outline"
-              title="未找到匹配的节点"
-              description={
-                trimmedQuery.length > 0
-                  ? `没有找到包含「${searchQuery.trim()}」的节点`
-                  : '该分类下暂无节点'
-              }
-            />
+            trimmedQuery.length > 0 ? (
+              <EmptyState
+                icon="search-outline"
+                title="未找到匹配的节点"
+                description={`没有找到包含「${searchQuery.trim()}」的节点`}
+              />
+            ) : isFavoritesCategory ? (
+              <EmptyState
+                icon="star-outline"
+                title="暂无已关注节点"
+                description="进入任意节点详情页点击关注，即可在这里快速访问"
+              />
+            ) : (
+              <EmptyState
+                icon="search-outline"
+                title="未找到匹配的节点"
+                description="该分类下暂无节点"
+              />
+            )
           }
         />
       )}
@@ -463,5 +669,64 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: spacing.xl,
+  },
+  favStripSection: {
+    paddingTop: spacing.md,
+    paddingBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: spacing.sm,
+  },
+  favStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+  },
+  favStripTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  favStripMoreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 2,
+    paddingLeft: 6,
+  },
+  favStripMoreText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  favStripScroll: {
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  favChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  favChipAvatar: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+  },
+  favChipAvatarPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favChipAvatarLetter: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  favChipLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    maxWidth: 112,
   },
 });

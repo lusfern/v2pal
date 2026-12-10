@@ -16,7 +16,7 @@ import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
-import { useAppTheme, type ThemeMode } from '@/theme/ThemeProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets';
@@ -28,14 +28,8 @@ const AUTH_MODE_BADGE = {
   guest: '游客模式',
 } as const;
 
-const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
-  { key: 'system', label: '跟随系统' },
-  { key: 'light', label: '浅色' },
-  { key: 'dark', label: '深色' },
-];
-
 export function AppDrawerContent(props: DrawerContentComponentProps) {
-  const { colors, themeMode, setThemeMode } = useAppTheme();
+  const { colors } = useAppTheme();
   const { isAuthenticated, isHydrated, hasWebSession, webSession, hasToken, authMode, accountKey } =
     useAuth();
   const { data: member } = useCurrentMember();
@@ -424,74 +418,35 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
         {/* Menu */}
         <View style={styles.menuSection}>
-          {isAuthenticated ? (
-            <DrawerMenuRow
-              icon="person-outline"
-              label="个人主页"
-              onPress={() => closeAndRun(() => router.navigate('/me'))}
-            />
-          ) : null}
           <DrawerMenuRow
-            icon="settings-outline"
-            label="设置"
-            onPress={() => closeAndRun(() => router.push('/settings'))}
+            icon="color-palette-outline"
+            label="个性化配置"
+            rightAccessory={
+              <View style={[styles.themeDotRing, { backgroundColor: `${colors.brand}24` }]}>
+                <View style={[styles.themeDotCore, { backgroundColor: colors.brand }]} />
+              </View>
+            }
+            onPress={() => closeAndRun(() => router.push('/appearance'))}
           />
         </View>
       </DrawerContentScrollView>
 
-      {/* Bottom Dark Mode Toggle Section */}
+      {/* Bottom Settings Section */}
       <View
         style={[
           styles.footerSection,
           {
             borderTopColor: colors.divider,
-            paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.xs,
+            paddingBottom: Math.max(insets.bottom, spacing.sm),
           },
         ]}
       >
-        <View style={styles.darkModeRow}>
-          <View style={styles.darkModeLabelWrap}>
-            <Ionicons
-              name={colors.isDark ? 'moon' : 'sunny-outline'}
-              size={18}
-              color={colors.textSecondary}
-            />
-            <Text style={[typography.body, styles.menuLabel, { color: colors.textPrimary }]}>
-              夜间模式
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.themeSegment, { backgroundColor: colors.surface2 }]}>
-          {THEME_OPTIONS.map((opt) => {
-            const active = themeMode === opt.key;
-            return (
-              <Pressable
-                key={opt.key}
-                onPress={() => {
-                  if (!active) {
-                    void Haptics.selectionAsync();
-                    setThemeMode(opt.key);
-                  }
-                }}
-                style={[styles.themeSegmentItem, active && { backgroundColor: colors.card }]}
-              >
-                <Text
-                  style={[
-                    styles.themeSegmentText,
-                    {
-                      color: active ? colors.textPrimary : colors.textSecondary,
-                      fontWeight: active ? '600' : '400',
-                    },
-                  ]}
-                  allowFontScaling={false}
-                >
-                  {opt.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <DrawerMenuRow
+          icon="settings-outline"
+          label="设置"
+          style={styles.footerMenuRow}
+          onPress={() => closeAndRun(() => router.push('/settings'))}
+        />
       </View>
     </View>
   );
@@ -501,10 +456,19 @@ interface DrawerMenuRowProps {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   badge?: string;
+  rightAccessory?: React.ReactNode;
+  style?: React.ComponentProps<typeof Pressable>['style'];
   onPress: () => void;
 }
 
-function DrawerMenuRow({ icon, label, badge, onPress }: DrawerMenuRowProps) {
+function DrawerMenuRow({
+  icon,
+  label,
+  badge,
+  rightAccessory,
+  style,
+  onPress,
+}: DrawerMenuRowProps) {
   const { colors } = useAppTheme();
 
   return (
@@ -513,7 +477,11 @@ function DrawerMenuRow({ icon, label, badge, onPress }: DrawerMenuRowProps) {
         void Haptics.selectionAsync();
         onPress();
       }}
-      style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: colors.surface2 }]}
+      style={(state) => [
+        styles.menuRow,
+        state.pressed && { backgroundColor: colors.surface2 },
+        typeof style === 'function' ? style(state) : style,
+      ]}
     >
       <Ionicons name={icon} size={19} color={colors.textSecondary} />
       <Text
@@ -522,6 +490,7 @@ function DrawerMenuRow({ icon, label, badge, onPress }: DrawerMenuRowProps) {
       >
         {label}
       </Text>
+      {rightAccessory}
       {badge ? (
         <View style={[styles.badge, { backgroundColor: colors.brand }]}>
           <Text style={styles.badgeText} allowFontScaling={false}>
@@ -683,34 +652,22 @@ const styles = StyleSheet.create({
   },
   footerSection: {
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    gap: spacing.md,
+    paddingTop: spacing.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  darkModeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  darkModeLabelWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  themeSegment: {
-    flexDirection: 'row',
-    padding: 3,
-    borderRadius: radius.md,
-    gap: 2,
-  },
-  themeSegmentItem: {
-    flex: 1,
+  themeDotRing: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    borderRadius: 6,
   },
-  themeSegmentText: {
-    fontSize: 12,
+  themeDotCore: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  footerMenuRow: {
+    marginHorizontal: -spacing.sm,
   },
 });

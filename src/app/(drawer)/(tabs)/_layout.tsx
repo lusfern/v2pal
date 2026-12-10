@@ -12,6 +12,7 @@ import {
 } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
+import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
 
 const TOP_LEVEL_TAB_SEGMENTS = new Set(['index', 'nodes', 'notifications', 'me', 'search']);
 const SUPPORTS_TAB_BAR_MINIMIZE =
@@ -91,7 +92,18 @@ export default function TabsLayout() {
         selected: { color: activeColor, fontSize: 10, fontWeight: '500' },
       }}
     >
-      <NativeTabs.Trigger name="(home)" contentStyle={contentStyle}>
+      <NativeTabs.Trigger
+        name="(home)"
+        contentStyle={contentStyle}
+        disableScrollToTop
+        listeners={({ navigation }) => ({
+          tabPress: () => {
+            if (navigation.isFocused() && !isTabBarHidden) {
+              emitHomeTabRefresh();
+            }
+          },
+        })}
+      >
         <NativeTabs.Trigger.Label>首页</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           renderingMode="template"

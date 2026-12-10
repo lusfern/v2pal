@@ -3,9 +3,14 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack, useNavigation } from 'expo-router';
 import { useVerticalBarEdgeIOS } from 'expo-status-bar';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
+import {
+  DefaultTabBar,
+  Tabs,
+  type CollapsingTabsRef,
+  type TabBarRenderProps,
+} from 'react-native-collapsible-tab';
 
 import { useCurrentMember, type TopicSummary } from '@/api';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
@@ -15,6 +20,7 @@ import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
+import { subscribeHomeTabRefresh } from '@/utils/homeRefreshEvent';
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
 
@@ -40,6 +46,27 @@ export function HomeFeedContent({
   const navigation = useNavigation();
 
   const tabsSignature = useMemo(() => tabs.map((t) => t.key).join('|'), [tabs]);
+  const tabsRef = useRef<CollapsingTabsRef>(null);
+  const feedRefreshHandlersRef = useRef(new Map<string, () => void>());
+
+  const registerFeedRefresh = useCallback((feedKey: string, handler: (() => void) | null) => {
+    if (handler) {
+      feedRefreshHandlersRef.current.set(feedKey, handler);
+    } else {
+      feedRefreshHandlersRef.current.delete(feedKey);
+    }
+  }, []);
+
+  useEffect(() => {
+    return subscribeHomeTabRefresh(() => {
+      void Haptics.selectionAsync();
+      tabsRef.current?.scrollToTop(true);
+      const activeFeedKey = tabsRef.current?.getFocusedTab() || tabs[0]?.key;
+      if (activeFeedKey) {
+        feedRefreshHandlersRef.current.get(activeFeedKey)?.();
+      }
+    });
+  }, [tabs]);
 
   const handleOpenDrawer = useCallback(() => {
     void Haptics.selectionAsync();
@@ -107,6 +134,7 @@ export function HomeFeedContent({
 
   const feedBody = (
     <Tabs.Container
+      ref={tabsRef}
       key={tabsSignature}
       lazy
       windowConfig={HOME_TAB_WINDOW_CONFIG}
@@ -124,6 +152,7 @@ export function HomeFeedContent({
             feedKey={tab.key}
             selectedTopicId={isSplitPrimary ? selectedTopicId : null}
             onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
+            onRegisterRefresh={registerFeedRefresh}
           />
         </Tabs.Tab>
       ))}
