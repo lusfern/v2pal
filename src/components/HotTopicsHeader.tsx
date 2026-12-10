@@ -1,4 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { onlineManager } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
@@ -45,6 +46,17 @@ const CARD_HEIGHT = 136;
 const AUTO_SCROLL_INTERVAL_MS = 4500;
 const AUTO_SCROLL_TICK_MS = 500;
 const SKELETON_ITEMS = [0, 1];
+/** 前台有限指数退避：针对未生成封面图（404/失败）的热议卡片自动重试间隔 */
+const IMAGE_RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
+/** 页面重新聚焦 / App 回前台触发失败图片重试的最小冷却时间 */
+const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
+
+interface CardImageState {
+  uri?: string;
+  status: 'idle' | 'loaded' | 'error';
+  attempt: number;
+  backoffCount: number;
+}
 
 interface RankedHotTopic {
   topic: TopicSummary;
@@ -65,6 +77,8 @@ interface HotTopicCardProps {
   targetOffset: number;
   snapInterval: number;
   scrollX: SharedValue<number>;
+  retrySignal: number;
+  isRetryActive: boolean;
   onPress: (topic: TopicSummary) => void;
 }
 
@@ -76,14 +90,92 @@ function HotTopicCard({
   targetOffset,
   snapInterval,
   scrollX,
+  retrySignal,
+  isRetryActive,
   onPress,
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
-  const [imageState, setImageState] = useState<{
-    uri?: string;
-    status: 'idle' | 'loaded' | 'error';
-  }>({ uri: bgUri, status: 'idle' });
-  const imageStatus = imageState.uri === bgUri ? imageState.status : 'idle';
+  const [imageState, setImageState] = useState<CardImageState>({
+    uri: bgUri,
+    status: 'idle',
+    attempt: 0,
+    backoffCount: 0,
+  });
+  const effectiveImageState: CardImageState =
+    imageState.uri === bgUri
+      ? imageState
+      : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 };
+  const imageStatus = effectiveImageState.status;
+  const lastHandledRetrySignalRef = useRef(retrySignal);
+
+  useEffect(() => {
+    setImageState((prev) =>
+      prev.uri === bgUri ? prev : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 },
+    );
+  }, [bgUri]);
+
+  useEffect(() => {
+    if (lastHandledRetrySignalRef.current === retrySignal) {
+      return;
+    }
+    lastHandledRetrySignalRef.current = retrySignal;
+    if (!bgUri) return;
+
+    setImageState((prev) => {
+      if (prev.uri !== bgUri || prev.status !== 'error') {
+        return prev;
+      }
+      return {
+        uri: bgUri,
+        status: 'idle',
+        attempt: prev.attempt + 1,
+        backoffCount: 0,
+      };
+    });
+  }, [bgUri, retrySignal]);
+
+  useEffect(() => {
+    if (!bgUri || !isRetryActive || effectiveImageState.status !== 'error') {
+      return;
+    }
+    const delayMs = IMAGE_RETRY_BACKOFF_MS[effectiveImageState.backoffCount];
+    if (delayMs === undefined) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setImageState((prev) => {
+        if (prev.uri !== bgUri || prev.status !== 'error') {
+          return prev;
+        }
+        return {
+          uri: bgUri,
+          status: 'idle',
+          attempt: prev.attempt + 1,
+          backoffCount: prev.backoffCount + 1,
+        };
+      });
+    }, delayMs);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [bgUri, effectiveImageState.backoffCount, effectiveImageState.status, isRetryActive]);
+
+  const imageSource = useMemo(() => {
+    if (!bgUri) return undefined;
+    if (effectiveImageState.attempt > 0 && Platform.OS !== 'web') {
+      return {
+        uri: bgUri,
+        cacheKey: bgUri,
+        headers: { 'Cache-Control': 'no-cache' },
+      };
+    }
+    return {
+      uri: bgUri,
+      cacheKey: bgUri,
+    };
+  }, [bgUri, effectiveImageState.attempt]);
 
   const animatedCardStyle = useAnimatedStyle(() => {
     const distance = Math.abs(scrollX.value - targetOffset);
@@ -96,8 +188,8 @@ function HotTopicCard({
   }, [targetOffset, snapInterval]);
 
   const isTopThree = rank <= 3;
-  const shouldRenderImage = Boolean(bgUri) && imageStatus !== 'error';
-  const showImageBg = Boolean(bgUri) && imageStatus === 'loaded';
+  const shouldRenderImage = Boolean(imageSource) && imageStatus !== 'error';
+  const showImageBg = Boolean(imageSource) && imageStatus === 'loaded';
   const nodeLabel = topic.node?.title || topic.node?.name || 'V2EX';
 
   return (
@@ -118,14 +210,29 @@ function HotTopicCard({
           pressed && styles.cardPressed,
         ]}
       >
-        {shouldRenderImage && bgUri ? (
+        {shouldRenderImage && imageSource ? (
           <Image
-            source={{ uri: bgUri }}
+            key={`${bgUri}#${effectiveImageState.attempt}`}
+            source={imageSource}
             style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
             contentFit="cover"
             transition={150}
-            onLoad={() => setImageState({ uri: bgUri, status: 'loaded' })}
-            onError={() => setImageState({ uri: bgUri, status: 'error' })}
+            onLoad={() =>
+              setImageState((prev) => ({
+                uri: bgUri,
+                status: 'loaded',
+                attempt: prev.uri === bgUri ? prev.attempt : 0,
+                backoffCount: 0,
+              }))
+            }
+            onError={() =>
+              setImageState((prev) => ({
+                uri: bgUri,
+                status: 'error',
+                attempt: prev.uri === bgUri ? prev.attempt : 0,
+                backoffCount: prev.uri === bgUri ? prev.backoffCount : 0,
+              }))
+            }
           />
         ) : null}
         {showImageBg ? <View style={[StyleSheet.absoluteFill, styles.bgScrimGradient]} /> : null}
@@ -277,7 +384,7 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const { data, isLoading, isRefetching } = useHotTopicsApi();
+  const { data, dataUpdatedAt, isLoading, isRefetching } = useHotTopicsApi();
   const { getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
 
@@ -290,6 +397,28 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const isAppActiveRef = useRef(AppState.currentState === 'active');
   const isDraggingRef = useRef(false);
   const lastInteractionAtRef = useRef(0);
+
+  const [isFocused, setIsFocused] = useState(true);
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const [isOnline, setIsOnline] = useState(() => onlineManager.isOnline());
+  const [retrySignal, setRetrySignal] = useState(0);
+
+  const lastEventRetryAtRef = useRef(0);
+  const hasFocusedOnceRef = useRef(false);
+  const lastDataUpdatedAtRef = useRef(dataUpdatedAt);
+  const wasOnlineRef = useRef(onlineManager.isOnline());
+
+  const isRetryActive = isFocused && isAppActive && isOnline;
+
+  const triggerImageRetry = useCallback((options?: { bypassCooldown?: boolean }) => {
+    if (!onlineManager.isOnline()) return;
+    const now = Date.now();
+    if (!options?.bypassCooldown && now - lastEventRetryAtRef.current < IMAGE_EVENT_RETRY_COOLDOWN_MS) {
+      return;
+    }
+    lastEventRetryAtRef.current = now;
+    setRetrySignal((prev) => prev + 1);
+  }, []);
 
   const handleWrapperLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -330,28 +459,64 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
     setActiveIndex(nextIndex);
   }, []);
 
+  useEffect(() => {
+    if (
+      dataUpdatedAt > 0 &&
+      lastDataUpdatedAtRef.current > 0 &&
+      dataUpdatedAt !== lastDataUpdatedAtRef.current
+    ) {
+      triggerImageRetry({ bypassCooldown: true });
+    }
+    lastDataUpdatedAtRef.current = dataUpdatedAt;
+  }, [dataUpdatedAt, triggerImageRetry]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      setIsFocused(true);
       lastInteractionAtRef.current = Date.now();
+
+      if (hasFocusedOnceRef.current) {
+        triggerImageRetry();
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
+
       return () => {
         isFocusedRef.current = false;
+        setIsFocused(false);
       };
-    }, []),
+    }, [triggerImageRetry]),
   );
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      const wasActive = isAppActiveRef.current;
       const isActive = nextState === 'active';
       isAppActiveRef.current = isActive;
+      setIsAppActive(isActive);
       if (isActive) {
         lastInteractionAtRef.current = Date.now();
+        if (!wasActive && isFocusedRef.current) {
+          triggerImageRetry();
+        }
       }
     });
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [triggerImageRetry]);
+
+  useEffect(() => {
+    return onlineManager.subscribe((online) => {
+      const wasOnline = wasOnlineRef.current;
+      wasOnlineRef.current = online;
+      setIsOnline(online);
+      if (!wasOnline && online && isFocusedRef.current && isAppActiveRef.current) {
+        triggerImageRetry({ bypassCooldown: true });
+      }
+    });
+  }, [triggerImageRetry]);
 
   useEffect(() => {
     if (snapOffsets.length <= 1) return;
@@ -509,6 +674,8 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
                 targetOffset={targetOffset}
                 snapInterval={snapInterval}
                 scrollX={scrollX}
+                retrySignal={retrySignal}
+                isRetryActive={isRetryActive}
                 onPress={handlePressTopic}
               />
             );
