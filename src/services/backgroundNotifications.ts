@@ -5,7 +5,7 @@ import * as TaskManager from 'expo-task-manager';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 
-import { configureApiClient, v2, web, type WebSession } from '@/api';
+import { configureApiClient, DEFAULT_API_HOST, v2, web, type WebSession } from '@/api';
 import { loadModerationSnapshot } from '@/store/ModerationProvider';
 import {
   deletePrefItem,
@@ -72,9 +72,10 @@ async function hydrateCredentialsForBackground(): Promise<{
       if (parsed.username) {
         webSession = {
           username: parsed.username,
-          avatar: parsed.avatar,
-          once: parsed.once,
-          loggedInAt: parsed.loggedInAt ?? Date.now(),
+          avatar: typeof parsed.avatar === 'string' ? parsed.avatar : undefined,
+          once: typeof parsed.once === 'string' ? parsed.once : undefined,
+          cookie: typeof parsed.cookie === 'string' ? parsed.cookie : undefined,
+          loggedInAt: typeof parsed.loggedInAt === 'number' ? parsed.loggedInAt : Date.now(),
         };
       }
     } catch {
@@ -85,6 +86,7 @@ async function hydrateCredentialsForBackground(): Promise<{
   configureApiClient({
     token: savedToken,
     webSession,
+    host: DEFAULT_API_HOST,
   });
 
   return { token: savedToken, webSession };

@@ -576,8 +576,8 @@ export default function SettingsScreen() {
           </View>
           <Text style={[typography.metadata, { color: colors.textTertiary }]}>
             {hasWebSession
-              ? '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）在打开应用或返回前台时自动领取登录铜币，已签到时不打扰。'
-              : '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）自动领取登录铜币，需先完成网页登录。'}
+              ? '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）在前台跨天、网络恢复及系统后台唤醒时自动领取登录铜币，失败会自动重试，已签到时不打扰。'
+              : '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）支持前台补签与系统后台自动领取登录铜币，需先完成网页登录。'}
           </Text>
         </View>
 
