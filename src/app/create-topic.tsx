@@ -21,7 +21,15 @@ import { ENABLE_IMAGE_UPLOAD, useAllNodes, useCreateTopic, type NodeSummary } fr
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
 import { SafeScreen } from '@/components/SafeScreen';
-import { useImgurImageUpload } from '@/hooks/useImgurImageUpload';
+import { UploadedImageStrip } from '@/components/UploadedImageStrip';
+import {
+  formatUploadedImageSnippet,
+  insertImageAtSelection,
+  removeUploadedImageFromContent,
+  type TextSelection,
+  type UploadedImageItem,
+  useImgurImageUpload,
+} from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -47,6 +55,7 @@ export default function CreateTopicScreen() {
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
   const [selectedNode, setSelectedNode] = useState<{ name: string; title: string }>(QUICK_NODES[0]);
   const [syntax, setSyntax] = useState<'default' | 'markdown'>('default');
   const [nodePickerVisible, setNodePickerVisible] = useState(false);
@@ -56,13 +65,40 @@ export default function CreateTopicScreen() {
   const { data: allNodes = [] } = useAllNodes();
   const createTopicMutation = useCreateTopic();
   const submittingRef = useRef(false);
+  const bodySelectionRef = useRef<TextSelection | null>(null);
 
-  const handleImageUploaded = useCallback((imageUrl: string) => {
-    setContent((prev) => {
-      if (!prev) return imageUrl;
-      return prev.endsWith('\n') ? `${prev}${imageUrl}` : `${prev}\n${imageUrl}`;
-    });
-  }, []);
+  const handleImageUploaded = useCallback(
+    (image: UploadedImageItem) => {
+      const snippet = formatUploadedImageSnippet(image.url, syntax);
+      setContent((prev) => {
+        const { nextText, nextCursor } = insertImageAtSelection(
+          prev,
+          bodySelectionRef.current,
+          snippet,
+        );
+        bodySelectionRef.current = { start: nextCursor, end: nextCursor };
+        return nextText;
+      });
+      setUploadedImages((prev) => [...prev, image]);
+    },
+    [syntax],
+  );
+
+  const handleRemoveUploadedImage = useCallback(
+    (id: string) => {
+      const target = uploadedImages.find((item) => item.id === id);
+      if (target) {
+        setContent((text) => removeUploadedImageFromContent(text, target.url));
+      }
+      setUploadedImages((prev) => prev.filter((item) => item.id !== id));
+    },
+    [uploadedImages],
+  );
+
+  const visibleUploadedImages = useMemo(
+    () => uploadedImages.filter((item) => content.includes(item.url)),
+    [uploadedImages, content],
+  );
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,
@@ -365,6 +401,9 @@ export default function CreateTopicScreen() {
             <TextInput
               value={content}
               onChangeText={setContent}
+              onSelectionChange={(e) => {
+                bodySelectionRef.current = e.nativeEvent.selection;
+              }}
               placeholder={
                 syntax === 'markdown'
                   ? '输入正文内容（选填，支持 Markdown 语法）...'
@@ -375,6 +414,14 @@ export default function CreateTopicScreen() {
               textAlignVertical="top"
               style={[styles.bodyInput, { color: colors.textPrimary }]}
             />
+            {visibleUploadedImages.length > 0 ? (
+              <View style={[styles.uploadedStripWrap, { borderTopColor: colors.divider }]}>
+                <UploadedImageStrip
+                  images={visibleUploadedImages}
+                  onRemove={handleRemoveUploadedImage}
+                />
+              </View>
+            ) : null}
           </View>
 
           {/* Submit Button */}
@@ -579,6 +626,10 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     minHeight: 180,
     paddingTop: spacing.xs,
+  },
+  uploadedStripWrap: {
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   submitBtn: {
     flexDirection: 'row',

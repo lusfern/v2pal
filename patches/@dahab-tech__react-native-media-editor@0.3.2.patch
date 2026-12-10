@@ -1,0 +1,496 @@
+diff --git a/build/core/i18n/strings.d.ts b/build/core/i18n/strings.d.ts
+index 8c565daf31308e44aab3a3c69230287148724724..3fef6277400d77ca9f1e660696a6c7701e6c0724 100644
+--- a/build/core/i18n/strings.d.ts
++++ b/build/core/i18n/strings.d.ts
+@@ -20,16 +20,20 @@ export interface MediaEditorStrings {
+     adjust: string;
+     text: string;
+     stickers: string;
++    mosaic: string;
+     draw: string;
+     /** Draw tool brush chips. */
+     brushPen: string;
+     brushMarker: string;
+     brushNeon: string;
++    brushMosaic: string;
+     brushEraser: string;
+     /** Draw tool size-slider label. */
+     drawSize: string;
+     /** Draw tool "remove all strokes" button. */
+     clearDrawing: string;
++    /** Mosaic tool "remove mosaic strokes" button. */
++    clearMosaic: string;
+     /** Focus (selective blur) tool tab label. */
+     focus: string;
+     /** Focus mode chips. */
+diff --git a/build/core/i18n/strings.js b/build/core/i18n/strings.js
+index 51ec3c72182116120234e06fb1ed2b5ca0225490..cf68af68ac2fb60e7fd40207c2389f68c0246faa 100644
+--- a/build/core/i18n/strings.js
++++ b/build/core/i18n/strings.js
+@@ -15,13 +15,16 @@ export const en = {
+     adjust: 'Adjust',
+     text: 'Text',
+     stickers: 'Stickers',
++    mosaic: 'Mosaic',
+     draw: 'Draw',
+     brushPen: 'Pen',
+     brushMarker: 'Marker',
+     brushNeon: 'Neon',
++    brushMosaic: 'Mosaic',
+     brushEraser: 'Eraser',
+     drawSize: 'Size',
+     clearDrawing: 'Clear',
++    clearMosaic: 'Clear',
+     focus: 'Focus',
+     focusOff: 'Off',
+     focusRadial: 'Radial',
+@@ -137,13 +140,16 @@ export const ar = {
+     adjust: 'ضبط',
+     text: 'نص',
+     stickers: 'ملصقات',
++    mosaic: 'فسيفساء',
+     draw: 'رسم',
+     brushPen: 'قلم',
+     brushMarker: 'قلم تحديد',
+     brushNeon: 'نيون',
++    brushMosaic: 'فسيفساء',
+     brushEraser: 'ممحاة',
+     drawSize: 'الحجم',
+     clearDrawing: 'مسح',
++    clearMosaic: 'مسح',
+     focus: 'تركيز',
+     focusOff: 'إيقاف',
+     focusRadial: 'دائري',
+diff --git a/build/core/icons/IconContext.d.ts b/build/core/icons/IconContext.d.ts
+index adbf3102ec0c4d4af14697c796119f09ed7508e5..fa3a450e451b5b0876cce3f8abb30acc9f0e5e2c 100644
+--- a/build/core/icons/IconContext.d.ts
++++ b/build/core/icons/IconContext.d.ts
+@@ -1,6 +1,6 @@
+ import React, { type ReactNode } from 'react';
+ /** Every icon slot used by the editors. Consumers can override any of them. */
+-export type EditorIconName = 'close' | 'check' | 'crop' | 'rotate' | 'flip' | 'adjust' | 'effects' | 'text' | 'stickers' | 'draw' | 'focus' | 'trash' | 'reset' | 'play' | 'pause' | 'trim' | 'cover' | 'add' | 'bold' | 'italic' | 'undo' | 'redo' | 'duplicate' | 'bringForward' | 'sendBackward' | 'alignLeft' | 'alignCenter' | 'alignRight' | 'backgroundFill' | 'font' | 'chevronForward' | 'ai';
++export type EditorIconName = 'close' | 'check' | 'crop' | 'rotate' | 'flip' | 'adjust' | 'effects' | 'text' | 'stickers' | 'mosaic' | 'draw' | 'focus' | 'trash' | 'reset' | 'play' | 'pause' | 'trim' | 'cover' | 'add' | 'bold' | 'italic' | 'undo' | 'redo' | 'duplicate' | 'bringForward' | 'sendBackward' | 'alignLeft' | 'alignCenter' | 'alignRight' | 'backgroundFill' | 'font' | 'chevronForward' | 'ai';
+ export interface EditorIconProps {
+     size: number;
+     color: string;
+diff --git a/build/core/icons/IconContext.js b/build/core/icons/IconContext.js
+index a05d4ea58eab419f998ffcd580a24034b5417814..2104eab3d4b97495fdc2ac58902939de7d73a38c 100644
+--- a/build/core/icons/IconContext.js
++++ b/build/core/icons/IconContext.js
+@@ -11,6 +11,7 @@ const DEFAULT_GLYPHS = {
+     effects: { family: 'mci', name: 'auto-fix' },
+     text: { family: 'mci', name: 'format-text' },
+     stickers: { family: 'mci', name: 'sticker-emoji' },
++    mosaic: { family: 'ionicons', name: 'grid-outline' },
+     draw: { family: 'ionicons', name: 'brush' },
+     focus: { family: 'ionicons', name: 'aperture' },
+     trash: { family: 'ionicons', name: 'trash-outline' },
+diff --git a/build/photo/PhotoEditor.js b/build/photo/PhotoEditor.js
+index c3e4d19d060ab9119839fba4e616a1d734d71e6b..6f091bc93223fc946cdf09c1fdf612ef043afa42 100644
+--- a/build/photo/PhotoEditor.js
++++ b/build/photo/PhotoEditor.js
+@@ -26,7 +26,7 @@ import { DEFAULT_FONT_ID, useCustomFontProvider } from './text';
+ import { AITool } from './tools/AITool';
+ import { AdjustTool } from './tools/AdjustTool';
+ import { CropTool } from './tools/CropTool';
+-import { createDefaultDrawSettings, DrawTool } from './tools/DrawTool';
++import { createDefaultDrawSettings, DrawTool, MosaicTool } from './tools/DrawTool';
+ import { EffectsTool } from './tools/EffectsTool';
+ import { FocusTool } from './tools/FocusTool';
+ import { DEFAULT_STICKER_SPAWN_SCALE, DEFAULT_TEXT_SPAWN_SCALE, spawnCenterFor, StickerTool, } from './tools/StickerTool';
+@@ -440,6 +440,7 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+         setStripHeight(0);
+     }
+     const [drawSettings, setDrawSettings] = useState(createDefaultDrawSettings);
++    const [mosaicBrush, setMosaicBrush] = useState('mosaic');
+     // Paint strokes live inside DrawOverlay's Skia leaf; only eraser strokes surface here per point (live-erase composites against committed strokes).
+     const [liveStroke, setLiveStroke] = useState(null);
+     const liveStrokeCommitted = liveStroke != null && controller.state.strokes.some((s) => s.id === liveStroke.id);
+@@ -758,6 +759,7 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+                     Keyboard.dismiss();
+                     controller.dispatch({ type: 'selectLayer', id: null });
+                 }} onDelete={(id) => controller.dispatch({ type: 'removeLayer', id })} onDuplicate={(id) => controller.dispatch({ type: 'duplicateLayer', id })} onReorder={(id, direction) => controller.dispatch({ type: 'reorderLayer', id, direction })}/>)}
++              {activeTool === 'mosaic' && (<DrawOverlay displayRect={cropOutputRect} brush={mosaicBrush} color={drawSettings.color} size={drawSettings.sizes[mosaicBrush]} onStrokeUpdate={setLiveStroke} onStrokeEnd={handleStrokeEnd}/>)}
+               {activeTool === 'draw' && (<DrawOverlay displayRect={cropOutputRect} brush={drawSettings.brush} color={drawSettings.color} size={drawSettings.sizes[drawSettings.brush]} onStrokeUpdate={setLiveStroke} onStrokeEnd={handleStrokeEnd}/>)}
+               {activeTool === 'focus' && controller.state.focus.mode !== 'off' && (<FocusOverlay displayRect={cropOutputRect} focus={controller.state.focus} onInteractionStart={handleFocusInteractionStart} onChange={handleFocusChange}/>)}
+               {inCropMode && (<CropOverlay region={canvasSize} crop={postRotationCrop} imageAspect={postRotationImageAspect} straighten={controller.state.straighten} aspectRatio={aspectRatioValue(controller.state.aspect, {
+@@ -805,6 +807,11 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+             <FocusTool controller={controller}/>
+           </ToolPanel>
+         </FloatingPanel>)}
++      {image && panelVisible && activeTool === 'mosaic' && (<FloatingPanel bottom={panelBottom}>
++          <ToolPanel onDismiss={() => setPanelHidden(true)} onLayoutHeight={setPanelHeight}>
++            <MosaicTool controller={controller} brush={mosaicBrush} onBrushChange={setMosaicBrush} settings={drawSettings} onSettingsChange={setDrawSettings}/>
++          </ToolPanel>
++        </FloatingPanel>)}
+       {image && panelVisible && activeTool === 'draw' && (<FloatingPanel bottom={panelBottom}>
+           <ToolPanel onDismiss={() => setPanelHidden(true)} onLayoutHeight={setPanelHeight}>
+             <DrawTool controller={controller} settings={drawSettings} onSettingsChange={setDrawSettings}/>
+diff --git a/build/photo/components/PhotoRender.js b/build/photo/components/PhotoRender.js
+index ce39539f56b546b32ae57e34665552b2a4d5964a..a8aa4d9b0a44fe3d351dd5a3015d8392719cdab4 100644
+--- a/build/photo/components/PhotoRender.js
++++ b/build/photo/components/PhotoRender.js
+@@ -1,4 +1,4 @@
+-import { ColorMatrix, Group, ImageFilter, Image as SkiaImage, Paint, RuntimeShader, useImage, } from '@shopify/react-native-skia';
++import { ColorMatrix, Group, ImageFilter, Image as SkiaImage, Paint, RuntimeShader, Skia, useImage, } from '@shopify/react-native-skia';
+ import React, { useMemo } from 'react';
+ import { anyNonNeutral, buildColorShaderUniforms, buildLutImageFilter, composeAdjustmentMatrix, composeFilterMatrix, getColorShader, isIdentityMatrix, ORIGINAL_FILTER_ID, resolveFilter, SHADER_KEYS, } from '../color';
+ import { DrawStrokesLayer } from '../draw/DrawStrokesLayer';
+@@ -6,6 +6,38 @@ import { buildFocusImageFilter } from '../focus/focusShader';
+ import { OverlayLayer, resolveOverlay, } from '../overlays';
+ import { EmojiStickerGlyph, LayerGlyph } from './PhotoRenderLayers';
+ export { EmojiStickerGlyph };
++const MOSAIC_SHADER_SOURCE = /* glsl */ `
++  uniform shader content;
++  uniform vec4 rect;
++  uniform float blockSize;
++
++  half4 main(float2 pos) {
++    vec2 local = pos - rect.xy;
++    vec2 cell = floor(local / blockSize) * blockSize + blockSize * 0.5;
++    vec2 maxCoord = max(rect.zw - vec2(1.0), vec2(0.0));
++    vec2 clamped = clamp(cell, vec2(0.0), maxCoord);
++    return content.eval(rect.xy + clamped);
++  }
++`;
++let cachedMosaicEffect = null;
++function getMosaicShader() {
++    if (cachedMosaicEffect)
++        return cachedMosaicEffect;
++    cachedMosaicEffect = Skia.RuntimeEffect.Make(MOSAIC_SHADER_SOURCE);
++    return cachedMosaicEffect;
++}
++function buildMosaicImageFilter(rect) {
++    if (rect.width <= 0 || rect.height <= 0)
++        return null;
++    const effect = getMosaicShader();
++    if (!effect)
++        return null;
++    const blockSize = Math.max(4, Math.min(rect.width, rect.height) * 0.024);
++    const builder = Skia.RuntimeShaderBuilder(effect);
++    builder.setUniform('rect', [rect.x, rect.y, rect.width, rect.height]);
++    builder.setUniform('blockSize', [blockSize]);
++    return Skia.ImageFilter.MakeRuntimeShaderWithChildren(builder, Math.ceil(blockSize), ['content'], [null]);
++}
+ /** Draws the full editor pipeline into a Skia tree; same subtree drives preview and export. */
+ export function PhotoRender({ image, outputWidth, outputHeight, crop, rotation, flipHorizontal, straighten = 0, adjustments, filterId, filterIntensity, filterPacks, overlayId, overlayIntensity, overlayPacks, layers, strokes, focus, baseFontSize, baseStickerSize, stickerImages, customFonts, customFontTypefaces, }) {
+     const filterDefinition = useMemo(() => resolveFilter(filterId, filterPacks), [filterId, filterPacks]);
+@@ -54,6 +86,10 @@ export function PhotoRender({ image, outputWidth, outputHeight, crop, rotation,
+         return buildLutImageFilter(lutImage, filterIntensity);
+     }, [filterDefinition, lutImage, filterIntensity]);
+     const focusImageFilter = useMemo(() => buildFocusImageFilter(focus, { x: offsetX, y: offsetY, width: drawW, height: drawH }), [focus, offsetX, offsetY, drawW, drawH]);
++    const hasMosaicStrokes = strokes.some((s) => s.brush === 'mosaic');
++    const mosaicImageFilter = useMemo(() => (hasMosaicStrokes
++        ? buildMosaicImageFilter({ x: offsetX, y: offsetY, width: drawW, height: drawH })
++        : null), [hasMosaicStrokes, offsetX, offsetY, drawW, drawH]);
+     // Stable identity so per-stroke path memos keyed on the rect survive unrelated re-renders.
+     const strokeRect = useMemo(() => ({ x: offsetX, y: offsetY, width: drawW, height: drawH }), [offsetX, offsetY, drawW, drawH]);
+     const overlayDefinition = useMemo(() => resolveOverlay(overlayId, overlayPacks), [overlayId, overlayPacks]);
+@@ -71,24 +107,30 @@ export function PhotoRender({ image, outputWidth, outputHeight, crop, rotation,
+       {lutImageFilter && <ImageFilter filter={lutImageFilter}/>}
+       {focusImageFilter && <ImageFilter filter={focusImageFilter}/>}
+     </Paint>) : undefined;
+-    return (<>
+-      <Group clip={{ x: offsetX, y: offsetY, width: drawW, height: drawH }} layer={layer}>
+-        <Group origin={{ x: centerX, y: centerY }} 
+     // Skia post-multiplies column vectors, so per-point mapping is R_straighten · R_90 · F (flip → 90°-step → straighten).
+-    transform={[
++    const photoImageGroup = (<Group origin={{ x: centerX, y: centerY }} transform={[
+             { rotate: straightenRad },
+             { rotate: rotationRad },
+             { scaleX: flipHorizontal ? -1 : 1 },
+         ]}>
+-          <Group transform={[{ translateX: centerX - rectW / 2 }, { translateY: centerY - rectH / 2 }]}>
+-            <SkiaImage image={image} x={-srcX * imagePxScale} y={-srcY * imagePxScale} width={image.width() * imagePxScale} height={image.height() * imagePxScale}/>
+-          </Group>
++        <Group transform={[{ translateX: centerX - rectW / 2 }, { translateY: centerY - rectH / 2 }]}>
++          <SkiaImage image={image} x={-srcX * imagePxScale} y={-srcY * imagePxScale} width={image.width() * imagePxScale} height={image.height() * imagePxScale}/>
+         </Group>
++      </Group>);
++    const mosaicContent = hasMosaicStrokes && mosaicImageFilter ? (<Group clip={{ x: offsetX, y: offsetY, width: drawW, height: drawH }} layer={<Paint>
++            {!matrixIsIdentity && <ColorMatrix matrix={matrix}/>}
++            <ImageFilter filter={mosaicImageFilter}/>
++          </Paint>}>
++        {photoImageGroup}
++      </Group>) : null;
++    return (<>
++      <Group clip={{ x: offsetX, y: offsetY, width: drawW, height: drawH }} layer={layer}>
++        {photoImageGroup}
+       </Group>
+ 
+       <OverlayLayer definition={overlayDefinition} rect={strokeRect} intensity={overlayIntensity} image={overlayImage}/>
+ 
+-      <DrawStrokesLayer strokes={strokes} rect={strokeRect}/>
++      <DrawStrokesLayer strokes={strokes} rect={strokeRect} mosaicContent={mosaicContent}/>
+ 
+       {layers.map((layer) => (<LayerGlyph key={layer.id} layer={layer} drawRect={{ x: offsetX, y: offsetY, width: drawW, height: drawH }} baseFontSize={baseFontSize} baseStickerSize={baseStickerSize} stickerImages={stickerImages} customFonts={customFonts} customFontTypefaces={customFontTypefaces}/>))}
+     </>);
+diff --git a/build/photo/components/PhotoToolbar.js b/build/photo/components/PhotoToolbar.js
+index b2ea72a7c3486e8181f622099ea95798c2f5a65f..591df7991671c6b0f57deb2cfd2a5271bee61968 100644
+--- a/build/photo/components/PhotoToolbar.js
++++ b/build/photo/components/PhotoToolbar.js
+@@ -9,6 +9,7 @@ const TOOL_META = {
+     adjust: { labelKey: 'adjust', icon: 'adjust' },
+     effects: { labelKey: 'effects', icon: 'effects' },
+     focus: { labelKey: 'focus', icon: 'focus' },
++    mosaic: { labelKey: 'mosaic', icon: 'mosaic' },
+     draw: { labelKey: 'draw', icon: 'draw' },
+     stickers: { labelKey: 'stickers', icon: 'stickers' },
+     text: { labelKey: 'text', icon: 'text' },
+diff --git a/build/photo/draw/DrawOverlay.js b/build/photo/draw/DrawOverlay.js
+index e912f9b2243c814a92dadda3347c0ddc25383fc4..b9c648d037be9bb1f7e5d01f746de47c8af2e42c 100644
+--- a/build/photo/draw/DrawOverlay.js
++++ b/build/photo/draw/DrawOverlay.js
+@@ -20,8 +20,8 @@ export function DrawOverlay({ displayRect, brush, color, size, onStrokeUpdate, o
+         const publish = (stroke) => {
+             // New array + object identity so DrawStrokesLayer's per-stroke path memo invalidates.
+             const copy = { ...stroke, points: [...stroke.points] };
+-            if (stroke.brush === 'eraser') {
+-                // See onStrokeUpdate docs — live-erase needs the parent's committed-strokes layer.
++            if (stroke.brush === 'eraser' || stroke.brush === 'mosaic') {
++                // See onStrokeUpdate docs — live-erase/mosaic needs the parent's committed-strokes layer.
+                 latest.current.onStrokeUpdate?.(copy);
+             }
+             else {
+diff --git a/build/photo/draw/DrawStrokesLayer.d.ts b/build/photo/draw/DrawStrokesLayer.d.ts
+index 6f70a48693d01101cfc444968bcce636bc68edd8..4441580a65fefc8f8566e8b9348baa24c792228e 100644
+--- a/build/photo/draw/DrawStrokesLayer.d.ts
++++ b/build/photo/draw/DrawStrokesLayer.d.ts
+@@ -4,7 +4,8 @@ import type { DrawStroke } from './types';
+ export interface DrawStrokesLayerProps {
+     strokes: readonly DrawStroke[];
+     rect: StrokeRect;
++    mosaicContent?: React.ReactNode;
+ }
+ /** One saveLayer for the whole stack so the eraser's BlendMode.Clear scopes to strokes, not the photo. */
+-export declare function DrawStrokesLayer({ strokes, rect }: DrawStrokesLayerProps): React.JSX.Element | null;
++export declare function DrawStrokesLayer({ strokes, rect, mosaicContent }: DrawStrokesLayerProps): React.JSX.Element | null;
+ //# sourceMappingURL=DrawStrokesLayer.d.ts.map
+\ No newline at end of file
+diff --git a/build/photo/draw/DrawStrokesLayer.js b/build/photo/draw/DrawStrokesLayer.js
+index 91812eeeabac8ca59d55782104c1994785949a07..c421fd2f0a1f8ebd5e80235d3a176fc30c4480ba 100644
+--- a/build/photo/draw/DrawStrokesLayer.js
++++ b/build/photo/draw/DrawStrokesLayer.js
+@@ -1,4 +1,4 @@
+-import { BlurMask, Group, Path } from '@shopify/react-native-skia';
++import { BlurMask, Group, Mask, Path } from '@shopify/react-native-skia';
+ import React, { useMemo } from 'react';
+ import { buildStrokePath, strokeWidthPx } from './strokePath';
+ const MARKER_OPACITY = 0.5;
+@@ -8,12 +8,47 @@ const NEON_HALO_BLUR_RATIO = 0.9;
+ const NEON_HALO_OPACITY = 0.85;
+ const NEON_CORE_WIDTH_RATIO = 0.45;
+ const NEON_CORE_COLOR = '#FFFFFF';
++function groupStrokeRuns(strokes) {
++    const runs = [];
++    for (const stroke of strokes) {
++        if (stroke.brush === 'mosaic') {
++            const last = runs[runs.length - 1];
++            if (last && last.kind === 'mosaic') {
++                last.strokes.push(stroke);
++            }
++            else {
++                runs.push({ kind: 'mosaic', strokes: [stroke] });
++            }
++        }
++        else {
++            runs.push({ kind: 'single', stroke });
++        }
++    }
++    return runs;
++}
++function MosaicMaskStroke({ stroke, rect }) {
++    const path = useMemo(() => buildStrokePath(stroke.points, rect), [stroke.points, rect]);
++    const width = strokeWidthPx(stroke.size, rect);
++    return (<Path path={path} style="stroke" strokeCap="round" strokeJoin="round" strokeWidth={width} color="#FFFFFF"/>);
++}
+ /** One saveLayer for the whole stack so the eraser's BlendMode.Clear scopes to strokes, not the photo. */
+-export function DrawStrokesLayer({ strokes, rect }) {
++export function DrawStrokesLayer({ strokes, rect, mosaicContent }) {
+     if (strokes.length === 0 || rect.width <= 0 || rect.height <= 0)
+         return null;
++    const runs = groupStrokeRuns(strokes);
+     return (<Group layer clip={{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }}>
+-      {strokes.map((stroke) => (<StrokeGlyph key={stroke.id} stroke={stroke} rect={rect}/>))}
++      {runs.map((run) => {
++            if (run.kind === 'mosaic') {
++                if (!mosaicContent)
++                    return null;
++                return (<Mask key={run.strokes[0].id} mode="alpha" mask={<Group>
++                  {run.strokes.map((stroke) => (<MosaicMaskStroke key={stroke.id} stroke={stroke} rect={rect}/>))}
++                </Group>}>
++              {mosaicContent}
++            </Mask>);
++            }
++            return <StrokeGlyph key={run.stroke.id} stroke={run.stroke} rect={rect}/>;
++        })}
+     </Group>);
+ }
+ function StrokeGlyph({ stroke, rect }) {
+diff --git a/build/photo/draw/types.d.ts b/build/photo/draw/types.d.ts
+index 01285b45abad4bf24f5fbbb0e6a8fd2e0c49bc98..bc811ab8f7cab07ac7fd24ee8f56ea4dedc93123 100644
+--- a/build/photo/draw/types.d.ts
++++ b/build/photo/draw/types.d.ts
+@@ -1,5 +1,5 @@
+ /** Draw strokes: serializable, undoable, normalized over the displayed photo rect. */
+-export type DrawBrush = 'pen' | 'marker' | 'neon' | 'eraser';
++export type DrawBrush = 'pen' | 'marker' | 'neon' | 'mosaic' | 'eraser';
+ export interface DrawPoint {
+     x: number;
+     y: number;
+diff --git a/build/photo/draw/types.js b/build/photo/draw/types.js
+index 2c094ef7ef1ac8c4413ffe3de658677fcdfc9358..a39705c0617d8d6ba5efaccbb7c436ac9cac1828 100644
+--- a/build/photo/draw/types.js
++++ b/build/photo/draw/types.js
+@@ -5,6 +5,7 @@ export const DRAW_DEFAULT_SIZES = {
+     pen: 0.014,
+     marker: 0.04,
+     neon: 0.018,
++    mosaic: 0.05,
+     eraser: 0.045,
+ };
+ export const DRAW_DEFAULT_COLOR = '#FFFFFF';
+diff --git a/build/photo/state/photoEditorState.d.ts b/build/photo/state/photoEditorState.d.ts
+index 8770e2dd8a23508c6301c22ee438bde139a90f47..4835cf8d750e3ea1d011049522e889351ba02112 100644
+--- a/build/photo/state/photoEditorState.d.ts
++++ b/build/photo/state/photoEditorState.d.ts
+@@ -8,7 +8,7 @@ import type { PhotoOverlayId } from '../overlays';
+ export declare const STRAIGHTEN_MIN = -45;
+ export declare const STRAIGHTEN_MAX = 45;
+ /** Toolbar tab ids the PhotoEditor understands. */
+-export type PhotoToolId = 'crop' | 'adjust' | 'effects' | 'focus' | 'draw' | 'text' | 'stickers' | 'ai';
++export type PhotoToolId = 'crop' | 'adjust' | 'effects' | 'focus' | 'mosaic' | 'draw' | 'text' | 'stickers' | 'ai';
+ /** Default toolbar tab order; fallback when no allowlist is passed. */
+ export declare const PHOTO_TOOL_IDS: readonly PhotoToolId[];
+ export declare const ASPECT_RATIO_PRESETS: readonly ["free", "original", "1:1", "4:3", "16:9", "9:16"];
+@@ -132,6 +132,8 @@ export type PhotoEditorAction = {
+     stroke: DrawStroke;
+ } | {
+     type: 'clearStrokes';
++} | {
++    type: 'clearMosaicStrokes';
+ } | {
+     type: 'setFocusMode';
+     mode: FocusMode;
+diff --git a/build/photo/state/photoEditorState.js b/build/photo/state/photoEditorState.js
+index b2e5d0eb552e3bcbb63b8c6e1042c75c0f377a69..298f26aa2f2762def29519bd74c7ae55a7f4360b 100644
+--- a/build/photo/state/photoEditorState.js
++++ b/build/photo/state/photoEditorState.js
+@@ -14,6 +14,7 @@ export const PHOTO_TOOL_IDS = [
+     'adjust',
+     'effects',
+     'focus',
++    'mosaic',
+     'draw',
+     'stickers',
+     'text',
+@@ -57,6 +58,7 @@ const AUTO_CHECKPOINT_ACTIONS = new Set([
+     'reorderLayer',
+     'addStroke',
+     'clearStrokes',
++    'clearMosaicStrokes',
+     'setFocusMode',
+     'setBackgroundRemoved',
+ ]);
+@@ -234,6 +236,10 @@ function applyAction(state, action) {
+             return { ...state, strokes: [...state.strokes, action.stroke] };
+         case 'clearStrokes':
+             return state.strokes.length === 0 ? state : { ...state, strokes: [] };
++        case 'clearMosaicStrokes': {
++            const next = state.strokes.filter((s) => s.brush !== 'mosaic');
++            return next.length === state.strokes.length ? state : { ...state, strokes: next };
++        }
+         case 'setFocusMode':
+             return state.focus.mode === action.mode
+                 ? state
+diff --git a/build/photo/tools/DrawTool.js b/build/photo/tools/DrawTool.js
+index fb6c5e438f43d6355821dd533ae438b7a862d223..f8d864b81ec336417489f4c5bae1dc7a6d803728 100644
+--- a/build/photo/tools/DrawTool.js
++++ b/build/photo/tools/DrawTool.js
+@@ -23,6 +23,10 @@ const BRUSHES = [
+     { id: 'neon', labelKey: 'brushNeon' },
+     { id: 'eraser', labelKey: 'brushEraser' },
+ ];
++const MOSAIC_BRUSHES = [
++    { id: 'mosaic', labelKey: 'brushMosaic' },
++    { id: 'eraser', labelKey: 'brushEraser' },
++];
+ export function DrawTool({ controller, settings, onSettingsChange }) {
+     const theme = useEditorTheme();
+     const panel = getPanelPalette(theme);
+@@ -117,6 +121,75 @@ export function DrawTool({ controller, settings, onSettingsChange }) {
+       </View>
+     </View>);
+ }
++export function MosaicTool({ controller, brush, onBrushChange, settings, onSettingsChange }) {
++    const theme = useEditorTheme();
++    const panel = getPanelPalette(theme);
++    const { t, isRTL } = useEditorI18n();
++    const { state, dispatch } = controller;
++    const [setBrushRowRef, onBrushRowContentSizeChange] = useRtlHorizontalScrollLanding();
++    const size = settings.sizes[brush];
++    const hasMosaicStrokes = state.strokes.some((s) => s.brush === 'mosaic');
++    const setSize = (value) => onSettingsChange({
++        ...settings,
++        sizes: { ...settings.sizes, [brush]: value },
++    });
++    return (<View style={{ paddingVertical: theme.spacing.sm, gap: theme.spacing.xs }}>
++      <ScrollView ref={setBrushRowRef} onContentSizeChange={onBrushRowContentSizeChange} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{
++            flexDirection: isRTL ? 'row-reverse' : 'row',
++            paddingHorizontal: theme.spacing.md,
++            gap: theme.spacing.xs,
++            flexGrow: 1,
++        }}>
++        {MOSAIC_BRUSHES.map((item) => {
++            const active = item.id === brush;
++            return (<Pressable key={item.id} onPress={() => onBrushChange(item.id)} accessibilityRole="button" accessibilityLabel={t(item.labelKey)} accessibilityState={{ selected: active }} hitSlop={CHIP_HIT_SLOP} style={[
++                    styles.chip,
++                    {
++                        minWidth: CHIP_MIN_WIDTH,
++                        height: CHIP_HEIGHT,
++                        borderRadius: theme.radius.md,
++                        paddingHorizontal: theme.spacing.sm,
++                        backgroundColor: active ? panel.chipBgActive : panel.chipBg,
++                        borderColor: active ? theme.colors.accent : 'transparent',
++                    },
++                ]}>
++              <Text numberOfLines={1} style={{
++                    color: active ? panel.text : panel.textMuted,
++                    fontSize: 12,
++                    fontWeight: active ? '700' : '500',
++                }}>
++                {t(item.labelKey)}
++              </Text>
++            </Pressable>);
++        })}
++      </ScrollView>
++
++      <View style={{ paddingHorizontal: theme.spacing.md }}>
++        <Slider label={t('drawSize')} value={size} min={DRAW_SIZE_MIN} max={DRAW_SIZE_MAX} neutral={DRAW_SIZE_MIN} formatValue={(v) => `${Math.round(((v - DRAW_SIZE_MIN) / (DRAW_SIZE_MAX - DRAW_SIZE_MIN)) * 100)}`} onChange={setSize} onScrim/>
++      </View>
++
++      <View style={{
++            flexDirection: isRTL ? 'row-reverse' : 'row',
++            justifyContent: 'flex-end',
++            alignItems: 'center',
++            paddingHorizontal: theme.spacing.md,
++            marginTop: theme.spacing.xs,
++        }}>
++        <Pressable onPress={() => dispatch({ type: 'clearMosaicStrokes' })} accessibilityRole="button" accessibilityLabel={t('clearMosaic')} disabled={!hasMosaicStrokes} style={[
++            styles.clearButton,
++            {
++                borderColor: panel.border,
++                borderRadius: theme.radius.md,
++                paddingHorizontal: theme.spacing.md,
++                paddingVertical: theme.spacing.xs,
++                opacity: hasMosaicStrokes ? 1 : 0.4,
++            },
++        ]}>
++          <Text style={{ color: panel.textMuted, fontSize: 12 }}>{t('clearMosaic')}</Text>
++        </Pressable>
++      </View>
++    </View>);
++}
+ const styles = StyleSheet.create({
+     clearButton: {
+         borderWidth: StyleSheet.hairlineWidth,

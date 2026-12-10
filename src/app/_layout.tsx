@@ -9,6 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { V2exApiError } from '@/api';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
+import { PhotoEditorHost } from '@/components/PhotoEditorModal';
 import { useDuo } from '@/hooks/useDuo';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useAutoCheckin } from '@/services/autoCheckin';
@@ -110,6 +111,7 @@ function RootNavigator() {
         />
       </Stack>
       <Base64DecodeHost />
+      <PhotoEditorHost />
     </ThemeProvider>
   );
 }

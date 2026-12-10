@@ -38,8 +38,16 @@ import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
 import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
+import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useDuo } from '@/hooks/useDuo';
-import { useImgurImageUpload } from '@/hooks/useImgurImageUpload';
+import {
+  formatUploadedImageSnippet,
+  insertImageAtSelection,
+  removeUploadedImageFromContent,
+  type TextSelection,
+  type UploadedImageItem,
+  useImgurImageUpload,
+} from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -101,6 +109,7 @@ export function TopicDetailContent({
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [replyText, setReplyText] = useState('');
+  const [replyImages, setReplyImages] = useState<UploadedImageItem[]>([]);
   const [composerOpen, setComposerOpen] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
@@ -108,6 +117,7 @@ export function TopicDetailContent({
   if (prevTopicId !== topicId) {
     setPrevTopicId(topicId);
     setReplyText('');
+    setReplyImages([]);
     setComposerOpen(false);
     setHighlightedReplyId(null);
   }
@@ -116,14 +126,40 @@ export function TopicDetailContent({
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
+  const replySelectionRef = useRef<TextSelection | null>(null);
 
-  const handleReplyImageUploaded = useCallback((imageUrl: string) => {
+  const handleReplyImageUploaded = useCallback((image: UploadedImageItem) => {
+    const snippet = formatUploadedImageSnippet(image.url, 'default');
     setReplyText((prev) => {
-      if (!prev) return imageUrl;
-      return prev.endsWith('\n') ? `${prev}${imageUrl}` : `${prev}\n${imageUrl}`;
+      const { nextText, nextCursor } = insertImageAtSelection(
+        prev,
+        replySelectionRef.current,
+        snippet,
+      );
+      replySelectionRef.current = { start: nextCursor, end: nextCursor };
+      return nextText;
     });
+    setReplyImages((prev) => [...prev, image]);
     setTimeout(() => inputRef.current?.focus(), 60);
   }, []);
+
+  const handleRemoveReplyImage = useCallback(
+    (id: string) => {
+      const target = replyImages.find((item) => item.id === id);
+      if (target) {
+        setReplyText((text) => removeUploadedImageFromContent(text, target.url));
+      }
+      setReplyImages((prev) => prev.filter((item) => item.id !== id));
+    },
+    [replyImages],
+  );
+
+  const visibleReplyImages = useMemo(
+    () => replyImages.filter((item) => replyText.includes(item.url)),
+    [replyImages, replyText],
+  );
+
+  const hasReplyPayload = Boolean(replyText.trim());
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleReplyImageUploaded,
@@ -276,6 +312,8 @@ export function TopicDetailContent({
     try {
       await createReplyMutation.mutateAsync(trimmed);
       setReplyText('');
+      setReplyImages([]);
+      replySelectionRef.current = null;
       setComposerOpen(false);
       Keyboard.dismiss();
       toastSuccess('回复已发布', {
@@ -291,8 +329,8 @@ export function TopicDetailContent({
 
   const handleSubmitReply = async () => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
-    const trimmed = replyText.trim();
-    if (!trimmed) return;
+    const payload = replyText.trim();
+    if (!payload) return;
     if (!hasWebSession) {
       promptWebLoginForAction('发表回复');
       return;
@@ -301,7 +339,7 @@ export function TopicDetailContent({
     if (!eulaAccepted) {
       promptEulaConsent(
         () => {
-          void acceptEula().then(() => submitReplyNow(trimmed));
+          void acceptEula().then(() => submitReplyNow(payload));
         },
         () => {
           router.push({ pathname: '/legal', params: { tab: 'terms' } });
@@ -310,7 +348,7 @@ export function TopicDetailContent({
       return;
     }
 
-    await submitReplyNow(trimmed);
+    await submitReplyNow(payload);
   };
 
   const handleTopicMore = () => {
@@ -773,48 +811,90 @@ export function TopicDetailContent({
             style={[styles.glassComposerOverlay, composerAnimatedStyle]}
           >
             {composerOpen ? (
-              <GlassContainer spacing={8} style={styles.glassComposerRow}>
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassCircleBtn}
-                >
-                  <Pressable
-                    hitSlop={8}
-                    onPress={() => {
-                      setReplyText('');
-                      setComposerOpen(false);
-                      Keyboard.dismiss();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="关闭回复框"
-                    style={styles.glassCirclePress}
+              <View style={styles.glassComposerStack}>
+                {visibleReplyImages.length > 0 ? (
+                  <GlassView
+                    glassEffectStyle="regular"
+                    colorScheme={glassColorScheme}
+                    style={styles.glassAttachmentTray}
                   >
-                    <Ionicons name="close" size={20} color={colors.textSecondary} />
-                  </Pressable>
-                </GlassView>
+                    <UploadedImageStrip
+                      images={visibleReplyImages}
+                      onRemove={handleRemoveReplyImage}
+                      compact
+                    />
+                  </GlassView>
+                ) : null}
+                <GlassContainer spacing={8} style={styles.glassComposerRow}>
+                  <GlassView
+                    glassEffectStyle="regular"
+                    isInteractive
+                    colorScheme={glassColorScheme}
+                    style={styles.glassCircleBtn}
+                  >
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => {
+                        setReplyText('');
+                        setReplyImages([]);
+                        replySelectionRef.current = null;
+                        setComposerOpen(false);
+                        Keyboard.dismiss();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="关闭回复框"
+                      style={styles.glassCirclePress}
+                    >
+                      <Ionicons name="close" size={20} color={colors.textSecondary} />
+                    </Pressable>
+                  </GlassView>
 
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassInputPill}
-                >
-                  <TextInput
-                    ref={inputRef}
-                    autoFocus
-                    value={replyText}
-                    onChangeText={setReplyText}
-                    placeholder="添加回复..."
-                    placeholderTextColor={colors.textTertiary}
-                    multiline
-                    maxLength={2000}
-                    style={[styles.glassComposerInput, { color: colors.textPrimary }]}
-                  />
-                </GlassView>
+                  <GlassView
+                    glassEffectStyle="regular"
+                    isInteractive
+                    colorScheme={glassColorScheme}
+                    style={styles.glassInputPill}
+                  >
+                    <TextInput
+                      ref={inputRef}
+                      autoFocus
+                      value={replyText}
+                      onChangeText={setReplyText}
+                      onSelectionChange={(e) => {
+                        replySelectionRef.current = e.nativeEvent.selection;
+                      }}
+                      placeholder="添加回复..."
+                      placeholderTextColor={colors.textTertiary}
+                      multiline
+                      maxLength={2000}
+                      style={[styles.glassComposerInput, { color: colors.textPrimary }]}
+                    />
+                  </GlassView>
 
-                {ENABLE_IMAGE_UPLOAD ? (
+                  {ENABLE_IMAGE_UPLOAD ? (
+                    <GlassView
+                      glassEffectStyle="regular"
+                      isInteractive
+                      colorScheme={glassColorScheme}
+                      style={styles.glassCircleBtn}
+                    >
+                      <Pressable
+                        hitSlop={6}
+                        disabled={isUploadingImage}
+                        onPress={() => void pickAndUploadImage()}
+                        accessibilityRole="button"
+                        accessibilityLabel="上传图片"
+                        style={styles.glassCirclePress}
+                      >
+                        {isUploadingImage ? (
+                          <ActivityIndicator size="small" color={colors.brand} />
+                        ) : (
+                          <Ionicons name="image-outline" size={19} color={colors.brand} />
+                        )}
+                      </Pressable>
+                    </GlassView>
+                  ) : null}
+
                   <GlassView
                     glassEffectStyle="regular"
                     isInteractive
@@ -823,71 +903,49 @@ export function TopicDetailContent({
                   >
                     <Pressable
                       hitSlop={6}
-                      disabled={isUploadingImage}
-                      onPress={() => void pickAndUploadImage()}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setEncodeModalOpen(true);
+                      }}
                       accessibilityRole="button"
-                      accessibilityLabel="上传图片"
+                      accessibilityLabel="Base64 编码插入"
                       style={styles.glassCirclePress}
                     >
-                      {isUploadingImage ? (
-                        <ActivityIndicator size="small" color={colors.brand} />
-                      ) : (
-                        <Ionicons name="image-outline" size={19} color={colors.brand} />
-                      )}
+                      <Ionicons name="lock-closed-outline" size={19} color={colors.brand} />
                     </Pressable>
                   </GlassView>
-                ) : null}
 
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassCircleBtn}
-                >
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      setEncodeModalOpen(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Base64 编码插入"
-                    style={styles.glassCirclePress}
-                  >
-                    <Ionicons name="lock-closed-outline" size={19} color={colors.brand} />
-                  </Pressable>
-                </GlassView>
-
-                {replyText.trim() && !createReplyMutation.isPending ? (
-                  <Pressable
-                    onPress={() => void handleSubmitReply()}
-                    accessibilityRole="button"
-                    accessibilityLabel="发送回复"
-                    style={({ pressed }) => [
-                      styles.glassSendActiveBtn,
-                      {
-                        backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
-                  </Pressable>
-                ) : (
-                  <GlassView
-                    glassEffectStyle="regular"
-                    colorScheme={glassColorScheme}
-                    style={styles.glassCircleBtn}
-                  >
-                    <View style={styles.glassCirclePress}>
-                      {createReplyMutation.isPending ? (
-                        <ActivityIndicator size="small" color={colors.brand} />
-                      ) : (
-                        <Ionicons name="arrow-up" size={20} color={colors.textTertiary} />
-                      )}
-                    </View>
-                  </GlassView>
-                )}
-              </GlassContainer>
+                  {hasReplyPayload && !createReplyMutation.isPending ? (
+                    <Pressable
+                      onPress={() => void handleSubmitReply()}
+                      accessibilityRole="button"
+                      accessibilityLabel="发送回复"
+                      style={({ pressed }) => [
+                        styles.glassSendActiveBtn,
+                        {
+                          backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
+                    </Pressable>
+                  ) : (
+                    <GlassView
+                      glassEffectStyle="regular"
+                      colorScheme={glassColorScheme}
+                      style={styles.glassCircleBtn}
+                    >
+                      <View style={styles.glassCirclePress}>
+                        {createReplyMutation.isPending ? (
+                          <ActivityIndicator size="small" color={colors.brand} />
+                        ) : (
+                          <Ionicons name="arrow-up" size={20} color={colors.textTertiary} />
+                        )}
+                      </View>
+                    </GlassView>
+                  )}
+                </GlassContainer>
+              </View>
             ) : (
               <GlassContainer spacing={8} style={styles.glassIdleRow}>
                 <GlassView
@@ -972,162 +1030,178 @@ export function TopicDetailContent({
           >
             {composerOpen ? (
               <>
-                <Pressable
-                  hitSlop={8}
-                  onPress={() => {
-                    setReplyText('');
-                    setComposerOpen(false);
-                    Keyboard.dismiss();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭回复框"
-                  style={styles.bottomActionBtn}
-                >
-                  <Ionicons name="close-circle-outline" size={22} color={colors.iconInactive} />
-                </Pressable>
-                <TextInput
-                  ref={inputRef}
-                  autoFocus
-                  value={replyText}
-                  onChangeText={setReplyText}
-                  placeholder="添加回复..."
-                  placeholderTextColor={colors.textTertiary}
-                  multiline
-                  maxLength={2000}
-                  style={[
-                    styles.composerInput,
-                    {
-                      backgroundColor: colors.surface2,
-                      color: colors.textPrimary,
-                    },
-                  ]}
-                />
-                {ENABLE_IMAGE_UPLOAD ? (
+                {visibleReplyImages.length > 0 ? (
+                  <UploadedImageStrip
+                    images={visibleReplyImages}
+                    onRemove={handleRemoveReplyImage}
+                    compact
+                  />
+                ) : null}
+                <View style={styles.composerRow}>
+                  <Pressable
+                    hitSlop={8}
+                    onPress={() => {
+                      setReplyText('');
+                      setReplyImages([]);
+                      replySelectionRef.current = null;
+                      setComposerOpen(false);
+                      Keyboard.dismiss();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="关闭回复框"
+                    style={styles.bottomActionBtn}
+                  >
+                    <Ionicons name="close-circle-outline" size={22} color={colors.iconInactive} />
+                  </Pressable>
+                  <TextInput
+                    ref={inputRef}
+                    autoFocus
+                    value={replyText}
+                    onChangeText={setReplyText}
+                    onSelectionChange={(e) => {
+                      replySelectionRef.current = e.nativeEvent.selection;
+                    }}
+                    placeholder="添加回复..."
+                    placeholderTextColor={colors.textTertiary}
+                    multiline
+                    maxLength={2000}
+                    style={[
+                      styles.composerInput,
+                      {
+                        backgroundColor: colors.surface2,
+                        color: colors.textPrimary,
+                      },
+                    ]}
+                  />
+                  {ENABLE_IMAGE_UPLOAD ? (
+                    <Pressable
+                      hitSlop={6}
+                      disabled={isUploadingImage}
+                      onPress={() => void pickAndUploadImage()}
+                      accessibilityRole="button"
+                      accessibilityLabel="上传图片"
+                      style={({ pressed }) => [
+                        styles.bottomActionBtn,
+                        {
+                          backgroundColor: `${colors.brand}16`,
+                          opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      {isUploadingImage ? (
+                        <ActivityIndicator size="small" color={colors.brand} />
+                      ) : (
+                        <Ionicons name="image-outline" size={18} color={colors.brand} />
+                      )}
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     hitSlop={6}
-                    disabled={isUploadingImage}
-                    onPress={() => void pickAndUploadImage()}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setEncodeModalOpen(true);
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel="上传图片"
+                    accessibilityLabel="Base64 编码插入"
                     style={({ pressed }) => [
                       styles.bottomActionBtn,
                       {
                         backgroundColor: `${colors.brand}16`,
-                        opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
+                        opacity: pressed ? 0.7 : 1,
                       },
                     ]}
                   >
-                    {isUploadingImage ? (
-                      <ActivityIndicator size="small" color={colors.brand} />
+                    <Ionicons name="lock-closed-outline" size={18} color={colors.brand} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => void handleSubmitReply()}
+                    disabled={!hasReplyPayload || createReplyMutation.isPending}
+                    accessibilityRole="button"
+                    accessibilityLabel="发送回复"
+                    style={({ pressed }) => [
+                      styles.sendBtn,
+                      {
+                        backgroundColor:
+                          !hasReplyPayload || createReplyMutation.isPending
+                            ? colors.surface2
+                            : pressed
+                              ? colors.brandPressed
+                              : colors.brand,
+                      },
+                    ]}
+                  >
+                    {createReplyMutation.isPending ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <Ionicons name="image-outline" size={18} color={colors.brand} />
+                      <Ionicons
+                        name="arrow-up"
+                        size={18}
+                        color={hasReplyPayload ? '#FFFFFF' : colors.textTertiary}
+                      />
                     )}
                   </Pressable>
-                ) : null}
-                <Pressable
-                  hitSlop={6}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setEncodeModalOpen(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Base64 编码插入"
-                  style={({ pressed }) => [
-                    styles.bottomActionBtn,
-                    {
-                      backgroundColor: `${colors.brand}16`,
-                      opacity: pressed ? 0.7 : 1,
-                    },
-                  ]}
-                >
-                  <Ionicons name="lock-closed-outline" size={18} color={colors.brand} />
-                </Pressable>
-                <Pressable
-                  onPress={() => void handleSubmitReply()}
-                  disabled={!replyText.trim() || createReplyMutation.isPending}
-                  accessibilityRole="button"
-                  accessibilityLabel="发送回复"
-                  style={({ pressed }) => [
-                    styles.sendBtn,
-                    {
-                      backgroundColor:
-                        !replyText.trim() || createReplyMutation.isPending
-                          ? colors.surface2
-                          : pressed
-                            ? colors.brandPressed
-                            : colors.brand,
-                    },
-                  ]}
-                >
-                  {createReplyMutation.isPending ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Ionicons
-                      name="arrow-up"
-                      size={18}
-                      color={replyText.trim() ? '#FFFFFF' : colors.textTertiary}
-                    />
-                  )}
-                </Pressable>
+                </View>
               </>
             ) : (
-              <View style={styles.solidIdleRow}>
-                <Pressable
-                  hitSlop={6}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    handleOpenComposer();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="回复"
-                  style={({ pressed }) => [
-                    styles.bottomActionBtn,
-                    {
-                      backgroundColor: colors.surface2,
-                      opacity: pressed ? 0.72 : 1,
-                    },
-                  ]}
-                >
-                  <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
-                </Pressable>
-                <View style={styles.solidIdleRight}>
+              <View style={styles.composerRow}>
+                <View style={styles.solidIdleRow}>
                   <Pressable
                     hitSlop={6}
-                    disabled={toggleFavoriteMutation.isPending}
-                    onPress={() => void handleToggleFavorite()}
-                    accessibilityRole="button"
-                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                    style={({ pressed }) => [
-                      styles.bottomActionBtn,
-                      { opacity: pressed ? 0.65 : 1 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                      size={21}
-                      color={isCollected ? colors.brand : colors.textSecondary}
-                    />
-                  </Pressable>
-                  <Pressable
-                    hitSlop={6}
-                    disabled={isTopicThanked || thankTopicMutation.isPending}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      handleThankTopic();
+                      handleOpenComposer();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
+                    accessibilityLabel="回复"
                     style={({ pressed }) => [
                       styles.bottomActionBtn,
-                      { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
+                      {
+                        backgroundColor: colors.surface2,
+                        opacity: pressed ? 0.72 : 1,
+                      },
                     ]}
                   >
-                    <Ionicons
-                      name={isTopicThanked ? 'heart' : 'heart-outline'}
-                      size={22}
-                      color={isTopicThanked ? colors.brand : colors.textSecondary}
-                    />
+                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
+                  <View style={styles.solidIdleRight}>
+                    <Pressable
+                      hitSlop={6}
+                      disabled={toggleFavoriteMutation.isPending}
+                      onPress={() => void handleToggleFavorite()}
+                      accessibilityRole="button"
+                      accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
+                      style={({ pressed }) => [
+                        styles.bottomActionBtn,
+                        { opacity: pressed ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isCollected ? 'bookmark' : 'bookmark-outline'}
+                        size={21}
+                        color={isCollected ? colors.brand : colors.textSecondary}
+                      />
+                    </Pressable>
+                    <Pressable
+                      hitSlop={6}
+                      disabled={isTopicThanked || thankTopicMutation.isPending}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        handleThankTopic();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
+                      style={({ pressed }) => [
+                        styles.bottomActionBtn,
+                        { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isTopicThanked ? 'heart' : 'heart-outline'}
+                        size={22}
+                        color={isTopicThanked ? colors.brand : colors.textSecondary}
+                      />
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             )}
@@ -1372,12 +1446,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   composer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
+    flexDirection: 'column',
+    gap: spacing.xs,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  composerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.sm,
   },
   composerInput: {
     flex: 1,
@@ -1421,6 +1499,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.xs,
+  },
+  glassComposerStack: {
+    gap: spacing.xs,
+  },
+  glassAttachmentTray: {
+    borderRadius: radius.card,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    overflow: 'hidden',
   },
   glassComposerRow: {
     flexDirection: 'row',

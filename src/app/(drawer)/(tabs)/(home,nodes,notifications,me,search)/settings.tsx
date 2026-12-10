@@ -103,7 +103,10 @@ export default function SettingsScreen() {
     urlTemplate: imageServiceUrl,
     hasBuiltInService: imageServiceHasBuiltIn,
   } = useImageService();
-  const { isConfigured: imgurConfigured } = useImgurConfig();
+  const {
+    hasCustomClientId: imgurCustomConfigured,
+    hasDefaultClientIds: imgurHasDefaults,
+  } = useImgurConfig();
   const { blockedUsers, hiddenTopics } = useModeration();
   const moderationCount = blockedUsers.length + hiddenTopics.length;
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -878,7 +881,7 @@ export default function SettingsScreen() {
                   Imgur 图床
                 </Text>
                 <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                  {imgurConfigured ? '已配置' : '未配置'}
+                  {imgurCustomConfigured ? '已配置' : imgurHasDefaults ? '默认图床' : '未配置'}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
               </Pressable>

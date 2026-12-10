@@ -29,7 +29,8 @@ import { toastError, toastSuccess } from '@/utils/toast';
 
 export default function ImgurConfigScreen() {
   const { colors } = useAppTheme();
-  const { clientId, isConfigured, setClientId, clearClientId } = useImgurConfig();
+  const { clientId, hasCustomClientId, hasDefaultClientIds, setClientId, clearClientId } =
+    useImgurConfig();
 
   const [draftClientId, setDraftClientId] = useState(clientId);
 
@@ -165,19 +166,20 @@ export default function ImgurConfigScreen() {
           ) : null}
 
           <Text style={[typography.metadata, { color: colors.textSecondary, lineHeight: 19 }]}>
-            V2Pal 不内置公共 Client-ID。你的 Client-ID
-            仅加密保存在本机，发帖或回复上传图片时将直接请求 Imgur 官方接口，不经过任何第三方中转。
+            {hasDefaultClientIds
+              ? '已内置默认 Imgur Client-ID，留空即可直接上传图片；如需使用个人额度，可在此填写你自己的 Client-ID（仅加密保存在本机，上传时直接请求 Imgur 官方接口）。'
+              : 'V2Pal 不内置公共 Client-ID。你的 Client-ID 仅加密保存在本机，发帖或回复上传图片时将直接请求 Imgur 官方接口，不经过任何第三方中转。'}
           </Text>
 
           <View style={styles.buttonRow}>
             <Pressable
               onPress={() => void handleSave()}
-              disabled={!validation.valid || (!hasUnsavedChanges && isConfigured)}
+              disabled={!validation.valid || (!hasUnsavedChanges && hasCustomClientId)}
               style={({ pressed }) => [
                 styles.primaryButton,
                 {
                   backgroundColor:
-                    !validation.valid || (!hasUnsavedChanges && isConfigured)
+                    !validation.valid || (!hasUnsavedChanges && hasCustomClientId)
                       ? colors.surface2
                       : pressed
                         ? colors.brandPressed
@@ -190,17 +192,17 @@ export default function ImgurConfigScreen() {
                   typography.button,
                   {
                     color:
-                      !validation.valid || (!hasUnsavedChanges && isConfigured)
+                      !validation.valid || (!hasUnsavedChanges && hasCustomClientId)
                         ? colors.textTertiary
                         : '#FFFFFF',
                   },
                 ]}
               >
-                {hasUnsavedChanges ? '保存配置' : isConfigured ? '已保存' : '保存配置'}
+                {hasUnsavedChanges ? '保存配置' : hasCustomClientId ? '已保存' : '保存配置'}
               </Text>
             </Pressable>
 
-            {isConfigured ? (
+            {hasCustomClientId ? (
               <Pressable
                 onPress={handleClear}
                 style={({ pressed }) => [

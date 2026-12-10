@@ -261,7 +261,8 @@
       ],
       "expo-notifications",
       "expo-background-task",
-      "./plugins/withProductionCompliance"
+      "./plugins/withProductionCompliance",
+      "@dahab-tech/react-native-media-editor"
     ],
     "experiments": {
       "typedRoutes": true,

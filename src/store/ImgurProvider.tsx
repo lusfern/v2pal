@@ -8,6 +8,23 @@ export const IMGUR_API_DOCS_URL = 'https://apidocs.imgur.com/';
 
 const IMGUR_CLIENT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
 
+/**
+ * 默认 Imgur Client-ID 列表，通过环境变量注入（本地写在 .env.local，构建时在 EAS 环境变量配置），
+ * 不硬编码在代码仓库中，也不在客户端 UI 中展示。
+ */
+const DEFAULT_IMGUR_CLIENT_IDS: string[] = Array.from(
+  new Set(
+    (process.env.EXPO_PUBLIC_IMGUR_CLIENT_IDS ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0),
+  ),
+);
+
+export function getDefaultImgurClientIds(): string[] {
+  return DEFAULT_IMGUR_CLIENT_IDS;
+}
+
 export function validateImgurClientId(raw: string): {
   valid: boolean;
   normalized: string;
@@ -29,6 +46,8 @@ export function validateImgurClientId(raw: string): {
 
 interface ImgurContextValue {
   clientId: string;
+  hasCustomClientId: boolean;
+  hasDefaultClientIds: boolean;
   isConfigured: boolean;
   isLoaded: boolean;
   setClientId: (clientId: string) => Promise<void>;
@@ -37,7 +56,9 @@ interface ImgurContextValue {
 
 const ImgurContext = createContext<ImgurContextValue>({
   clientId: '',
-  isConfigured: false,
+  hasCustomClientId: false,
+  hasDefaultClientIds: DEFAULT_IMGUR_CLIENT_IDS.length > 0,
+  isConfigured: DEFAULT_IMGUR_CLIENT_IDS.length > 0,
   isLoaded: false,
   setClientId: async () => {},
   clearClientId: async () => {},
@@ -80,16 +101,19 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
     await deleteSecureItem(STORAGE_KEYS.IMGUR_CLIENT_ID);
   }, []);
 
-  const value = useMemo<ImgurContextValue>(
-    () => ({
+  const value = useMemo<ImgurContextValue>(() => {
+    const hasCustomClientId = clientId.length > 0;
+    const hasDefaultClientIds = DEFAULT_IMGUR_CLIENT_IDS.length > 0;
+    return {
       clientId,
-      isConfigured: clientId.length > 0,
+      hasCustomClientId,
+      hasDefaultClientIds,
+      isConfigured: hasCustomClientId || hasDefaultClientIds,
       isLoaded,
       setClientId,
       clearClientId,
-    }),
-    [clientId, isLoaded, setClientId, clearClientId],
-  );
+    };
+  }, [clientId, isLoaded, setClientId, clearClientId]);
 
   return <ImgurContext.Provider value={value}>{children}</ImgurContext.Provider>;
 }
