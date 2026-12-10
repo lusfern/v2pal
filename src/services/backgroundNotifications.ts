@@ -129,6 +129,7 @@ export async function checkAndNotifyNewMessages(): Promise<boolean> {
     const visibleNewItems = newItems.filter(
       (item) =>
         !moderation.blockedUsers.has(item.actorUsername.toLowerCase()) &&
+        !(item.actorMemberId && moderation.blockedMemberIds.has(item.actorMemberId)) &&
         !(item.topicId && moderation.hiddenTopicIds.has(item.topicId)),
     );
     if (visibleNewItems.length === 0) return false;

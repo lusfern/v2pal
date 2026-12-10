@@ -300,7 +300,9 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
 
   const hotTopics = useMemo<RankedHotTopic[]>(() => {
     return (data?.pages[0]?.items ?? [])
-      .filter((item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username))
+      .filter(
+        (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
+      )
       .slice(0, 10)
       .map((topic, index) => ({ topic, rank: index + 1 }));
   }, [data, isTopicHidden, isUserBlocked]);

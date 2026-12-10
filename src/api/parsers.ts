@@ -79,6 +79,7 @@ export function parseNotification(raw: RawNotification): NotificationItem {
     id: raw.id,
     kind,
     actorUsername,
+    actorMemberId: raw.member_id,
     actorAvatar: normalizeAvatarUrl(raw.member?.avatar),
     topicId,
     topicTitle,
@@ -86,6 +87,40 @@ export function parseNotification(raw: RawNotification): NotificationItem {
     payload: payload || undefined,
     created: raw.created,
     rawText: html,
+  };
+}
+
+export interface WebBlacklistSnapshot {
+  hasBlacklistMarker: boolean;
+  blockedMemberIds: number[];
+  ignoredTopicIds: number[];
+}
+
+function parseNumericIdList(raw?: string): number[] {
+  if (!raw) return [];
+  const seen = new Set<number>();
+  const ids: number[] = [];
+  for (const part of raw.split(',')) {
+    const num = Number(part.trim());
+    if (Number.isInteger(num) && num > 0 && !seen.has(num)) {
+      seen.add(num);
+      ids.push(num);
+    }
+  }
+  return ids;
+}
+
+/**
+ * 从 V2EX 已登录网页 HTML 的内联脚本变量中提取 `blocked = [...]` 与 `ignored_topics = [...]`
+ */
+export function parseWebBlacklistFromHtml(html: string): WebBlacklistSnapshot {
+  const blockedMatch = html.match(/\bblocked\s*=\s*\[([^\]]*)\]/);
+  const ignoredMatch = html.match(/\bignored_topics\s*=\s*\[([^\]]*)\]/);
+
+  return {
+    hasBlacklistMarker: Boolean(blockedMatch || ignoredMatch),
+    blockedMemberIds: parseNumericIdList(blockedMatch?.[1]),
+    ignoredTopicIds: parseNumericIdList(ignoredMatch?.[1]),
   };
 }
 
@@ -519,10 +554,30 @@ export function parseWebTopicsHtml(
   const items: TopicSummary[] = [];
   const seen = new Set<number>();
 
-  // Split by topic cell containers (<div class="cell item"...> or <div class="cell from_..."...>)
-  const chunks = html.split(/<div class="cell (?:item|from_\d+[^"]*)"[^>]*>/i).slice(1);
+  const blacklist = parseWebBlacklistFromHtml(html);
+  const blockedSet = new Set(blacklist.blockedMemberIds);
+  const ignoredSet = new Set(blacklist.ignoredTopicIds);
 
-  for (const rawChunk of chunks) {
+  // Match topic cell containers (<div class="cell item"...> or <div class="cell from_<id> item"...>)
+  const cellRegex =
+    /<div\b[^>]*class=["']([^"']*\bcell\b[^"']*(?:\bitem\b|\bfrom_\d+\b)[^"']*)["'][^>]*>/gi;
+  const starts: { index: number; endOfTag: number; memberId?: number }[] = [];
+  let cellMatch: RegExpExecArray | null;
+  while ((cellMatch = cellRegex.exec(html)) !== null) {
+    const classAttr = cellMatch[1] ?? '';
+    const fromMatch = classAttr.match(/\bfrom_(\d+)\b/i);
+    const memberId = fromMatch ? Number(fromMatch[1]) : undefined;
+    starts.push({
+      index: cellMatch.index,
+      endOfTag: cellMatch.index + cellMatch[0].length,
+      memberId: memberId && Number.isFinite(memberId) && memberId > 0 ? memberId : undefined,
+    });
+  }
+
+  for (let i = 0; i < starts.length; i += 1) {
+    const { endOfTag, memberId } = starts[i];
+    const nextStart = i + 1 < starts.length ? starts[i + 1].index : html.length;
+    const rawChunk = html.slice(endOfTag, nextStart);
     // Limit chunk to before the next non-topic section if any
     const chunk = rawChunk.split(/<div class="inner"[^>]*>/i)[0] ?? rawChunk;
 
@@ -534,6 +589,11 @@ export function parseWebTopicsHtml(
     const id = Number(titleMatch[1]);
     if (!id || seen.has(id)) continue;
     seen.add(id);
+
+    if (blacklist.hasBlacklistMarker) {
+      if (ignoredSet.has(id)) continue;
+      if (memberId && blockedSet.has(memberId)) continue;
+    }
 
     const title = stripHtml(titleMatch[3]);
     const repliesFromHash = titleMatch[2] ? Number(titleMatch[2]) : 0;
@@ -582,7 +642,7 @@ export function parseWebTopicsHtml(
       created,
       lastTouched: created || undefined,
       lastReplyBy,
-      member: username ? { username, avatar } : undefined,
+      member: username ? { id: memberId, username, avatar } : undefined,
       node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     });
   }
@@ -799,17 +859,26 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
   const seen = new Set<number>();
 
   const startRegex = /<div[^>]+id=["']r_(\d+)["'][^>]*>/gi;
-  const starts: { id: number; index: number }[] = [];
+  const starts: { id: number; index: number; memberId?: number }[] = [];
   let startMatch: RegExpExecArray | null;
   while ((startMatch = startRegex.exec(html)) !== null) {
     const id = Number(startMatch[1]);
     if (id > 0) {
-      starts.push({ id, index: startMatch.index });
+      const fromMatch = startMatch[0].match(/\bfrom_(\d+)\b/i);
+      const parsedMemberId = fromMatch ? Number(fromMatch[1]) : undefined;
+      starts.push({
+        id,
+        index: startMatch.index,
+        memberId:
+          parsedMemberId && Number.isFinite(parsedMemberId) && parsedMemberId > 0
+            ? parsedMemberId
+            : undefined,
+      });
     }
   }
 
   for (let i = 0; i < starts.length; i += 1) {
-    const { id, index } = starts[i];
+    const { id, index, memberId } = starts[i];
     if (seen.has(id)) continue;
     seen.add(id);
 
@@ -872,6 +941,7 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
       thanks,
       thanked,
       member: {
+        id: memberId,
         username,
         avatar,
         isPro,

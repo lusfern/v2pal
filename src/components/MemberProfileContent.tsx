@@ -1,8 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -24,7 +25,9 @@ import {
   useMemberTopics,
   useMyBalance,
   useToggleFollowMember,
+  v2exKeys,
   type Member,
+  type MemberActionState,
   type MemberReplyItem,
   type NodeSummary,
   type TopicSummary,
@@ -139,7 +142,9 @@ export function MemberProfileContent({
     removeHistoryItem,
     clearHistory,
   } = useBrowsingHistory();
-  const { isUserBlocked, isTopicHidden, blockUser, unblockUser } = useModeration();
+  const { isUserBlocked, isTopicHidden, blockUser, unblockUser, markRemoteMemberBlockedState } =
+    useModeration();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
 
   const targetUsername = member?.username ?? username ?? '';
@@ -154,8 +159,25 @@ export function MemberProfileContent({
   const { data: memberActionState } = useMemberActionState(targetUsername, !isOwnProfile);
   const { data: myBalance } = useMyBalance(isSelf);
   const toggleFollowMutation = useToggleFollowMember(targetUsername);
+  const resolvedMemberId = memberActionState?.memberId ?? (member?.id || undefined);
   const isFollowing = Boolean(memberActionState?.isFollowing);
-  const isBlocked = isUserBlocked(targetUsername);
+  const isBlocked =
+    isUserBlocked(targetUsername, resolvedMemberId) || Boolean(memberActionState?.isBlocked);
+
+  useEffect(() => {
+    if (isOwnProfile || !resolvedMemberId || !targetUsername || !memberActionState) return;
+    void markRemoteMemberBlockedState(resolvedMemberId, memberActionState.isBlocked, {
+      username: targetUsername,
+      avatar: member?.avatar,
+    });
+  }, [
+    isOwnProfile,
+    resolvedMemberId,
+    targetUsername,
+    memberActionState,
+    member?.avatar,
+    markRemoteMemberBlockedState,
+  ]);
 
   const handleMemberMore = useCallback(() => {
     if (!targetUsername || isOwnProfile) return;
@@ -165,7 +187,12 @@ export function MemberProfileContent({
         label: '举报该用户',
         onPress: () => {
           showReportReasonSheet(`用户 @${targetUsername}`, (reason) => {
-            void blockUser(targetUsername);
+            void blockUser(targetUsername, { memberId: resolvedMemberId }).then(() => {
+              queryClient.setQueryData<MemberActionState | undefined>(
+                v2exKeys.memberActionState(targetUsername),
+                (prev) => (prev ? { ...prev, isBlocked: true } : prev),
+              );
+            });
             promptSubmitModerationReport({
               targetType: 'member',
               targetId: `@${targetUsername}`,
@@ -179,12 +206,20 @@ export function MemberProfileContent({
       isBlocked
         ? {
             label: `取消屏蔽 @${targetUsername}`,
-            onPress: () => {
-              void unblockUser(targetUsername);
-              toastSuccess(`已取消屏蔽 @${targetUsername}`, {
-                iosIcon: 'checkmark.circle.fill',
-                iosIconColor: colors.brand,
-              });
+            onPress: async () => {
+              try {
+                await unblockUser(targetUsername, { memberId: resolvedMemberId });
+                queryClient.setQueryData<MemberActionState | undefined>(
+                  v2exKeys.memberActionState(targetUsername),
+                  (prev) => (prev ? { ...prev, isBlocked: false } : prev),
+                );
+                toastSuccess(`已取消屏蔽 @${targetUsername}`, {
+                  iosIcon: 'checkmark.circle.fill',
+                  iosIconColor: colors.brand,
+                });
+              } catch (err) {
+                toastError('取消屏蔽失败', err instanceof Error ? err.message : '请稍后重试');
+              }
             },
           }
         : {
@@ -200,7 +235,12 @@ export function MemberProfileContent({
                     text: '确认屏蔽',
                     style: 'destructive',
                     onPress: () => {
-                      void blockUser(targetUsername);
+                      void blockUser(targetUsername, { memberId: resolvedMemberId }).then(() => {
+                        queryClient.setQueryData<MemberActionState | undefined>(
+                          v2exKeys.memberActionState(targetUsername),
+                          (prev) => (prev ? { ...prev, isBlocked: true } : prev),
+                        );
+                      });
                       toastSuccess(`已屏蔽 @${targetUsername}`, {
                         iosIcon: 'hand.raised.fill',
                         iosIconColor: colors.brand,
@@ -212,9 +252,16 @@ export function MemberProfileContent({
             },
           },
     ]);
-  }, [targetUsername, isOwnProfile, isBlocked, blockUser, unblockUser, colors.brand]);
-
-  const resolvedMemberId = memberActionState?.memberId ?? (member?.id || undefined);
+  }, [
+    targetUsername,
+    isOwnProfile,
+    isBlocked,
+    resolvedMemberId,
+    blockUser,
+    unblockUser,
+    queryClient,
+    colors.brand,
+  ]);
 
   const handleToggleFollow = useCallback(async () => {
     if (!targetUsername || isOwnProfile || toggleFollowMutation.isPending) return;
@@ -274,7 +321,7 @@ export function MemberProfileContent({
     return all.filter((item) => {
       if (seen.has(item.id)) return false;
       if (isTopicHidden(item.id)) return false;
-      if (!isOwnProfile && isUserBlocked(item.member?.username)) return false;
+      if (!isOwnProfile && isUserBlocked(item.member?.username, item.member?.id)) return false;
       seen.add(item.id);
       return true;
     });
@@ -315,7 +362,7 @@ export function MemberProfileContent({
     return all.filter((item) => {
       if (seen.has(item.id)) return false;
       if (isTopicHidden(item.id)) return false;
-      if (isUserBlocked(item.member?.username)) return false;
+      if (isUserBlocked(item.member?.username, item.member?.id)) return false;
       seen.add(item.id);
       return true;
     });
@@ -332,7 +379,7 @@ export function MemberProfileContent({
   const historyItems = useMemo<BrowsingHistoryItem[]>(() => {
     if (!isSelf) return [];
     return rawHistoryItems.filter(
-      (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username),
+      (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
     );
   }, [isSelf, rawHistoryItems, isTopicHidden, isUserBlocked]);
 

@@ -189,7 +189,7 @@ export default function SearchScreen() {
       .filter((item) => {
         if (seen.has(item.id)) return false;
         if (isTopicHidden(item.id)) return false;
-        if (isUserBlocked(item.member?.username)) return false;
+        if (isUserBlocked(item.member?.username, item.member?.id)) return false;
         seen.add(item.id);
         return true;
       })
@@ -202,7 +202,7 @@ export default function SearchScreen() {
     return all.filter((item) => {
       if (seen.has(item.id)) return false;
       if (isTopicHidden(item.id)) return false;
-      if (isUserBlocked(item.member?.username)) return false;
+      if (isUserBlocked(item.member?.username, item.member?.id)) return false;
       seen.add(item.id);
       return true;
     });

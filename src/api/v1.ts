@@ -90,5 +90,13 @@ export const v1 = {
       );
       return normalizeMember(raw);
     },
+
+    /** GET /api/members/show.json?id=:id */
+    async getById(id: number): Promise<Member> {
+      const raw = await requestV1<RawMember>(
+        `/members/show.json?id=${encodeURIComponent(String(id))}`,
+      );
+      return normalizeMember(raw);
+    },
   },
 } as const;

@@ -11,13 +11,7 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  ENABLE_MULTI_ACCOUNT,
-  useCurrentMember,
-  useDailyCheckin,
-  useDailyCheckinStatus,
-  useMyBalance,
-} from '@/api';
+import { useCurrentMember, useDailyCheckin, useDailyCheckinStatus, useMyBalance } from '@/api';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
@@ -42,16 +36,8 @@ const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors, themeMode, setThemeMode } = useAppTheme();
-  const {
-    isAuthenticated,
-    isHydrated,
-    hasWebSession,
-    webSession,
-    hasToken,
-    authMode,
-    accountKey,
-    logout,
-  } = useAuth();
+  const { isAuthenticated, isHydrated, hasWebSession, webSession, hasToken, authMode, accountKey } =
+    useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -167,21 +153,6 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const handlePromptApiToken = () => {
     void Haptics.selectionAsync();
     closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'token' } }));
-  };
-
-  const handleLogout = () => {
-    Alert.alert('退出登录', '确定要退出当前账号并清除本地登录态与缓存吗？', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '退出登录',
-        style: 'destructive',
-        onPress: async () => {
-          props.navigation.closeDrawer();
-          await logout();
-          void Haptics.selectionAsync();
-        },
-      },
-    ]);
   };
 
   return (
@@ -451,48 +422,15 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           ) : null}
         </View>
 
-        {/* User Management Menu (only shown when signed in) */}
-        {isAuthenticated ? (
-          <>
-            <View style={styles.menuSection}>
-              <Text
-                style={[
-                  typography.sectionHeader,
-                  styles.sectionLabel,
-                  { color: colors.textTertiary },
-                ]}
-              >
-                用户管理
-              </Text>
-              <DrawerMenuRow
-                icon="person-outline"
-                label="个人主页"
-                onPress={() => closeAndRun(() => router.navigate('/me'))}
-              />
-              <DrawerMenuRow
-                icon="swap-horizontal-outline"
-                label={ENABLE_MULTI_ACCOUNT ? '切换账号 / 重新登录' : '重新登录'}
-                onPress={() => closeAndRun(() => router.push('/web-signin'))}
-              />
-              <DrawerMenuRow
-                icon="log-out-outline"
-                label="退出登录"
-                destructive
-                onPress={handleLogout}
-              />
-            </View>
-
-            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-          </>
-        ) : null}
-
-        {/* Browsing History & Settings */}
+        {/* Menu */}
         <View style={styles.menuSection}>
-          <DrawerMenuRow
-            icon="time-outline"
-            label="浏览历史"
-            onPress={() => closeAndRun(() => router.push('/history'))}
-          />
+          {isAuthenticated ? (
+            <DrawerMenuRow
+              icon="person-outline"
+              label="个人主页"
+              onPress={() => closeAndRun(() => router.navigate('/me'))}
+            />
+          ) : null}
           <DrawerMenuRow
             icon="settings-outline"
             label="设置"
@@ -563,14 +501,11 @@ interface DrawerMenuRowProps {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
   badge?: string;
-  destructive?: boolean;
   onPress: () => void;
 }
 
-function DrawerMenuRow({ icon, label, badge, destructive, onPress }: DrawerMenuRowProps) {
+function DrawerMenuRow({ icon, label, badge, onPress }: DrawerMenuRowProps) {
   const { colors } = useAppTheme();
-  const tint = destructive ? colors.brand : colors.textPrimary;
-  const iconColor = destructive ? colors.brand : colors.textSecondary;
 
   return (
     <Pressable
@@ -580,8 +515,11 @@ function DrawerMenuRow({ icon, label, badge, destructive, onPress }: DrawerMenuR
       }}
       style={({ pressed }) => [styles.menuRow, pressed && { backgroundColor: colors.surface2 }]}
     >
-      <Ionicons name={icon} size={19} color={iconColor} />
-      <Text style={[typography.body, styles.menuLabel, { color: tint }]} numberOfLines={1}>
+      <Ionicons name={icon} size={19} color={colors.textSecondary} />
+      <Text
+        style={[typography.body, styles.menuLabel, { color: colors.textPrimary }]}
+        numberOfLines={1}
+      >
         {label}
       </Text>
       {badge ? (
@@ -591,9 +529,7 @@ function DrawerMenuRow({ icon, label, badge, destructive, onPress }: DrawerMenuR
           </Text>
         </View>
       ) : null}
-      {!destructive ? (
-        <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
-      ) : null}
+      <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
     </Pressable>
   );
 }
@@ -720,10 +656,6 @@ const styles = StyleSheet.create({
   menuSection: {
     gap: 2,
   },
-  sectionLabel: {
-    marginLeft: spacing.sm,
-    marginBottom: spacing.xs,
-  },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -748,10 +680,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: spacing.md,
   },
   footerSection: {
     paddingHorizontal: spacing.lg,

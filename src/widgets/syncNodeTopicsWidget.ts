@@ -282,7 +282,9 @@ export async function syncNodeTopicsToWidget(
   await ensureHydrated();
 
   const filteredTopics = topics
-    .filter((topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username))
+    .filter(
+      (topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username, topic.member?.id),
+    )
     .slice(0, MAX_TOPICS_PER_NODE)
     .map(toWidgetNodeTopic);
 

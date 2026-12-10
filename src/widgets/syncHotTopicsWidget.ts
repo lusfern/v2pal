@@ -47,7 +47,9 @@ function toWidgetTopic(topic: TopicSummary): WidgetHotTopic {
 
 function toWidgetTopicList(topics: TopicSummary[]): WidgetHotTopic[] {
   return topics
-    .filter((topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username))
+    .filter(
+      (topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username, topic.member?.id),
+    )
     .slice(0, MAX_WIDGET_TOPICS)
     .map(toWidgetTopic);
 }

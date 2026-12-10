@@ -523,6 +523,7 @@ export function useToggleFollowMember(username: string) {
         memberId: prev?.memberId,
         once: prev?.once,
         isFollowing: !currentlyFollowing,
+        isBlocked: prev?.isBlocked ?? false,
       }));
       return { previous };
     },

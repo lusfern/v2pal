@@ -25,7 +25,10 @@ export default function BrowsingHistoryScreen() {
   const insets = useSafeAreaInsets();
 
   const historyItems = useMemo<BrowsingHistoryItem[]>(
-    () => items.filter((item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username)),
+    () =>
+      items.filter(
+        (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
+      ),
     [items, isTopicHidden, isUserBlocked],
   );
 

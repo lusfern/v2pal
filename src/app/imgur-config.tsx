@@ -15,16 +15,9 @@ import {
 } from 'react-native';
 
 import { SafeScreen } from '@/components/SafeScreen';
-import {
-  IMGUR_API_DOCS_URL,
-  IMGUR_REGISTER_APP_URL,
-  IMGUR_REGISTER_URL,
-  useImgurConfig,
-  validateImgurClientId,
-} from '@/store/ImgurProvider';
+import { useImgurConfig, validateImgurClientId } from '@/store/ImgurProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
-import { openExternalUrl } from '@/utils/externalLink';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 export default function ImgurConfigScreen() {
@@ -220,80 +213,6 @@ export default function ImgurConfigScreen() {
             ) : null}
           </View>
         </View>
-
-        <Text
-          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
-        >
-          如何获取 Client-ID
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              void openExternalUrl(IMGUR_REGISTER_URL);
-            }}
-            style={({ pressed }) => [styles.stepRow, { opacity: pressed ? 0.65 : 1 }]}
-          >
-            <View style={[styles.stepBadge, { backgroundColor: `${colors.brand}18` }]}>
-              <Text style={[styles.stepBadgeText, { color: colors.brand }]}>1</Text>
-            </View>
-            <View style={styles.stepBody}>
-              <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                注册或登录 Imgur 账号
-              </Text>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                前往 imgur.com/register 创建账号
-              </Text>
-            </View>
-            <Ionicons name="open-outline" size={16} color={colors.textTertiary} />
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              void openExternalUrl(IMGUR_REGISTER_APP_URL);
-            }}
-            style={({ pressed }) => [styles.stepRow, { opacity: pressed ? 0.65 : 1 }]}
-          >
-            <View style={[styles.stepBadge, { backgroundColor: `${colors.brand}18` }]}>
-              <Text style={[styles.stepBadgeText, { color: colors.brand }]}>2</Text>
-            </View>
-            <View style={styles.stepBody}>
-              <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                注册 Imgur 应用获取 Client-ID
-              </Text>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                授权类型选择 Anonymous usage without user authorization，提交后复制 Client ID
-              </Text>
-            </View>
-            <Ionicons name="open-outline" size={16} color={colors.textTertiary} />
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              void openExternalUrl(IMGUR_API_DOCS_URL);
-            }}
-            style={({ pressed }) => [styles.stepRow, { opacity: pressed ? 0.65 : 1 }]}
-          >
-            <View style={[styles.stepBadge, { backgroundColor: `${colors.brand}18` }]}>
-              <Text style={[styles.stepBadgeText, { color: colors.brand }]}>3</Text>
-            </View>
-            <View style={styles.stepBody}>
-              <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                查看 Imgur API 文档
-              </Text>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                了解 Imgur 上传额度与接口说明
-              </Text>
-            </View>
-            <Ionicons name="open-outline" size={16} color={colors.textTertiary} />
-          </Pressable>
-        </View>
       </ScrollView>
     </SafeScreen>
   );
@@ -371,29 +290,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     borderWidth: 1,
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-  },
-  stepRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: 2,
-  },
-  stepBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  stepBody: {
-    flex: 1,
-    gap: 2,
   },
 });

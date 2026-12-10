@@ -130,6 +130,7 @@ export interface NotificationItem {
   id: number;
   kind: NotificationKind;
   actorUsername: string;
+  actorMemberId?: number;
   actorAvatar?: string;
   topicId?: number;
   topicTitle?: string;

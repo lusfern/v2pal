@@ -38,7 +38,13 @@ export function useHotTopicsWidgetSync(): void {
   const queryClient = useQueryClient();
   const { hasToken, isHydrated } = useAuth();
   const { items: historyItems, isLoaded: historyLoaded } = useBrowsingHistory();
-  const { blockedUsers, hiddenTopics, isLoaded: moderationLoaded } = useModeration();
+  const {
+    blockedUsers,
+    hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
+    isLoaded: moderationLoaded,
+  } = useModeration();
   const {
     enabled: imageEnabled,
     useCustomServer,
@@ -148,7 +154,16 @@ export function useHotTopicsWidgetSync(): void {
     if (latestItems && latestItems.length > 0) {
       syncLatestTopicsToWidget(latestItems);
     }
-  }, [blockedUsers, hiddenTopics, moderationLoaded, hasToken, isHydrated, queryClient]);
+  }, [
+    blockedUsers,
+    hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
+    moderationLoaded,
+    hasToken,
+    isHydrated,
+    queryClient,
+  ]);
 
   // Sync browsing history to widget whenever history or moderation filters load or change
   useEffect(() => {
@@ -156,7 +171,15 @@ export function useHotTopicsWidgetSync(): void {
       return;
     }
     syncHistoryTopicsToWidget(historyItems);
-  }, [historyItems, historyLoaded, blockedUsers, hiddenTopics, moderationLoaded]);
+  }, [
+    historyItems,
+    historyLoaded,
+    blockedUsers,
+    hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
+    moderationLoaded,
+  ]);
 
   // Re-sync poster widget when image service settings load or change
   useEffect(() => {
@@ -184,6 +207,8 @@ export function useHotTopicsWidgetSync(): void {
     imageServiceLoaded,
     blockedUsers,
     hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
     moderationLoaded,
     hasToken,
     isHydrated,

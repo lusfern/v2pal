@@ -61,6 +61,13 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
+        name="appearance"
+        options={{
+          title: '主题个性化',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
         name="app-icon"
         options={{
           title: '应用图标',

@@ -1,6 +1,23 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { members, subscribeWebBlacklist, type WebSession } from '@/api';
+import { useAuth } from '@/store/AuthProvider';
+import {
+  getPrefItem,
+  getScopedPrefItem,
+  getSecureItem,
+  setPrefItem,
+  setScopedPrefItem,
+  STORAGE_KEYS,
+} from '@/store/storage';
 
 export interface BlockedUserRecord {
   username: string;
@@ -13,26 +30,62 @@ export interface HiddenTopicRecord {
   hiddenAt: number;
 }
 
+export interface SyncedBlockedMemberProfile {
+  id: number;
+  username: string;
+  avatar?: string;
+  resolvedAt: number;
+}
+
+interface SyncedBlacklistState {
+  blockedMemberIds: number[];
+  ignoredTopicIds: number[];
+  syncedAt: number | null;
+}
+
 interface ModerationState {
   blockedUsers: BlockedUserRecord[];
   hiddenTopics: HiddenTopicRecord[];
   hiddenReplyIds: number[];
 }
 
+export interface BlockUserOptions {
+  memberId?: number;
+  syncRemote?: boolean;
+}
+
+export interface UnblockUserOptions {
+  memberId?: number;
+  syncRemote?: boolean;
+}
+
 interface ModerationContextValue {
   blockedUsers: BlockedUserRecord[];
   hiddenTopics: HiddenTopicRecord[];
   hiddenReplyIds: number[];
+  syncedBlockedMemberIds: number[];
+  syncedIgnoredTopicIds: number[];
+  syncedAt: number | null;
+  isSyncingRemote: boolean;
+  blockedMemberProfiles: Record<number, SyncedBlockedMemberProfile>;
   eulaAccepted: boolean;
   isLoaded: boolean;
-  isUserBlocked: (username?: string | null) => boolean;
+  isUserBlocked: (username?: string | null, memberId?: number | null) => boolean;
   isTopicHidden: (topicId: number) => boolean;
   isReplyHidden: (replyId: number) => boolean;
-  blockUser: (username: string) => Promise<void>;
-  unblockUser: (username: string) => Promise<void>;
+  blockUser: (username: string, options?: BlockUserOptions) => Promise<void>;
+  unblockUser: (username?: string, options?: UnblockUserOptions) => Promise<void>;
   hideTopic: (topicId: number, title?: string) => Promise<void>;
   unhideTopic: (topicId: number) => Promise<void>;
   hideReply: (replyId: number) => Promise<void>;
+  syncRemoteBlacklist: (options?: { force?: boolean }) => Promise<boolean>;
+  resetRemoteBlockedUsers: () => Promise<void>;
+  cacheBlockedMemberProfiles: (profiles: SyncedBlockedMemberProfile[]) => Promise<void>;
+  markRemoteMemberBlockedState: (
+    memberId: number,
+    isBlocked: boolean,
+    profile?: { username: string; avatar?: string },
+  ) => Promise<void>;
   acceptEula: () => Promise<void>;
   clearAllModeration: () => Promise<void>;
 }
@@ -43,17 +96,65 @@ const EMPTY_STATE: ModerationState = {
   hiddenReplyIds: [],
 };
 
+const EMPTY_SYNCED_BLACKLIST: SyncedBlacklistState = {
+  blockedMemberIds: [],
+  ignoredTopicIds: [],
+  syncedAt: null,
+};
+
+const REMOTE_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
+
 // Module-level snapshot so non-React consumers (e.g., widget sync) can respect moderation filters.
 let blockedUserSnapshot = new Set<string>();
+let blockedMemberIdSnapshot = new Set<number>();
 let hiddenTopicSnapshot = new Set<number>();
 
-function syncModerationSnapshot(next: ModerationState): void {
-  blockedUserSnapshot = new Set(next.blockedUsers.map((u) => u.username.toLowerCase()));
-  hiddenTopicSnapshot = new Set(next.hiddenTopics.map((t) => t.id));
+function buildCombinedSnapshot(
+  local: ModerationState,
+  synced: SyncedBlacklistState,
+  profiles: Record<number, SyncedBlockedMemberProfile>,
+) {
+  const usernames = new Set(local.blockedUsers.map((u) => u.username.toLowerCase()));
+  const memberIds = new Set<number>();
+
+  for (const id of synced.blockedMemberIds) {
+    if (id > 0) {
+      memberIds.add(id);
+      const profile = profiles[id];
+      if (profile?.username) {
+        usernames.add(profile.username.toLowerCase());
+      }
+    }
+  }
+
+  const topicIds = new Set(local.hiddenTopics.map((t) => t.id));
+  for (const topicId of synced.ignoredTopicIds) {
+    if (topicId > 0) {
+      topicIds.add(topicId);
+    }
+  }
+
+  return { usernames, memberIds, topicIds };
 }
 
-export function isTopicModeratedSnapshot(topicId: number, authorUsername?: string | null): boolean {
+function syncModerationSnapshot(
+  local: ModerationState,
+  synced: SyncedBlacklistState = EMPTY_SYNCED_BLACKLIST,
+  profiles: Record<number, SyncedBlockedMemberProfile> = {},
+): void {
+  const combined = buildCombinedSnapshot(local, synced, profiles);
+  blockedUserSnapshot = combined.usernames;
+  blockedMemberIdSnapshot = combined.memberIds;
+  hiddenTopicSnapshot = combined.topicIds;
+}
+
+export function isTopicModeratedSnapshot(
+  topicId: number,
+  authorUsername?: string | null,
+  authorMemberId?: number | null,
+): boolean {
   if (hiddenTopicSnapshot.has(topicId)) return true;
+  if (authorMemberId && blockedMemberIdSnapshot.has(authorMemberId)) return true;
   if (authorUsername && blockedUserSnapshot.has(authorUsername.trim().toLowerCase())) {
     return true;
   }
@@ -62,6 +163,11 @@ export function isTopicModeratedSnapshot(topicId: number, authorUsername?: strin
 
 const ModerationContext = createContext<ModerationContextValue>({
   ...EMPTY_STATE,
+  syncedBlockedMemberIds: [],
+  syncedIgnoredTopicIds: [],
+  syncedAt: null,
+  isSyncingRemote: false,
+  blockedMemberProfiles: {},
   eulaAccepted: false,
   isLoaded: false,
   isUserBlocked: () => false,
@@ -72,6 +178,10 @@ const ModerationContext = createContext<ModerationContextValue>({
   hideTopic: async () => {},
   unhideTopic: async () => {},
   hideReply: async () => {},
+  syncRemoteBlacklist: async () => false,
+  resetRemoteBlockedUsers: async () => {},
+  cacheBlockedMemberProfiles: async () => {},
+  markRemoteMemberBlockedState: async () => {},
   acceptEula: async () => {},
   clearAllModeration: async () => {},
 });
@@ -122,55 +232,154 @@ function sanitizeState(raw: unknown): ModerationState {
   return { blockedUsers, hiddenTopics, hiddenReplyIds };
 }
 
+function sanitizePositiveIdArray(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const result: number[] = [];
+  for (const item of raw) {
+    const id = typeof item === 'number' ? item : Number(item);
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+function sanitizeSyncedBlacklist(raw: unknown): SyncedBlacklistState {
+  if (!raw || typeof raw !== 'object') return EMPTY_SYNCED_BLACKLIST;
+  const data = raw as Partial<SyncedBlacklistState>;
+  return {
+    blockedMemberIds: sanitizePositiveIdArray(data.blockedMemberIds),
+    ignoredTopicIds: sanitizePositiveIdArray(data.ignoredTopicIds),
+    syncedAt: typeof data.syncedAt === 'number' && data.syncedAt > 0 ? data.syncedAt : null,
+  };
+}
+
+function sanitizeMemberProfiles(raw: unknown): Record<number, SyncedBlockedMemberProfile> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<number, SyncedBlockedMemberProfile> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const candidate = value as Partial<SyncedBlockedMemberProfile>;
+    const id = typeof candidate.id === 'number' ? candidate.id : Number(key);
+    const username = typeof candidate.username === 'string' ? candidate.username.trim() : '';
+    if (!Number.isInteger(id) || id <= 0 || !username) continue;
+    result[id] = {
+      id,
+      username,
+      avatar: typeof candidate.avatar === 'string' ? candidate.avatar : undefined,
+      resolvedAt: typeof candidate.resolvedAt === 'number' ? candidate.resolvedAt : Date.now(),
+    };
+  }
+  return result;
+}
+
 /**
  * Load moderation filters directly from storage for non-React consumers (e.g., background tasks).
  */
 export async function loadModerationSnapshot(): Promise<{
   blockedUsers: Set<string>;
+  blockedMemberIds: Set<number>;
   hiddenTopicIds: Set<number>;
 }> {
   try {
-    const rawMod = await getPrefItem(STORAGE_KEYS.MODERATION);
-    if (!rawMod) {
-      return { blockedUsers: new Set(), hiddenTopicIds: new Set() };
+    const [rawMod, rawWebSession, rawProfiles] = await Promise.all([
+      getPrefItem(STORAGE_KEYS.MODERATION),
+      getSecureItem(STORAGE_KEYS.WEB_SESSION),
+      getPrefItem(STORAGE_KEYS.BLOCKED_MEMBER_PROFILES),
+    ]);
+
+    const parsedMod = rawMod ? sanitizeState(JSON.parse(rawMod)) : EMPTY_STATE;
+    const parsedProfiles = rawProfiles ? sanitizeMemberProfiles(JSON.parse(rawProfiles)) : {};
+
+    let parsedSynced = EMPTY_SYNCED_BLACKLIST;
+    if (rawWebSession) {
+      try {
+        const webSession = JSON.parse(rawWebSession) as Partial<WebSession>;
+        if (typeof webSession.username === 'string' && webSession.username.trim()) {
+          const accountKey = `user:${webSession.username.trim().toLowerCase()}`;
+          const rawSynced = await getScopedPrefItem(STORAGE_KEYS.SYNCED_BLACKLIST, accountKey);
+          if (rawSynced) {
+            parsedSynced = sanitizeSyncedBlacklist(JSON.parse(rawSynced));
+          }
+        }
+      } catch {
+        parsedSynced = EMPTY_SYNCED_BLACKLIST;
+      }
     }
-    const parsed = sanitizeState(JSON.parse(rawMod));
-    syncModerationSnapshot(parsed);
+
+    syncModerationSnapshot(parsedMod, parsedSynced, parsedProfiles);
+    const combined = buildCombinedSnapshot(parsedMod, parsedSynced, parsedProfiles);
     return {
-      blockedUsers: new Set(parsed.blockedUsers.map((u) => u.username.toLowerCase())),
-      hiddenTopicIds: new Set(parsed.hiddenTopics.map((t) => t.id)),
+      blockedUsers: combined.usernames,
+      blockedMemberIds: combined.memberIds,
+      hiddenTopicIds: combined.topicIds,
     };
   } catch {
-    return { blockedUsers: new Set(), hiddenTopicIds: new Set() };
+    return {
+      blockedUsers: new Set(),
+      blockedMemberIds: new Set(),
+      hiddenTopicIds: new Set(),
+    };
   }
 }
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
+  const { accountKey, hasWebSession, webSession, isHydrated } = useAuth();
   const [state, setState] = useState<ModerationState>(EMPTY_STATE);
+  const [syncedBlacklist, setSyncedBlacklist] =
+    useState<SyncedBlacklistState>(EMPTY_SYNCED_BLACKLIST);
+  const [memberProfiles, setMemberProfiles] = useState<Record<number, SyncedBlockedMemberProfile>>(
+    {},
+  );
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [isSyncingRemote, setIsSyncingRemote] = useState(false);
+
+  const stateRef = useRef(state);
+  const syncedBlacklistRef = useRef(syncedBlacklist);
+  const memberProfilesRef = useRef(memberProfiles);
+  const accountKeyRef = useRef(accountKey);
+  const hasWebSessionRef = useRef(hasWebSession);
+  const inFlightSyncRef = useRef<Promise<boolean> | null>(null);
+  const lastRemoteSyncAtRef = useRef<number>(0);
+
+  stateRef.current = state;
+  syncedBlacklistRef.current = syncedBlacklist;
+  memberProfilesRef.current = memberProfiles;
+  accountKeyRef.current = accountKey;
+  hasWebSessionRef.current = hasWebSession;
+
+  useEffect(() => {
+    syncModerationSnapshot(state, syncedBlacklist, memberProfiles);
+  }, [state, syncedBlacklist, memberProfiles]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [rawMod, rawEula] = await Promise.all([
+        const [rawMod, rawEula, rawProfiles] = await Promise.all([
           getPrefItem(STORAGE_KEYS.MODERATION),
           getPrefItem(STORAGE_KEYS.EULA_ACCEPTED),
+          getPrefItem(STORAGE_KEYS.BLOCKED_MEMBER_PROFILES),
         ]);
         if (!active) return;
-        if (rawMod) {
-          const parsed = sanitizeState(JSON.parse(rawMod));
-          syncModerationSnapshot(parsed);
-          setState(parsed);
-        } else {
-          syncModerationSnapshot(EMPTY_STATE);
-        }
+
+        const parsedMod = rawMod ? sanitizeState(JSON.parse(rawMod)) : EMPTY_STATE;
+        const parsedProfiles = rawProfiles ? sanitizeMemberProfiles(JSON.parse(rawProfiles)) : {};
+
+        stateRef.current = parsedMod;
+        memberProfilesRef.current = parsedProfiles;
+        setState(parsedMod);
+        setMemberProfiles(parsedProfiles);
         setEulaAccepted(rawEula === 'true');
       } catch {
         if (active) {
-          syncModerationSnapshot(EMPTY_STATE);
+          stateRef.current = EMPTY_STATE;
+          memberProfilesRef.current = {};
           setState(EMPTY_STATE);
+          setMemberProfiles({});
         }
       } finally {
         if (active) {
@@ -184,29 +393,207 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   const persistState = useCallback(async (next: ModerationState) => {
-    syncModerationSnapshot(next);
+    stateRef.current = next;
     setState(next);
     await setPrefItem(STORAGE_KEYS.MODERATION, JSON.stringify(next));
   }, []);
 
-  const blockedUserSet = useMemo(
-    () => new Set(state.blockedUsers.map((u) => u.username.toLowerCase())),
-    [state.blockedUsers],
+  const persistSyncedBlacklist = useCallback(
+    async (next: SyncedBlacklistState, targetAccountKey = accountKeyRef.current) => {
+      syncedBlacklistRef.current = next;
+      setSyncedBlacklist(next);
+      if (targetAccountKey !== 'guest') {
+        await setScopedPrefItem(
+          STORAGE_KEYS.SYNCED_BLACKLIST,
+          targetAccountKey,
+          JSON.stringify(next),
+        );
+      }
+    },
+    [],
   );
 
-  const hiddenTopicSet = useMemo(
-    () => new Set(state.hiddenTopics.map((t) => t.id)),
-    [state.hiddenTopics],
+  const cacheBlockedMemberProfiles = useCallback(async (profiles: SyncedBlockedMemberProfile[]) => {
+    if (profiles.length === 0) return;
+    let changed = false;
+    const next = { ...memberProfilesRef.current };
+    for (const profile of profiles) {
+      if (!profile.id || profile.id <= 0 || !profile.username.trim()) continue;
+      const normalized: SyncedBlockedMemberProfile = {
+        id: profile.id,
+        username: profile.username.trim(),
+        avatar: profile.avatar,
+        resolvedAt: profile.resolvedAt || Date.now(),
+      };
+      const existing = next[profile.id];
+      if (
+        !existing ||
+        existing.username !== normalized.username ||
+        existing.avatar !== normalized.avatar
+      ) {
+        next[profile.id] = normalized;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    memberProfilesRef.current = next;
+    setMemberProfiles(next);
+    await setPrefItem(STORAGE_KEYS.BLOCKED_MEMBER_PROFILES, JSON.stringify(next));
+  }, []);
+
+  const syncRemoteBlacklist = useCallback(
+    async (options?: { force?: boolean }): Promise<boolean> => {
+      if (!hasWebSessionRef.current) return false;
+      const force = Boolean(options?.force);
+
+      if (inFlightSyncRef.current) {
+        return inFlightSyncRef.current;
+      }
+
+      const now = Date.now();
+      if (
+        !force &&
+        lastRemoteSyncAtRef.current > 0 &&
+        now - lastRemoteSyncAtRef.current < REMOTE_SYNC_COOLDOWN_MS
+      ) {
+        return false;
+      }
+
+      const targetAccountKey = accountKeyRef.current;
+      const task = (async () => {
+        setIsSyncingRemote(true);
+        try {
+          const snapshot = await members.blacklist();
+          if (!hasWebSessionRef.current || accountKeyRef.current !== targetAccountKey) {
+            return false;
+          }
+          if (!snapshot.hasBlacklistMarker) {
+            return false;
+          }
+
+          lastRemoteSyncAtRef.current = Date.now();
+          await persistSyncedBlacklist(
+            {
+              blockedMemberIds: snapshot.blockedMemberIds,
+              ignoredTopicIds: snapshot.ignoredTopicIds,
+              syncedAt: lastRemoteSyncAtRef.current,
+            },
+            targetAccountKey,
+          );
+          return true;
+        } catch (err) {
+          if (__DEV__) {
+            console.warn('[ModerationProvider] Failed to sync remote blacklist:', err);
+          }
+          return false;
+        } finally {
+          inFlightSyncRef.current = null;
+          setIsSyncingRemote(false);
+        }
+      })();
+
+      inFlightSyncRef.current = task;
+      return task;
+    },
+    [persistSyncedBlacklist],
   );
+
+  // Passive capture from any logged-in V2EX HTML page parsed in web.ts
+  useEffect(() => {
+    if (!hasWebSession) return;
+    return subscribeWebBlacklist((snapshot) => {
+      if (!hasWebSessionRef.current) return;
+      const now = Date.now();
+      lastRemoteSyncAtRef.current = now;
+      void persistSyncedBlacklist({
+        blockedMemberIds: snapshot.blockedMemberIds,
+        ignoredTopicIds: snapshot.ignoredTopicIds,
+        syncedAt: now,
+      });
+    });
+  }, [hasWebSession, persistSyncedBlacklist]);
+
+  // Hydrate cached synced blacklist for current account and refresh from V2EX web session
+  useEffect(() => {
+    if (!isHydrated) return;
+
+    if (!hasWebSession || accountKey === 'guest') {
+      lastRemoteSyncAtRef.current = 0;
+      syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
+      setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
+      return;
+    }
+
+    let active = true;
+    lastRemoteSyncAtRef.current = 0;
+
+    (async () => {
+      try {
+        const rawSynced = await getScopedPrefItem(STORAGE_KEYS.SYNCED_BLACKLIST, accountKey);
+        if (!active) return;
+        if (rawSynced) {
+          const parsed = sanitizeSyncedBlacklist(JSON.parse(rawSynced));
+          syncedBlacklistRef.current = parsed;
+          setSyncedBlacklist(parsed);
+        } else {
+          syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
+          setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
+        }
+      } catch {
+        if (active) {
+          syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
+          setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
+        }
+      }
+
+      if (active) {
+        void syncRemoteBlacklist({ force: true });
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [isHydrated, hasWebSession, accountKey, webSession?.loggedInAt, syncRemoteBlacklist]);
+
+  const syncedBlockedMemberIdSet = useMemo(
+    () => new Set(syncedBlacklist.blockedMemberIds),
+    [syncedBlacklist.blockedMemberIds],
+  );
+
+  const syncedIgnoredTopicSet = useMemo(
+    () => new Set(syncedBlacklist.ignoredTopicIds),
+    [syncedBlacklist.ignoredTopicIds],
+  );
+
+  const blockedUserSet = useMemo(() => {
+    const set = new Set(state.blockedUsers.map((u) => u.username.toLowerCase()));
+    for (const id of syncedBlacklist.blockedMemberIds) {
+      const profile = memberProfiles[id];
+      if (profile?.username) {
+        set.add(profile.username.toLowerCase());
+      }
+    }
+    return set;
+  }, [state.blockedUsers, syncedBlacklist.blockedMemberIds, memberProfiles]);
+
+  const hiddenTopicSet = useMemo(() => {
+    const set = new Set(state.hiddenTopics.map((t) => t.id));
+    for (const id of syncedBlacklist.ignoredTopicIds) {
+      set.add(id);
+    }
+    return set;
+  }, [state.hiddenTopics, syncedBlacklist.ignoredTopicIds]);
 
   const hiddenReplySet = useMemo(() => new Set(state.hiddenReplyIds), [state.hiddenReplyIds]);
 
   const isUserBlocked = useCallback(
-    (username?: string | null) => {
+    (username?: string | null, memberId?: number | null) => {
+      if (memberId && syncedBlockedMemberIdSet.has(memberId)) return true;
       if (!username) return false;
       return blockedUserSet.has(username.trim().toLowerCase());
     },
-    [blockedUserSet],
+    [blockedUserSet, syncedBlockedMemberIdSet],
   );
 
   const isTopicHidden = useCallback(
@@ -219,63 +606,216 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     [hiddenReplySet],
   );
 
+  const markRemoteMemberBlockedState = useCallback(
+    async (
+      memberId: number,
+      isBlocked: boolean,
+      profile?: { username: string; avatar?: string },
+    ) => {
+      if (!memberId || memberId <= 0) return;
+
+      if (profile?.username) {
+        await cacheBlockedMemberProfiles([
+          {
+            id: memberId,
+            username: profile.username,
+            avatar: profile.avatar,
+            resolvedAt: Date.now(),
+          },
+        ]);
+      }
+
+      if (!hasWebSessionRef.current) return;
+
+      const current = syncedBlacklistRef.current;
+      const alreadyPresent = current.blockedMemberIds.includes(memberId);
+      if (isBlocked && alreadyPresent) return;
+      if (!isBlocked && !alreadyPresent) return;
+
+      const nextIds = isBlocked
+        ? [memberId, ...current.blockedMemberIds]
+        : current.blockedMemberIds.filter((id) => id !== memberId);
+
+      await persistSyncedBlacklist({
+        ...current,
+        blockedMemberIds: nextIds,
+        syncedAt: Date.now(),
+      });
+    },
+    [cacheBlockedMemberProfiles, persistSyncedBlacklist],
+  );
+
   const blockUser = useCallback(
-    async (username: string) => {
+    async (username: string, options?: BlockUserOptions) => {
       const trimmed = username.trim();
       if (!trimmed) return;
       const lower = trimmed.toLowerCase();
-      if (state.blockedUsers.some((u) => u.username.toLowerCase() === lower)) return;
-      await persistState({
-        ...state,
-        blockedUsers: [{ username: trimmed, blockedAt: Date.now() }, ...state.blockedUsers],
-      });
+      const current = stateRef.current;
+
+      if (!current.blockedUsers.some((u) => u.username.toLowerCase() === lower)) {
+        await persistState({
+          ...current,
+          blockedUsers: [{ username: trimmed, blockedAt: Date.now() }, ...current.blockedUsers],
+        });
+      }
+
+      const memberId = options?.memberId;
+      if (memberId && memberId > 0) {
+        await cacheBlockedMemberProfiles([
+          { id: memberId, username: trimmed, resolvedAt: Date.now() },
+        ]);
+        if (hasWebSessionRef.current) {
+          const currentSynced = syncedBlacklistRef.current;
+          if (!currentSynced.blockedMemberIds.includes(memberId)) {
+            await persistSyncedBlacklist({
+              ...currentSynced,
+              blockedMemberIds: [memberId, ...currentSynced.blockedMemberIds],
+              syncedAt: Date.now(),
+            });
+          }
+        }
+      }
+
+      if (hasWebSessionRef.current && options?.syncRemote !== false) {
+        try {
+          await members.toggleBlock({
+            username: trimmed,
+            memberId,
+            currentlyBlocked: false,
+          });
+        } catch (err) {
+          if (__DEV__) {
+            console.warn('[ModerationProvider] Remote block failed (local block kept):', err);
+          }
+        }
+      }
     },
-    [state, persistState],
+    [cacheBlockedMemberProfiles, persistState, persistSyncedBlacklist],
   );
 
   const unblockUser = useCallback(
-    async (username: string) => {
-      const lower = username.trim().toLowerCase();
-      await persistState({
-        ...state,
-        blockedUsers: state.blockedUsers.filter((u) => u.username.toLowerCase() !== lower),
-      });
+    async (username?: string, options?: UnblockUserOptions) => {
+      const trimmed = username?.trim();
+      const lower = trimmed?.toLowerCase();
+
+      let targetMemberId = options?.memberId;
+      if ((!targetMemberId || targetMemberId <= 0) && lower) {
+        const matchedProfile = Object.values(memberProfilesRef.current).find(
+          (p) => p.username.toLowerCase() === lower,
+        );
+        if (matchedProfile) {
+          targetMemberId = matchedProfile.id;
+        }
+      }
+
+      const targetUsername =
+        trimmed ||
+        (targetMemberId ? memberProfilesRef.current[targetMemberId]?.username : undefined);
+      const targetLower = targetUsername?.trim().toLowerCase();
+
+      const isRemotelyBlocked = Boolean(
+        targetMemberId && syncedBlacklistRef.current.blockedMemberIds.includes(targetMemberId),
+      );
+
+      if (hasWebSessionRef.current && options?.syncRemote !== false && isRemotelyBlocked) {
+        await members.toggleBlock({
+          username: targetUsername,
+          memberId: targetMemberId,
+          currentlyBlocked: true,
+        });
+      }
+
+      if (targetLower) {
+        const current = stateRef.current;
+        if (current.blockedUsers.some((u) => u.username.toLowerCase() === targetLower)) {
+          await persistState({
+            ...current,
+            blockedUsers: current.blockedUsers.filter(
+              (u) => u.username.toLowerCase() !== targetLower,
+            ),
+          });
+        }
+      }
+
+      if (targetMemberId && targetMemberId > 0) {
+        const currentSynced = syncedBlacklistRef.current;
+        if (currentSynced.blockedMemberIds.includes(targetMemberId)) {
+          await persistSyncedBlacklist({
+            ...currentSynced,
+            blockedMemberIds: currentSynced.blockedMemberIds.filter((id) => id !== targetMemberId),
+            syncedAt: Date.now(),
+          });
+        }
+      }
     },
-    [state, persistState],
+    [persistState, persistSyncedBlacklist],
   );
 
   const hideTopic = useCallback(
     async (topicId: number, title?: string) => {
       if (topicId <= 0) return;
-      if (state.hiddenTopics.some((t) => t.id === topicId)) return;
+      const current = stateRef.current;
+      if (current.hiddenTopics.some((t) => t.id === topicId)) return;
       await persistState({
-        ...state,
-        hiddenTopics: [{ id: topicId, title, hiddenAt: Date.now() }, ...state.hiddenTopics],
+        ...current,
+        hiddenTopics: [{ id: topicId, title, hiddenAt: Date.now() }, ...current.hiddenTopics],
       });
     },
-    [state, persistState],
+    [persistState],
   );
 
   const unhideTopic = useCallback(
     async (topicId: number) => {
+      const current = stateRef.current;
       await persistState({
-        ...state,
-        hiddenTopics: state.hiddenTopics.filter((t) => t.id !== topicId),
+        ...current,
+        hiddenTopics: current.hiddenTopics.filter((t) => t.id !== topicId),
       });
     },
-    [state, persistState],
+    [persistState],
   );
 
   const hideReply = useCallback(
     async (replyId: number) => {
-      if (replyId <= 0 || state.hiddenReplyIds.includes(replyId)) return;
+      const current = stateRef.current;
+      if (replyId <= 0 || current.hiddenReplyIds.includes(replyId)) return;
       await persistState({
-        ...state,
-        hiddenReplyIds: [replyId, ...state.hiddenReplyIds],
+        ...current,
+        hiddenReplyIds: [replyId, ...current.hiddenReplyIds],
       });
     },
-    [state, persistState],
+    [persistState],
   );
+
+  const resetRemoteBlockedUsers = useCallback(async () => {
+    await members.resetBlocked();
+    const removedUsernames = new Set<string>();
+    for (const id of syncedBlacklistRef.current.blockedMemberIds) {
+      const profile = memberProfilesRef.current[id];
+      if (profile?.username) {
+        removedUsernames.add(profile.username.toLowerCase());
+      }
+    }
+
+    await persistSyncedBlacklist({
+      ...syncedBlacklistRef.current,
+      blockedMemberIds: [],
+      syncedAt: Date.now(),
+    });
+
+    if (removedUsernames.size > 0) {
+      const current = stateRef.current;
+      const remaining = current.blockedUsers.filter(
+        (u) => !removedUsernames.has(u.username.toLowerCase()),
+      );
+      if (remaining.length !== current.blockedUsers.length) {
+        await persistState({
+          ...current,
+          blockedUsers: remaining,
+        });
+      }
+    }
+  }, [persistState, persistSyncedBlacklist]);
 
   const acceptEula = useCallback(async () => {
     setEulaAccepted(true);
@@ -291,6 +831,11 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       blockedUsers: state.blockedUsers,
       hiddenTopics: state.hiddenTopics,
       hiddenReplyIds: state.hiddenReplyIds,
+      syncedBlockedMemberIds: syncedBlacklist.blockedMemberIds,
+      syncedIgnoredTopicIds: syncedBlacklist.ignoredTopicIds,
+      syncedAt: syncedBlacklist.syncedAt,
+      isSyncingRemote,
+      blockedMemberProfiles: memberProfiles,
       eulaAccepted,
       isLoaded,
       isUserBlocked,
@@ -301,6 +846,10 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       hideTopic,
       unhideTopic,
       hideReply,
+      syncRemoteBlacklist,
+      resetRemoteBlockedUsers,
+      cacheBlockedMemberProfiles,
+      markRemoteMemberBlockedState,
       acceptEula,
       clearAllModeration,
     }),
@@ -308,6 +857,11 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       state.blockedUsers,
       state.hiddenTopics,
       state.hiddenReplyIds,
+      syncedBlacklist.blockedMemberIds,
+      syncedBlacklist.ignoredTopicIds,
+      syncedBlacklist.syncedAt,
+      isSyncingRemote,
+      memberProfiles,
       eulaAccepted,
       isLoaded,
       isUserBlocked,
@@ -318,10 +872,17 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       hideTopic,
       unhideTopic,
       hideReply,
+      syncRemoteBlacklist,
+      resetRemoteBlockedUsers,
+      cacheBlockedMemberProfiles,
+      markRemoteMemberBlockedState,
       acceptEula,
       clearAllModeration,
     ],
   );
+
+  // Keep syncedIgnoredTopicSet referenced cleanly if needed in future expansions
+  void syncedIgnoredTopicSet;
 
   return <ModerationContext.Provider value={value}>{children}</ModerationContext.Provider>;
 }

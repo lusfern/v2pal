@@ -20,11 +20,13 @@ import {
   parseSigninFormHtml,
   parseTopicRepliesHtml,
   parseWebNotificationsHtml,
+  parseWebBlacklistFromHtml,
   parseWebTopicsHtml,
   parseWebUserFromHtml,
   type BalanceInfo,
   type DailyCheckinResult,
   type DailyCheckinStatus,
+  type WebBlacklistSnapshot,
 } from '@/api/parsers';
 import type {
   MemberRepliesResult,
@@ -91,6 +93,13 @@ export interface MemberActionState {
   memberId?: number;
   once?: string;
   isFollowing: boolean;
+  isBlocked: boolean;
+}
+
+export interface ToggleBlockParams {
+  username?: string;
+  memberId?: number;
+  currentlyBlocked: boolean;
 }
 
 export interface CreateTopicParams {
@@ -175,6 +184,37 @@ function assertAjaxSuccessJson(resText: string, fallbackMessage: string): void {
   }
 }
 
+export type WebBlacklistListener = (snapshot: {
+  blockedMemberIds: number[];
+  ignoredTopicIds: number[];
+}) => void;
+
+const webBlacklistListeners = new Set<WebBlacklistListener>();
+
+export function subscribeWebBlacklist(listener: WebBlacklistListener): () => void {
+  webBlacklistListeners.add(listener);
+  return () => {
+    webBlacklistListeners.delete(listener);
+  };
+}
+
+function emitWebBlacklistIfPresent(html: string): WebBlacklistSnapshot {
+  const snapshot = parseWebBlacklistFromHtml(html);
+  if (isSignedInHtml(html) && snapshot.hasBlacklistMarker) {
+    for (const listener of webBlacklistListeners) {
+      try {
+        listener({
+          blockedMemberIds: snapshot.blockedMemberIds,
+          ignoredTopicIds: snapshot.ignoredTopicIds,
+        });
+      } catch {
+        // Ignore subscriber errors
+      }
+    }
+  }
+  return snapshot;
+}
+
 /**
  * 网页端 & 第三方公开通道（参考 liaoliao666/v2ex 网页服务方式）：
  * 承接官方 API 未提供的能力（发帖、用户历史回复、全站搜索）及无 Token 时的分页/提醒/回复兜底。
@@ -184,6 +224,7 @@ export const web = {
     /** GET / 解析当前网页登录状态与 once */
     async sessionStatus(): Promise<{ username?: string; avatar?: string; once?: string }> {
       const html = await requestWeb('/');
+      emitWebBlacklistIfPresent(html);
       return parseWebUserFromHtml(html);
     },
 
@@ -514,18 +555,21 @@ export const web = {
     /** GET /recent?p=:page */
     async recent(page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/recent?p=${page}`);
+      emitWebBlacklistIfPresent(html);
       return parseWebTopicsHtml(html, page);
     },
 
     /** GET /go/:nodeName?p=:page */
     async byNode(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`);
+      emitWebBlacklistIfPresent(html);
       return parseWebTopicsHtml(html, page, { name: nodeName });
     },
 
     /** GET /member/:username/topics?p=:page */
     async byUsername(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/member/${encodeURIComponent(username)}/topics?p=${page}`);
+      emitWebBlacklistIfPresent(html);
       return parseWebTopicsHtml(html, page);
     },
 
@@ -585,6 +629,7 @@ export const web = {
           'API_ERROR',
         );
       }
+      emitWebBlacklistIfPresent(html);
       return parseTopicRepliesHtml(html, page);
     },
 
@@ -625,6 +670,7 @@ export const web = {
     /** GET /t/:topicId 解析当前用户对该主题的收藏、感谢及回复感谢状态 */
     async actionState(topicId: number): Promise<TopicActionState> {
       const html = await requestWeb(`/t/${topicId}`);
+      emitWebBlacklistIfPresent(html);
       const once = parseOnceFromHtml(html);
       const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
 
@@ -772,15 +818,147 @@ export const web = {
       return parseMyNodesHtml(html);
     },
 
-    /** GET /member/:username 解析当前用户对该成员的关注状态与 once */
+    /** GET /member/:username 解析当前用户对该成员的关注状态、屏蔽状态与 once */
     async actionState(username: string): Promise<MemberActionState> {
       const html = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      assertNotCloudflare(html);
       assertWebLoggedIn(html);
+      emitWebBlacklistIfPresent(html);
       const followMatch = html.match(/\/(un)?follow\/(\d+)\?once=(\d+)/i);
+      const blockMatch = html.match(/\/(un)?block\/(\d+)\?(?:once|t)=([^"'&\s]+)/i);
+      const memberNumberMatch = html.match(/V2EX\s*第\s*(\d+)/i);
       const isFollowing = Boolean(followMatch?.[1]) || /\/unfollow\/\d+/i.test(html);
-      const memberId = followMatch?.[2] ? Number(followMatch[2]) : undefined;
+      const isBlocked =
+        Boolean(blockMatch?.[1]) ||
+        /\/unblock\/\d+/i.test(html) ||
+        /value=["']\s*unblock\s*["']/i.test(html);
+      const memberId = followMatch?.[2]
+        ? Number(followMatch[2])
+        : blockMatch?.[2]
+          ? Number(blockMatch[2])
+          : memberNumberMatch?.[1]
+            ? Number(memberNumberMatch[1])
+            : undefined;
       const once = followMatch?.[3] ?? parseOnceFromHtml(html);
-      return { memberId, once, isFollowing };
+      return { memberId, once, isFollowing, isBlocked };
+    },
+
+    /** GET / 或 /recent 提取当前账号的 blocked 与 ignored_topics 列表 */
+    async blacklist(): Promise<WebBlacklistSnapshot> {
+      const homeHtml = await requestWeb('/');
+      assertNotCloudflare(homeHtml);
+      assertWebLoggedIn(homeHtml);
+      let snapshot = emitWebBlacklistIfPresent(homeHtml);
+
+      if (!snapshot.hasBlacklistMarker) {
+        const recentHtml = await requestWeb('/recent', { refererPath: '/' });
+        assertNotCloudflare(recentHtml);
+        assertWebLoggedIn(recentHtml);
+        snapshot = emitWebBlacklistIfPresent(recentHtml);
+      }
+
+      return snapshot;
+    },
+
+    /** GET /block/:memberId?once=:once 或 /unblock/:memberId?once=:once 同步网页端屏蔽状态 */
+    async toggleBlock({
+      username,
+      memberId,
+      currentlyBlocked,
+    }: ToggleBlockParams): Promise<boolean> {
+      const actionType: 'unblock' | 'block' = currentlyBlocked ? 'unblock' : 'block';
+      const expectedBlocked = !currentlyBlocked;
+
+      if (username) {
+        const memberPath = `/member/${encodeURIComponent(username)}`;
+        const pageHtml = await requestWeb(memberPath);
+        assertNotCloudflare(pageHtml);
+        assertWebLoggedIn(pageHtml);
+
+        const hasUnblock = /\/unblock\/\d+/i.test(pageHtml);
+        const hasBlock = /\/block\/\d+/i.test(pageHtml);
+        if (expectedBlocked && hasUnblock) {
+          return true;
+        }
+        if (!expectedBlocked && hasBlock && !hasUnblock) {
+          return false;
+        }
+
+        const exactMatch = pageHtml.match(
+          new RegExp(`(\\/${actionType}\\/\\d+\\?(?:once|t)=[^"'\\s)]+)`, 'i'),
+        );
+        const anyBlockMatch = pageHtml.match(/\/(?:un)?block\/(\d+)\?(?:once|t)=([^"'\s)]+)/i);
+        const followMatch = pageHtml.match(/\/(?:un)?follow\/(\d+)\?once=(\d+)/i);
+        const memberNumberMatch = pageHtml.match(/V2EX\s*第\s*(\d+)/i);
+
+        let requestPath: string;
+        if (exactMatch?.[1]) {
+          requestPath = exactMatch[1].replace(/&amp;/g, '&');
+        } else {
+          const resolvedId =
+            (anyBlockMatch?.[1] ? Number(anyBlockMatch[1]) : undefined) ??
+            (followMatch?.[1] ? Number(followMatch[1]) : undefined) ??
+            (memberNumberMatch?.[1] ? Number(memberNumberMatch[1]) : undefined) ??
+            memberId;
+          const freshOnce = followMatch?.[2] ?? parseOnceFromHtml(pageHtml);
+          if (!resolvedId || !freshOnce) {
+            throw new V2exApiError('无法获取屏蔽操作凭证，请刷新后重试', 400, 'API_ERROR');
+          }
+          requestPath = `/${actionType}/${resolvedId}?once=${encodeURIComponent(freshOnce)}`;
+        }
+
+        const resHtml = await requestWeb(requestPath, {
+          method: 'GET',
+          refererPath: memberPath,
+        });
+        assertNotCloudflare(resHtml);
+        assertWebLoggedIn(resHtml);
+        emitWebBlacklistIfPresent(resHtml);
+        return expectedBlocked;
+      }
+
+      if (memberId && memberId > 0) {
+        const homeHtml = await requestWeb('/');
+        assertNotCloudflare(homeHtml);
+        assertWebLoggedIn(homeHtml);
+        const once = parseOnceFromHtml(homeHtml);
+        if (!once) {
+          throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+        }
+
+        const resHtml = await requestWeb(
+          `/${actionType}/${memberId}?once=${encodeURIComponent(once)}`,
+          {
+            method: 'GET',
+            refererPath: '/',
+          },
+        );
+        assertNotCloudflare(resHtml);
+        assertWebLoggedIn(resHtml);
+        emitWebBlacklistIfPresent(resHtml);
+        return expectedBlocked;
+      }
+
+      throw new V2exApiError('缺少目标用户信息，无法同步屏蔽状态', 400, 'API_ERROR');
+    },
+
+    /** GET /settings/reset/blocked?once=:once 清除 V2EX 账号的全部屏蔽用户 */
+    async resetBlocked(): Promise<void> {
+      const homeHtml = await requestWeb('/');
+      assertNotCloudflare(homeHtml);
+      assertWebLoggedIn(homeHtml);
+      const once = parseOnceFromHtml(homeHtml);
+      if (!once) {
+        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      }
+
+      const resHtml = await requestWeb(`/settings/reset/blocked?once=${encodeURIComponent(once)}`, {
+        method: 'GET',
+        refererPath: '/settings/block',
+      });
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+      emitWebBlacklistIfPresent(resHtml);
     },
 
     /** GET /follow/:memberId?once=:once 或 /unfollow/:memberId?once=:once 关注/取消关注用户 */
@@ -821,6 +999,7 @@ export const web = {
     async balance(): Promise<BalanceInfo | null> {
       const homeHtml = await requestWeb('/');
       assertWebLoggedIn(homeHtml);
+      emitWebBlacklistIfPresent(homeHtml);
       const fromHome = parseBalanceFromHtml(homeHtml);
       if (fromHome) {
         return fromHome;

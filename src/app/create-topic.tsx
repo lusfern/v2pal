@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -32,12 +32,20 @@ import {
 } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { promptEulaConsent } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
 
-const QUICK_NODES: { name: string; title: string }[] = [
+interface NodeOption {
+  name: string;
+  title: string;
+}
+
+const MAX_RECENT_NODES = 12;
+
+const QUICK_NODES: NodeOption[] = [
   { name: 'qna', title: '问与答' },
   { name: 'share', title: '分享发现' },
   { name: 'programmer', title: '程序员' },
@@ -47,16 +55,45 @@ const QUICK_NODES: { name: string; title: string }[] = [
   { name: 'life', title: '生活' },
 ];
 
+function parseRecentNodes(raw: string | null): NodeOption[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const list: NodeOption[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const candidate = item as Partial<NodeOption>;
+      const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+      if (!name) continue;
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      const title =
+        typeof candidate.title === 'string' && candidate.title.trim()
+          ? candidate.title.trim()
+          : name;
+      list.push({ name, title });
+      if (list.length >= MAX_RECENT_NODES) break;
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 export default function CreateTopicScreen() {
   const { colors } = useAppTheme();
-  const { hasWebSession } = useAuth();
+  const { hasWebSession, accountKey } = useAuth();
   const { eulaAccepted, acceptEula } = useModeration();
   const insets = useSafeAreaInsets();
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
-  const [selectedNode, setSelectedNode] = useState<{ name: string; title: string }>(QUICK_NODES[0]);
+  const [recentNodes, setRecentNodes] = useState<NodeOption[]>([]);
+  const [selectedNode, setSelectedNode] = useState<NodeOption>(QUICK_NODES[0]);
   const [syntax, setSyntax] = useState<'default' | 'markdown'>('default');
   const [nodePickerVisible, setNodePickerVisible] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
@@ -66,6 +103,80 @@ export default function CreateTopicScreen() {
   const createTopicMutation = useCreateTopic();
   const submittingRef = useRef(false);
   const bodySelectionRef = useRef<TextSelection | null>(null);
+  const userPickedNodeRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    userPickedNodeRef.current = false;
+
+    (async () => {
+      const raw = await getScopedPrefItem(STORAGE_KEYS.RECENT_PUBLISH_NODES, accountKey);
+      if (!active) return;
+      const loaded = parseRecentNodes(raw);
+      setRecentNodes(loaded);
+      if (!userPickedNodeRef.current && loaded.length > 0) {
+        setSelectedNode(loaded[0]);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [accountKey]);
+
+  const recordRecentNode = useCallback(
+    (node: NodeOption) => {
+      const name = node.name.trim();
+      if (!name) return;
+      const normalized: NodeOption = {
+        name,
+        title: (node.title || name).trim(),
+      };
+      const lower = name.toLowerCase();
+      setRecentNodes((prev) => {
+        const next = [
+          normalized,
+          ...prev.filter((item) => item.name.toLowerCase() !== lower),
+        ].slice(0, MAX_RECENT_NODES);
+        void setScopedPrefItem(STORAGE_KEYS.RECENT_PUBLISH_NODES, accountKey, JSON.stringify(next));
+        return next;
+      });
+    },
+    [accountKey],
+  );
+
+  const handleSelectNode = useCallback(
+    (node: NodeOption) => {
+      userPickedNodeRef.current = true;
+      setSelectedNode(node);
+      recordRecentNode(node);
+    },
+    [recordRecentNode],
+  );
+
+  const handleClearRecentNodes = useCallback(() => {
+    void Haptics.selectionAsync();
+    setRecentNodes([]);
+    void setScopedPrefItem(STORAGE_KEYS.RECENT_PUBLISH_NODES, accountKey, JSON.stringify([]));
+  }, [accountKey]);
+
+  const quickNodes = useMemo<(NodeOption & { isRecent: boolean })[]>(() => {
+    const merged: (NodeOption & { isRecent: boolean })[] = [];
+    const seen = new Set<string>();
+    for (const node of recentNodes) {
+      const lower = node.name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      merged.push({ ...node, isRecent: true });
+    }
+    for (const node of QUICK_NODES) {
+      const lower = node.name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      merged.push({ ...node, isRecent: false });
+    }
+    return merged;
+  }, [recentNodes]);
 
   const handleImageUploaded = useCallback(
     (image: UploadedImageItem) => {
@@ -128,6 +239,7 @@ export default function CreateTopicScreen() {
         nodeName: selectedNode.name,
         syntax,
       });
+      recordRecentNode(selectedNode);
       toastSuccess('主题已发布');
       if (result.topicId) {
         router.replace({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
@@ -270,14 +382,14 @@ export default function CreateTopicScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.quickNodeRow}
             >
-              {QUICK_NODES.map((node) => {
+              {quickNodes.map((node) => {
                 const active = selectedNode.name === node.name;
                 return (
                   <Pressable
                     key={node.name}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      setSelectedNode(node);
+                      handleSelectNode({ name: node.name, title: node.title });
                     }}
                     style={[
                       styles.quickNodePill,
@@ -286,6 +398,13 @@ export default function CreateTopicScreen() {
                       },
                     ]}
                   >
+                    {node.isRecent ? (
+                      <Ionicons
+                        name="time-outline"
+                        size={12}
+                        color={active ? '#FFFFFF' : colors.textTertiary}
+                      />
+                    ) : null}
                     <Text
                       style={[
                         typography.nodePill,
@@ -512,6 +631,64 @@ export default function CreateTopicScreen() {
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled">
+            {!nodeSearch.trim() && recentNodes.length > 0 ? (
+              <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
+                <View style={styles.rowBetween}>
+                  <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                    最近使用
+                  </Text>
+                  <Pressable hitSlop={8} onPress={handleClearRecentNodes}>
+                    <Text style={[typography.metadata, { color: colors.textTertiary }]}>清空</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.modalRecentPills}>
+                  {recentNodes.map((node) => {
+                    const active = selectedNode.name === node.name;
+                    return (
+                      <Pressable
+                        key={node.name}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          handleSelectNode(node);
+                          setNodeSearch('');
+                          setNodePickerVisible(false);
+                        }}
+                        style={[
+                          styles.modalRecentPill,
+                          {
+                            backgroundColor: active ? colors.brand : colors.card,
+                            borderColor: active ? colors.brand : colors.divider,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            typography.nodePill,
+                            { color: active ? '#FFFFFF' : colors.textPrimary },
+                          ]}
+                          allowFontScaling={false}
+                        >
+                          {node.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+
+            {!nodeSearch.trim() && recentNodes.length > 0 ? (
+              <Text
+                style={[
+                  typography.sectionHeader,
+                  styles.modalAllNodesTitle,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                全部节点
+              </Text>
+            ) : null}
+
             {filteredNodes.map((node) => {
               const active = selectedNode.name === node.name;
               return (
@@ -519,7 +696,7 @@ export default function CreateTopicScreen() {
                   key={node.name}
                   onPress={() => {
                     void Haptics.selectionAsync();
-                    setSelectedNode({ name: node.name, title: node.title || node.name });
+                    handleSelectNode({ name: node.name, title: node.title || node.name });
                     setNodePickerVisible(false);
                   }}
                   style={({ pressed }) => [
@@ -590,6 +767,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   quickNodePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: radius.pill,
@@ -675,5 +855,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalRecentSection: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalRecentPills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  modalRecentPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modalAllNodesTitle: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xs,
   },
 });

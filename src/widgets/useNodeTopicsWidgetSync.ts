@@ -40,7 +40,13 @@ export function useNodeTopicsWidgetSync(): void {
   const queryClient = useQueryClient();
   const { hasToken, isHydrated } = useAuth();
   const { tabs, isLoaded: tabsLoaded } = useHomeTabs();
-  const { blockedUsers, hiddenTopics, isLoaded: moderationLoaded } = useModeration();
+  const {
+    blockedUsers,
+    hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
+    isLoaded: moderationLoaded,
+  } = useModeration();
   const { data: allNodes } = useAllNodes();
   const { data: favoriteNodes } = useFavoriteNodes(enabledPlatform);
 
@@ -178,5 +184,13 @@ export function useNodeTopicsWidgetSync(): void {
       return;
     }
     void resyncNodeTopicsWidgetForModeration();
-  }, [blockedUsers, enabledPlatform, hiddenTopics, isHydrated, moderationLoaded]);
+  }, [
+    blockedUsers,
+    enabledPlatform,
+    hiddenTopics,
+    syncedBlockedMemberIds,
+    syncedIgnoredTopicIds,
+    isHydrated,
+    moderationLoaded,
+  ]);
 }

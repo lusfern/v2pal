@@ -278,7 +278,9 @@ export async function syncHotTopicPosterWidget(
   lastUsedTemplate = activeTemplate;
 
   const baseTopics = topics
-    .filter((topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username))
+    .filter(
+      (topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username, topic.member?.id),
+    )
     .slice(0, MAX_POSTER_TOPICS)
     .map((topic, index) => toBasePosterTopic(topic, index + 1));
 

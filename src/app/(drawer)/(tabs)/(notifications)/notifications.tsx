@@ -107,7 +107,8 @@ export default function NotificationsScreen() {
     () =>
       (data?.pages.flatMap((p) => p.items) ?? []).filter(
         (item) =>
-          !isUserBlocked(item.actorUsername) && !(item.topicId && isTopicHidden(item.topicId)),
+          !isUserBlocked(item.actorUsername, item.actorMemberId) &&
+          !(item.topicId && isTopicHidden(item.topicId)),
       ),
     [data, isUserBlocked, isTopicHidden],
   );
@@ -125,6 +126,10 @@ export default function NotificationsScreen() {
     if (item.topicId) {
       router.push({ pathname: '/topic/[id]', params: { id: String(item.topicId) } });
     }
+  }, []);
+
+  const handlePressMember = useCallback((username: string) => {
+    router.push({ pathname: '/member/[username]', params: { username } });
   }, []);
 
   const handleDelete = useCallback(
@@ -216,6 +221,7 @@ export default function NotificationsScreen() {
                   <NotificationRow
                     item={item}
                     onPress={handlePressItem}
+                    onPressMember={handlePressMember}
                     onDelete={() => handleDelete(item)}
                   />
                 )}

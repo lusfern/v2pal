@@ -1,5 +1,10 @@
 import { getWebSession, hasApiToken, hasWebSession, V2exApiError } from '@/api/client';
-import type { BalanceInfo, DailyCheckinResult, DailyCheckinStatus } from '@/api/parsers';
+import type {
+  BalanceInfo,
+  DailyCheckinResult,
+  DailyCheckinStatus,
+  WebBlacklistSnapshot,
+} from '@/api/parsers';
 import type {
   Member,
   MemberRepliesResult,
@@ -23,6 +28,7 @@ import {
   type SigninInfo,
   type SigninParams,
   type SigninResult,
+  type ToggleBlockParams,
   type TopicActionState,
   type TwoStepSigninParams,
   type TwoStepSigninResult,
@@ -332,6 +338,11 @@ export const members = {
     return v1.members.get(username);
   },
 
+  /** 按数字用户 ID 获取用户主页信息（API v1） */
+  getById(id: number): Promise<Member> {
+    return v1.members.getById(id);
+  },
+
   /** 获取用户发布的主题（API v1 首页 / Web 翻页） */
   async topics(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
     if (page === 1) {
@@ -380,12 +391,48 @@ export const members = {
     );
   },
 
-  /** 获取当前用户对指定成员的关注状态（仅 Web 会话） */
+  /** 获取当前用户对指定成员的关注与屏蔽状态（仅 Web 会话） */
   actionState(username: string): Promise<MemberActionState> {
     if (hasWebSession()) {
       return web.members.actionState(username);
     }
-    return Promise.resolve({ isFollowing: false });
+    return Promise.resolve({ isFollowing: false, isBlocked: false });
+  },
+
+  /** 获取当前登录账号的屏蔽用户与忽略主题 ID 列表（仅 Web 会话） */
+  blacklist(): Promise<WebBlacklistSnapshot> {
+    if (hasWebSession()) {
+      return web.members.blacklist();
+    }
+    return Promise.resolve({
+      hasBlacklistMarker: false,
+      blockedMemberIds: [],
+      ignoredTopicIds: [],
+    });
+  },
+
+  /** 屏蔽 / 取消屏蔽指定用户（同步至 V2EX 网页端，仅 Web 会话） */
+  toggleBlock(params: ToggleBlockParams): Promise<boolean> {
+    if (hasWebSession()) {
+      return web.members.toggleBlock(params);
+    }
+    throw new V2exApiError(
+      '同步屏蔽状态需要使用 V2EX 网页登录，请先完成网页登录',
+      401,
+      'UNAUTHORIZED',
+    );
+  },
+
+  /** 清除当前 V2EX 账号的屏蔽用户列表（仅 Web 会话） */
+  resetBlocked(): Promise<void> {
+    if (hasWebSession()) {
+      return web.members.resetBlocked();
+    }
+    throw new V2exApiError(
+      '清除屏蔽列表需要使用 V2EX 网页登录，请先完成网页登录',
+      401,
+      'UNAUTHORIZED',
+    );
   },
 
   /** 关注 / 取消关注指定用户（仅 Web 会话） */

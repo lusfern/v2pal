@@ -212,7 +212,10 @@ export function TopicDetailContent({
   const thankReplyMutation = useThankReply(topicId);
 
   const isHiddenTopic = topicId > 0 && isTopicHidden(topicId);
-  const isAuthorBlocked = Boolean(topic?.member?.username && isUserBlocked(topic.member.username));
+  const isAuthorBlocked = Boolean(
+    (topic?.member?.username || topic?.member?.id) &&
+    isUserBlocked(topic?.member?.username, topic?.member?.id),
+  );
   const isTopicModerated = isHiddenTopic || isAuthorBlocked;
 
   useEffect(() => {
@@ -229,13 +232,14 @@ export function TopicDetailContent({
     [actionState?.thankedReplyIds],
   );
 
-  const replies = useMemo<Reply[]>(
-    () =>
-      (repliesData?.pages.flatMap((p) => p.items) ?? []).filter(
-        (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username),
-      ),
-    [repliesData, isReplyHidden, isUserBlocked],
-  );
+  const replies = useMemo<Reply[]>(() => {
+    const raw = repliesData?.pages.flatMap((p) => p.items) ?? [];
+    return raw
+      .map((item, idx) => (item.floor !== undefined ? item : { ...item, floor: idx + 1 }))
+      .filter(
+        (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username, item.member.id),
+      );
+  }, [repliesData, isReplyHidden, isUserBlocked]);
 
   const quotedRepliesMap = useMemo(
     () => (replyQuoteMode ? buildReplyQuotesMap(replies, topic?.member?.username) : null),
@@ -410,7 +414,7 @@ export function TopicDetailContent({
                 text: '确认屏蔽',
                 style: 'destructive',
                 onPress: () => {
-                  void blockUser(authorName);
+                  void blockUser(authorName, { memberId: topic?.member?.id });
                   toastSuccess(`已屏蔽 @${authorName}`, {
                     iosIcon: 'hand.raised.fill',
                     iosIconColor: colors.brand,
@@ -466,7 +470,7 @@ export function TopicDetailContent({
                 text: '确认屏蔽',
                 style: 'destructive',
                 onPress: () => {
-                  void blockUser(authorName);
+                  void blockUser(authorName, { memberId: reply.member.id });
                   toastSuccess(`已屏蔽 @${authorName}`, {
                     iosIcon: 'hand.raised.fill',
                     iosIconColor: colors.brand,

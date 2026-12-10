@@ -2,10 +2,6 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 
 import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from '@/store/storage';
 
-export const IMGUR_REGISTER_URL = 'https://imgur.com/register';
-export const IMGUR_REGISTER_APP_URL = 'https://api.imgur.com/oauth2/addclient';
-export const IMGUR_API_DOCS_URL = 'https://apidocs.imgur.com/';
-
 const IMGUR_CLIENT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
 
 /**

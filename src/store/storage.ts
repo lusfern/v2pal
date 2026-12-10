@@ -20,11 +20,14 @@ export const STORAGE_KEYS = {
   LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   SEARCH_HISTORY: 'v2ex_search_history',
+  RECENT_PUBLISH_NODES: 'v2ex_recent_publish_nodes_v1',
   BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',
   IMAGE_SERVICE: 'v2ex_image_service',
   IMGUR_CLIENT_ID: 'v2ex_imgur_client_id',
   MODERATION: 'v2ex_moderation_v1',
+  SYNCED_BLACKLIST: 'v2ex_synced_blacklist_v1',
+  BLOCKED_MEMBER_PROFILES: 'v2ex_blocked_member_profiles_v1',
   EULA_ACCEPTED: 'v2ex_eula_accepted_v1',
 } as const;
 
