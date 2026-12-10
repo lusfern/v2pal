@@ -3,18 +3,37 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Platform,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
-import { useNodeDetail, useNodeTopics, type TopicSummary } from '@/api';
+import {
+  useFavoriteNodes,
+  useNodeActionState,
+  useNodeDetail,
+  useNodeTopics,
+  useToggleFavoriteNode,
+  type TopicSummary,
+} from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { useDuo } from '@/hooks/useDuo';
+import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
+import { toastError, toastSuccess } from '@/utils/toast';
 import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets';
 
 export interface NodeDetailContentProps {
@@ -35,6 +54,8 @@ export function NodeDetailContent({
   selectedTopicId = null,
 }: NodeDetailContentProps) {
   const { colors, viewMode } = useAppTheme();
+  const { isDuo } = useDuo();
+  const { hasWebSession } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const listRef = useRef<LegendListRef>(null);
 
@@ -43,6 +64,9 @@ export function NodeDetailContent({
   }, [nodeName]);
 
   const { data: node, refetch: refetchNode } = useNodeDetail(nodeName);
+  const { data: actionState, refetch: refetchActionState } = useNodeActionState(nodeName);
+  const { data: favoriteNodes } = useFavoriteNodes(hasWebSession);
+  const toggleFavoriteMutation = useToggleFavoriteNode(nodeName);
 
   useEffect(() => {
     if (!nodeName) {
@@ -82,6 +106,57 @@ export function NodeDetailContent({
 
   const nodeDisplayTitle = node?.title || nodeName || '节点';
 
+  const isFavorite = useMemo(() => {
+    if (actionState !== undefined) {
+      return actionState.isFavorite;
+    }
+    if (hasWebSession && favoriteNodes) {
+      return favoriteNodes.some((item) => item.name === nodeName);
+    }
+    return false;
+  }, [actionState, favoriteNodes, hasWebSession, nodeName]);
+
+  const handleToggleFavorite = useCallback(async () => {
+    if (!nodeName || toggleFavoriteMutation.isPending) return;
+    if (!hasWebSession) {
+      Alert.alert('需要网页登录', '关注节点需要使用 V2EX 网页登录，是否立即前往登录？', [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '去登录',
+          onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+        },
+      ]);
+      return;
+    }
+
+    const nextFavorite = !isFavorite;
+    void Haptics.selectionAsync();
+    try {
+      await toggleFavoriteMutation.mutateAsync({
+        currentlyFavorite: isFavorite,
+        nodeId: actionState?.nodeId ?? node?.id,
+      });
+      toastSuccess(nextFavorite ? `已关注 ${nodeDisplayTitle}` : '已取消关注', {
+        iosIcon: nextFavorite ? 'star.fill' : 'star.slash',
+        iosIconColor: colors.brand,
+      });
+    } catch (err) {
+      toastError(
+        nextFavorite ? '关注失败' : '取消关注失败',
+        err instanceof Error ? err.message : '请稍后重试',
+      );
+    }
+  }, [
+    actionState?.nodeId,
+    colors.brand,
+    hasWebSession,
+    isFavorite,
+    node?.id,
+    nodeDisplayTitle,
+    nodeName,
+    toggleFavoriteMutation,
+  ]);
+
   const handleOpenTopic = (topic: TopicSummary) => {
     if (onOpenTopic) {
       void Haptics.selectionAsync();
@@ -116,7 +191,7 @@ export function NodeDetailContent({
         />
       ) : null}
       <View style={styles.nodeMeta}>
-        <Text style={[typography.largeTitle, { color: colors.textPrimary }]}>
+        <Text style={[typography.largeTitle, { color: colors.textPrimary }]} numberOfLines={1}>
           {node.title || node.name}
         </Text>
         <Text style={[typography.metadata, { color: colors.textSecondary }]}>
@@ -162,6 +237,9 @@ export function NodeDetailContent({
           onRefresh={() => {
             void refetchNode();
             void refetch();
+            if (hasWebSession) {
+              void refetchActionState();
+            }
           }}
           tintColor={colors.brand}
         />
@@ -207,15 +285,41 @@ export function NodeDetailContent({
           >
             {nodeDisplayTitle}
           </Text>
-          <Pressable
-            hitSlop={8}
-            onPress={handleExpandFullScreen}
-            accessibilityRole="button"
-            accessibilityLabel="全屏查看节点"
-            style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.65 }]}
-          >
-            <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
-          </Pressable>
+          <View style={styles.embeddedActions}>
+            <Pressable
+              hitSlop={8}
+              disabled={toggleFavoriteMutation.isPending}
+              onPress={() => void handleToggleFavorite()}
+              accessibilityRole="button"
+              accessibilityLabel={isFavorite ? '取消关注节点' : '关注节点'}
+              style={({ pressed }) => [
+                styles.headerIconBtn,
+                (pressed || toggleFavoriteMutation.isPending) && { opacity: 0.65 },
+              ]}
+            >
+              {toggleFavoriteMutation.isPending ? (
+                <ActivityIndicator
+                  size="small"
+                  color={isFavorite ? colors.brand : colors.textSecondary}
+                />
+              ) : (
+                <Ionicons
+                  name={isFavorite ? 'star' : 'star-outline'}
+                  size={19}
+                  color={isFavorite ? colors.brand : colors.textPrimary}
+                />
+              )}
+            </Pressable>
+            <Pressable
+              hitSlop={8}
+              onPress={handleExpandFullScreen}
+              accessibilityRole="button"
+              accessibilityLabel="全屏查看节点"
+              style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.65 }]}
+            >
+              <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
+            </Pressable>
+          </View>
         </View>
         {listBody}
       </View>
@@ -225,6 +329,46 @@ export function NodeDetailContent({
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: nodeDisplayTitle }} />
+      <Stack.Toolbar placement="right">
+        {Platform.OS === 'android' ? (
+          <Stack.Toolbar.View>
+            <Pressable
+              hitSlop={8}
+              disabled={toggleFavoriteMutation.isPending}
+              onPress={() => void handleToggleFavorite()}
+              accessibilityRole="button"
+              accessibilityLabel={isFavorite ? '取消关注节点' : '关注节点'}
+              style={({ pressed }) => [
+                styles.headerIconBtn,
+                (pressed || toggleFavoriteMutation.isPending) && { opacity: 0.65 },
+              ]}
+            >
+              {toggleFavoriteMutation.isPending ? (
+                <ActivityIndicator
+                  size="small"
+                  color={isFavorite ? colors.brand : colors.textSecondary}
+                />
+              ) : (
+                <Ionicons
+                  name={isFavorite ? 'star' : 'star-outline'}
+                  size={20}
+                  color={isFavorite ? colors.brand : colors.textPrimary}
+                />
+              )}
+            </Pressable>
+          </Stack.Toolbar.View>
+        ) : (
+          <Stack.Toolbar.Button
+            icon={isFavorite ? 'star.fill' : 'star'}
+            tintColor={isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined}
+            disabled={toggleFavoriteMutation.isPending}
+            accessibilityLabel={isFavorite ? '取消关注节点' : '关注节点'}
+            onPress={() => void handleToggleFavorite()}
+          >
+            {isFavorite ? '已关注' : '关注'}
+          </Stack.Toolbar.Button>
+        )}
+      </Stack.Toolbar>
       {listBody}
     </SafeScreen>
   );
@@ -245,6 +389,11 @@ const styles = StyleSheet.create({
   },
   embeddedTitle: {
     flex: 1,
+  },
+  embeddedActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   headerIconBtn: {
     width: 38,
@@ -267,6 +416,7 @@ const styles = StyleSheet.create({
   },
   nodeMeta: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   cardListContent: {

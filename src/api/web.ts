@@ -96,6 +96,12 @@ export interface MemberActionState {
   isBlocked: boolean;
 }
 
+export interface NodeActionState {
+  nodeId?: number;
+  once?: string;
+  isFavorite: boolean;
+}
+
 export interface ToggleBlockParams {
   username?: string;
   memberId?: number;
@@ -1171,6 +1177,88 @@ export const web = {
       ) {
         throw new V2exApiError('删除提醒未生效，请刷新后重试', 400, 'API_ERROR');
       }
+    },
+  },
+
+  nodes: {
+    /** GET /go/:nodeName 解析当前用户对该节点的收藏（关注）状态、nodeId 与 once */
+    async actionState(nodeName: string): Promise<NodeActionState> {
+      const nodePath = `/go/${encodeURIComponent(nodeName)}`;
+      const html = await requestWeb(nodePath);
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+      emitWebBlacklistIfPresent(html);
+
+      const favMatch = html.match(/\/(un)?favorite\/node\/(\d+)(?:\?once=(\d+))?/i);
+      const isFavorite = Boolean(favMatch?.[1]) || /\/unfavorite\/node\/\d+/i.test(html);
+      const nodeId = favMatch?.[2] ? Number(favMatch[2]) : undefined;
+      const once = favMatch?.[3] ?? parseOnceFromHtml(html);
+
+      return { nodeId, once, isFavorite };
+    },
+
+    /** GET /favorite/node/:nodeId?once=:once 或 /unfavorite/node/:nodeId?once=:once 关注/取消关注节点 */
+    async toggleFavorite(
+      nodeName: string,
+      currentlyFavorite: boolean,
+      nodeIdOverride?: number,
+    ): Promise<boolean> {
+      const nodePath = `/go/${encodeURIComponent(nodeName)}`;
+      const pageHtml = await requestWeb(nodePath);
+      assertNotCloudflare(pageHtml);
+      assertWebLoggedIn(pageHtml);
+      emitWebBlacklistIfPresent(pageHtml);
+
+      const expectedFavorite = !currentlyFavorite;
+      const unfavoriteRegex = /\/unfavorite\/node\/(\d+)/i;
+      const favoriteRegex = /\/favorite\/node\/(\d+)/i;
+
+      if (expectedFavorite && unfavoriteRegex.test(pageHtml)) {
+        return true;
+      }
+      if (!expectedFavorite && favoriteRegex.test(pageHtml) && !unfavoriteRegex.test(pageHtml)) {
+        return false;
+      }
+
+      const actionType: 'unfavorite' | 'favorite' = currentlyFavorite ? 'unfavorite' : 'favorite';
+      const exactHrefMatch = pageHtml.match(
+        new RegExp(`href=["'](\\/${actionType}\\/node\\/\\d+[^"']*)["']`, 'i'),
+      );
+
+      let requestPath: string;
+      if (exactHrefMatch?.[1]) {
+        requestPath = exactHrefMatch[1].replace(/&amp;/g, '&');
+      } else {
+        const anyFavMatch = pageHtml.match(/\/(?:un)?favorite\/node\/(\d+)(?:\?once=(\d+))?/i);
+        const resolvedNodeId =
+          (anyFavMatch?.[1] ? Number(anyFavMatch[1]) : undefined) ?? nodeIdOverride;
+        const freshOnce = anyFavMatch?.[2] ?? parseOnceFromHtml(pageHtml);
+        if (!resolvedNodeId || !freshOnce) {
+          throw new V2exApiError('无法获取节点关注凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+        }
+        requestPath = `/${actionType}/node/${resolvedNodeId}?once=${encodeURIComponent(freshOnce)}`;
+      }
+
+      const resHtml = await requestWeb(requestPath, {
+        method: 'GET',
+        refererPath: nodePath,
+      });
+
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+      emitWebBlacklistIfPresent(resHtml);
+
+      const nowFavorite = unfavoriteRegex.test(resHtml);
+      const nowUnfavorite = favoriteRegex.test(resHtml) && !nowFavorite;
+      if ((expectedFavorite && !nowFavorite) || (!expectedFavorite && !nowUnfavorite)) {
+        throw new V2exApiError(
+          expectedFavorite ? '关注节点未生效，请刷新后重试' : '取消关注未生效，请刷新后重试',
+          400,
+          'API_ERROR',
+        );
+      }
+
+      return expectedFavorite;
     },
   },
 

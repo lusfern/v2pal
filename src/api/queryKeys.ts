@@ -11,6 +11,7 @@ export const v2exKeys = {
   nodes: () => [...v2exKeys.all, 'node'] as const,
   allNodes: () => [...v2exKeys.nodes(), 'all'] as const,
   node: (nodeName: string) => [...v2exKeys.nodes(), nodeName] as const,
+  nodeActionState: (nodeName: string) => [...v2exKeys.nodes(), nodeName, 'actionState'] as const,
   nodeTopics: (nodeName: string, isAuthenticated: boolean) =>
     [...v2exKeys.nodes(), nodeName, 'topics', isAuthenticated ? 'v2' : 'v1'] as const,
   topics: () => [...v2exKeys.all, 'topic'] as const,

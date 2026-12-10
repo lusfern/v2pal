@@ -139,6 +139,7 @@ export function parseOnceFromHtml(html: string): string | undefined {
 
   const fallbackMatch =
     html.match(/\/(?:un)?favorite\/topic\/\d+\?once=(\d+)/i) ||
+    html.match(/\/(?:un)?favorite\/node\/\d+\?once=(\d+)/i) ||
     html.match(/\/signout\?once=(\d+)/i) ||
     html.match(/deleteNotification\(\d+,\s*(\d+)\)/i) ||
     html.match(/[?&]once=(\d+)/i);

@@ -24,6 +24,7 @@ import {
   web,
   type CreateTopicParams,
   type MemberActionState,
+  type NodeActionState,
   type SearchSortMode,
   type SigninInfo,
   type SigninParams,
@@ -144,6 +145,26 @@ export const nodes = {
     } catch {
       return { items: [], page, hasMore: false, source: 'web' };
     }
+  },
+
+  /** 获取节点关注状态与 once（网页登录） */
+  actionState(nodeName: string): Promise<NodeActionState> {
+    if (!hasWebSession()) {
+      return Promise.resolve({ isFavorite: false });
+    }
+    return web.nodes.actionState(nodeName);
+  },
+
+  /** 关注/取消关注节点（网页登录） */
+  toggleFavorite(
+    nodeName: string,
+    currentlyFavorite: boolean,
+    nodeId?: number,
+  ): Promise<boolean> {
+    if (!hasWebSession()) {
+      throw new V2exApiError('关注节点需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
+    }
+    return web.nodes.toggleFavorite(nodeName, currentlyFavorite, nodeId);
   },
 } as const;
 

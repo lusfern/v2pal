@@ -11,10 +11,17 @@ import { auth, members, mergeHotTopics, nodes, notifications, search, topics } f
 import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
-import type { NotificationItem, PaginatedResult, Reply, TopicSummary } from '@/api/types';
+import type {
+  NodeSummary,
+  NotificationItem,
+  PaginatedResult,
+  Reply,
+  TopicSummary,
+} from '@/api/types';
 import type {
   CreateTopicParams,
   MemberActionState,
+  NodeActionState,
   SearchSortMode,
   TopicActionState,
 } from '@/api/web';
@@ -195,6 +202,62 @@ export function useNodeTopics(nodeName: string) {
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     enabled: isHydrated && Boolean(nodeName),
     staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useNodeActionState(nodeName: string) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.nodeActionState(nodeName),
+    queryFn: () => nodes.actionState(nodeName),
+    enabled: isHydrated && hasWebSession && Boolean(nodeName),
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+  });
+}
+
+export function useToggleFavoriteNode(nodeName: string) {
+  const queryClient = useQueryClient();
+  const actionKey = v2exKeys.nodeActionState(nodeName);
+  const nodeKey = v2exKeys.node(nodeName);
+
+  return useMutation({
+    mutationFn: (params: { currentlyFavorite: boolean; nodeId?: number }) =>
+      nodes.toggleFavorite(nodeName, params.currentlyFavorite, params.nodeId),
+    onMutate: async ({ currentlyFavorite, nodeId }) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: actionKey }),
+        queryClient.cancelQueries({ queryKey: nodeKey }),
+      ]);
+      const previousActionState = queryClient.getQueryData<NodeActionState>(actionKey);
+      const previousNode = queryClient.getQueryData<NodeSummary>(nodeKey);
+
+      queryClient.setQueryData<NodeActionState>(actionKey, (prev) => ({
+        nodeId: prev?.nodeId ?? nodeId,
+        once: prev?.once,
+        isFavorite: !currentlyFavorite,
+      }));
+
+      if (previousNode && typeof previousNode.stars === 'number') {
+        queryClient.setQueryData<NodeSummary>(nodeKey, {
+          ...previousNode,
+          stars: Math.max(0, previousNode.stars + (currentlyFavorite ? -1 : 1)),
+        });
+      }
+
+      return { previousActionState, previousNode };
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(actionKey, ctx?.previousActionState);
+      if (ctx?.previousNode) {
+        queryClient.setQueryData(nodeKey, ctx.previousNode);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+      void queryClient.invalidateQueries({ queryKey: nodeKey });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteNodes() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTab('nodes') });
+    },
   });
 }
 
