@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD, ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
-import { getCurrentAppIconAsset } from '@/components/app-icon-picker';
+import { getCachedAppIconAsset, getCurrentAppIconAsset } from '@/components/app-icon-picker';
 import { ApiTokenBanner } from '@/components/ApiTokenBanner';
 import { SafeScreen } from '@/components/SafeScreen';
 import {
@@ -42,7 +42,11 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatDate } from '@/utils/format';
 import { openSupportForm } from '@/utils/moderationActions';
-import { formatBytes, inspectAppStorage } from '@/utils/storageCache';
+import {
+  formatBytes,
+  getLastStorageBreakdown,
+  inspectAppStorageAsync,
+} from '@/utils/storageCache';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 const AUTH_MODE_LABEL = {
@@ -83,20 +87,21 @@ export default function SettingsScreen() {
     syncedIgnoredTopicIds,
     blockedMemberProfiles,
   } = useModeration();
-  const syncedUsernames = new Set(
-    syncedBlockedMemberIds
-      .map((id) => blockedMemberProfiles[id]?.username?.toLowerCase())
-      .filter((name): name is string => Boolean(name)),
-  );
-  const localOnlyBlockedCount = blockedUsers.filter(
-    (u) => !syncedUsernames.has(u.username.toLowerCase()),
-  ).length;
-  const uniqueHiddenTopicsCount = new Set([
-    ...hiddenTopics.map((t) => t.id),
-    ...syncedIgnoredTopicIds,
-  ]).size;
-  const moderationCount =
-    syncedBlockedMemberIds.length + localOnlyBlockedCount + uniqueHiddenTopicsCount;
+  const moderationCount = useMemo(() => {
+    const syncedUsernames = new Set(
+      syncedBlockedMemberIds
+        .map((id) => blockedMemberProfiles[id]?.username?.toLowerCase())
+        .filter((name): name is string => Boolean(name)),
+    );
+    const localOnlyBlockedCount = blockedUsers.filter(
+      (u) => !syncedUsernames.has(u.username.toLowerCase()),
+    ).length;
+    const uniqueHiddenTopicsCount = new Set([
+      ...hiddenTopics.map((t) => t.id),
+      ...syncedIgnoredTopicIds,
+    ]).size;
+    return syncedBlockedMemberIds.length + localOnlyBlockedCount + uniqueHiddenTopicsCount;
+  }, [blockedMemberProfiles, blockedUsers, hiddenTopics, syncedBlockedMemberIds, syncedIgnoredTopicIds]);
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
   const queryClient = useQueryClient();
 
@@ -153,10 +158,11 @@ export default function SettingsScreen() {
     router.push('/web-signin');
   };
 
-  const [cacheSizeLabel, setCacheSizeLabel] = useState<string>(() =>
-    formatBytes(inspectAppStorage(queryClient).clearableBytes),
-  );
-  const [currentAppIcon, setCurrentAppIcon] = useState(() => getCurrentAppIconAsset());
+  const [cacheSizeLabel, setCacheSizeLabel] = useState<string>(() => {
+    const cached = getLastStorageBreakdown();
+    return cached ? formatBytes(cached.clearableBytes) : '计算中…';
+  });
+  const [currentAppIcon, setCurrentAppIcon] = useState(() => getCachedAppIconAsset());
   const { enabled: autoCheckinEnabled, setEnabled: setAutoCheckinEnabled } =
     useAutoCheckinPreference();
   const [bgNotifyEnabled, setBgNotifyEnabled] = useState(false);
@@ -166,9 +172,44 @@ export default function SettingsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setCacheSizeLabel(formatBytes(inspectAppStorage(queryClient).clearableBytes));
-      setCurrentAppIcon(getCurrentAppIconAsset());
-      void getBackgroundNotificationsEnabled().then(setBgNotifyEnabled);
+      let cancelled = false;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+
+      const cached = getLastStorageBreakdown();
+      if (cached) {
+        setCacheSizeLabel(formatBytes(cached.clearableBytes));
+      }
+      const cachedIcon = getCachedAppIconAsset();
+      setCurrentAppIcon((prev) => (prev.name === cachedIcon.name ? prev : cachedIcon));
+
+      const rafId = requestAnimationFrame(() => {
+        timerId = setTimeout(() => {
+          if (cancelled) return;
+
+          const latestIcon = getCurrentAppIconAsset();
+          setCurrentAppIcon((prev) => (prev.name === latestIcon.name ? prev : latestIcon));
+
+          void getBackgroundNotificationsEnabled().then((enabled) => {
+            if (!cancelled) {
+              setBgNotifyEnabled(enabled);
+            }
+          });
+
+          void inspectAppStorageAsync(queryClient).then((breakdown) => {
+            if (!cancelled) {
+              setCacheSizeLabel(formatBytes(breakdown.clearableBytes));
+            }
+          });
+        }, 160);
+      });
+
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(rafId);
+        if (timerId !== null) {
+          clearTimeout(timerId);
+        }
+      };
     }, [queryClient]),
   );
 

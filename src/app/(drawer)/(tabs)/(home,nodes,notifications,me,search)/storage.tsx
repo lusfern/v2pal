@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -25,8 +25,10 @@ import {
   clearImageCache,
   clearOtherCache,
   clearQueryCache,
+  EMPTY_STORAGE_BREAKDOWN,
   formatBytes,
-  inspectAppStorage,
+  getLastStorageBreakdown,
+  inspectAppStorageAsync,
   type StorageBreakdown,
 } from '@/utils/storageCache';
 import { toastSuccess } from '@/utils/toast';
@@ -43,27 +45,53 @@ export default function StorageScreen() {
   const { resetTabs } = useHomeTabs();
   const queryClient = useQueryClient();
 
-  const [breakdown, setBreakdown] = useState<StorageBreakdown>(() =>
-    inspectAppStorage(queryClient),
+  const scanSeqRef = useRef(0);
+  const [breakdown, setBreakdown] = useState<StorageBreakdown>(
+    () => getLastStorageBreakdown() ?? EMPTY_STORAGE_BREAKDOWN,
   );
   const [refreshing, setRefreshing] = useState(false);
   const [cleaning, setCleaning] = useState<CleaningTarget>(null);
   const [resettingApp, setResettingApp] = useState(false);
 
-  const reloadStats = useCallback(() => {
-    setBreakdown(inspectAppStorage(queryClient));
+  const reloadStats = useCallback(async () => {
+    const seq = ++scanSeqRef.current;
+    const stats = await inspectAppStorageAsync(queryClient);
+    if (seq === scanSeqRef.current) {
+      setBreakdown(stats);
+    }
   }, [queryClient]);
 
   useFocusEffect(
     useCallback(() => {
-      reloadStats();
+      const cached = getLastStorageBreakdown();
+      if (cached) {
+        setBreakdown(cached);
+      }
+
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      const rafId = requestAnimationFrame(() => {
+        timerId = setTimeout(() => {
+          void reloadStats();
+        }, 120);
+      });
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        if (timerId !== null) {
+          clearTimeout(timerId);
+        }
+        scanSeqRef.current += 1;
+      };
     }, [reloadStats]),
   );
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     setRefreshing(true);
-    reloadStats();
-    setTimeout(() => setRefreshing(false), 180);
+    try {
+      await reloadStats();
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const segments = useMemo(() => {
@@ -115,7 +143,7 @@ export default function StorageScreen() {
               await clearAllCaches(queryClient);
               toastSuccess('缓存已清理');
             } finally {
-              reloadStats();
+              await reloadStats();
               setCleaning(null);
             }
           },
@@ -131,14 +159,14 @@ export default function StorageScreen() {
         await clearImageCache();
         toastSuccess('已清理图片缓存');
       } else if (target === 'other') {
-        clearOtherCache();
+        await clearOtherCache();
         toastSuccess('已清理临时缓存');
       } else if (target === 'query') {
         clearQueryCache(queryClient);
         toastSuccess('已清理接口缓存');
       }
     } finally {
-      reloadStats();
+      await reloadStats();
       setCleaning(null);
     }
   };
@@ -161,7 +189,7 @@ export default function StorageScreen() {
               await clearAllCaches(queryClient);
               resetTheme();
               await resetTabs();
-              reloadStats();
+              await reloadStats();
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               Alert.alert('已重置', '应用数据已全部清空并恢复默认设置', [
                 {

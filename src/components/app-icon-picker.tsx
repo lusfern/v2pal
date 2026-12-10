@@ -32,6 +32,16 @@ const ALL_APP_ICONS: readonly AppIconAsset[] = [
   { name: 'Light2', label: '浅色 2', source: require('@/assets/app-icons/light-2.png') },
 ];
 
+let cachedAppIconAsset: AppIconAsset | null = null;
+
+function resolveAppIconAsset(name: string | null): AppIconAsset {
+  return ALL_APP_ICONS.find((icon) => icon.name === name) ?? ALL_APP_ICONS[0];
+}
+
+export function getCachedAppIconAsset(): AppIconAsset {
+  return cachedAppIconAsset ?? ALL_APP_ICONS[0];
+}
+
 export function getCurrentAppIconAsset(): AppIconAsset {
   let currentName: string | null = null;
   if (Platform.OS === 'ios' || Platform.OS === 'android') {
@@ -44,7 +54,9 @@ export function getCurrentAppIconAsset(): AppIconAsset {
       // Fallback to primary icon when native module is unavailable
     }
   }
-  return ALL_APP_ICONS.find((icon) => icon.name === currentName) ?? ALL_APP_ICONS[0];
+  const asset = resolveAppIconAsset(currentName);
+  cachedAppIconAsset = asset;
+  return asset;
 }
 
 export function AppIconPicker() {
@@ -59,7 +71,9 @@ export function AppIconPicker() {
   const refreshIcon = () => {
     try {
       if (appIcons.current) {
-        setCurrentIcon(appIcons.current.getAppIconName());
+        const iconName = appIcons.current.getAppIconName();
+        cachedAppIconAsset = resolveAppIconAsset(iconName);
+        setCurrentIcon(iconName);
         setReadError(false);
       }
     } catch {
