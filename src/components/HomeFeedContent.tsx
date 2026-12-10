@@ -16,6 +16,8 @@ import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
+const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
+
 interface HomeFeedContentProps {
   mode?: 'screen' | 'split-primary';
   selectedTopicId?: number | null;
@@ -107,6 +109,7 @@ export function HomeFeedContent({
     <Tabs.Container
       key={tabsSignature}
       lazy
+      windowConfig={HOME_TAB_WINDOW_CONFIG}
       renderHeader={renderHeader}
       renderTabBar={renderTabBar}
       headerBackgroundColor={colors.card}
