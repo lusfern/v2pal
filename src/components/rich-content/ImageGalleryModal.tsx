@@ -2,25 +2,17 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useRef } from 'react';
-import {
-  FlatList,
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  fitContainer,
-  Gallery,
-  type GalleryRefType,
-  type SwipeDirection,
-} from 'react-native-zoom-toolkit';
+import { scheduleOnUI } from 'react-native-worklets';
 
-import { imageSizeCache, type ImageSize } from '@/components/rich-content/types';
+import { type ImageSize } from '@/components/rich-content/types';
+import {
+  ZoomableGallery,
+  type ZoomableGalleryRef,
+} from '@/components/rich-content/ZoomableGallery';
 import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 
@@ -47,12 +39,21 @@ export function ImageGalleryModal({
   onClose,
 }: ImageGalleryModalProps) {
   const insets = useSafeAreaInsets();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const galleryRef = useRef<GalleryRefType>(null);
+  const galleryRef = useRef<ZoomableGalleryRef>(null);
   const thumbsRef = useRef<FlatList<string>>(null);
+  const backdropOpacity = useSharedValue(1);
 
   const visible = initialIndex !== null && uris.length > 0;
   const activeUri = visible ? (uris[activeIndex] ?? null) : null;
+
+  useEffect(() => {
+    if (visible) {
+      scheduleOnUI(() => {
+        'worklet';
+        backdropOpacity.value = 1;
+      });
+    }
+  }, [visible, backdropOpacity]);
 
   // Keep active thumbnail centered when user swipes the gallery
   useEffect(() => {
@@ -69,15 +70,6 @@ export function ImageGalleryModal({
     }
   }, [visible, activeIndex, uris.length]);
 
-  const handleGallerySwipe = useCallback(
-    (direction: SwipeDirection) => {
-      if (direction === 'down' || direction === 'up') {
-        onClose();
-      }
-    },
-    [onClose],
-  );
-
   const handleSelectThumbnail = useCallback(
     (index: number) => {
       if (index === activeIndex) return;
@@ -88,32 +80,11 @@ export function ImageGalleryModal({
     [activeIndex, onIndexChange],
   );
 
-  const renderGalleryItem = useCallback(
-    (uri: string) => {
-      const cached = knownSizes[uri] ?? imageSizeCache.get(uri);
-      const size = cached
-        ? fitContainer(cached.width / cached.height, {
-            width: windowWidth,
-            height: windowHeight,
-          })
-        : { width: windowWidth, height: Math.round(windowHeight * 0.82) };
-
-      return (
-        <Image
-          source={{ uri }}
-          style={{ width: size.width, height: size.height }}
-          contentFit="contain"
-          transition={150}
-          onLoad={(e) => {
-            const { width, height } = e.source;
-            if (width > 0 && height > 0) {
-              onMeasureImage(uri, { width, height });
-            }
-          }}
-        />
-      );
-    },
-    [knownSizes, windowWidth, windowHeight, onMeasureImage],
+  const backdropStyle = useAnimatedStyle(
+    () => ({
+      opacity: backdropOpacity.value,
+    }),
+    [backdropOpacity],
   );
 
   return (
@@ -124,18 +95,24 @@ export function ImageGalleryModal({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <GestureHandlerRootView style={styles.backdrop}>
+      <GestureHandlerRootView style={styles.root}>
+        <Animated.View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.backdropBg, backdropStyle]}
+        />
+
         {initialIndex !== null ? (
-          <Gallery
+          <ZoomableGallery
             ref={galleryRef}
-            data={uris}
-            keyExtractor={(uri, i) => `${i}-${uri}`}
+            uris={uris}
             initialIndex={initialIndex}
+            knownSizes={knownSizes}
             gap={16}
-            renderItem={renderGalleryItem}
             onIndexChange={onIndexChange}
+            onMeasureImage={onMeasureImage}
             onTap={onClose}
-            onSwipe={handleGallerySwipe}
+            onClose={onClose}
+            backdropOpacity={backdropOpacity}
           />
         ) : null}
 
@@ -228,8 +205,10 @@ export function ImageGalleryModal({
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  root: {
     flex: 1,
+  },
+  backdropBg: {
     backgroundColor: 'rgba(0, 0, 0, 0.92)',
   },
   topBar: {
