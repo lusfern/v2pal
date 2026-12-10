@@ -13,7 +13,7 @@ import type {
 } from '@/api/types';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
-import { syncHotTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
+import { syncHotTopicsToWidget, syncLatestTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
 import { syncNodeTopicsToWidget } from '@/widgets/syncNodeTopicsWidget';
 import {
   web,
@@ -160,7 +160,11 @@ export const topics = {
   async latest(page = 1): Promise<PaginatedResult<TopicSummary>> {
     if (hasApiToken()) {
       try {
-        return await v2.topics.latest(page);
+        const result = await v2.topics.latest(page);
+        if (page === 1 && result.items.length > 0) {
+          syncLatestTopicsToWidget(result.items);
+        }
+        return result;
       } catch {
         // Fallback to V1 / Web if V2 latest endpoint is unavailable
       }
@@ -168,6 +172,9 @@ export const topics = {
 
     if (page === 1) {
       const items = await v1.topics.latest();
+      if (items.length > 0) {
+        syncLatestTopicsToWidget(items);
+      }
       return {
         items,
         page: 1,

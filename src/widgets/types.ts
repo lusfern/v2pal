@@ -9,13 +9,19 @@ export interface WidgetHotTopic {
   username: string;
 }
 
+export type HotTopicsWidgetTab = 'hot' | 'history' | 'latest';
+
 export interface HotTopicsWidgetProps {
   topics: WidgetHotTopic[];
+  historyTopics?: WidgetHotTopic[];
+  latestTopics?: WidgetHotTopic[];
+  activeTab?: HotTopicsWidgetTab;
   updatedAt: string;
 }
 
 export interface HotTopicsWidgetHandle {
   updateSnapshot: (props: HotTopicsWidgetProps) => void;
+  getTimeline: () => Promise<WidgetTimelineEntry<HotTopicsWidgetProps>[]>;
   reload: () => void;
 }
 
@@ -23,6 +29,9 @@ export const HOT_TOPICS_WIDGET_NAME = 'HotTopicsWidget';
 
 export const INITIAL_HOT_TOPICS_WIDGET_PROPS: HotTopicsWidgetProps = {
   topics: [],
+  historyTopics: [],
+  latestTopics: [],
+  activeTab: 'hot',
   updatedAt: '',
 };
 
@@ -113,5 +122,32 @@ export const WIDGET_CHECKIN_URL = 'v2pal://?checkin=1';
 
 export const INITIAL_DAILY_CHECKIN_WIDGET_PROPS: DailyCheckinWidgetProps = {
   status: 'logged_out',
+  updatedAt: '',
+};
+
+export interface WidgetPosterTopic extends WidgetHotTopic {
+  rank: number;
+  imageUri?: string;
+}
+
+export interface HotTopicPosterWidgetProps {
+  topics: WidgetPosterTopic[];
+  totalCount: number;
+  updatedAt: string;
+  imageServiceEnabled?: boolean;
+  imageServiceTemplate?: string;
+}
+
+export interface HotTopicPosterWidgetHandle {
+  updateSnapshot: (props: HotTopicPosterWidgetProps) => void;
+  updateTimeline: (entries: WidgetTimelineEntry<HotTopicPosterWidgetProps>[]) => void;
+  reload: () => void;
+}
+
+export const HOT_TOPIC_POSTER_WIDGET_NAME = 'HotTopicPosterWidget';
+
+export const INITIAL_HOT_TOPIC_POSTER_WIDGET_PROPS: HotTopicPosterWidgetProps = {
+  topics: [],
+  totalCount: 0,
   updatedAt: '',
 };

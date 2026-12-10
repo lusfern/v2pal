@@ -114,13 +114,32 @@
             {
               "name": "HotTopicsWidget",
               "displayName": "今日热帖",
-              "description": "查看今日热门主题，支持小、中、大尺寸",
+              "description": "查看今日热帖、最新与浏览历史，右上角可切换标签，支持中、大尺寸",
+              "ios": {
+                "supportedFamilies": [
+                  "systemMedium",
+                  "systemLarge"
+                ],
+                "contentMarginsDisabled": true
+              },
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "resizeMode": "both"
+              }
+            },
+            {
+              "name": "HotTopicPosterWidget",
+              "displayName": "热议画报",
+              "description": "以大图背景与底部文字展示今日热议主题，自动轮播更新，支持小、中尺寸",
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
-                  "systemMedium",
-                  "systemLarge"
-                ]
+                  "systemMedium"
+                ],
+                "contentMarginsDisabled": true
               },
               "android": {
                 "minWidth": 110,

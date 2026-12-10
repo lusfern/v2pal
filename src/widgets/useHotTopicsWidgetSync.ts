@@ -1,25 +1,71 @@
 import { onlineManager, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { addUserInteractionListener } from 'expo-widgets';
 import { useEffect, useRef } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { topics, v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
+import { getBuiltInImageServiceTemplate, useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 
-import { syncHotTopicsToWidget } from './syncHotTopicsWidget';
+import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
+import {
+  setHotTopicsWidgetActiveTab,
+  syncHistoryTopicsToWidget,
+  syncHotTopicsToWidget,
+  syncLatestTopicsToWidget,
+} from './syncHotTopicsWidget';
+import { HOT_TOPICS_WIDGET_NAME, type HotTopicsWidgetTab } from './types';
 
-/** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议（同时更新首页顶部与桌面小组件） */
+/** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议与最新（同时更新首页与桌面小组件） */
 const HOT_FOREGROUND_REFRESH_MS = 5 * 60 * 1000;
 
+function parseTabTarget(target: string): HotTopicsWidgetTab | null {
+  if (target === 'tab_hot') return 'hot';
+  if (target === 'tab_history') return 'history';
+  if (target === 'tab_latest') return 'latest';
+  return null;
+}
+
 /**
- * 统一管理「今日热议」在应用启动及回到前台时的自动刷新：
- * 通过 React Query 缓存发起单次请求，自动同时更新首页顶部热议与桌面小组件，避免重复请求。
+ * 统一管理「今日热帖」小组件在应用启动、前台恢复、标签切换及内容变更时的自动同步：
+ * - 通过 React Query 缓存刷新「今日热帖」与「最新」，避免重复请求；
+ * - 监听本地浏览历史与屏蔽/隐藏列表变化，实时更新对应小组件标签页；
+ * - 监听小组件交互事件，保持用户当前选中的标签页状态。
  */
 export function useHotTopicsWidgetSync(): void {
   const queryClient = useQueryClient();
   const { hasToken, isHydrated } = useAuth();
+  const { items: historyItems, isLoaded: historyLoaded } = useBrowsingHistory();
   const { blockedUsers, hiddenTopics, isLoaded: moderationLoaded } = useModeration();
+  const {
+    enabled: imageEnabled,
+    useCustomServer,
+    urlTemplate,
+    isLoaded: imageServiceLoaded,
+  } = useImageService();
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return;
+    }
+
+    const subscription = addUserInteractionListener((event) => {
+      if (event.source !== HOT_TOPICS_WIDGET_NAME) {
+        return;
+      }
+      const nextTab = parseTabTarget(event.target);
+      if (nextTab) {
+        setHotTopicsWidgetActiveTab(nextTab);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isHydrated) {
@@ -27,13 +73,13 @@ export function useHotTopicsWidgetSync(): void {
     }
 
     const hotKey = v2exKeys.feed('hot', hasToken);
+    const latestKey = v2exKeys.feed('latest', hasToken);
 
-    const refreshHotIfStale = () => {
-      if (!onlineManager.isOnline()) {
-        return;
-      }
-
-      const state = queryClient.getQueryState(hotKey);
+    const refreshFeedIfStale = (
+      queryKey: ReturnType<typeof v2exKeys.feed>,
+      fetchFirstPage: () => Promise<PaginatedResult<TopicSummary>>,
+    ) => {
+      const state = queryClient.getQueryState(queryKey);
       if (state?.fetchStatus === 'fetching') {
         return;
       }
@@ -44,13 +90,13 @@ export function useHotTopicsWidgetSync(): void {
         return;
       }
 
-      const query = queryClient.getQueryCache().find({ queryKey: hotKey });
+      const query = queryClient.getQueryCache().find({ queryKey });
       if (query && query.getObserversCount() > 0) {
-        void queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
+        void queryClient.refetchQueries({ queryKey, type: 'active' });
       } else {
         void queryClient.prefetchInfiniteQuery({
-          queryKey: hotKey,
-          queryFn: () => topics.hot(),
+          queryKey,
+          queryFn: fetchFirstPage,
           initialPageParam: 1,
           getNextPageParam: () => undefined,
           staleTime: HOT_FOREGROUND_REFRESH_MS,
@@ -58,15 +104,23 @@ export function useHotTopicsWidgetSync(): void {
       }
     };
 
-    // 启动时兜底（例如深链直达详情页、尚未挂载首页热议头部时仍能预热缓存并同步小组件）
-    refreshHotIfStale();
+    const refreshAllIfStale = () => {
+      if (!onlineManager.isOnline()) {
+        return;
+      }
+      refreshFeedIfStale(hotKey, () => topics.hot());
+      refreshFeedIfStale(latestKey, () => topics.latest(1));
+    };
+
+    // 启动时兜底（例如深链直达详情页、尚未挂载首页时仍能预热缓存并同步小组件）
+    refreshAllIfStale();
 
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       const prevState = prevAppStateRef.current;
       prevAppStateRef.current = nextState;
 
       if (prevState !== 'active' && nextState === 'active') {
-        refreshHotIfStale();
+        refreshAllIfStale();
       }
     });
 
@@ -75,16 +129,64 @@ export function useHotTopicsWidgetSync(): void {
     };
   }, [hasToken, isHydrated, queryClient]);
 
-  // Re-sync cached hot topics to widget immediately when moderation filters load or change
+  // Re-sync cached hot & latest topics to widget immediately when moderation filters load or change
   useEffect(() => {
     if (!isHydrated || !moderationLoaded) {
+      return;
+    }
+    const hotKey = v2exKeys.feed('hot', hasToken);
+    const cachedHot = queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(hotKey);
+    const hotItems = cachedHot?.pages[0]?.items;
+    if (hotItems && hotItems.length > 0) {
+      syncHotTopicsToWidget(hotItems);
+    }
+
+    const latestKey = v2exKeys.feed('latest', hasToken);
+    const cachedLatest =
+      queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(latestKey);
+    const latestItems = cachedLatest?.pages[0]?.items;
+    if (latestItems && latestItems.length > 0) {
+      syncLatestTopicsToWidget(latestItems);
+    }
+  }, [blockedUsers, hiddenTopics, moderationLoaded, hasToken, isHydrated, queryClient]);
+
+  // Sync browsing history to widget whenever history or moderation filters load or change
+  useEffect(() => {
+    if (!historyLoaded || !moderationLoaded) {
+      return;
+    }
+    syncHistoryTopicsToWidget(historyItems);
+  }, [historyItems, historyLoaded, blockedUsers, hiddenTopics, moderationLoaded]);
+
+  // Re-sync poster widget when image service settings load or change
+  useEffect(() => {
+    if (!isHydrated || !moderationLoaded || !imageServiceLoaded) {
       return;
     }
     const hotKey = v2exKeys.feed('hot', hasToken);
     const cached = queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(hotKey);
     const items = cached?.pages[0]?.items;
     if (items && items.length > 0) {
-      syncHotTopicsToWidget(items);
+      const activeTemplate = useCustomServer
+        ? urlTemplate.trim()
+        : getBuiltInImageServiceTemplate();
+      void syncHotTopicPosterWidget(items, {
+        imageService: {
+          enabled: imageEnabled,
+          urlTemplate: activeTemplate,
+        },
+      });
     }
-  }, [blockedUsers, hiddenTopics, moderationLoaded, hasToken, isHydrated, queryClient]);
+  }, [
+    imageEnabled,
+    useCustomServer,
+    urlTemplate,
+    imageServiceLoaded,
+    blockedUsers,
+    hiddenTopics,
+    moderationLoaded,
+    hasToken,
+    isHydrated,
+    queryClient,
+  ]);
 }

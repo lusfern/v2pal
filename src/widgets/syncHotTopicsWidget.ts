@@ -5,13 +5,20 @@ import { v1 } from '@/api/v1';
 import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
 
 import { HotTopicsWidget } from './HotTopicsWidget';
-import type { WidgetHotTopic } from './types';
+import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
+import type { HotTopicsWidgetTab, WidgetHotTopic } from './types';
 
 const SYNC_THROTTLE_MS = 5 * 60 * 1000;
 const MAX_WIDGET_TOPICS = 10;
 
 let lastSyncedAt = 0;
 let inFlightSync: Promise<void> | null = null;
+
+let cachedHotTopics: WidgetHotTopic[] = [];
+let cachedLatestTopics: WidgetHotTopic[] = [];
+let cachedHistoryTopics: WidgetHotTopic[] = [];
+let cachedActiveTab: HotTopicsWidgetTab = 'hot';
+let latestPushSeq = 0;
 
 function isWidgetPlatform(): boolean {
   return Platform.OS === 'ios' || Platform.OS === 'android';
@@ -21,6 +28,10 @@ function formatUpdatedAt(date: Date): string {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
+}
+
+function isValidTab(value: unknown): value is HotTopicsWidgetTab {
+  return value === 'hot' || value === 'history' || value === 'latest';
 }
 
 function toWidgetTopic(topic: TopicSummary): WidgetHotTopic {
@@ -34,31 +45,110 @@ function toWidgetTopic(topic: TopicSummary): WidgetHotTopic {
   };
 }
 
+function toWidgetTopicList(topics: TopicSummary[]): WidgetHotTopic[] {
+  return topics
+    .filter((topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username))
+    .slice(0, MAX_WIDGET_TOPICS)
+    .map(toWidgetTopic);
+}
+
 /**
- * 将热帖数据同步到 iOS / Android 桌面小组件。
+ * 记录用户在桌面小组件上切换的标签，避免后续同步时被旧状态覆盖。
+ */
+export function setHotTopicsWidgetActiveTab(tab: HotTopicsWidgetTab): void {
+  cachedActiveTab = tab;
+}
+
+async function resolveCurrentActiveTab(): Promise<HotTopicsWidgetTab> {
+  if (Platform.OS === 'ios') {
+    try {
+      const timeline = await HotTopicsWidget.getTimeline();
+      const storedTab = timeline?.[0]?.props?.activeTab;
+      if (isValidTab(storedTab)) {
+        cachedActiveTab = storedTab;
+        return storedTab;
+      }
+    } catch {
+      // Fall back to in-memory cachedActiveTab if timeline lookup fails
+    }
+  }
+  return cachedActiveTab;
+}
+
+function pushMergedHotTopicsWidget(): void {
+  if (!isWidgetPlatform()) {
+    return;
+  }
+
+  const seq = ++latestPushSeq;
+  const hotSnapshot = cachedHotTopics;
+  const historySnapshot = cachedHistoryTopics;
+  const latestSnapshot = cachedLatestTopics;
+
+  void resolveCurrentActiveTab()
+    .then((activeTab) => {
+      if (seq !== latestPushSeq) {
+        return;
+      }
+      const now = new Date();
+      try {
+        HotTopicsWidget.updateSnapshot({
+          topics: hotSnapshot,
+          historyTopics: historySnapshot,
+          latestTopics: latestSnapshot,
+          activeTab,
+          updatedAt: formatUpdatedAt(now),
+        });
+      } catch (error) {
+        if (__DEV__) {
+          console.warn('[HotTopicsWidget] Failed to update widget snapshot:', error);
+        }
+      }
+    })
+    .catch((error) => {
+      if (__DEV__) {
+        console.warn('[HotTopicsWidget] Failed to resolve active widget tab:', error);
+      }
+    });
+}
+
+/**
+ * 将热帖数据同步到 iOS / Android 桌面小组件（同时同步热议画报小组件）。
  */
 export function syncHotTopicsToWidget(topics: TopicSummary[]): void {
   if (!isWidgetPlatform()) {
     return;
   }
 
-  const widgetTopics = topics
-    .filter((topic) => !isTopicModeratedSnapshot(topic.id, topic.member?.username))
-    .slice(0, MAX_WIDGET_TOPICS)
-    .map(toWidgetTopic);
-  const now = new Date();
+  cachedHotTopics = toWidgetTopicList(topics);
+  lastSyncedAt = Date.now();
+  pushMergedHotTopicsWidget();
 
-  try {
-    HotTopicsWidget.updateSnapshot({
-      topics: widgetTopics,
-      updatedAt: formatUpdatedAt(now),
-    });
-    lastSyncedAt = now.getTime();
-  } catch (error) {
-    if (__DEV__) {
-      console.warn('[HotTopicsWidget] Failed to update widget snapshot:', error);
-    }
+  void syncHotTopicPosterWidget(topics);
+}
+
+/**
+ * 将最新主题数据同步到桌面小组件的「最新」标签页。
+ */
+export function syncLatestTopicsToWidget(topics: TopicSummary[]): void {
+  if (!isWidgetPlatform()) {
+    return;
   }
+
+  cachedLatestTopics = toWidgetTopicList(topics);
+  pushMergedHotTopicsWidget();
+}
+
+/**
+ * 将浏览历史同步到桌面小组件的「历史」标签页。
+ */
+export function syncHistoryTopicsToWidget(topics: TopicSummary[]): void {
+  if (!isWidgetPlatform()) {
+    return;
+  }
+
+  cachedHistoryTopics = toWidgetTopicList(topics);
+  pushMergedHotTopicsWidget();
 }
 
 /**

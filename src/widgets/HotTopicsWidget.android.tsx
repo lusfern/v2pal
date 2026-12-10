@@ -1,4 +1,4 @@
-import { Box, Column, LazyColumn, Row, Spacer, Text } from '@expo/ui/jetpack-compose';
+import { Box, Button, Column, LazyColumn, Row, Spacer, Text } from '@expo/ui/jetpack-compose';
 import {
   background,
   cornerRadius,
@@ -6,7 +6,6 @@ import {
   fillMaxWidth,
   height,
   padding,
-  paddingAll,
   width,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createWidget, type Widget, type WidgetEnvironment } from 'expo-widgets';
@@ -15,13 +14,21 @@ import {
   HOT_TOPICS_WIDGET_NAME,
   type HotTopicsWidgetHandle,
   type HotTopicsWidgetProps,
+  type HotTopicsWidgetTab,
 } from './types';
 
 function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetEnvironment) {
   'widget';
 
   const isDark = environment?.colorScheme === 'dark';
-  const topics = Array.isArray(props?.topics) ? props.topics.slice(0, 10) : [];
+  const activeTab: HotTopicsWidgetTab =
+    props?.activeTab === 'history' || props?.activeTab === 'latest' ? props.activeTab : 'hot';
+
+  const hotTopics = Array.isArray(props?.topics) ? props.topics.slice(0, 10) : [];
+  const historyTopics = Array.isArray(props?.historyTopics) ? props.historyTopics.slice(0, 10) : [];
+  const latestTopics = Array.isArray(props?.latestTopics) ? props.latestTopics.slice(0, 10) : [];
+  const activeTopics =
+    activeTab === 'history' ? historyTopics : activeTab === 'latest' ? latestTopics : hotTopics;
 
   const bgColor = isDark ? '#1A1A1B' : '#FFFFFF';
   const surfaceColor = isDark ? '#272729' : '#F2F3F5';
@@ -29,10 +36,49 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
   const textPrimary = isDark ? '#D7DADC' : '#1A1A1B';
   const textSecondary = isDark ? '#818384' : '#7C7C7C';
   const brandColor = isDark ? '#FF5A1F' : '#FF4500';
+  const historyColor = isDark ? '#64D2FF' : '#007AFF';
+  const latestColor = isDark ? '#30D158' : '#34C759';
   const rankSecondColor = isDark ? '#FFAA66' : '#FF8717';
   const rankThirdColor = '#FFB000';
 
+  const tabs: {
+    key: HotTopicsWidgetTab;
+    shortLabel: string;
+    badgeLabel: string;
+    title: string;
+    accentColor: string;
+    emptyText: string;
+  }[] = [
+    {
+      key: 'hot',
+      shortLabel: '热帖',
+      badgeLabel: 'HOT',
+      title: '今日热帖',
+      accentColor: brandColor,
+      emptyText: '打开 App 同步今日热帖',
+    },
+    {
+      key: 'latest',
+      shortLabel: '最新',
+      badgeLabel: 'NEW',
+      title: '最新主题',
+      accentColor: latestColor,
+      emptyText: '打开 App 同步最新主题',
+    },
+    {
+      key: 'history',
+      shortLabel: '历史',
+      badgeLabel: 'HIS',
+      title: '浏览历史',
+      accentColor: historyColor,
+      emptyText: '暂无浏览历史，打开 App 浏览后同步',
+    },
+  ];
+
+  const currentMeta = tabs.find((item) => item.key === activeTab) ?? tabs[0];
+
   const getRankBgColor = (index: number) => {
+    if (activeTab !== 'hot') return surfaceColor;
     if (index === 0) return brandColor;
     if (index === 1) return rankSecondColor;
     if (index === 2) return rankThirdColor;
@@ -40,77 +86,130 @@ function HotTopicsWidgetLayout(props: HotTopicsWidgetProps, environment: WidgetE
   };
 
   return (
-    <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
-      <Row modifiers={[fillMaxWidth()]} verticalAlignment="center">
-        <Box
-          contentAlignment="center"
-          modifiers={[background(brandColor), cornerRadius(4), padding(5, 2, 5, 2)]}
-        >
-          <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
-            HOT
-          </Text>
+    <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16)]}>
+      <Box modifiers={[fillMaxWidth(), padding(14, 10, 10, 0)]}>
+        <Box contentAlignment="centerStart" modifiers={[fillMaxWidth()]}>
+          <Row verticalAlignment="center">
+            <Box
+              contentAlignment="center"
+              modifiers={[
+                background(currentMeta.accentColor),
+                cornerRadius(4),
+                padding(5, 2, 5, 2),
+              ]}
+            >
+              <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
+                {currentMeta.badgeLabel}
+              </Text>
+            </Box>
+            <Spacer modifiers={[width(6)]} />
+            <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
+              {currentMeta.title}
+            </Text>
+          </Row>
         </Box>
-        <Spacer modifiers={[width(6)]} />
-        <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
-          今日热帖
-        </Text>
-      </Row>
 
-      <Spacer modifiers={[height(8)]} />
-
-      {topics.length === 0 ? (
-        <Box contentAlignment="center" modifiers={[fillMaxSize()]}>
-          <Text color={textSecondary} style={{ fontSize: 12, textAlign: 'center' }}>
-            打开 App 同步今日热帖
-          </Text>
-        </Box>
-      ) : (
-        <LazyColumn modifiers={[fillMaxSize()]}>
-          {topics.map((topic, index) => (
-            <Column key={String(topic.id)} modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}>
-              <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
-                <Box
-                  contentAlignment="center"
-                  modifiers={[
-                    width(20),
-                    height(20),
-                    background(getRankBgColor(index)),
-                    cornerRadius(5),
-                  ]}
+        <Box contentAlignment="centerEnd" modifiers={[fillMaxWidth()]}>
+          <Row verticalAlignment="center">
+            {tabs.map((tab) => {
+              const isSelected = tab.key === activeTab;
+              return (
+                <Button
+                  key={tab.key}
+                  onClick={(() => ({ activeTab: tab.key })) as unknown as () => void}
                 >
-                  <Text
-                    color={index < 3 ? '#FFFFFF' : textSecondary}
-                    style={{ fontSize: 11, fontWeight: 'bold' }}
-                    maxLines={1}
-                  >
-                    {String(index + 1)}
-                  </Text>
-                </Box>
-                <Spacer modifiers={[width(8)]} />
-                <Column modifiers={[fillMaxWidth()]}>
-                  <Text
-                    color={textPrimary}
-                    style={{ fontSize: 13, fontWeight: 'bold' }}
-                    maxLines={2}
-                  >
-                    {topic.title}
-                  </Text>
-                  <Spacer modifiers={[height(2)]} />
-                  <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
-                    {`${topic.nodeTitle} · ${topic.replies} 回复`}
-                  </Text>
+                  <Column horizontalAlignment="center" modifiers={[padding(10, 6, 10, 4)]}>
+                    <Text
+                      color={isSelected ? textPrimary : textSecondary}
+                      style={{ fontSize: 12, fontWeight: isSelected ? 'bold' : 'normal' }}
+                      maxLines={1}
+                    >
+                      {tab.shortLabel}
+                    </Text>
+                    <Spacer modifiers={[height(3)]} />
+                    <Box
+                      modifiers={[
+                        width(16),
+                        height(3),
+                        cornerRadius(2),
+                        background(isSelected ? tab.accentColor : 'transparent'),
+                      ]}
+                    />
+                  </Column>
+                </Button>
+              );
+            })}
+          </Row>
+        </Box>
+      </Box>
+
+      <Column modifiers={[fillMaxSize(), padding(14, 8, 14, 12)]}>
+        {activeTopics.length === 0 ? (
+          <Box contentAlignment="center" modifiers={[fillMaxSize()]}>
+            <Text color={textSecondary} style={{ fontSize: 12, textAlign: 'center' }}>
+              {currentMeta.emptyText}
+            </Text>
+          </Box>
+        ) : (
+          <LazyColumn modifiers={[fillMaxSize()]}>
+            {activeTopics.map((topic, index) => {
+              const highlightRank = activeTab === 'hot' && index < 3;
+              return (
+                <Column
+                  key={`${activeTab}-${topic.id}`}
+                  modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}
+                >
+                  <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
+                    {activeTab === 'hot' ? (
+                      <>
+                        <Box
+                          contentAlignment="center"
+                          modifiers={[
+                            width(20),
+                            height(20),
+                            background(getRankBgColor(index)),
+                            cornerRadius(5),
+                          ]}
+                        >
+                          <Text
+                            color={highlightRank ? '#FFFFFF' : textSecondary}
+                            style={{ fontSize: 11, fontWeight: 'bold' }}
+                            maxLines={1}
+                          >
+                            {String(index + 1)}
+                          </Text>
+                        </Box>
+                        <Spacer modifiers={[width(8)]} />
+                      </>
+                    ) : null}
+                    <Column modifiers={[fillMaxWidth()]}>
+                      <Text
+                        color={textPrimary}
+                        style={{ fontSize: 13, fontWeight: 'bold' }}
+                        maxLines={2}
+                      >
+                        {topic.title}
+                      </Text>
+                      <Spacer modifiers={[height(2)]} />
+                      <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
+                        {activeTab === 'hot'
+                          ? `${topic.nodeTitle} · ${topic.replies} 回复`
+                          : topic.nodeTitle}
+                      </Text>
+                    </Column>
+                  </Row>
+                  {index < activeTopics.length - 1 ? (
+                    <>
+                      <Spacer modifiers={[height(6)]} />
+                      <Box modifiers={[fillMaxWidth(), height(1), background(dividerColor)]} />
+                    </>
+                  ) : null}
                 </Column>
-              </Row>
-              {index < topics.length - 1 ? (
-                <>
-                  <Spacer modifiers={[height(6)]} />
-                  <Box modifiers={[fillMaxWidth(), height(1), background(dividerColor)]} />
-                </>
-              ) : null}
-            </Column>
-          ))}
-        </LazyColumn>
-      )}
+              );
+            })}
+          </LazyColumn>
+        )}
+      </Column>
     </Column>
   );
 }
@@ -142,6 +241,9 @@ function getWidgetInstance(): Widget<HotTopicsWidgetProps> | null {
 export const HotTopicsWidget: HotTopicsWidgetHandle = {
   updateSnapshot(props) {
     getWidgetInstance()?.updateSnapshot(props);
+  },
+  getTimeline() {
+    return Promise.resolve([]);
   },
   reload() {
     getWidgetInstance()?.reload();

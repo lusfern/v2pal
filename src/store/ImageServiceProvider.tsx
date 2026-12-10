@@ -22,11 +22,46 @@ export const IMAGE_SERVICE_FORMAT_NOTES = [
  */
 const BUILT_IN_IMAGE_SERVICE_TEMPLATE = (process.env.EXPO_PUBLIC_IMAGE_SERVICE_URL ?? '').trim();
 
+export function getBuiltInImageServiceTemplate(): string {
+  return BUILT_IN_IMAGE_SERVICE_TEMPLATE;
+}
+
 export const DEFAULT_IMAGE_SERVICE_CONFIG: ImageServiceConfig = {
   enabled: true,
   useCustomServer: false,
   urlTemplate: '',
 };
+
+let imageServiceSnapshot: ImageServiceConfig = DEFAULT_IMAGE_SERVICE_CONFIG;
+
+function resolveImageServiceSnapshot(config: ImageServiceConfig): {
+  enabled: boolean;
+  urlTemplate: string;
+} {
+  return {
+    enabled: config.enabled,
+    urlTemplate: config.useCustomServer
+      ? config.urlTemplate.trim()
+      : BUILT_IN_IMAGE_SERVICE_TEMPLATE,
+  };
+}
+
+export function getImageServiceSnapshot(): { enabled: boolean; urlTemplate: string } {
+  return resolveImageServiceSnapshot(imageServiceSnapshot);
+}
+
+export async function loadImageServiceSnapshot(): Promise<{
+  enabled: boolean;
+  urlTemplate: string;
+}> {
+  try {
+    const saved = await getPrefItem(STORAGE_KEYS.IMAGE_SERVICE);
+    imageServiceSnapshot = parseSavedConfig(saved);
+  } catch {
+    // Keep existing snapshot on storage failure
+  }
+  return resolveImageServiceSnapshot(imageServiceSnapshot);
+}
 
 const PLACEHOLDER_REGEX = /\{id\}|\{topicId\}|:id\b/g;
 
@@ -144,7 +179,9 @@ export function ImageServiceProvider({ children }: { children: React.ReactNode }
       try {
         const saved = await getPrefItem(STORAGE_KEYS.IMAGE_SERVICE);
         if (!active) return;
-        setConfig(parseSavedConfig(saved));
+        const parsed = parseSavedConfig(saved);
+        imageServiceSnapshot = parsed;
+        setConfig(parsed);
       } finally {
         if (active) {
           setIsLoaded(true);
@@ -157,6 +194,7 @@ export function ImageServiceProvider({ children }: { children: React.ReactNode }
   }, []);
 
   const persist = useCallback(async (next: ImageServiceConfig) => {
+    imageServiceSnapshot = next;
     setConfig(next);
     await setPrefItem(STORAGE_KEYS.IMAGE_SERVICE, JSON.stringify(next));
   }, []);

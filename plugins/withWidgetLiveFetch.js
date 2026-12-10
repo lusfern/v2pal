@@ -322,21 +322,23 @@ function patchNodeTopicsWidgetSwift(source) {
 
 /**
  * Upgrade generated HotTopicsWidget.swift with autonomous URLSession fetching from
- * V2EX /api/topics/hot.json and 30-minute scheduled WidgetKit timeline refreshes.
+ * V2EX /api/topics/hot.json & /api/topics/latest.json, tab state preservation,
+ * instant interactive tab switching, and 30-minute scheduled WidgetKit refreshes.
  */
 function patchHotTopicsWidgetSwift(source) {
   const displayNameMatch = source.match(/\.configurationDisplayName\((.+)\)/);
   const descriptionMatch = source.match(/\.description\((.+)\)/);
   const familiesMatch = source.match(/\.supportedFamilies\((.+)\)/);
-  const hasMarginsDisabled = source.includes('.contentMarginsDisabled()');
+  const hasMarginsDisabled =
+    source.includes('.contentMarginsDisabled()') ||
+    source.includes('.disableContentMarginsIfAvailable()') ||
+    source.includes('.disableHotTopicsContentMarginsIfAvailable()');
 
   const displayNameExpr = displayNameMatch ? displayNameMatch[1] : '"今日热帖"';
   const descriptionExpr = descriptionMatch
     ? descriptionMatch[1]
-    : '"查看今日热门主题，支持小、中、大尺寸"';
-  const familiesExpr = familiesMatch
-    ? familiesMatch[1]
-    : '[.systemSmall, .systemMedium, .systemLarge]';
+    : '"查看今日热帖、最新与浏览历史，右上角可切换标签，支持中、大尺寸"';
+  const familiesExpr = familiesMatch ? familiesMatch[1] : '[.systemMedium, .systemLarge]';
 
   return `import WidgetKit
 import SwiftUI
@@ -356,6 +358,7 @@ private enum V2PalHotTopicsFetcher {
   static let refreshInterval: TimeInterval = 30 * 60
   static let retryInterval: TimeInterval = 15 * 60
   static let liveCacheKey = "__v2pal_live_hot_topics"
+  static let lastRenderedTabKey = "__v2pal_hot_topics_last_tab"
 
   static func appGroupDefaults() -> UserDefaults? {
     guard let suite = WidgetsStorage.appGroupIdentifier, !suite.isEmpty else {
@@ -381,16 +384,33 @@ private enum V2PalHotTopicsFetcher {
     return (timestampMs, props)
   }
 
-  static func hasTopics(_ props: [String: Any]?) -> Bool {
-    guard let topics = props?["topics"] as? [[String: Any]] else {
-      return false
+  static func hasAnyTopics(_ props: [String: Any]?) -> Bool {
+    guard let props else { return false }
+    let hot = (props["topics"] as? [[String: Any]]) ?? []
+    let latest = (props["latestTopics"] as? [[String: Any]]) ?? []
+    let history = (props["historyTopics"] as? [[String: Any]]) ?? []
+    return !hot.isEmpty || !latest.isEmpty || !history.isEmpty
+  }
+
+  static func resolvedTab(from props: [String: Any]?) -> String {
+    if let tab = props?["activeTab"] as? String,
+       tab == "hot" || tab == "history" || tab == "latest" {
+      return tab
     }
-    return !topics.isEmpty
+    return "hot"
+  }
+
+  static func lastRenderedTab() -> String? {
+    return appGroupDefaults()?.string(forKey: lastRenderedTabKey)
+  }
+
+  static func saveLastRenderedTab(_ tab: String) {
+    appGroupDefaults()?.set(tab, forKey: lastRenderedTabKey)
   }
 
   static func loadCachedProps() -> [String: Any]? {
     guard let props = appGroupDefaults()?.dictionary(forKey: liveCacheKey),
-          hasTopics(props) else {
+          hasAnyTopics(props) else {
       return nil
     }
     return props
@@ -400,8 +420,16 @@ private enum V2PalHotTopicsFetcher {
     appGroupDefaults()?.set(props, forKey: liveCacheKey)
   }
 
-  static func fetchHotTopics(timeout: TimeInterval) async -> [String: Any]? {
-    guard let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") else {
+  static func saveTimelineProps(_ props: [String: Any], now: Date) {
+    let entry: [String: Any] = [
+      "timestamp": Int(now.timeIntervalSince1970 * 1000),
+      "props": props,
+    ]
+    appGroupDefaults()?.set([entry], forKey: "__expo_widgets_\\(widgetName)_timeline")
+  }
+
+  static func fetchTopicList(urlString: String, timeout: TimeInterval) async -> [[String: Any]]? {
+    guard let url = URL(string: urlString) else {
       return nil
     }
 
@@ -452,19 +480,56 @@ private enum V2PalHotTopicsFetcher {
         ])
       }
 
-      guard !mappedTopics.isEmpty else {
-        return nil
-      }
-
-      let props: [String: Any] = [
-        "topics": mappedTopics,
-        "updatedAt": formatTime(Date()),
-      ]
-      saveCachedProps(props)
-      return props
+      return mappedTopics.isEmpty ? nil : mappedTopics
     } catch {
       return nil
     }
+  }
+
+  static func fetchMergedProps(
+    baseProps: [String: Any]?,
+    now: Date,
+    timeout: TimeInterval
+  ) async -> [String: Any]? {
+    async let fetchedHot = fetchTopicList(
+      urlString: "https://www.v2ex.com/api/topics/hot.json",
+      timeout: timeout
+    )
+    async let fetchedLatest = fetchTopicList(
+      urlString: "https://www.v2ex.com/api/topics/latest.json",
+      timeout: timeout
+    )
+
+    let (hotList, latestList) = await (fetchedHot, fetchedLatest)
+    guard hotList != nil || latestList != nil else {
+      return nil
+    }
+
+    var merged = baseProps ?? [:]
+    if let hotList {
+      merged["topics"] = hotList
+    } else if merged["topics"] == nil {
+      merged["topics"] = []
+    }
+
+    if let latestList {
+      merged["latestTopics"] = latestList
+    } else if merged["latestTopics"] == nil {
+      merged["latestTopics"] = []
+    }
+
+    if merged["historyTopics"] == nil {
+      merged["historyTopics"] = []
+    }
+
+    let tab = resolvedTab(from: merged)
+    merged["activeTab"] = tab
+    merged["updatedAt"] = formatTime(now)
+
+    saveCachedProps(merged)
+    saveTimelineProps(merged, now: now)
+    saveLastRenderedTab(tab)
+    return merged
   }
 }
 
@@ -488,11 +553,14 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     in context: Context,
     completion: @escaping @Sendable (HotTopicsWidgetTimelineEntry) -> Void
   ) {
-    if let stored = V2PalHotTopicsFetcher.latestStoredEntry(),
-       V2PalHotTopicsFetcher.hasTopics(stored.props) {
+    let now = Date()
+    let stored = V2PalHotTopicsFetcher.latestStoredEntry()
+
+    if let stored, V2PalHotTopicsFetcher.hasAnyTopics(stored.props) {
+      V2PalHotTopicsFetcher.saveLastRenderedTab(V2PalHotTopicsFetcher.resolvedTab(from: stored.props))
       completion(
         HotTopicsWidgetTimelineEntry(
-          date: Date(),
+          date: now,
           name: V2PalHotTopicsFetcher.widgetName,
           props: stored.props,
           entryIndex: 0
@@ -502,12 +570,14 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     }
 
     if let cached = V2PalHotTopicsFetcher.loadCachedProps() {
+      V2PalHotTopicsFetcher.saveTimelineProps(cached, now: now)
+      V2PalHotTopicsFetcher.saveLastRenderedTab(V2PalHotTopicsFetcher.resolvedTab(from: cached))
       completion(
         HotTopicsWidgetTimelineEntry(
-          date: Date(),
+          date: now,
           name: V2PalHotTopicsFetcher.widgetName,
           props: cached,
-          entryIndex: nil
+          entryIndex: 0
         )
       )
       return
@@ -519,15 +589,22 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     }
 
     Task {
-      let liveProps = await V2PalHotTopicsFetcher.fetchHotTopics(timeout: 3)
-      completion(
-        HotTopicsWidgetTimelineEntry(
-          date: Date(),
-          name: V2PalHotTopicsFetcher.widgetName,
-          props: liveProps ?? WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicsFetcher.widgetName),
-          entryIndex: nil
+      if let liveProps = await V2PalHotTopicsFetcher.fetchMergedProps(
+        baseProps: stored?.props,
+        now: now,
+        timeout: 3
+      ) {
+        completion(
+          HotTopicsWidgetTimelineEntry(
+            date: now,
+            name: V2PalHotTopicsFetcher.widgetName,
+            props: liveProps,
+            entryIndex: 0
+          )
         )
-      )
+        return
+      }
+      completion(placeholder(in: context))
     }
   }
 
@@ -538,11 +615,28 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     let now = Date()
     let nowMs = now.timeIntervalSince1970 * 1000
     let stored = V2PalHotTopicsFetcher.latestStoredEntry()
+    let storedTab = V2PalHotTopicsFetcher.resolvedTab(from: stored?.props)
+    let lastTab = V2PalHotTopicsFetcher.lastRenderedTab()
+
+    // Instant tab switch without blocking on network fetch
+    if let stored, storedTab != lastTab {
+      V2PalHotTopicsFetcher.saveLastRenderedTab(storedTab)
+      let entry = HotTopicsWidgetTimelineEntry(
+        date: now,
+        name: V2PalHotTopicsFetcher.widgetName,
+        props: stored.props,
+        entryIndex: 0
+      )
+      let nextRefresh = now.addingTimeInterval(V2PalHotTopicsFetcher.refreshInterval)
+      completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+      return
+    }
 
     if let stored,
-       V2PalHotTopicsFetcher.hasTopics(stored.props),
+       V2PalHotTopicsFetcher.hasAnyTopics(stored.props),
        stored.timestampMs > 0,
        nowMs - stored.timestampMs < V2PalHotTopicsFetcher.freshWindowMs {
+      V2PalHotTopicsFetcher.saveLastRenderedTab(storedTab)
       let entry = HotTopicsWidgetTimelineEntry(
         date: now,
         name: V2PalHotTopicsFetcher.widgetName,
@@ -555,27 +649,55 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     }
 
     Task {
-      if let liveProps = await V2PalHotTopicsFetcher.fetchHotTopics(timeout: 8) {
+      let baseProps = stored?.props ?? V2PalHotTopicsFetcher.loadCachedProps()
+      if let liveProps = await V2PalHotTopicsFetcher.fetchMergedProps(
+        baseProps: baseProps,
+        now: now,
+        timeout: 8
+      ) {
         let entry = HotTopicsWidgetTimelineEntry(
           date: now,
           name: V2PalHotTopicsFetcher.widgetName,
           props: liveProps,
-          entryIndex: nil
+          entryIndex: 0
         )
         let nextRefresh = now.addingTimeInterval(V2PalHotTopicsFetcher.refreshInterval)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
         return
       }
 
-      let fallbackProps =
-        (stored.flatMap { V2PalHotTopicsFetcher.hasTopics($0.props) ? $0.props : nil }) ??
-        V2PalHotTopicsFetcher.loadCachedProps() ??
-        WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicsFetcher.widgetName)
+      if let stored, V2PalHotTopicsFetcher.hasAnyTopics(stored.props) {
+        V2PalHotTopicsFetcher.saveLastRenderedTab(storedTab)
+        let entry = HotTopicsWidgetTimelineEntry(
+          date: now,
+          name: V2PalHotTopicsFetcher.widgetName,
+          props: stored.props,
+          entryIndex: 0
+        )
+        let retryAt = now.addingTimeInterval(V2PalHotTopicsFetcher.retryInterval)
+        completion(Timeline(entries: [entry], policy: .after(retryAt)))
+        return
+      }
+
+      if let cached = V2PalHotTopicsFetcher.loadCachedProps() {
+        V2PalHotTopicsFetcher.saveTimelineProps(cached, now: now)
+        V2PalHotTopicsFetcher.saveLastRenderedTab(V2PalHotTopicsFetcher.resolvedTab(from: cached))
+        let entry = HotTopicsWidgetTimelineEntry(
+          date: now,
+          name: V2PalHotTopicsFetcher.widgetName,
+          props: cached,
+          entryIndex: 0
+        )
+        let retryAt = now.addingTimeInterval(V2PalHotTopicsFetcher.retryInterval)
+        completion(Timeline(entries: [entry], policy: .after(retryAt)))
+        return
+      }
+
       let entry = HotTopicsWidgetTimelineEntry(
         date: now,
         name: V2PalHotTopicsFetcher.widgetName,
-        props: fallbackProps,
-        entryIndex: stored != nil ? 0 : nil
+        props: WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicsFetcher.widgetName),
+        entryIndex: nil
       )
       let retryAt = now.addingTimeInterval(V2PalHotTopicsFetcher.retryInterval)
       completion(Timeline(entries: [entry], policy: .after(retryAt)))
@@ -617,6 +739,16 @@ struct HotTopicsWidgetEntryView: View {
   }
 }
 
+private extension WidgetConfiguration {
+  func disableHotTopicsContentMarginsIfAvailable() -> some WidgetConfiguration {
+    if #available(iOS 17.0, *) {
+      return self.contentMarginsDisabled()
+    } else {
+      return self
+    }
+  }
+}
+
 struct HotTopicsWidget: Widget {
   let name: String = "HotTopicsWidget"
 
@@ -626,7 +758,627 @@ struct HotTopicsWidget: Widget {
     }
     .configurationDisplayName(${displayNameExpr})
     .description(${descriptionExpr})
-    .supportedFamilies(${familiesExpr})${hasMarginsDisabled ? '\n    .contentMarginsDisabled()' : ''}
+    .supportedFamilies(${familiesExpr})${hasMarginsDisabled ? '\n    .disableHotTopicsContentMarginsIfAvailable()' : ''}
+  }
+}
+`;
+}
+
+/**
+ * Upgrade generated HotTopicPosterWidget.swift with autonomous URLSession fetching from
+ * V2EX /api/topics/hot.json, cover image downloading + downsampling to App Group storage,
+ * and rotating 15-minute WidgetKit timeline entries.
+ */
+function patchHotTopicPosterWidgetSwift(source, options = {}) {
+  const displayNameMatch = source.match(/\.configurationDisplayName\((.+)\)/);
+  const descriptionMatch = source.match(/\.description\((.+)\)/);
+  const familiesMatch = source.match(/\.supportedFamilies\((.+)\)/);
+  const hasMarginsDisabled =
+    source.includes('.contentMarginsDisabled()') ||
+    source.includes('.disableContentMarginsIfAvailable()');
+
+  const displayNameExpr = displayNameMatch ? displayNameMatch[1] : '"热议画报"';
+  const descriptionExpr = descriptionMatch
+    ? descriptionMatch[1]
+    : '"以大图背景与底部文字展示今日热议主题，自动轮播更新，支持小、中尺寸"';
+  const familiesExpr = familiesMatch ? familiesMatch[1] : '[.systemSmall, .systemMedium]';
+  const defaultTemplateLiteral = JSON.stringify(
+    typeof options.defaultImageServiceTemplate === 'string'
+      ? options.defaultImageServiceTemplate.trim()
+      : (process.env.EXPO_PUBLIC_IMAGE_SERVICE_URL ?? '').trim(),
+  );
+
+  return `import WidgetKit
+import SwiftUI
+import UIKit
+import ImageIO
+internal import ExpoWidgets
+
+struct HotTopicPosterWidgetTimelineEntry: TimelineEntry {
+  let date: Date
+  let name: String
+  let props: [String: Any]?
+  let entryIndex: Int?
+}
+
+private enum V2PalHotTopicPosterFetcher {
+  static let widgetName = "HotTopicPosterWidget"
+  static let maxTopics = 6
+  static let freshWindowMs: Double = 3 * 60 * 1000
+  static let rotationInterval: TimeInterval = 15 * 60
+  static let refreshInterval: TimeInterval = 60 * 60
+  static let retryInterval: TimeInterval = 15 * 60
+  static let maxImagePixelSize: CGFloat = 800
+  static let liveCacheKey = "__v2pal_live_hot_topic_poster"
+  static let imageConfigCacheKey = "__v2pal_hot_topic_poster_img_cfg"
+  static let defaultImageServiceTemplate = ${defaultTemplateLiteral}
+
+  static func appGroupDefaults() -> UserDefaults? {
+    guard let suite = WidgetsStorage.appGroupIdentifier, !suite.isEmpty else {
+      return nil
+    }
+    return UserDefaults(suiteName: suite)
+  }
+
+  static func widgetsDirectoryURL() -> URL? {
+    guard let suite = WidgetsStorage.appGroupIdentifier,
+          !suite.isEmpty,
+          let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) else {
+      return nil
+    }
+    let dir = container.appendingPathComponent("ExpoWidgets", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+  }
+
+  static func formatTime(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "HH:mm"
+    return formatter.string(from: date)
+  }
+
+  static func hasTopics(_ props: [String: Any]?) -> Bool {
+    guard let topics = props?["topics"] as? [[String: Any]] else {
+      return false
+    }
+    return !topics.isEmpty
+  }
+
+  static func storedTimelineEntries() -> [(date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)] {
+    guard let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_\\(widgetName)_timeline") else {
+      return []
+    }
+    var result: [(date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)] = []
+    for (index, item) in timeline.enumerated() {
+      guard let dict = item as? [String: Any],
+            let props = dict["props"] as? [String: Any],
+            hasTopics(props) else {
+        continue
+      }
+      let timestampMs = (dict["timestamp"] as? NSNumber)?.doubleValue ?? 0
+      let date = timestampMs > 0 ? Date(timeIntervalSince1970: timestampMs / 1000) : Date()
+      result.append((date: date, timestampMs: timestampMs, props: props, entryIndex: index))
+    }
+    return result
+  }
+
+  static func persistImageConfigIfPresent(from props: [String: Any]?) {
+    guard let props else { return }
+    let hasEnabled = props["imageServiceEnabled"] != nil
+    let hasTemplate = props["imageServiceTemplate"] != nil
+    guard hasEnabled || hasTemplate else { return }
+
+    var saved = appGroupDefaults()?.dictionary(forKey: imageConfigCacheKey) ?? [:]
+    if let enabled = props["imageServiceEnabled"] as? Bool {
+      saved["enabled"] = enabled
+    }
+    if let template = props["imageServiceTemplate"] as? String {
+      saved["template"] = template.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    appGroupDefaults()?.set(saved, forKey: imageConfigCacheKey)
+  }
+
+  static func resolveImageConfig(from storedProps: [String: Any]?) -> (enabled: Bool, template: String) {
+    persistImageConfigIfPresent(from: storedProps)
+    let saved = appGroupDefaults()?.dictionary(forKey: imageConfigCacheKey)
+    let enabled = (storedProps?["imageServiceEnabled"] as? Bool) ?? (saved?["enabled"] as? Bool) ?? true
+    let storedTemplate = (storedProps?["imageServiceTemplate"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cachedTemplate = (saved?["template"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let template: String
+    if let storedTemplate, !storedTemplate.isEmpty {
+      template = storedTemplate
+    } else if let cachedTemplate, !cachedTemplate.isEmpty {
+      template = cachedTemplate
+    } else {
+      template = defaultImageServiceTemplate
+    }
+    return (enabled: enabled, template: template)
+  }
+
+  static func buildTopicImageURL(template: String, topicId: Int) -> URL? {
+    let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.lowercased().hasPrefix("https://") else {
+      return nil
+    }
+    let hasPlaceholder =
+      trimmed.contains("{id}") ||
+      trimmed.contains("{topicId}") ||
+      trimmed.range(of: ":id\\\\b", options: .regularExpression) != nil
+    guard hasPlaceholder else {
+      return nil
+    }
+    let idStr = String(topicId)
+    let resolved = trimmed
+      .replacingOccurrences(of: "{id}", with: idStr)
+      .replacingOccurrences(of: "{topicId}", with: idStr)
+      .replacingOccurrences(of: ":id\\\\b", with: idStr, options: .regularExpression)
+    return URL(string: resolved)
+  }
+
+  static func loadCachedProps() -> [String: Any]? {
+    guard let props = appGroupDefaults()?.dictionary(forKey: liveCacheKey),
+          hasTopics(props) else {
+      return nil
+    }
+    return props
+  }
+
+  static func saveCachedProps(_ props: [String: Any]) {
+    appGroupDefaults()?.set(props, forKey: liveCacheKey)
+  }
+
+  static func posterFileURL(for topicId: Int, in dir: URL) -> URL {
+    return dir.appendingPathComponent("hot-poster-\\(topicId).jpg", isDirectory: false)
+  }
+
+  static func existingPosterFileURI(for topicId: Int, in dir: URL) -> String? {
+    let fileURL = posterFileURL(for: topicId, in: dir)
+    guard FileManager.default.fileExists(atPath: fileURL.path),
+          let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+          let fileSize = attrs[.size] as? NSNumber,
+          fileSize.intValue > 0 else {
+      return nil
+    }
+    return fileURL.absoluteString
+  }
+
+  static func pruneStalePosters(keepIds: Set<Int>, in dir: URL) {
+    guard let files = try? FileManager.default.contentsOfDirectory(
+      at: dir,
+      includingPropertiesForKeys: nil,
+      options: [.skipsHiddenFiles]
+    ) else {
+      return
+    }
+    for fileURL in files {
+      let name = fileURL.lastPathComponent
+      guard name.hasPrefix("hot-poster-"),
+            let dotIndex = name.lastIndex(of: ".") else {
+        continue
+      }
+      let start = name.index(name.startIndex, offsetBy: "hot-poster-".count)
+      guard start < dotIndex,
+            let topicId = Int(name[start..<dotIndex]),
+            !keepIds.contains(topicId) else {
+        continue
+      }
+      try? FileManager.default.removeItem(at: fileURL)
+    }
+  }
+
+  static func downsampleToJPEGData(_ rawData: Data, maxPixelSize: CGFloat) -> Data? {
+    let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+    guard let source = CGImageSourceCreateWithData(rawData as CFData, sourceOptions as CFDictionary) else {
+      return nil
+    }
+    let thumbOptions: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+    ]
+    guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
+      return nil
+    }
+    return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.82)
+  }
+
+  static func downloadPosterImage(topicId: Int, remoteURL: URL, dir: URL, timeout: TimeInterval) async -> String? {
+    if let existing = existingPosterFileURI(for: topicId, in: dir) {
+      return existing
+    }
+
+    var request = URLRequest(url: remoteURL)
+    request.httpMethod = "GET"
+    request.timeoutInterval = timeout
+    request.setValue("image/*", forHTTPHeaderField: "Accept")
+    request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
+
+    do {
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard let httpResponse = response as? HTTPURLResponse,
+            httpResponse.statusCode == 200,
+            !data.isEmpty else {
+        return nil
+      }
+      guard let jpegData = downsampleToJPEGData(data, maxPixelSize: maxImagePixelSize),
+            !jpegData.isEmpty else {
+        return nil
+      }
+      let targetURL = posterFileURL(for: topicId, in: dir)
+      try jpegData.write(to: targetURL, options: .atomic)
+      return targetURL.absoluteString
+    } catch {
+      return nil
+    }
+  }
+
+  static func orderTopicsForDisplay(_ topics: [[String: Any]]) -> [[String: Any]] {
+    var withImage: [[String: Any]] = []
+    var withoutImage: [[String: Any]] = []
+    for topic in topics {
+      if let uri = topic["imageUri"] as? String, uri.hasPrefix("file://") {
+        withImage.append(topic)
+      } else {
+        withoutImage.append(topic)
+      }
+    }
+    return withImage + withoutImage
+  }
+
+  static func buildRotatingEntries(
+    from orderedTopics: [[String: Any]],
+    now: Date,
+    updatedAt: String,
+    imageEnabled: Bool,
+    imageTemplate: String
+  ) -> [HotTopicPosterWidgetTimelineEntry] {
+    guard !orderedTopics.isEmpty else {
+      return []
+    }
+    let count = orderedTopics.count
+    var entries: [HotTopicPosterWidgetTimelineEntry] = []
+    entries.reserveCapacity(count)
+
+    for offset in 0..<count {
+      let rotatedHead = Array(orderedTopics[offset..<count])
+      let rotatedTail = offset > 0 ? Array(orderedTopics[0..<offset]) : []
+      let slice = Array((rotatedHead + rotatedTail).prefix(1))
+      let entryDate = now.addingTimeInterval(TimeInterval(offset) * rotationInterval)
+      let props: [String: Any] = [
+        "topics": slice,
+        "totalCount": count,
+        "updatedAt": updatedAt,
+        "imageServiceEnabled": imageEnabled,
+        "imageServiceTemplate": imageTemplate,
+      ]
+      entries.append(
+        HotTopicPosterWidgetTimelineEntry(
+          date: entryDate,
+          name: widgetName,
+          props: props,
+          entryIndex: nil
+        )
+      )
+    }
+    return entries
+  }
+
+  static func fetchHotPosterTopics(
+    storedProps: [String: Any]?,
+    timeout: TimeInterval
+  ) async -> [[String: Any]]? {
+    guard let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") else {
+      return nil
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "GET"
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    request.timeoutInterval = timeout
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
+
+    do {
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard let httpResponse = response as? HTTPURLResponse,
+            httpResponse.statusCode == 200,
+            let rawItems = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+        return nil
+      }
+
+      var baseTopics: [[String: Any]] = []
+      baseTopics.reserveCapacity(min(rawItems.count, maxTopics))
+      var keepIds = Set<Int>()
+
+      for item in rawItems {
+        guard baseTopics.count < maxTopics else { break }
+        guard let id = (item["id"] as? NSNumber)?.intValue,
+              let rawTitle = item["title"] as? String else {
+          continue
+        }
+        let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { continue }
+
+        let nodeDict = item["node"] as? [String: Any]
+        let nodeName =
+          (nodeDict?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let nodeTitle =
+          (nodeDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ??
+          nodeName.nilIfEmpty ??
+          "V2EX"
+        let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
+        let username = ((item["member"] as? [String: Any])?["username"] as? String) ?? ""
+        let rank = baseTopics.count + 1
+
+        keepIds.insert(id)
+        baseTopics.append([
+          "id": id,
+          "rank": rank,
+          "title": title,
+          "nodeName": nodeName,
+          "nodeTitle": nodeTitle,
+          "replies": replies,
+          "username": username,
+        ])
+      }
+
+      guard !baseTopics.isEmpty else {
+        return nil
+      }
+
+      let imageConfig = resolveImageConfig(from: storedProps)
+      var localImageMap: [Int: String] = [:]
+
+      if imageConfig.enabled,
+         !imageConfig.template.isEmpty,
+         let dir = widgetsDirectoryURL() {
+        pruneStalePosters(keepIds: keepIds, in: dir)
+        let template = imageConfig.template
+        let imageTimeout = min(timeout, 5)
+        await withTaskGroup(of: (Int, String?).self) { group in
+          for topic in baseTopics {
+            guard let topicId = topic["id"] as? Int,
+                  let remoteURL = buildTopicImageURL(template: template, topicId: topicId) else {
+              continue
+            }
+            group.addTask {
+              let uri = await downloadPosterImage(topicId: topicId, remoteURL: remoteURL, dir: dir, timeout: imageTimeout)
+              return (topicId, uri)
+            }
+          }
+          for await (topicId, uri) in group {
+            if let uri {
+              localImageMap[topicId] = uri
+            }
+          }
+        }
+      }
+
+      let enriched = baseTopics.map { topic -> [String: Any] in
+        var copy = topic
+        if let topicId = topic["id"] as? Int, let uri = localImageMap[topicId] {
+          copy["imageUri"] = uri
+        }
+        return copy
+      }
+      return orderTopicsForDisplay(enriched)
+    } catch {
+      return nil
+    }
+  }
+}
+
+private extension String {
+  var nilIfEmpty: String? {
+    isEmpty ? nil : self
+  }
+}
+
+private extension WidgetConfiguration {
+  func disableContentMarginsIfAvailable() -> some WidgetConfiguration {
+    if #available(iOS 17.0, *) {
+      return self.contentMarginsDisabled()
+    } else {
+      return self
+    }
+  }
+}
+
+struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
+  func placeholder(in context: Context) -> HotTopicPosterWidgetTimelineEntry {
+    HotTopicPosterWidgetTimelineEntry(
+      date: Date(),
+      name: V2PalHotTopicPosterFetcher.widgetName,
+      props: WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicPosterFetcher.widgetName),
+      entryIndex: nil
+    )
+  }
+
+  func getSnapshot(
+    in context: Context,
+    completion: @escaping @Sendable (HotTopicPosterWidgetTimelineEntry) -> Void
+  ) {
+    let storedEntries = V2PalHotTopicPosterFetcher.storedTimelineEntries()
+    if let first = storedEntries.first {
+      V2PalHotTopicPosterFetcher.persistImageConfigIfPresent(from: first.props)
+      completion(
+        HotTopicPosterWidgetTimelineEntry(
+          date: Date(),
+          name: V2PalHotTopicPosterFetcher.widgetName,
+          props: first.props,
+          entryIndex: first.entryIndex
+        )
+      )
+      return
+    }
+
+    if let cached = V2PalHotTopicPosterFetcher.loadCachedProps() {
+      completion(
+        HotTopicPosterWidgetTimelineEntry(
+          date: Date(),
+          name: V2PalHotTopicPosterFetcher.widgetName,
+          props: cached,
+          entryIndex: nil
+        )
+      )
+      return
+    }
+
+    if context.isPreview {
+      completion(placeholder(in: context))
+      return
+    }
+
+    Task {
+      let now = Date()
+      if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(storedProps: nil, timeout: 4) {
+        let cfg = V2PalHotTopicPosterFetcher.resolveImageConfig(from: nil)
+        let snapshotProps: [String: Any] = [
+          "topics": Array(ordered.prefix(1)),
+          "totalCount": ordered.count,
+          "updatedAt": V2PalHotTopicPosterFetcher.formatTime(now),
+          "imageServiceEnabled": cfg.enabled,
+          "imageServiceTemplate": cfg.template,
+        ]
+        V2PalHotTopicPosterFetcher.saveCachedProps(snapshotProps)
+        completion(
+          HotTopicPosterWidgetTimelineEntry(
+            date: now,
+            name: V2PalHotTopicPosterFetcher.widgetName,
+            props: snapshotProps,
+            entryIndex: nil
+          )
+        )
+        return
+      }
+      completion(placeholder(in: context))
+    }
+  }
+
+  func getTimeline(
+    in context: Context,
+    completion: @escaping @Sendable (Timeline<HotTopicPosterWidgetTimelineEntry>) -> Void
+  ) {
+    let now = Date()
+    let nowMs = now.timeIntervalSince1970 * 1000
+    let storedEntries = V2PalHotTopicPosterFetcher.storedTimelineEntries()
+    let firstStored = storedEntries.first
+    V2PalHotTopicPosterFetcher.persistImageConfigIfPresent(from: firstStored?.props)
+
+    if let firstStored,
+       firstStored.timestampMs > 0,
+       nowMs - firstStored.timestampMs < V2PalHotTopicPosterFetcher.freshWindowMs {
+      let entries = storedEntries.map { item in
+        HotTopicPosterWidgetTimelineEntry(
+          date: item.date,
+          name: V2PalHotTopicPosterFetcher.widgetName,
+          props: item.props,
+          entryIndex: item.entryIndex
+        )
+      }
+      let nextRefresh = now.addingTimeInterval(V2PalHotTopicPosterFetcher.refreshInterval)
+      completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+      return
+    }
+
+    Task {
+      let imageConfig = V2PalHotTopicPosterFetcher.resolveImageConfig(from: firstStored?.props)
+      if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(
+        storedProps: firstStored?.props,
+        timeout: 8
+      ) {
+        let updatedAt = V2PalHotTopicPosterFetcher.formatTime(now)
+        let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
+          from: ordered,
+          now: now,
+          updatedAt: updatedAt,
+          imageEnabled: imageConfig.enabled,
+          imageTemplate: imageConfig.template
+        )
+        if let firstProps = entries.first?.props {
+          V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
+        }
+        let nextRefresh = now.addingTimeInterval(V2PalHotTopicPosterFetcher.refreshInterval)
+        completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        return
+      }
+
+      if !storedEntries.isEmpty {
+        let entries = storedEntries.map { item in
+          HotTopicPosterWidgetTimelineEntry(
+            date: item.date,
+            name: V2PalHotTopicPosterFetcher.widgetName,
+            props: item.props,
+            entryIndex: item.entryIndex
+          )
+        }
+        let retryAt = now.addingTimeInterval(V2PalHotTopicPosterFetcher.retryInterval)
+        completion(Timeline(entries: entries, policy: .after(retryAt)))
+        return
+      }
+
+      let fallbackProps =
+        V2PalHotTopicPosterFetcher.loadCachedProps() ??
+        WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicPosterFetcher.widgetName)
+      let entry = HotTopicPosterWidgetTimelineEntry(
+        date: now,
+        name: V2PalHotTopicPosterFetcher.widgetName,
+        props: fallbackProps,
+        entryIndex: nil
+      )
+      let retryAt = now.addingTimeInterval(V2PalHotTopicPosterFetcher.retryInterval)
+      completion(Timeline(entries: [entry], policy: .after(retryAt)))
+    }
+  }
+}
+
+struct HotTopicPosterWidgetEntryView: View {
+  @Environment(\\.self) var environment
+  var entry: HotTopicPosterWidgetTimelineProvider.Entry
+
+  private var widgetEnvironment: [String: Any] {
+    var env: [String: Any] = getWidgetEnvironment(environment: environment)
+    env["timestamp"] = Int(entry.date.timeIntervalSince1970 * 1000)
+    return env
+  }
+
+  private var widgetEnvironmentString: String? {
+    guard let data = try? JSONSerialization.data(withJSONObject: widgetEnvironment),
+          let jsonString = String(data: data, encoding: .utf8) else {
+      return nil
+    }
+    return jsonString
+  }
+
+  var body: some View {
+    if let layout = WidgetsLayoutRegistry.layout(for: entry.name) {
+      let node = evaluateLayout(layout: layout, props: entry.props, environment: widgetEnvironment)
+      WidgetsDynamicView(
+        name: entry.name,
+        kind: .widget,
+        node: node,
+        entryIndex: entry.entryIndex,
+        environmentString: widgetEnvironmentString
+      )
+    } else {
+      EmptyWidgetView()
+    }
+  }
+}
+
+struct HotTopicPosterWidget: Widget {
+  let name: String = "HotTopicPosterWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: name, provider: HotTopicPosterWidgetTimelineProvider()) { entry in
+      HotTopicPosterWidgetEntryView(entry: entry)
+    }
+    .configurationDisplayName(${displayNameExpr})
+    .description(${descriptionExpr})
+    .supportedFamilies(${familiesExpr})${hasMarginsDisabled ? '\n    .disableContentMarginsIfAvailable()' : ''}
   }
 }
 `;
@@ -653,6 +1405,8 @@ function withWidgetLiveFetch(config) {
           patched = patchNodeTopicsWidgetSwift(original);
         } else if (file === 'HotTopicsWidget.swift') {
           patched = patchHotTopicsWidgetSwift(original);
+        } else if (file === 'HotTopicPosterWidget.swift') {
+          patched = patchHotTopicPosterWidgetSwift(original);
         } else {
           patched = patchConfigurableWidgetSwift(original);
         }
@@ -670,5 +1424,6 @@ function withWidgetLiveFetch(config) {
 withWidgetLiveFetch.patchConfigurableWidgetSwift = patchConfigurableWidgetSwift;
 withWidgetLiveFetch.patchNodeTopicsWidgetSwift = patchNodeTopicsWidgetSwift;
 withWidgetLiveFetch.patchHotTopicsWidgetSwift = patchHotTopicsWidgetSwift;
+withWidgetLiveFetch.patchHotTopicPosterWidgetSwift = patchHotTopicPosterWidgetSwift;
 
 module.exports = withWidgetLiveFetch;
