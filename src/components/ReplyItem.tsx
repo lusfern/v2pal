@@ -14,8 +14,9 @@ import { getQuotedPreviewText, type QuotedReply } from '@/utils/replyQuotes';
 
 interface ReplyItemProps {
   reply: Reply;
-  floor: number;
+  floor?: number;
   isOp: boolean;
+  badgeLabel?: string;
   isThanked?: boolean;
   thanksCount?: number;
   quotedReplies?: QuotedReply[];
@@ -31,6 +32,7 @@ export function ReplyItem({
   reply,
   floor,
   isOp,
+  badgeLabel,
   isThanked = false,
   thanksCount,
   quotedReplies,
@@ -109,6 +111,14 @@ export function ReplyItem({
             </View>
           ) : null}
 
+          {badgeLabel ? (
+            <View style={[styles.badgePill, { backgroundColor: `${colors.brand}18` }]}>
+              <Text style={[styles.badgeText, { color: colors.brand }]} allowFontScaling={false}>
+                {badgeLabel}
+              </Text>
+            </View>
+          ) : null}
+
           <Text style={[styles.dot, { color: colors.textSecondary }]} allowFontScaling={false}>
             •
           </Text>
@@ -141,12 +151,14 @@ export function ReplyItem({
 
           <View style={styles.spacer} />
 
-          <Text
-            style={[typography.metadata, { color: colors.textTertiary }]}
-            allowFontScaling={false}
-          >
-            #{floor}
-          </Text>
+          {floor !== undefined && floor > 0 ? (
+            <Text
+              style={[typography.metadata, { color: colors.textTertiary }]}
+              allowFontScaling={false}
+            >
+              #{floor}
+            </Text>
+          ) : null}
         </View>
 
         {quotedReplies && quotedReplies.length > 0 ? (
@@ -355,6 +367,15 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '700',
+  },
+  badgePill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: radius.soft,
+  },
+  badgeText: {
+    fontSize: 10,
+    fontWeight: '600',
   },
   dot: {
     fontSize: 12,

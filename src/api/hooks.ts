@@ -12,10 +12,12 @@ import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import type {
+  Member,
   NodeSummary,
   NotificationItem,
   PaginatedResult,
   Reply,
+  TopicDetail,
   TopicSummary,
 } from '@/api/types';
 import type {
@@ -497,19 +499,119 @@ export function useThankReply(topicId: number) {
   });
 }
 
+export interface CreateReplyResult {
+  reply: Reply;
+  insertedIntoList: boolean;
+}
+
+export function resolveCreateReplyPlacement(
+  pages: readonly PaginatedResult<Reply>[],
+  knownTotalReplies = 0,
+): {
+  isAtEnd: boolean;
+  loadedCount: number;
+  maxLoadedFloor: number;
+} {
+  if (pages.length === 0) {
+    return { isAtEnd: false, loadedCount: 0, maxLoadedFloor: 0 };
+  }
+  const lastPage = pages[pages.length - 1];
+  const loadedCount = pages.reduce((sum, p) => sum + p.items.length, 0);
+  let maxLoadedFloor = 0;
+  for (const page of pages) {
+    for (const item of page.items) {
+      if (item.floor !== undefined && item.floor > maxLoadedFloor) {
+        maxLoadedFloor = item.floor;
+      }
+    }
+  }
+  const isAtEnd =
+    !lastPage.hasMore || (knownTotalReplies > 0 && loadedCount >= knownTotalReplies);
+  return { isAtEnd, loadedCount, maxLoadedFloor };
+}
+
 export function useCreateReply(topicId: number) {
   const queryClient = useQueryClient();
-  const { hasToken } = useAuth();
+  const { hasToken, webSession } = useAuth();
 
   return useMutation({
-    mutationFn: (content: string) => topics.reply(topicId, content),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: v2exKeys.topicReplies(topicId, hasToken),
-      });
-      void queryClient.invalidateQueries({
-        queryKey: v2exKeys.topic(topicId),
-      });
+    mutationFn: async (content: string): Promise<CreateReplyResult> => {
+      const rawReply = await topics.reply(topicId, content);
+      const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      const repliesKey = v2exKeys.topicReplies(topicId, hasToken);
+      const topicKey = v2exKeys.topic(topicId);
+      const prevReplies = queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+      const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
+
+      const pages = prevReplies?.pages ?? [];
+      const knownTotalReplies = prevTopic?.replies ?? 0;
+      const { isAtEnd, loadedCount, maxLoadedFloor } = resolveCreateReplyPlacement(
+        pages,
+        knownTotalReplies,
+      );
+
+      const fallbackFloor = isAtEnd
+        ? Math.max(maxLoadedFloor, loadedCount, knownTotalReplies) + 1
+        : knownTotalReplies > 0
+          ? knownTotalReplies + 1
+          : undefined;
+
+      const resolvedUsername =
+        rawReply.member.username && rawReply.member.username !== '未知用户'
+          ? rawReply.member.username
+          : cachedMe?.username || webSession?.username || rawReply.member.username || '我';
+
+      const enrichedReply: Reply = {
+        ...rawReply,
+        created: rawReply.created > 0 ? rawReply.created : nowSec,
+        floor: rawReply.floor ?? fallbackFloor,
+        member: {
+          ...rawReply.member,
+          id: rawReply.member.id ?? cachedMe?.id,
+          username: resolvedUsername,
+          avatar: rawReply.member.avatar ?? webSession?.avatar ?? cachedMe?.avatar,
+          isPro: rawReply.member.isPro ?? cachedMe?.isPro,
+        },
+      };
+
+      if (prevTopic) {
+        queryClient.setQueryData<TopicDetail>(topicKey, (prev) => {
+          if (!prev) return prev;
+          const nextRepliesCount = Math.max(prev.replies + 1, enrichedReply.floor ?? 0);
+          return {
+            ...prev,
+            replies: nextRepliesCount,
+            lastTouched: Math.max(prev.lastTouched ?? 0, enrichedReply.created),
+            lastReplyBy: enrichedReply.member.username,
+          };
+        });
+      }
+
+      if (isAtEnd && prevReplies) {
+        const alreadyExists = prevReplies.pages.some((p) =>
+          p.items.some((item) => item.id === enrichedReply.id),
+        );
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, (prev) => {
+          if (!prev || prev.pages.length === 0) return prev;
+          const lastIdx = prev.pages.length - 1;
+          return {
+            ...prev,
+            pages: prev.pages.map((page, idx) => {
+              if (idx !== lastIdx) return page;
+              return {
+                ...page,
+                hasMore: false,
+                items: alreadyExists ? page.items : [...page.items, enrichedReply],
+              };
+            }),
+          };
+        });
+        return { reply: enrichedReply, insertedIntoList: true };
+      }
+
+      return { reply: enrichedReply, insertedIntoList: false };
     },
   });
 }

@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { useSegments } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import React, { useEffect, useState } from 'react';
-import type { ColorValue } from 'react-native';
+import { Platform, type ColorValue } from 'react-native';
 
 import { useMyBalance } from '@/api';
 import { useDuo } from '@/hooks/useDuo';
@@ -14,6 +14,8 @@ import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 const TOP_LEVEL_TAB_SEGMENTS = new Set(['index', 'nodes', 'notifications', 'me', 'search']);
+const SUPPORTS_TAB_BAR_MINIMIZE =
+  Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 26;
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -39,6 +41,7 @@ export default function TabsLayout() {
   const { data: myBalance } = useMyBalance();
   const segments = useSegments();
   const [isTabBarHidden, setIsTabBarHidden] = useState(false);
+  const [isHomeTab, setIsHomeTab] = useState(true);
 
   const unreadCount = isAuthenticated ? (myBalance?.unreadNotifications ?? 0) : 0;
   const unreadBadge =
@@ -59,6 +62,10 @@ export default function TabsLayout() {
     if (shouldHide !== isTabBarHidden) {
       setIsTabBarHidden(shouldHide);
     }
+    const onHomeTab = !segments[2] || segments[2] === '(home)';
+    if (onHomeTab !== isHomeTab) {
+      setIsHomeTab(onHomeTab);
+    }
   }
 
   const inactiveColor = colors.isDark ? '#6E7176' : '#A6AAB2';
@@ -68,6 +75,9 @@ export default function TabsLayout() {
   return (
     <NativeTabs
       hidden={isTabBarHidden}
+      minimizeBehavior={
+        SUPPORTS_TAB_BAR_MINIMIZE ? (isHomeTab ? 'onScrollDown' : 'never') : undefined
+      }
       labelVisibilityMode="labeled"
       tintColor={activeColor}
       backgroundColor={colors.tabBarBg}

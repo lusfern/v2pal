@@ -113,6 +113,11 @@ export function TopicDetailContent({
   const [composerOpen, setComposerOpen] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
+  const [justPostedReplies, setJustPostedReplies] = useState<Reply[]>([]);
+  const [justPostedBanner, setJustPostedBanner] = useState<{
+    replyId: number;
+    floor?: number;
+  } | null>(null);
 
   if (prevTopicId !== topicId) {
     setPrevTopicId(topicId);
@@ -120,10 +125,14 @@ export function TopicDetailContent({
     setReplyImages([]);
     setComposerOpen(false);
     setHighlightedReplyId(null);
+    setJustPostedReplies([]);
+    setJustPostedBanner(null);
   }
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingScrollReplyIdRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
   const replySelectionRef = useRef<TextSelection | null>(null);
@@ -166,6 +175,15 @@ export function TopicDetailContent({
   });
 
   useEffect(() => {
+    pendingScrollReplyIdRef.current = null;
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [topicId]);
 
@@ -173,6 +191,9 @@ export function TopicDetailContent({
     return () => {
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
+      }
+      if (bannerTimerRef.current) {
+        clearTimeout(bannerTimerRef.current);
       }
     };
   }, []);
@@ -234,12 +255,35 @@ export function TopicDetailContent({
 
   const replies = useMemo<Reply[]>(() => {
     const raw = repliesData?.pages.flatMap((p) => p.items) ?? [];
-    return raw
-      .map((item, idx) => (item.floor !== undefined ? item : { ...item, floor: idx + 1 }))
-      .filter(
-        (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username, item.member.id),
-      );
+    const seen = new Set<number>();
+    const deduped: Reply[] = [];
+    for (const item of raw) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push(item.floor !== undefined ? item : { ...item, floor: deduped.length + 1 });
+    }
+    return deduped.filter(
+      (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username, item.member.id),
+    );
   }, [repliesData, isReplyHidden, isUserBlocked]);
+
+  const loadedReplyIdSet = useMemo(() => {
+    const ids = new Set<number>();
+    for (const page of repliesData?.pages ?? []) {
+      for (const item of page.items) {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [repliesData]);
+
+  const visibleJustPostedReplies = useMemo(
+    () =>
+      justPostedReplies.filter(
+        (item) => !loadedReplyIdSet.has(item.id) && !isReplyHidden(item.id),
+      ),
+    [justPostedReplies, loadedReplyIdSet, isReplyHidden],
+  );
 
   const quotedRepliesMap = useMemo(
     () => (replyQuoteMode ? buildReplyQuotesMap(replies, topic?.member?.username) : null),
@@ -252,29 +296,87 @@ export function TopicDetailContent({
       replyQuoteMode,
       highlightedReplyId,
       quotedRepliesMap,
+      visibleJustPostedReplies,
     }),
-    [actionState, replyQuoteMode, highlightedReplyId, quotedRepliesMap],
+    [actionState, replyQuoteMode, highlightedReplyId, quotedRepliesMap, visibleJustPostedReplies],
   );
+
+  const triggerReplyHighlight = useCallback((replyId: number, durationMs = 1800) => {
+    setHighlightedReplyId(replyId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedReplyId((curr) => (curr === replyId ? null : curr));
+    }, durationMs);
+  }, []);
+
+  const dismissJustPostedBanner = useCallback(() => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setJustPostedBanner(null);
+  }, []);
+
+  const handleViewJustPostedReply = useCallback(
+    (replyId: number) => {
+      void Haptics.selectionAsync();
+      dismissJustPostedBanner();
+      if (replies.length > 0) {
+        try {
+          listRef.current?.scrollToIndex({
+            index: 0,
+            animated: true,
+            viewPosition: 0.45,
+          });
+        } catch {
+          listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        }
+      } else {
+        listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      }
+      triggerReplyHighlight(replyId, 1800);
+    },
+    [dismissJustPostedBanner, replies.length, triggerReplyHighlight],
+  );
+
+  useEffect(() => {
+    const targetId = pendingScrollReplyIdRef.current;
+    if (!targetId) return;
+    const idx = replies.findIndex((item) => item.id === targetId);
+    if (idx === -1) return;
+    pendingScrollReplyIdRef.current = null;
+    const rafId = requestAnimationFrame(() => {
+      try {
+        listRef.current?.scrollToIndex({
+          index: idx,
+          animated: true,
+          viewPosition: 0.8,
+        });
+      } catch {
+        listRef.current?.scrollToEnd({ animated: true });
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [replies]);
 
   const handleToggleQuoteMode = useCallback(() => {
     void Haptics.selectionAsync();
     setReplyQuoteMode(!replyQuoteMode);
   }, [replyQuoteMode, setReplyQuoteMode]);
 
-  const handlePressQuotedReply = useCallback((quoted: QuotedReply) => {
-    listRef.current?.scrollToIndex({
-      index: quoted.listIndex,
-      animated: true,
-      viewPosition: 0.2,
-    });
-    setHighlightedReplyId(quoted.reply.id);
-    if (highlightTimerRef.current) {
-      clearTimeout(highlightTimerRef.current);
-    }
-    highlightTimerRef.current = setTimeout(() => {
-      setHighlightedReplyId((curr) => (curr === quoted.reply.id ? null : curr));
-    }, 1400);
-  }, []);
+  const handlePressQuotedReply = useCallback(
+    (quoted: QuotedReply) => {
+      listRef.current?.scrollToIndex({
+        index: quoted.listIndex,
+        animated: true,
+        viewPosition: 0.2,
+      });
+      triggerReplyHighlight(quoted.reply.id, 1400);
+    },
+    [triggerReplyHighlight],
+  );
 
   const hasBody = Boolean(topic?.content?.trim() || topic?.contentRendered?.trim());
 
@@ -314,16 +416,35 @@ export function TopicDetailContent({
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
     submittingReplyRef.current = true;
     try {
-      await createReplyMutation.mutateAsync(trimmed);
+      const { reply, insertedIntoList } = await createReplyMutation.mutateAsync(trimmed);
       setReplyText('');
       setReplyImages([]);
       replySelectionRef.current = null;
       setComposerOpen(false);
       Keyboard.dismiss();
-      toastSuccess('回复已发布', {
-        iosIcon: 'bubble.left.fill',
-        iosIconColor: colors.brand,
-      });
+
+      if (insertedIntoList) {
+        dismissJustPostedBanner();
+        pendingScrollReplyIdRef.current = reply.id;
+        triggerReplyHighlight(reply.id, 1800);
+        toastSuccess('回复已发布', {
+          iosIcon: 'bubble.left.fill',
+          iosIconColor: colors.brand,
+        });
+      } else {
+        setJustPostedReplies((prev) =>
+          prev.some((item) => item.id === reply.id) ? prev : [...prev, reply],
+        );
+        triggerReplyHighlight(reply.id, 1800);
+        setJustPostedBanner({ replyId: reply.id, floor: reply.floor });
+        if (bannerTimerRef.current) {
+          clearTimeout(bannerTimerRef.current);
+        }
+        bannerTimerRef.current = setTimeout(() => {
+          setJustPostedBanner((curr) => (curr?.replyId === reply.id ? null : curr));
+        }, 5000);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      }
     } catch (err) {
       toastError('回复失败', err instanceof Error ? err.message : '请稍后重试');
     } finally {
@@ -572,12 +693,13 @@ export function TopicDetailContent({
   };
 
   const headerComponent = topic ? (
-    <View
-      style={[
-        styles.topicHeader,
-        { backgroundColor: colors.card, borderBottomColor: colors.divider },
-      ]}
-    >
+    <View>
+      <View
+        style={[
+          styles.topicHeader,
+          { backgroundColor: colors.card, borderBottomColor: colors.divider },
+        ]}
+      >
       <View style={styles.authorRow}>
         <Pressable
           disabled={!topic.member?.username}
@@ -698,9 +820,87 @@ export function TopicDetailContent({
         </Pressable>
       </View>
     </View>
+
+      {visibleJustPostedReplies.length > 0 ? (
+        <View style={styles.justPostedSection}>
+          <View
+            style={[
+              styles.justPostedBar,
+              {
+                backgroundColor: `${colors.brand}10`,
+                borderBottomColor: colors.divider,
+              },
+            ]}
+          >
+            <Text style={[styles.justPostedBarText, { color: colors.brand }]}>
+              刚刚发表 · 位于帖子末尾
+            </Text>
+            <Pressable
+              hitSlop={8}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setJustPostedReplies([]);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="收起刚刚发表的回复"
+              style={({ pressed }) => [styles.justPostedCollapseBtn, pressed && { opacity: 0.65 }]}
+            >
+              <Text style={[styles.justPostedCollapseText, { color: colors.textSecondary }]}>
+                收起
+              </Text>
+            </Pressable>
+          </View>
+
+          {visibleJustPostedReplies.map((item) => (
+            <ReplyItem
+              key={`just-posted-${item.id}`}
+              reply={item}
+              floor={item.floor}
+              badgeLabel="刚刚发表"
+              isOp={Boolean(
+                topic.member?.username && item.member.username === topic.member.username,
+              )}
+              isHighlighted={highlightedReplyId === item.id}
+              onPressMember={handleOpenMember}
+              onReplyToUser={handleReplyToUser}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
   ) : null;
 
   const showInlineBottomBar = !isTopicModerated && (!isDuo || embedded || composerOpen);
+  const bannerBottomOffset = showInlineBottomBar ? bottomSafeInset + 58 : bottomSafeInset + 12;
+  const justPostedBannerContent = justPostedBanner ? (
+    <>
+      <Ionicons name="checkmark-circle" size={16} color={colors.brand} />
+      <Text
+        style={[styles.justPostedBannerLabel, { color: colors.textPrimary }]}
+        numberOfLines={1}
+      >
+        {justPostedBanner.floor ? `回复已发布 · #${justPostedBanner.floor}` : '回复已发布'}
+      </Text>
+      <Pressable
+        hitSlop={8}
+        onPress={() => handleViewJustPostedReply(justPostedBanner.replyId)}
+        accessibilityRole="button"
+        accessibilityLabel="查看刚刚发布的回复"
+        style={({ pressed }) => [styles.justPostedBannerViewBtn, pressed && { opacity: 0.65 }]}
+      >
+        <Text style={[styles.justPostedBannerViewText, { color: colors.brand }]}>查看</Text>
+      </Pressable>
+      <Pressable
+        hitSlop={8}
+        onPress={dismissJustPostedBanner}
+        accessibilityRole="button"
+        accessibilityLabel="关闭提示"
+        style={({ pressed }) => [styles.justPostedBannerCloseBtn, pressed && { opacity: 0.65 }]}
+      >
+        <Ionicons name="close" size={15} color={colors.textSecondary} />
+      </Pressable>
+    </>
+  ) : null;
 
   const mainBody = (
     <>
@@ -1212,6 +1412,35 @@ export function TopicDetailContent({
           </Animated.View>
         )
       ) : null}
+      {justPostedBanner && !composerOpen ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.justPostedBannerWrap, { bottom: bannerBottomOffset }]}
+        >
+          {useLiquidGlass ? (
+            <GlassView
+              glassEffectStyle="regular"
+              isInteractive
+              colorScheme={glassColorScheme}
+              style={styles.justPostedBannerGlass}
+            >
+              {justPostedBannerContent}
+            </GlassView>
+          ) : (
+            <View
+              style={[
+                styles.justPostedBannerSolid,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.divider,
+                },
+              ]}
+            >
+              {justPostedBannerContent}
+            </View>
+          )}
+        </View>
+      ) : null}
       <Base64EncodeModal
         visible={encodeModalOpen}
         onClose={() => setEncodeModalOpen(false)}
@@ -1629,5 +1858,75 @@ const styles = StyleSheet.create({
   },
   embeddedBody: {
     flex: 1,
+  },
+  justPostedSection: {
+    marginTop: 0,
+  },
+  justPostedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  justPostedBarText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  justPostedCollapseBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  justPostedCollapseText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  justPostedBannerWrap: {
+    position: 'absolute',
+    left: spacing.md,
+    right: spacing.md,
+    alignItems: 'center',
+  },
+  justPostedBannerGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 10,
+    paddingVertical: 8,
+    borderRadius: 20,
+    overflow: 'hidden',
+  },
+  justPostedBannerSolid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 12,
+    paddingRight: 10,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  justPostedBannerLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  justPostedBannerViewBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  justPostedBannerViewText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  justPostedBannerCloseBtn: {
+    padding: 2,
   },
 });

@@ -137,6 +137,71 @@ interface Sov2exResponse {
 const SEARCH_PAGE_SIZE = 20;
 const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
 
+function normalizeReplyCompareText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** 从提交回复后的页面解析结果中提取刚刚发表的那条真实回复 */
+export function extractSubmittedReplyFromHtml(
+  items: readonly Reply[],
+  submittedContent: string,
+  targetUsername: string,
+  fallbackAvatar?: string,
+): Reply | undefined {
+  if (items.length === 0) return undefined;
+
+  const normalizedTargetUser = targetUsername.trim().toLowerCase();
+  const normalizedSubmitted = normalizeReplyCompareText(submittedContent);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const enrichMatched = (matched: Reply): Reply => ({
+    ...matched,
+    content: matched.content || submittedContent,
+    created: matched.created > 0 ? matched.created : nowSec,
+    member: {
+      ...matched.member,
+      avatar: matched.member.avatar ?? fallbackAvatar,
+    },
+  });
+
+  if (normalizedSubmitted) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (normalizedTargetUser && item.member.username.toLowerCase() !== normalizedTargetUser) {
+        continue;
+      }
+      const itemText = normalizeReplyCompareText(item.content || '');
+      if (
+        itemText &&
+        (itemText === normalizedSubmitted ||
+          itemText.includes(normalizedSubmitted) ||
+          normalizedSubmitted.includes(itemText))
+      ) {
+        return enrichMatched(item);
+      }
+    }
+  }
+
+  if (normalizedTargetUser) {
+    const tailBoundary = Math.max(0, items.length - 3);
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item.member.username.toLowerCase() !== normalizedTargetUser) {
+        continue;
+      }
+      const isRecentCreated = item.created > 0 && Math.abs(nowSec - item.created) <= 180;
+      const isRecentText = Boolean(
+        item.createdText && /(?:刚刚|秒前|just now)/i.test(item.createdText),
+      );
+      if (isRecentCreated || isRecentText || i >= tailBoundary) {
+        return enrichMatched(item);
+      }
+    }
+  }
+
+  return undefined;
+}
+
 function isCloudflareChallenge(html: string): boolean {
   return (
     html.includes('cf-browser-verification') ||
@@ -652,7 +717,7 @@ export const web = {
 
     /** GET /t/:topicId?p=:page 网页 HTML 解析主题回复列表 */
     async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
-      const path = page > 1 ? `/t/${topicId}?p=${page}` : `/t/${topicId}`;
+      const path = `/t/${topicId}?p=${page}`;
       const html = await requestWeb(path);
       if (
         html.includes('cf-browser-verification') ||
@@ -672,6 +737,9 @@ export const web = {
     /** POST /t/:topicId 发表主题回复 */
     async reply(topicId: number, content: string): Promise<Reply> {
       const topicHtml = await requestWeb(`/t/${topicId}`);
+      assertNotCloudflare(topicHtml);
+      assertWebLoggedIn(topicHtml);
+
       const once = parseOnceFromHtml(topicHtml);
       if (!once) {
         throw new V2exApiError('网页登录态已失效或无法获取 once，请重新登录', 401, 'UNAUTHORIZED');
@@ -686,19 +754,39 @@ export const web = {
         refererPath: `/t/${topicId}`,
       });
 
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+
       const replyProblem = parseProblemFromHtml(resHtml);
       if (replyProblem) {
         throw new V2exApiError(replyProblem, 400, 'API_ERROR');
       }
 
+      const parsedPage = parseTopicRepliesHtml(resHtml, 1);
       const session = getWebSession();
+      const pageUser = parseWebUserFromHtml(resHtml);
+      const targetUsername = (session?.username || pageUser.username || '').trim().toLowerCase();
+      const fallbackAvatar = session?.avatar || pageUser.avatar;
+
+      const matched = extractSubmittedReplyFromHtml(
+        parsedPage.items,
+        content,
+        targetUsername,
+        fallbackAvatar,
+      );
+      if (matched) {
+        return matched;
+      }
+
+      const lastFloor = parsedPage.items[parsedPage.items.length - 1]?.floor;
       return {
         id: Date.now(),
         content,
         created: Math.floor(Date.now() / 1000),
+        floor: lastFloor ? lastFloor + 1 : undefined,
         member: {
-          username: session?.username ?? '我',
-          avatar: session?.avatar,
+          username: session?.username || pageUser.username || '我',
+          avatar: fallbackAvatar,
         },
       };
     },
