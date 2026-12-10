@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import {
   useInfiniteQuery,
   useMutation,
@@ -6,11 +7,11 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 
-import { auth, members, nodes, notifications, search, topics } from '@/api/api';
+import { auth, members, mergeHotTopics, nodes, notifications, search, topics } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
-import type { NotificationItem, PaginatedResult, Reply } from '@/api/types';
+import type { NotificationItem, PaginatedResult, Reply, TopicSummary } from '@/api/types';
 import type {
   CreateTopicParams,
   MemberActionState,
@@ -39,16 +40,120 @@ export function useCurrentMember() {
   });
 }
 
-export function useTopicsFeed(feedKey: string) {
+export interface TopicsFeedQueryResult {
+  data: InfiniteData<PaginatedResult<TopicSummary>> | undefined;
+  isLoading: boolean;
+  isRefetching: boolean;
+  isFetchingNextPage: boolean;
+  hasNextPage: boolean;
+  error: Error | null;
+  refetch: () => Promise<unknown>;
+  fetchNextPage: () => Promise<unknown>;
+}
+
+/** 仅获取今日热议官方 API v1（用于顶部轮播、搜索热帖与桌面小组件） */
+export function useHotTopicsApi(enabled = true) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.hotApi(),
+    queryFn: () => topics.hot(),
+    enabled: isHydrated && enabled,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+/** 获取网页端「最热」标签页 HTML 列表（/?tab=hot） */
+export function useHotTopicsWeb(enabled = true) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.hotWeb(),
+    queryFn: () => topics.hotWeb(),
+    enabled: isHydrated && enabled,
+    staleTime: QUERY_STALE_TIME.FEED,
+    retry: false,
+  });
+}
+
+export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   const { hasToken, isHydrated } = useAuth();
-  return useInfiniteQuery({
+  const isHotFeed = feedKey === 'hot';
+
+  const standardFeed = useInfiniteQuery({
     queryKey: v2exKeys.feed(feedKey, hasToken),
     queryFn: ({ pageParam }) => topics.feed(feedKey, pageParam),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
-    enabled: isHydrated,
+    enabled: isHydrated && !isHotFeed,
     staleTime: QUERY_STALE_TIME.FEED,
   });
+
+  const hotApiQuery = useHotTopicsApi(isHotFeed);
+  const hotWebQuery = useHotTopicsWeb(isHotFeed);
+
+  const mergedHotData = useMemo<
+    InfiniteData<PaginatedResult<TopicSummary>> | undefined
+  >(() => {
+    if (!isHotFeed) return undefined;
+    if (!hotApiQuery.data && !hotWebQuery.data) return undefined;
+
+    const apiItems = hotApiQuery.data?.items ?? [];
+    const webItems = hotWebQuery.data?.items ?? [];
+    const items = mergeHotTopics(apiItems, webItems);
+
+    return {
+      pages: [
+        {
+          items,
+          page: 1,
+          hasMore: false,
+          source: apiItems.length > 0 ? 'v1' : 'web',
+        },
+      ],
+      pageParams: [1],
+    };
+  }, [hotApiQuery.data, hotWebQuery.data, isHotFeed]);
+
+  const { refetch: refetchHotApi } = hotApiQuery;
+  const { refetch: refetchHotWeb } = hotWebQuery;
+
+  const refetchHot = useCallback(async () => {
+    const webPromise = refetchHotWeb();
+    const apiResult = await refetchHotApi();
+    if (!apiResult.data?.items?.length) {
+      await webPromise;
+    } else {
+      void webPromise;
+    }
+  }, [refetchHotApi, refetchHotWeb]);
+
+  const noopFetchNextPage = useCallback(async () => undefined, []);
+
+  if (!isHotFeed) {
+    return {
+      data: standardFeed.data,
+      isLoading: standardFeed.isLoading,
+      isRefetching: standardFeed.isRefetching,
+      isFetchingNextPage: standardFeed.isFetchingNextPage,
+      hasNextPage: Boolean(standardFeed.hasNextPage),
+      error: standardFeed.error,
+      refetch: standardFeed.refetch,
+      fetchNextPage: standardFeed.fetchNextPage,
+    };
+  }
+
+  const hasApiItems = (hotApiQuery.data?.items.length ?? 0) > 0;
+  const hasAnyItems = (mergedHotData?.pages[0]?.items.length ?? 0) > 0;
+
+  return {
+    data: mergedHotData,
+    isLoading: hasAnyItems ? false : hotApiQuery.isLoading || hotWebQuery.isLoading,
+    isRefetching: hotApiQuery.isRefetching || (!hasApiItems && hotWebQuery.isRefetching),
+    isFetchingNextPage: hasApiItems && hotWebQuery.isLoading && !hotApiQuery.isRefetching,
+    hasNextPage: false,
+    error: hasAnyItems ? null : (hotApiQuery.error ?? hotWebQuery.error ?? null),
+    refetch: refetchHot,
+    fetchNextPage: noopFetchNextPage,
+  };
 }
 
 export function useAllNodes() {

@@ -552,6 +552,18 @@ export const web = {
   },
 
   topics: {
+    /** GET /?tab=hot 网页端「最热」标签页主题列表 */
+    async hot(): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb('/?tab=hot');
+      assertNotCloudflare(html);
+      emitWebBlacklistIfPresent(html);
+      const parsed = parseWebTopicsHtml(html, 1);
+      return {
+        ...parsed,
+        hasMore: false,
+      };
+    },
+
     /** GET /recent?p=:page */
     async recent(page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/recent?p=${page}`);

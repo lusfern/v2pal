@@ -543,8 +543,8 @@ export function parseMemberRepliesHtml(html: string, page: number): MemberReplie
 }
 
 /**
- * 解析 V2EX 网页主题列表（适用于 `/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
- * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页。
+ * 解析 V2EX 网页主题列表（适用于 `/?tab=hot`、`/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
+ * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页及网页「最热」标签页解析。
  */
 export function parseWebTopicsHtml(
   html: string,
@@ -600,13 +600,17 @@ export function parseWebTopicsHtml(
     const countMatch = chunk.match(/class="count_(?:livid|orange)"[^>]*>(\d+)<\/a>/i);
     const replies = countMatch ? Number(countMatch[1]) : repliesFromHash;
 
-    const avatarMatch = chunk.match(/<img[^>]+src="([^"]+)"[^>]*class="avatar"/i);
-    const avatar = normalizeAvatarUrl(avatarMatch?.[1]);
+    const avatarTagMatch = chunk.match(/<img\b[^>]*\bclass=["'][^"']*\bavatar\b[^"']*["'][^>]*>/i);
+    const avatarSrcMatch =
+      avatarTagMatch?.[0].match(/\b(?:data-src|src)=["']([^"']+)["']/i) ??
+      chunk.match(/<img[^>]+src="([^"]+)"[^>]*class="avatar"/i);
+    const avatar = normalizeAvatarUrl(avatarSrcMatch?.[1]);
 
     const memberMatch =
       chunk.match(/<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i) ||
       chunk.match(/href="\/member\/([^"#?]+)"/i);
     const username = memberMatch?.[1];
+    const isPro = /\bclass=["'][^"']*\bbadge\b[^"']*\bpro\b[^"']*["']/i.test(chunk);
 
     const nodeMatch = chunk.match(
       /<a[^>]+class="node"[^>]+href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i,
@@ -617,7 +621,7 @@ export function parseWebTopicsHtml(
       : (defaultNode?.title ?? defaultNode?.name);
 
     const lastReplyMatch = chunk.match(
-      /最后回复来自\s*<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i,
+      /(?:最后回复来自|last reply from)\s*<strong>\s*<a[^>]+href=["']\/member\/([^"'#?]+)["']/i,
     );
     const lastReplyBy = lastReplyMatch?.[1];
 
@@ -642,7 +646,9 @@ export function parseWebTopicsHtml(
       created,
       lastTouched: created || undefined,
       lastReplyBy,
-      member: username ? { id: memberId, username, avatar } : undefined,
+      member: username
+        ? { id: memberId, username, avatar, isPro: isPro || undefined }
+        : undefined,
       node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     });
   }

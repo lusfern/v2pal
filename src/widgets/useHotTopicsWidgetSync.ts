@@ -78,12 +78,12 @@ export function useHotTopicsWidgetSync(): void {
       return;
     }
 
-    const hotKey = v2exKeys.feed('hot', hasToken);
+    const hotKey = v2exKeys.hotApi();
     const latestKey = v2exKeys.feed('latest', hasToken);
 
-    const refreshFeedIfStale = (
-      queryKey: ReturnType<typeof v2exKeys.feed>,
-      fetchFirstPage: () => Promise<PaginatedResult<TopicSummary>>,
+    const refreshIfStale = (
+      queryKey: readonly unknown[],
+      prefetch: () => Promise<unknown>,
     ) => {
       const state = queryClient.getQueryState(queryKey);
       if (state?.fetchStatus === 'fetching') {
@@ -100,13 +100,7 @@ export function useHotTopicsWidgetSync(): void {
       if (query && query.getObserversCount() > 0) {
         void queryClient.refetchQueries({ queryKey, type: 'active' });
       } else {
-        void queryClient.prefetchInfiniteQuery({
-          queryKey,
-          queryFn: fetchFirstPage,
-          initialPageParam: 1,
-          getNextPageParam: () => undefined,
-          staleTime: HOT_FOREGROUND_REFRESH_MS,
-        });
+        void prefetch();
       }
     };
 
@@ -114,8 +108,22 @@ export function useHotTopicsWidgetSync(): void {
       if (!onlineManager.isOnline()) {
         return;
       }
-      refreshFeedIfStale(hotKey, () => topics.hot());
-      refreshFeedIfStale(latestKey, () => topics.latest(1));
+      refreshIfStale(hotKey, () =>
+        queryClient.prefetchQuery({
+          queryKey: hotKey,
+          queryFn: () => topics.hot(),
+          staleTime: HOT_FOREGROUND_REFRESH_MS,
+        }),
+      );
+      refreshIfStale(latestKey, () =>
+        queryClient.prefetchInfiniteQuery({
+          queryKey: latestKey,
+          queryFn: () => topics.latest(1),
+          initialPageParam: 1,
+          getNextPageParam: () => undefined,
+          staleTime: HOT_FOREGROUND_REFRESH_MS,
+        }),
+      );
     };
 
     // 启动时兜底（例如深链直达详情页、尚未挂载首页时仍能预热缓存并同步小组件）
@@ -140,9 +148,9 @@ export function useHotTopicsWidgetSync(): void {
     if (!isHydrated || !moderationLoaded) {
       return;
     }
-    const hotKey = v2exKeys.feed('hot', hasToken);
-    const cachedHot = queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(hotKey);
-    const hotItems = cachedHot?.pages[0]?.items;
+    const hotKey = v2exKeys.hotApi();
+    const cachedHot = queryClient.getQueryData<PaginatedResult<TopicSummary>>(hotKey);
+    const hotItems = cachedHot?.items;
     if (hotItems && hotItems.length > 0) {
       syncHotTopicsToWidget(hotItems);
     }
@@ -186,9 +194,9 @@ export function useHotTopicsWidgetSync(): void {
     if (!isHydrated || !moderationLoaded || !imageServiceLoaded) {
       return;
     }
-    const hotKey = v2exKeys.feed('hot', hasToken);
-    const cached = queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(hotKey);
-    const items = cached?.pages[0]?.items;
+    const hotKey = v2exKeys.hotApi();
+    const cached = queryClient.getQueryData<PaginatedResult<TopicSummary>>(hotKey);
+    const items = cached?.items;
     if (items && items.length > 0) {
       const activeTemplate = useCustomServer
         ? urlTemplate.trim()

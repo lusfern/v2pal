@@ -10,7 +10,6 @@ import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
-import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -30,7 +29,6 @@ export function FeedTabPanel({
   onSelectTopic,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
-  const { hasToken } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
@@ -50,7 +48,7 @@ export function FeedTabPanel({
     void refetch();
 
     if (feedKey !== 'hot') {
-      const hotKey = v2exKeys.feed('hot', hasToken);
+      const hotKey = v2exKeys.hotApi();
       const hotState = queryClient.getQueryState(hotKey);
       const isFetching = hotState?.fetchStatus === 'fetching';
       const isCoolingDown =
@@ -61,7 +59,7 @@ export function FeedTabPanel({
         void queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
       }
     }
-  }, [feedKey, hasToken, queryClient, refetch]);
+  }, [feedKey, queryClient, refetch]);
 
   const topics = useMemo<TopicSummary[]>(() => {
     const all = data?.pages.flatMap((p) => p.items) ?? [];

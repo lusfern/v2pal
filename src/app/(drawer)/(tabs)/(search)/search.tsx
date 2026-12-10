@@ -19,8 +19,8 @@ import type { SearchBarCommands } from 'react-native-screens';
 
 import {
   useAllNodes,
+  useHotTopicsApi,
   useSearchTopics,
-  useTopicsFeed,
   type NodeSummary,
   type SearchSortMode,
   type TopicSummary,
@@ -178,12 +178,12 @@ export default function SearchScreen() {
     isLoading: isLoadingHotTopics,
     isRefetching: isRefetchingHotTopics,
     refetch: refetchHotTopics,
-  } = useTopicsFeed('hot');
+  } = useHotTopicsApi();
 
   const hotNodes = useMemo<NodeSummary[]>(() => allNodes.slice(0, HOT_NODES_LIMIT), [allNodes]);
 
   const hotTopics = useMemo<TopicSummary[]>(() => {
-    const items = hotTopicsData?.pages[0]?.items ?? [];
+    const items = hotTopicsData?.items ?? [];
     const seen = new Set<number>();
     return items
       .filter((item) => {

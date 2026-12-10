@@ -147,6 +147,67 @@ export const nodes = {
   },
 } as const;
 
+/**
+ * 合并官方 API v1 今日热议与网页 `/?tab=hot` 列表：
+ * - 优先保留 API 顺序与正文/节点等完整字段，避免列表顶部跳动；
+ * - 对同 ID 主题以网页数据补充回复数、最后回复人、Pro 标识与缺失字段；
+ * - 将网页端多出的最热主题按原顺序追加到末尾并去重。
+ */
+export function mergeHotTopics(
+  apiItems: TopicSummary[],
+  webItems: TopicSummary[],
+): TopicSummary[] {
+  if (webItems.length === 0) return apiItems;
+  if (apiItems.length === 0) return webItems;
+
+  const webMap = new Map<number, TopicSummary>();
+  for (const item of webItems) {
+    if (!webMap.has(item.id)) {
+      webMap.set(item.id, item);
+    }
+  }
+
+  const seen = new Set<number>();
+  const merged: TopicSummary[] = [];
+
+  for (const apiItem of apiItems) {
+    if (seen.has(apiItem.id)) continue;
+    seen.add(apiItem.id);
+
+    const webItem = webMap.get(apiItem.id);
+    if (!webItem) {
+      merged.push(apiItem);
+      continue;
+    }
+
+    const lastTouched =
+      Math.max(apiItem.lastTouched ?? 0, webItem.lastTouched ?? 0) || apiItem.lastTouched;
+
+    merged.push({
+      ...apiItem,
+      replies: Math.max(apiItem.replies, webItem.replies),
+      lastTouched,
+      lastReplyBy: webItem.lastReplyBy ?? apiItem.lastReplyBy,
+      member: apiItem.member
+        ? {
+            ...apiItem.member,
+            id: apiItem.member.id ?? webItem.member?.id,
+            avatar: apiItem.member.avatar ?? webItem.member?.avatar,
+            isPro: Boolean(apiItem.member.isPro || webItem.member?.isPro) || undefined,
+          }
+        : webItem.member,
+    });
+  }
+
+  for (const webItem of webItems) {
+    if (seen.has(webItem.id)) continue;
+    seen.add(webItem.id);
+    merged.push(webItem);
+  }
+
+  return merged;
+}
+
 export const topics = {
   /** 获取今日热议主题（API v1） */
   async hot(): Promise<PaginatedResult<TopicSummary>> {
@@ -160,6 +221,11 @@ export const topics = {
       hasMore: false,
       source: 'v1',
     };
+  },
+
+  /** 获取网页端「最热」标签页主题（HTML /?tab=hot） */
+  async hotWeb(): Promise<PaginatedResult<TopicSummary>> {
+    return web.topics.hot();
   },
 
   /** 获取最新主题（API v2 -> API v1 首页 / Web 翻页） */

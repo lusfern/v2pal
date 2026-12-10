@@ -26,7 +26,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { ScrollViewMarker } from 'react-native-screens/experimental';
 
-import { useTopicsFeed, type TopicSummary } from '@/api';
+import { useHotTopicsApi, type TopicSummary } from '@/api';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -277,7 +277,7 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const { data, isLoading, isRefetching } = useTopicsFeed('hot');
+  const { data, isLoading, isRefetching } = useHotTopicsApi();
   const { getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
 
@@ -299,7 +299,7 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   }, []);
 
   const hotTopics = useMemo<RankedHotTopic[]>(() => {
-    return (data?.pages[0]?.items ?? [])
+    return (data?.items ?? [])
       .filter(
         (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
       )
