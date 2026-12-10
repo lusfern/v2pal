@@ -42,8 +42,16 @@ const THEME_OPTIONS: { key: ThemeMode; label: string }[] = [
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors, themeMode, setThemeMode } = useAppTheme();
-  const { isAuthenticated, hasWebSession, webSession, hasToken, authMode, accountKey, logout } =
-    useAuth();
+  const {
+    isAuthenticated,
+    isHydrated,
+    hasWebSession,
+    webSession,
+    hasToken,
+    authMode,
+    accountKey,
+    logout,
+  } = useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -398,36 +406,47 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             </Pressable>
           ) : null}
 
-          {hasWebSession && !hasToken ? (
+          {isHydrated && !hasToken ? (
             <Pressable
               onPress={handlePromptApiToken}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasWebSession
+                  ? '开启高速浏览，配置官方令牌加载更稳更快'
+                  : '仅绑定官方令牌，不登录账号绑定即可提速浏览'
+              }
               style={({ pressed }) => [
                 styles.tokenPromoBtn,
                 {
-                  backgroundColor: `${colors.brand}12`,
-                  borderColor: `${colors.brand}38`,
+                  backgroundColor: colors.surface2,
+                  borderColor: colors.divider,
                   opacity: pressed ? 0.72 : 1,
                 },
               ]}
             >
-              <View style={[styles.tokenPromoIcon, { backgroundColor: `${colors.brand}1F` }]}>
-                <Ionicons name="key-outline" size={16} color={colors.brand} />
+              <View
+                style={[
+                  styles.tokenPromoIcon,
+                  { backgroundColor: colors.card, borderColor: colors.divider },
+                ]}
+              >
+                <Ionicons name="flash-outline" size={16} color={colors.textPrimary} />
               </View>
               <View style={styles.tokenPromoText}>
                 <Text
-                  style={[typography.metadata, { color: colors.brand, fontWeight: '700' }]}
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
                   numberOfLines={1}
                 >
-                  绑定 API Token（推荐）
+                  {hasWebSession ? '开启高速浏览（可选）' : '仅绑定官方令牌（可选）'}
                 </Text>
                 <Text
                   style={[styles.tokenPromoDesc, { color: colors.textSecondary }]}
-                  numberOfLines={1}
+                  numberOfLines={2}
                 >
-                  开启官方 API v2，加载更快
+                  {hasWebSession ? '配置官方令牌，加载更稳更快' : '不登录账号，绑定即可提速浏览'}
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={15} color={colors.brand} />
+              <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
             </Pressable>
           ) : null}
         </View>
@@ -675,6 +694,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },

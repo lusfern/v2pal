@@ -1324,11 +1324,11 @@ export default function SigninScreen() {
                   ]}
                 >
                   <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-                    Personal Access Token
+                    官方访问令牌（API Token）
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                    使用官方 API v2
-                    接口，支持完整分页、提醒管理与更快更稳定的数据加载（注：发新主题仍需账号登录）。
+                    不绑定也可正常浏览。配置后通过官方 API v2
+                    加载数据，速度更快更稳，并支持完整分页与提醒管理（注：发新主题仍需账号登录）。
                   </Text>
 
                   <View style={styles.tokenInputRow}>

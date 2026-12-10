@@ -28,7 +28,6 @@ import {
 } from '@/services/backgroundNotifications';
 import {
   clearAllStorage,
-  deletePrefItem,
   deleteSecureItem,
   getSecureItem,
   setSecureItem,
@@ -186,7 +185,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         await Promise.allSettled([
           deleteSecureItem(STORAGE_KEYS.TOKEN),
           deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
-          deletePrefItem(STORAGE_KEYS.TOKEN_BANNER_DISMISSED),
           clearNotificationTrackingState(),
         ]);
         setToken(null);

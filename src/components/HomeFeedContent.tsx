@@ -8,7 +8,6 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 
 import { useCurrentMember, type TopicSummary } from '@/api';
-import { ApiTokenBanner } from '@/components/ApiTokenBanner';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -16,7 +15,6 @@ import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { spacing } from '@/theme/tokens';
 
 interface HomeFeedContentProps {
   mode?: 'screen' | 'split-primary';
@@ -106,32 +104,27 @@ export function HomeFeedContent({
   );
 
   const feedBody = (
-    <>
-      <View style={{ backgroundColor: colors.card }}>
-        <ApiTokenBanner dismissible style={styles.tokenBanner} />
-      </View>
-      <Tabs.Container
-        key={tabsSignature}
-        lazy
-        renderHeader={renderHeader}
-        renderTabBar={renderTabBar}
-        headerBackgroundColor={colors.card}
-        headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
-        onTabChange={() => {
-          void Haptics.selectionAsync();
-        }}
-      >
-        {tabs.map((tab) => (
-          <Tabs.Tab key={tab.key} name={tab.key} label={tab.label}>
-            <FeedTabPanel
-              feedKey={tab.key}
-              selectedTopicId={isSplitPrimary ? selectedTopicId : null}
-              onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
-            />
-          </Tabs.Tab>
-        ))}
-      </Tabs.Container>
-    </>
+    <Tabs.Container
+      key={tabsSignature}
+      lazy
+      renderHeader={renderHeader}
+      renderTabBar={renderTabBar}
+      headerBackgroundColor={colors.card}
+      headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
+      onTabChange={() => {
+        void Haptics.selectionAsync();
+      }}
+    >
+      {tabs.map((tab) => (
+        <Tabs.Tab key={tab.key} name={tab.key} label={tab.label}>
+          <FeedTabPanel
+            feedKey={tab.key}
+            selectedTopicId={isSplitPrimary ? selectedTopicId : null}
+            onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
+          />
+        </Tabs.Tab>
+      ))}
+    </Tabs.Container>
   );
 
   if (isSplitPrimary) {
@@ -341,11 +334,6 @@ const styles = StyleSheet.create({
   headerContainer: {
     shadowOpacity: 0,
     elevation: 0,
-  },
-  tokenBanner: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs,
   },
   tabBarRow: {
     flexDirection: 'row',
