@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { HOME_FEED_TABS, type FeedTabConfig } from '@/api';
+import {
+  HOME_FEED_TABS,
+  V2EX_SECTION_TAB_NAMES,
+  type FeedTabConfig,
+  type V2exSectionTabName,
+} from '@/api';
 import { useAuth } from '@/store/AuthProvider';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 
@@ -35,29 +40,88 @@ function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
     ) {
       continue;
     }
-    if (candidate.type !== 'latest' && candidate.type !== 'hot' && candidate.type !== 'node') {
+    const rawType = candidate.type as string | undefined;
+
+    if (rawType === 'latest') {
+      const key = 'latest';
+      if (seen.has(key)) continue;
+      seen.add(key);
+      valid.push({
+        key,
+        label: candidate.label,
+        type: 'latest',
+      });
       continue;
     }
-    if (
-      candidate.type === 'node' &&
-      (!candidate.nodeName || typeof candidate.nodeName !== 'string')
-    ) {
+
+    if (rawType === 'hot') {
+      const key = 'hot';
+      if (seen.has(key)) continue;
+      seen.add(key);
+      valid.push({
+        key,
+        label: candidate.label,
+        type: 'hot',
+        tabName: 'hot',
+      });
+      continue;
+    }
+
+    if (rawType === 'all' || rawType === 'tab') {
+      const rawTabName =
+        rawType === 'all'
+          ? 'all'
+          : typeof candidate.tabName === 'string' && candidate.tabName.trim()
+            ? candidate.tabName.trim()
+            : candidate.key.startsWith('tab:')
+              ? candidate.key.slice(4).trim()
+              : '';
+      if (!V2EX_SECTION_TAB_NAMES.has(rawTabName)) {
+        continue;
+      }
+      if (rawTabName === 'hot') {
+        const key = 'hot';
+        if (seen.has(key)) continue;
+        seen.add(key);
+        valid.push({
+          key,
+          label: candidate.label,
+          type: 'hot',
+          tabName: 'hot',
+        });
+        continue;
+      }
+      const key = `tab:${rawTabName}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      valid.push({
+        key,
+        label: candidate.label,
+        type: 'tab',
+        tabName: rawTabName as V2exSectionTabName,
+      });
+      continue;
+    }
+
+    if (rawType !== 'node') {
+      continue;
+    }
+    if (!candidate.nodeName || typeof candidate.nodeName !== 'string' || !candidate.nodeName.trim()) {
       continue;
     }
     // 旧版本误把网站分类标识 creative 当作节点名；分享创造的节点名是 create。
     const isLegacyCreative =
-      candidate.type === 'node' &&
-      (candidate.key === 'node:creative' || candidate.nodeName === 'creative');
-    const key = isLegacyCreative ? 'node:create' : candidate.key;
-    const nodeName = isLegacyCreative ? 'create' : candidate.nodeName;
+      candidate.key === 'node:creative' || candidate.nodeName === 'creative';
+    const nodeName = isLegacyCreative ? 'create' : candidate.nodeName.trim();
+    const key = `node:${nodeName}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
     valid.push({
       key,
       label: candidate.label,
-      type: candidate.type,
-      nodeName: candidate.type === 'node' ? nodeName : undefined,
+      type: 'node',
+      nodeName,
     });
   }
 

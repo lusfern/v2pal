@@ -543,8 +543,8 @@ export function parseMemberRepliesHtml(html: string, page: number): MemberReplie
 }
 
 /**
- * 解析 V2EX 网页主题列表（适用于 `/?tab=hot`、`/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
- * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页及网页「最热」标签页解析。
+ * 解析 V2EX 网页主题列表（适用于 `/?tab=<tab>`、`/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
+ * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页及网页首页标签页（如 `hot`、`all`）解析。
  */
 export function parseWebTopicsHtml(
   html: string,

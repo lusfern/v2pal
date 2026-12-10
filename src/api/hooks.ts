@@ -76,10 +76,20 @@ export function useHotTopicsWeb(enabled = true) {
 
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   const { hasToken, isHydrated } = useAuth();
-  const isHotFeed = feedKey === 'hot';
+  const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
+  const sectionTabName = !isHotFeed
+    ? feedKey === 'all'
+      ? 'all'
+      : feedKey.startsWith('tab:')
+        ? feedKey.slice(4)
+        : null
+    : null;
+  const standardQueryKey = sectionTabName
+    ? v2exKeys.sectionTab(sectionTabName)
+    : v2exKeys.feed(feedKey, hasToken);
 
   const standardFeed = useInfiniteQuery({
-    queryKey: v2exKeys.feed(feedKey, hasToken),
+    queryKey: standardQueryKey,
     queryFn: ({ pageParam }) => topics.feed(feedKey, pageParam),
     initialPageParam: 1,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),

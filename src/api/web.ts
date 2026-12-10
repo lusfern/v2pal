@@ -129,6 +129,7 @@ interface Sov2exResponse {
 }
 
 const SEARCH_PAGE_SIZE = 20;
+const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
 
 function isCloudflareChallenge(html: string): boolean {
   return (
@@ -552,16 +553,33 @@ export const web = {
   },
 
   topics: {
-    /** GET /?tab=hot 网页端「最热」标签页主题列表 */
-    async hot(): Promise<PaginatedResult<TopicSummary>> {
-      const html = await requestWeb('/?tab=hot');
+    /** GET /?tab=:tab 网页端首页板块主题列表（tech / creative / play / apple / jobs / deals / city / hot / all / r2 / nodes / members） */
+    async tab(tab: string): Promise<PaginatedResult<TopicSummary>> {
+      const normalizedTab = tab.trim();
+      if (AUTH_REQUIRED_SECTION_TABS.has(normalizedTab) && !hasWebSession()) {
+        throw new V2exApiError('查看该板块需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
+      }
+      const html = await requestWeb(`/?tab=${encodeURIComponent(normalizedTab)}`);
       assertNotCloudflare(html);
+      if (AUTH_REQUIRED_SECTION_TABS.has(normalizedTab)) {
+        assertWebLoggedIn(html);
+      }
       emitWebBlacklistIfPresent(html);
       const parsed = parseWebTopicsHtml(html, 1);
       return {
         ...parsed,
         hasMore: false,
       };
+    },
+
+    /** GET /?tab=hot 网页端「最热」标签页主题列表 */
+    async hot(): Promise<PaginatedResult<TopicSummary>> {
+      return web.topics.tab('hot');
+    },
+
+    /** GET /?tab=all 网页端「全部」标签页主题列表 */
+    async all(): Promise<PaginatedResult<TopicSummary>> {
+      return web.topics.tab('all');
     },
 
     /** GET /recent?p=:page */

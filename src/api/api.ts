@@ -228,6 +228,16 @@ export const topics = {
     return web.topics.hot();
   },
 
+  /** 获取网页端「全部」标签页主题（HTML /?tab=all） */
+  async all(): Promise<PaginatedResult<TopicSummary>> {
+    return web.topics.all();
+  },
+
+  /** 获取网页端首页板块主题列表（HTML /?tab=:tabName） */
+  async tab(tabName: string): Promise<PaginatedResult<TopicSummary>> {
+    return web.topics.tab(tabName);
+  },
+
   /** 获取最新主题（API v2 -> API v1 首页 / Web 翻页） */
   async latest(page = 1): Promise<PaginatedResult<TopicSummary>> {
     if (hasApiToken()) {
@@ -262,13 +272,19 @@ export const topics = {
     }
   },
 
-  /** 按 feedKey 获取首页信息流（'hot' | 'latest' | 'node:<name>'） */
+  /** 按 feedKey 获取首页信息流（'latest' | 'hot' | 'tab:<tabName>' | 'node:<nodeName>'） */
   feed(feedKey: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
-    if (feedKey === 'hot') {
+    if (feedKey === 'hot' || feedKey === 'tab:hot') {
       return topics.hot();
     }
     if (feedKey === 'latest') {
       return topics.latest(page);
+    }
+    if (feedKey === 'all') {
+      return topics.tab('all');
+    }
+    if (feedKey.startsWith('tab:')) {
+      return topics.tab(feedKey.slice(4));
     }
     const nodeName = feedKey.startsWith('node:') ? feedKey.slice(5) : feedKey;
     return nodes.topics(nodeName, page);

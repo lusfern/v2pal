@@ -5,7 +5,7 @@ import { RefreshControl, StyleSheet } from 'react-native';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTopicsFeed, v2exKeys, type TopicSummary } from '@/api';
+import { useTopicsFeed, V2exApiError, v2exKeys, type TopicSummary } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { TopicCard } from '@/components/TopicCard';
@@ -47,7 +47,7 @@ export function FeedTabPanel({
   const handleRefresh = useCallback(() => {
     void refetch();
 
-    if (feedKey !== 'hot') {
+    if (feedKey !== 'hot' && feedKey !== 'tab:hot') {
       const hotKey = v2exKeys.hotApi();
       const hotState = queryClient.getQueryState(hotKey);
       const isFetching = hotState?.fetchStatus === 'fetching';
@@ -127,13 +127,23 @@ export function FeedTabPanel({
         isLoading || isRefetching ? (
           <TopicListSkeleton count={6} />
         ) : error ? (
-          <EmptyState
-            icon="cloud-offline-outline"
-            title="加载失败"
-            description={error instanceof Error ? error.message : '请检查网络后重试'}
-            actionLabel="重新加载"
-            onAction={() => void refetch()}
-          />
+          error instanceof V2exApiError && error.code === 'UNAUTHORIZED' ? (
+            <EmptyState
+              icon="globe-outline"
+              title="需要网页登录"
+              description={error.message}
+              actionLabel="前往网页登录"
+              onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
+            />
+          ) : (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="加载失败"
+              description={error instanceof Error ? error.message : '请检查网络后重试'}
+              actionLabel="重新加载"
+              onAction={() => void refetch()}
+            />
+          )
         ) : (
           <EmptyState icon="newspaper-outline" title="暂无主题" description="稍后下拉刷新试试" />
         )

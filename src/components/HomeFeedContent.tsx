@@ -354,7 +354,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabItem: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
   },
   tabLabel: {
     fontSize: 14,

@@ -10,24 +10,77 @@ export const ENABLE_MULTI_ACCOUNT = false;
 /** 功能开关：发帖/回复图片上传（Imgur 图床） */
 export const ENABLE_IMAGE_UPLOAD = true;
 
+export type V2exSectionTabName =
+  | 'tech'
+  | 'creative'
+  | 'play'
+  | 'apple'
+  | 'jobs'
+  | 'deals'
+  | 'city'
+  | 'hot'
+  | 'all'
+  | 'r2'
+  | 'nodes'
+  | 'members';
+
+export const V2EX_SECTION_TAB_NAMES: ReadonlySet<string> = new Set<V2exSectionTabName>([
+  'tech',
+  'creative',
+  'play',
+  'apple',
+  'jobs',
+  'deals',
+  'city',
+  'hot',
+  'all',
+  'r2',
+  'nodes',
+  'members',
+]);
+
 export interface FeedTabConfig {
   key: string;
   label: string;
-  type: 'latest' | 'hot' | 'node';
+  type: 'latest' | 'hot' | 'tab' | 'node';
+  tabName?: V2exSectionTabName;
   nodeName?: string;
 }
 
+export const LATEST_FEED_TAB: FeedTabConfig = {
+  key: 'latest',
+  label: '最新',
+  type: 'latest',
+};
+
+/** V2EX 网页端首页板块（通过 HTML /?tab=<tabName> 获取；最热优先合并 API v1） */
+export const V2EX_SECTION_TABS: FeedTabConfig[] = [
+  { key: 'tab:all', label: '全部', type: 'tab', tabName: 'all' },
+  { key: 'hot', label: '最热', type: 'hot', tabName: 'hot' },
+  { key: 'tab:tech', label: '技术', type: 'tab', tabName: 'tech' },
+  { key: 'tab:creative', label: '创意', type: 'tab', tabName: 'creative' },
+  { key: 'tab:play', label: '好玩', type: 'tab', tabName: 'play' },
+  { key: 'tab:apple', label: 'Apple', type: 'tab', tabName: 'apple' },
+  { key: 'tab:jobs', label: '酷工作', type: 'tab', tabName: 'jobs' },
+  { key: 'tab:deals', label: '交易', type: 'tab', tabName: 'deals' },
+  { key: 'tab:city', label: '城市', type: 'tab', tabName: 'city' },
+  { key: 'tab:r2', label: 'R2', type: 'tab', tabName: 'r2' },
+  { key: 'tab:nodes', label: '节点', type: 'tab', tabName: 'nodes' },
+  { key: 'tab:members', label: '关注', type: 'tab', tabName: 'members' },
+];
+
 export const HOME_FEED_TABS: FeedTabConfig[] = [
-  { key: 'latest', label: '最新', type: 'latest' },
-  { key: 'hot', label: '最热', type: 'hot' },
-  { key: 'node:tech', label: '技术', type: 'node', nodeName: 'tech' },
-  { key: 'node:create', label: '创意', type: 'node', nodeName: 'create' },
-  { key: 'node:apple', label: 'Apple', type: 'node', nodeName: 'apple' },
-  { key: 'node:play', label: '好玩', type: 'node', nodeName: 'play' },
+  { key: 'tab:all', label: '全部', type: 'tab', tabName: 'all' },
+  LATEST_FEED_TAB,
+  { key: 'hot', label: '最热', type: 'hot', tabName: 'hot' },
+  { key: 'tab:tech', label: '技术', type: 'tab', tabName: 'tech' },
+  { key: 'tab:creative', label: '创意', type: 'tab', tabName: 'creative' },
+  { key: 'tab:play', label: '好玩', type: 'tab', tabName: 'play' },
+  { key: 'tab:apple', label: 'Apple', type: 'tab', tabName: 'apple' },
+  { key: 'tab:jobs', label: '酷工作', type: 'tab', tabName: 'jobs' },
+  { key: 'tab:deals', label: '交易', type: 'tab', tabName: 'deals' },
+  { key: 'tab:city', label: '城市', type: 'tab', tabName: 'city' },
   { key: 'node:qna', label: '问与答', type: 'node', nodeName: 'qna' },
-  { key: 'node:jobs', label: '酷工作', type: 'node', nodeName: 'jobs' },
-  { key: 'node:deals', label: '交易', type: 'node', nodeName: 'deals' },
-  { key: 'node:share', label: '分享', type: 'node', nodeName: 'share' },
 ];
 
 export const QUERY_STALE_TIME = {

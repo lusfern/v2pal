@@ -25,16 +25,58 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { HOME_FEED_TABS, useAllNodes, type FeedTabConfig, type NodeSummary } from '@/api';
+import {
+  HOME_FEED_TABS,
+  LATEST_FEED_TAB,
+  V2EX_SECTION_TABS,
+  useAllNodes,
+  type FeedTabConfig,
+  type NodeSummary,
+} from '@/api';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
+import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
+import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 
-const BUILTIN_TABS: FeedTabConfig[] = HOME_FEED_TABS.filter((t) => t.type !== 'node');
-const ROW_HEIGHT = 54;
+const ALL_CHANNEL_TABS: FeedTabConfig[] = [LATEST_FEED_TAB, ...V2EX_SECTION_TABS];
+const WEB_LOGIN_REQUIRED_TABS = new Set(['nodes', 'members']);
+const MAX_SAVED_SEARCHED_NODES = 20;
+const ROW_HEIGHT = 48;
 const SPRING_CONFIG = { damping: 24, stiffness: 280, mass: 0.8 };
+
+interface SavedSearchedNode {
+  name: string;
+  title: string;
+}
+
+function parseSavedSearchedNodes(raw: string | null): SavedSearchedNode[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const items: SavedSearchedNode[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue;
+      const candidate = entry as Partial<SavedSearchedNode>;
+      const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const title =
+        typeof candidate.title === 'string' && candidate.title.trim()
+          ? candidate.title.trim()
+          : name;
+      items.push({ name, title });
+      if (items.length >= MAX_SAVED_SEARCHED_NODES) break;
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
 
 function buildPositionsMap(list: FeedTabConfig[]): Record<string, number> {
   const map: Record<string, number> = {};
@@ -176,13 +218,13 @@ function DraggableTabRow({
 
       <View style={styles.tabMeta}>
         <Text
-          style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
+          style={[typography.body, styles.tabTitle, { color: colors.textPrimary, fontWeight: '600' }]}
           numberOfLines={1}
         >
           {tab.label}
         </Text>
         <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
-          {tab.type === 'node' ? `/go/${tab.nodeName}` : '系统频道'}
+          {tab.type === 'node' ? '节点' : '板块'}
         </Text>
       </View>
 
@@ -199,12 +241,26 @@ export default function EditTabsScreen() {
   const { colors } = useAppTheme();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
+  const { hasWebSession, accountKey } = useAuth();
   const { tabs, saveTabs } = useHomeTabs();
   const { data: allNodes = [], isLoading: isLoadingNodes } = useAllNodes();
 
   const [draftTabs, setDraftTabs] = useState<FeedTabConfig[]>(tabs);
+  const [savedSearchedNodes, setSavedSearchedNodes] = useState<SavedSearchedNode[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const raw = await getScopedPrefItem(STORAGE_KEYS.SEARCHED_TAB_NODES, accountKey);
+      if (!active) return;
+      setSavedSearchedNodes(parseSavedSearchedNodes(raw));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [accountKey]);
 
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const searchSectionYRef = useRef(0);
@@ -237,16 +293,53 @@ export default function EditTabsScreen() {
   const selectedKeys = useMemo(() => new Set(draftTabs.map((t) => t.key)), [draftTabs]);
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
-  const availableBuiltins = useMemo(
-    () => BUILTIN_TABS.filter((t) => !selectedKeys.has(t.key)),
-    [selectedKeys],
+  const availableSections = useMemo(
+    () =>
+      ALL_CHANNEL_TABS.filter((t) => {
+        if (selectedKeys.has(t.key)) return false;
+        if (trimmedQuery.length === 0) return true;
+        return (
+          t.label.toLowerCase().includes(trimmedQuery) ||
+          (t.tabName ?? t.key).toLowerCase().includes(trimmedQuery)
+        );
+      }),
+    [selectedKeys, trimmedQuery],
   );
+
+  const nodeTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const node of allNodes as NodeSummary[]) {
+      if (node.name) {
+        map.set(node.name, node.title || node.name);
+      }
+    }
+    return map;
+  }, [allNodes]);
 
   const suggestedNodes = useMemo<FeedTabConfig[]>(() => {
     const result: FeedTabConfig[] = [];
     const seen = new Set<string>(selectedKeys);
 
     if (trimmedQuery.length > 0) {
+      for (const saved of savedSearchedNodes) {
+        const key = `node:${saved.name}`;
+        if (seen.has(key)) continue;
+        const title = nodeTitleMap.get(saved.name) ?? saved.title;
+        if (
+          title.toLowerCase().includes(trimmedQuery) ||
+          saved.name.toLowerCase().includes(trimmedQuery)
+        ) {
+          seen.add(key);
+          result.push({
+            key,
+            label: title,
+            type: 'node',
+            nodeName: saved.name,
+          });
+          if (result.length >= 40) return result;
+        }
+      }
+
       for (const node of allNodes) {
         const key = `node:${node.name}`;
         if (seen.has(key)) continue;
@@ -267,6 +360,18 @@ export default function EditTabsScreen() {
       return result;
     }
 
+    for (const saved of savedSearchedNodes) {
+      const key = `node:${saved.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({
+        key,
+        label: nodeTitleMap.get(saved.name) ?? saved.title,
+        type: 'node',
+        nodeName: saved.name,
+      });
+    }
+
     for (const preset of HOME_FEED_TABS) {
       if (preset.type === 'node' && !seen.has(preset.key)) {
         seen.add(preset.key);
@@ -274,6 +379,7 @@ export default function EditTabsScreen() {
       }
     }
 
+    const maxVisible = Math.max(30, savedSearchedNodes.length + 20);
     for (const node of allNodes as NodeSummary[]) {
       const key = `node:${node.name}`;
       if (seen.has(key)) continue;
@@ -284,11 +390,11 @@ export default function EditTabsScreen() {
         type: 'node',
         nodeName: node.name,
       });
-      if (result.length >= 30) break;
+      if (result.length >= maxVisible) break;
     }
 
     return result;
-  }, [allNodes, selectedKeys, trimmedQuery]);
+  }, [allNodes, nodeTitleMap, savedSearchedNodes, selectedKeys, trimmedQuery]);
 
   const handleDragStart = useCallback(() => {
     setIsDragging(true);
@@ -318,15 +424,56 @@ export default function EditTabsScreen() {
     [draftTabs.length],
   );
 
+  const recordSearchedNode = useCallback(
+    (nodeName: string, label: string) => {
+      setSavedSearchedNodes((prev) => {
+        const next: SavedSearchedNode[] = [
+          { name: nodeName, title: label || nodeName },
+          ...prev.filter((item) => item.name !== nodeName),
+        ].slice(0, MAX_SAVED_SEARCHED_NODES);
+        void setScopedPrefItem(STORAGE_KEYS.SEARCHED_TAB_NODES, accountKey, JSON.stringify(next));
+        return next;
+      });
+    },
+    [accountKey],
+  );
+
   const handleAdd = (tab: FeedTabConfig) => {
     if (selectedKeys.has(tab.key)) return;
+    if (tab.type === 'node' && tab.nodeName && trimmedQuery.length > 0) {
+      recordSearchedNode(tab.nodeName, tab.label);
+    }
     void Haptics.selectionAsync();
     setDraftTabs((prev) => [...prev, tab]);
   };
 
+  const handlePromptWebLogin = (tab: FeedTabConfig) => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    Alert.alert(
+      '需要网页登录',
+      `「${tab.label}」板块需要完成 V2EX 网页登录后才能使用，是否前往登录？`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '前往网页登录',
+          onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+        },
+      ],
+    );
+  };
+
   const handleReset = () => {
-    void Haptics.selectionAsync();
-    setDraftTabs(HOME_FEED_TABS);
+    Alert.alert('恢复默认标签', '确定要将首页标签恢复为默认配置吗？', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '恢复默认',
+        style: 'destructive',
+        onPress: () => {
+          void Haptics.selectionAsync();
+          setDraftTabs(HOME_FEED_TABS);
+        },
+      },
+    ]);
   };
 
   const handleSave = async () => {
@@ -414,7 +561,7 @@ export default function EditTabsScreen() {
           }}
         >
           <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-            添加节点标签
+            添加板块与节点
           </Text>
         </View>
 
@@ -432,7 +579,7 @@ export default function EditTabsScreen() {
             onBlur={() => {
               isSearchFocusedRef.current = false;
             }}
-            placeholder="搜索全部 V2EX 节点名称或英文标识..."
+            placeholder="搜索板块或 V2EX 节点名称 / 英文标识..."
             placeholderTextColor={colors.textTertiary}
             autoCapitalize="none"
             autoCorrect={false}
@@ -446,27 +593,58 @@ export default function EditTabsScreen() {
           ) : null}
         </View>
 
-        {availableBuiltins.length > 0 && trimmedQuery.length === 0 ? (
-          <View style={styles.chipWrap}>
-            {availableBuiltins.map((tab) => (
-              <Pressable
-                key={tab.key}
-                onPress={() => handleAdd(tab)}
-                style={({ pressed }) => [
-                  styles.chip,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.brand,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <Ionicons name="add" size={15} color={colors.brand} />
-                <Text style={[styles.chipText, { color: colors.brand }]}>{tab.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+        {availableSections.length > 0 ? (
+          <>
+            <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+              板块（网页分类）
+            </Text>
+            <View style={styles.chipWrap}>
+              {availableSections.map((tab) => {
+                const requiresWebLogin = Boolean(
+                  tab.tabName && WEB_LOGIN_REQUIRED_TABS.has(tab.tabName) && !hasWebSession,
+                );
+                const hint = trimmedQuery.length > 0 ? (tab.tabName ?? tab.key) : null;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() =>
+                      requiresWebLogin ? handlePromptWebLogin(tab) : handleAdd(tab)
+                    }
+                    style={({ pressed }) => [
+                      styles.chip,
+                      {
+                        backgroundColor: requiresWebLogin ? colors.surface2 : colors.card,
+                        borderColor: requiresWebLogin ? colors.divider : colors.brand,
+                        opacity: pressed ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="add"
+                      size={15}
+                      color={requiresWebLogin ? colors.textTertiary : colors.brand}
+                    />
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: requiresWebLogin ? colors.textTertiary : colors.brand },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                    {hint ? (
+                      <Text style={[styles.chipSub, { color: colors.textTertiary }]}>{hint}</Text>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
         ) : null}
+
+        <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+          节点（/go/ 节点）
+        </Text>
 
         {isLoadingNodes && suggestedNodes.length === 0 ? (
           <View style={styles.loadingRow}>
@@ -556,7 +734,12 @@ const styles = StyleSheet.create({
   },
   tabMeta: {
     flex: 1,
-    gap: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  tabTitle: {
+    flexShrink: 1,
   },
   removeBtn: {
     width: 30,
