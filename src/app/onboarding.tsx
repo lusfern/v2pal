@@ -248,16 +248,22 @@ export default function OnboardingScreen() {
   };
 
   return (
-    <SafeScreen>
+    <SafeScreen style={Platform.OS === 'android' ? styles.androidSheetScreen : undefined}>
       <Stack.Screen
-        options={{
-          title: '',
-          headerTransparent: true,
-          headerStyle: { backgroundColor: 'transparent' },
-          headerShadowVisible: false,
-        }}
+        options={
+          Platform.OS === 'android'
+            ? {
+                headerShown: false,
+              }
+            : {
+                title: '',
+                headerTransparent: true,
+                headerStyle: { backgroundColor: 'transparent' },
+                headerShadowVisible: false,
+              }
+        }
       />
-      {step === 1 ? (
+      {step === 1 && Platform.OS !== 'android' ? (
         <HeaderToolbar
           placement="left"
           items={[
@@ -289,12 +295,48 @@ export default function OnboardingScreen() {
       <View style={styles.root} onLayout={markReadyOnce}>
         <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} />
 
+        {Platform.OS === 'android' ? (
+          <View style={styles.androidSheetHeader}>
+            <View style={[styles.androidGrabber, { backgroundColor: colors.divider }]} />
+            <View style={styles.androidHeaderRow}>
+              {step === 1 ? (
+                <Pressable
+                  onPress={() => goToStep(0)}
+                  accessibilityRole="button"
+                  accessibilityLabel="上一步"
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.androidHeaderBtn,
+                    { opacity: pressed ? 0.6 : 1 },
+                  ]}
+                >
+                  <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
+                </Pressable>
+              ) : (
+                <View style={styles.androidHeaderBtn} />
+              )}
+              <Pressable
+                onPress={() => void handleFinish('skip')}
+                accessibilityRole="button"
+                accessibilityLabel="关闭"
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.androidHeaderBtn,
+                  { opacity: pressed ? 0.6 : 1 },
+                ]}
+              >
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
-            Platform.OS === 'android' ? { paddingTop: insets.top + 48 } : null,
+            Platform.OS === 'android' ? styles.androidScrollContent : null,
           ]}
           contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
@@ -358,62 +400,64 @@ export default function OnboardingScreen() {
                     ) : null}
                   </View>
 
-                  <View style={styles.hexRow}>
-                    <View
-                      style={[
-                        styles.hexInputWrap,
-                        {
-                          backgroundColor: colors.surface2,
-                          borderColor: colors.divider,
-                        },
-                      ]}
-                    >
+                  {Platform.OS !== 'android' ? (
+                    <View style={styles.hexRow}>
                       <View
                         style={[
-                          styles.hexDot,
+                          styles.hexInputWrap,
                           {
-                            backgroundColor: parsedHexPreview ?? colors.brand,
+                            backgroundColor: colors.surface2,
                             borderColor: colors.divider,
                           },
                         ]}
-                      />
-                      <TextInput
-                        value={hexInput}
-                        onChangeText={setHexInput}
-                        placeholder="#FF4500"
-                        placeholderTextColor={colors.textTertiary}
-                        autoCapitalize="characters"
-                        autoCorrect={false}
-                        maxLength={7}
-                        returnKeyType="done"
-                        onSubmitEditing={handleApplyHexColor}
-                        style={[styles.hexInput, { color: colors.textPrimary }]}
-                      />
-                    </View>
-                    <Pressable
-                      onPress={handleApplyHexColor}
-                      disabled={!canApplyHex}
-                      style={({ pressed }) => [
-                        styles.hexApplyBtn,
-                        {
-                          backgroundColor: canApplyHex
-                            ? pressed
-                              ? colors.brandPressed
-                              : colors.brand
-                            : colors.surface2,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          typography.nodePill,
-                          { color: canApplyHex ? '#FFFFFF' : colors.textTertiary },
+                      >
+                        <View
+                          style={[
+                            styles.hexDot,
+                            {
+                              backgroundColor: parsedHexPreview ?? colors.brand,
+                              borderColor: colors.divider,
+                            },
+                          ]}
+                        />
+                        <TextInput
+                          value={hexInput}
+                          onChangeText={setHexInput}
+                          placeholder="#FF4500"
+                          placeholderTextColor={colors.textTertiary}
+                          autoCapitalize="characters"
+                          autoCorrect={false}
+                          maxLength={7}
+                          returnKeyType="done"
+                          onSubmitEditing={handleApplyHexColor}
+                          style={[styles.hexInput, { color: colors.textPrimary }]}
+                        />
+                      </View>
+                      <Pressable
+                        onPress={handleApplyHexColor}
+                        disabled={!canApplyHex}
+                        style={({ pressed }) => [
+                          styles.hexApplyBtn,
+                          {
+                            backgroundColor: canApplyHex
+                              ? pressed
+                                ? colors.brandPressed
+                                : colors.brand
+                              : colors.surface2,
+                          },
                         ]}
                       >
-                        应用
-                      </Text>
-                    </Pressable>
-                  </View>
+                        <Text
+                          style={[
+                            typography.nodePill,
+                            { color: canApplyHex ? '#FFFFFF' : colors.textTertiary },
+                          ]}
+                        >
+                          应用
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -725,8 +769,38 @@ export default function OnboardingScreen() {
 }
 
 const styles = StyleSheet.create({
+  androidSheetScreen: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+  },
   root: {
     flex: 1,
+  },
+  androidSheetHeader: {
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+    alignItems: 'center',
+  },
+  androidGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    marginBottom: spacing.xs,
+  },
+  androidHeaderRow: {
+    width: '100%',
+    height: 36,
+    paddingHorizontal: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  androidHeaderBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   scroll: {
     flex: 1,
@@ -735,6 +809,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: Platform.OS === 'ios' ? 24 : spacing.md,
     paddingBottom: spacing.xxl,
+  },
+  androidScrollContent: {
+    paddingTop: spacing.xs,
   },
   contentColumn: {
     width: '100%',

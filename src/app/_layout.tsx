@@ -146,10 +146,21 @@ function RootNavigator() {
           name="onboarding"
           options={{
             title: '',
-            presentation: 'modal',
-            headerTransparent: true,
-            headerStyle: { backgroundColor: 'transparent' },
-            headerShadowVisible: false,
+            ...(Platform.OS === 'android'
+              ? {
+                  presentation: 'formSheet',
+                  headerShown: false,
+                  sheetAllowedDetents: [0.92],
+                  sheetCornerRadius: 24,
+                  sheetLargestUndimmedDetentIndex: 'none',
+                  contentStyle: { backgroundColor: colors.canvas },
+                }
+              : {
+                  presentation: 'modal',
+                  headerTransparent: true,
+                  headerStyle: { backgroundColor: 'transparent' },
+                  headerShadowVisible: false,
+                }),
           }}
         />
         <Stack.Screen
