@@ -3,7 +3,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -25,17 +25,10 @@ import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NodeCategoryKey =
-  | 'hot'
-  | 'favorites'
-  | 'tech'
-  | 'creative'
-  | 'apple'
-  | 'play'
-  | 'life'
-  | 'city'
-  | 'all';
+  'hot' | 'favorites' | 'tech' | 'creative' | 'apple' | 'play' | 'life' | 'city' | 'all';
 
 const NODE_CATEGORIES: FilterPillOption[] = [
   { key: 'hot', label: '热门' },
@@ -287,10 +280,16 @@ export function NodesListContent({
     setVisibleCount(NODES_PAGE_SIZE);
   }, []);
 
-  const handleSelectCategory = useCallback((key: string) => {
-    setCategory(key as NodeCategoryKey);
-    setVisibleCount(NODES_PAGE_SIZE);
-  }, []);
+  const handleSelectCategory = useCallback(
+    (key: string) => {
+      setCategory(key as NodeCategoryKey);
+      setVisibleCount(NODES_PAGE_SIZE);
+      if (!isSplitPrimary) {
+        scheduleTabBarScrollSync();
+      }
+    },
+    [isSplitPrimary],
+  );
 
   const displayedNodes = useMemo<NodeSummary[]>(() => {
     if (trimmedQuery.length > 0) {
@@ -309,9 +308,7 @@ export function NodesListContent({
           (node.title.toLowerCase().includes(trimmedQuery) ||
             node.name.toLowerCase().includes(trimmedQuery)),
       );
-      return extraFavorites.length > 0
-        ? [...matchedFromAll, ...extraFavorites]
-        : matchedFromAll;
+      return extraFavorites.length > 0 ? [...matchedFromAll, ...extraFavorites] : matchedFromAll;
     }
 
     if (category === 'favorites') {
@@ -339,6 +336,15 @@ export function NodesListContent({
     [displayedNodes, visibleCount],
   );
   const hasMoreNodes = visibleNodes.length < displayedNodes.length;
+
+  const hadVisibleNodesRef = useRef(visibleNodes.length > 0);
+  useEffect(() => {
+    const hasNodes = visibleNodes.length > 0;
+    if (!isSplitPrimary && hasNodes && !hadVisibleNodesRef.current) {
+      scheduleTabBarScrollSync();
+    }
+    hadVisibleNodesRef.current = hasNodes;
+  }, [isSplitPrimary, visibleNodes.length]);
 
   const handleLoadMore = useCallback(() => {
     if (hasMoreNodes) {
@@ -523,7 +529,9 @@ export function NodesListContent({
         <EmptyState
           icon="cloud-offline-outline"
           title="加载已关注节点失败"
-          description={favoritesError instanceof Error ? favoritesError.message : '请检查网络后重试'}
+          description={
+            favoritesError instanceof Error ? favoritesError.message : '请检查网络后重试'
+          }
           actionLabel="重试"
           onAction={() => void refetchFavorites()}
         />

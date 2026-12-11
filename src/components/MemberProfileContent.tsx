@@ -50,6 +50,7 @@ import {
   showReportReasonSheet,
 } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const PROFILE_HEADER_HEIGHT = 116;
 
@@ -620,6 +621,9 @@ export function MemberProfileContent({
       headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
       onTabChange={() => {
         void Haptics.selectionAsync();
+        if (isSelf) {
+          scheduleTabBarScrollSync();
+        }
       }}
     >
       <Tabs.Tab name="topics" label={topicsLabel}>

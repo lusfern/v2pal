@@ -27,6 +27,7 @@ import { useModeration } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NotificationTabKey = 'reply' | 'collect' | 'thank';
 
@@ -218,6 +219,7 @@ export default function NotificationsScreen() {
         headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
         onTabChange={() => {
           void Haptics.selectionAsync();
+          scheduleTabBarScrollSync();
         }}
       >
         {NOTIFICATION_TABS.map((tab) => {

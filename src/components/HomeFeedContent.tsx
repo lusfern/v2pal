@@ -23,6 +23,7 @@ import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { subscribeHomeTabRefresh } from '@/utils/homeRefreshEvent';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
 
@@ -62,6 +63,11 @@ export function HomeFeedContent({
       feedRefreshHandlersRef.current.delete(feedKey);
     }
   }, []);
+
+  useEffect(() => {
+    if (isSplitPrimary || !isLoaded) return;
+    scheduleTabBarScrollSync();
+  }, [isLoaded, isSplitPrimary]);
 
   useEffect(() => {
     return subscribeHomeTabRefresh(() => {
@@ -162,10 +168,7 @@ export function HomeFeedContent({
 
   const feedBody = !isLoaded ? (
     <View
-      style={[
-        styles.loadingBody,
-        { backgroundColor: colors.canvas, marginRight: rightSafeInset },
-      ]}
+      style={[styles.loadingBody, { backgroundColor: colors.canvas, marginRight: rightSafeInset }]}
     />
   ) : (
     <Tabs.Container
@@ -182,6 +185,9 @@ export function HomeFeedContent({
       pagerProps={pagerProps}
       onTabChange={() => {
         void Haptics.selectionAsync();
+        if (!isSplitPrimary) {
+          scheduleTabBarScrollSync();
+        }
       }}
     >
       {tabs.map((tab) => {

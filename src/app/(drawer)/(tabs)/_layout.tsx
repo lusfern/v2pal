@@ -15,6 +15,7 @@ import {
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const TOP_LEVEL_TAB_SEGMENTS = new Set(['index', 'nodes', 'notifications', 'me', 'search']);
 const SUPPORTS_TAB_BAR_MINIMIZE =
@@ -44,7 +45,6 @@ export default function TabsLayout() {
   const { data: myBalance } = useMyBalance();
   const segments = useSegments();
   const [isTabBarHidden, setIsTabBarHidden] = useState(false);
-  const [isHomeTab, setIsHomeTab] = useState(true);
 
   const { preferences: notifyPrefs } = useNotificationPreferences();
   const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
@@ -70,11 +70,14 @@ export default function TabsLayout() {
     if (shouldHide !== isTabBarHidden) {
       setIsTabBarHidden(shouldHide);
     }
-    const onHomeTab = !segments[2] || segments[2] === '(home)';
-    if (onHomeTab !== isHomeTab) {
-      setIsHomeTab(onHomeTab);
-    }
   }
+
+  const routeSignature = segments.join('/');
+  const isTabsActive = segments[1] === '(tabs)';
+  useEffect(() => {
+    if (!isTabsActive || isTabBarHidden) return;
+    scheduleTabBarScrollSync();
+  }, [isTabsActive, isTabBarHidden, routeSignature]);
 
   const inactiveColor = colors.isDark ? '#6E7176' : '#A6AAB2';
   const activeColor = colors.brand;
@@ -83,9 +86,7 @@ export default function TabsLayout() {
   return (
     <NativeTabs
       hidden={isTabBarHidden}
-      minimizeBehavior={
-        SUPPORTS_TAB_BAR_MINIMIZE ? (isHomeTab ? 'onScrollDown' : 'never') : undefined
-      }
+      minimizeBehavior={SUPPORTS_TAB_BAR_MINIMIZE ? 'onScrollDown' : undefined}
       labelVisibilityMode="labeled"
       tintColor={activeColor}
       backgroundColor={colors.tabBarBg}
