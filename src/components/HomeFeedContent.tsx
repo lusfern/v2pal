@@ -42,7 +42,7 @@ export function HomeFeedContent({
   const verticalBarEdge = useVerticalBarEdgeIOS();
   const usesDuoRail = !isSplitPrimary && isDuo && verticalBarEdge !== null;
   const { isAuthenticated } = useAuth();
-  const { tabs } = useHomeTabs();
+  const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
   const { data: member } = useCurrentMember();
   const navigation = useNavigation();
 
@@ -63,12 +63,12 @@ export function HomeFeedContent({
     return subscribeHomeTabRefresh(() => {
       void Haptics.selectionAsync();
       tabsRef.current?.scrollToTop(true);
-      const activeFeedKey = tabsRef.current?.getFocusedTab() || tabs[0]?.key;
+      const activeFeedKey = tabsRef.current?.getFocusedTab() || defaultTabKey || tabs[0]?.key;
       if (activeFeedKey) {
         feedRefreshHandlersRef.current.get(activeFeedKey)?.();
       }
     });
-  }, [tabs]);
+  }, [defaultTabKey, tabs]);
 
   const handleOpenDrawer = useCallback(() => {
     void Haptics.selectionAsync();
@@ -138,10 +138,13 @@ export function HomeFeedContent({
     [colors.brand, colors.textSecondary, colors.card, colors.divider, handleOpenEditTabs],
   );
 
-  const feedBody = (
+  const feedBody = !isLoaded ? (
+    <View style={[styles.loadingBody, { backgroundColor: colors.canvas }]} />
+  ) : (
     <Tabs.Container
       ref={tabsRef}
       key={tabsSignature}
+      initialTabName={defaultTabKey}
       lazy
       windowConfig={HOME_TAB_WINDOW_CONFIG}
       renderHeader={renderHeader}
@@ -323,6 +326,9 @@ export function HomeFeedContent({
 }
 
 const styles = StyleSheet.create({
+  loadingBody: {
+    flex: 1,
+  },
   splitContainer: {
     flex: 1,
   },

@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   RECENT_PUBLISH_NODES: 'v2ex_recent_publish_nodes_v1',
   BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',
+  HOME_DEFAULT_TAB: 'v2ex_home_default_tab',
   SEARCHED_TAB_NODES: 'v2ex_searched_tab_nodes_v1',
   IMAGE_SERVICE: 'v2ex_image_service',
   IMGUR_CLIENT_ID: 'v2ex_imgur_client_id',

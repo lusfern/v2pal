@@ -1,7 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import {
+  DEFAULT_HOME_TAB_KEY,
   HOME_FEED_TABS,
+  LATEST_FEED_TAB,
   V2EX_SECTION_TAB_NAMES,
   type FeedTabConfig,
   type V2exSectionTabName,
@@ -11,17 +13,39 @@ import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/stor
 
 interface HomeTabsContextValue {
   tabs: FeedTabConfig[];
+  defaultTabKey: string;
   isLoaded: boolean;
-  saveTabs: (nextTabs: FeedTabConfig[]) => Promise<void>;
+  saveTabs: (nextTabs: FeedTabConfig[], nextDefaultTabKey?: string) => Promise<void>;
   resetTabs: () => Promise<void>;
 }
 
 const HomeTabsContext = createContext<HomeTabsContextValue>({
   tabs: HOME_FEED_TABS,
+  defaultTabKey: DEFAULT_HOME_TAB_KEY,
   isLoaded: false,
   saveTabs: async () => {},
   resetTabs: async () => {},
 });
+
+export function resolveDefaultTabKey(
+  tabs: readonly FeedTabConfig[],
+  candidate?: string | null,
+): string {
+  if (candidate && tabs.some((t) => t.key === candidate)) {
+    return candidate;
+  }
+  if (tabs.some((t) => t.key === DEFAULT_HOME_TAB_KEY)) {
+    return DEFAULT_HOME_TAB_KEY;
+  }
+  return tabs[0]?.key ?? LATEST_FEED_TAB.key;
+}
+
+function ensurePinnedLatestTab(list: FeedTabConfig[]): FeedTabConfig[] {
+  return [
+    LATEST_FEED_TAB,
+    ...list.filter((item) => item.key !== LATEST_FEED_TAB.key && item.type !== 'latest'),
+  ];
+}
 
 function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
   if (!Array.isArray(raw) || raw.length === 0) return null;
@@ -106,12 +130,15 @@ function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
     if (rawType !== 'node') {
       continue;
     }
-    if (!candidate.nodeName || typeof candidate.nodeName !== 'string' || !candidate.nodeName.trim()) {
+    if (
+      !candidate.nodeName ||
+      typeof candidate.nodeName !== 'string' ||
+      !candidate.nodeName.trim()
+    ) {
       continue;
     }
     // 旧版本误把网站分类标识 creative 当作节点名；分享创造的节点名是 create。
-    const isLegacyCreative =
-      candidate.key === 'node:creative' || candidate.nodeName === 'creative';
+    const isLegacyCreative = candidate.key === 'node:creative' || candidate.nodeName === 'creative';
     const nodeName = isLegacyCreative ? 'create' : candidate.nodeName.trim();
     const key = `node:${nodeName}`;
     if (seen.has(key)) continue;
@@ -125,12 +152,13 @@ function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
     });
   }
 
-  return valid.length > 0 ? valid : null;
+  return valid.length > 0 ? ensurePinnedLatestTab(valid) : null;
 }
 
 export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   const { accountKey, isHydrated } = useAuth();
   const [tabs, setTabs] = useState<FeedTabConfig[]>(HOME_FEED_TABS);
+  const [defaultTabKey, setDefaultTabKey] = useState<string>(DEFAULT_HOME_TAB_KEY);
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -138,17 +166,19 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const saved = await getScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey);
+        const [saved, savedDefault] = await Promise.all([
+          getScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey),
+          getScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey),
+        ]);
         if (!active) return;
-        if (saved) {
-          const parsed = sanitizeTabs(JSON.parse(saved));
-          setTabs(parsed ?? HOME_FEED_TABS);
-        } else {
-          setTabs(HOME_FEED_TABS);
-        }
+        const parsed = saved ? sanitizeTabs(JSON.parse(saved)) : null;
+        const nextTabs = parsed ?? HOME_FEED_TABS;
+        setTabs(nextTabs);
+        setDefaultTabKey(resolveDefaultTabKey(nextTabs, savedDefault));
       } catch {
         if (active) {
           setTabs(HOME_FEED_TABS);
+          setDefaultTabKey(DEFAULT_HOME_TAB_KEY);
         }
       } finally {
         if (active) {
@@ -162,27 +192,37 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   }, [accountKey, isHydrated]);
 
   const saveTabs = useCallback(
-    async (nextTabs: FeedTabConfig[]) => {
+    async (nextTabs: FeedTabConfig[], nextDefaultTabKey?: string) => {
       const sanitized = sanitizeTabs(nextTabs) ?? HOME_FEED_TABS;
+      const resolvedDefault = resolveDefaultTabKey(sanitized, nextDefaultTabKey ?? defaultTabKey);
       setTabs(sanitized);
-      await setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(sanitized));
+      setDefaultTabKey(resolvedDefault);
+      await Promise.all([
+        setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(sanitized)),
+        setScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey, resolvedDefault),
+      ]);
     },
-    [accountKey],
+    [accountKey, defaultTabKey],
   );
 
   const resetTabs = useCallback(async () => {
     setTabs(HOME_FEED_TABS);
-    await setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(HOME_FEED_TABS));
+    setDefaultTabKey(DEFAULT_HOME_TAB_KEY);
+    await Promise.all([
+      setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(HOME_FEED_TABS)),
+      setScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey, DEFAULT_HOME_TAB_KEY),
+    ]);
   }, [accountKey]);
 
   const value = useMemo<HomeTabsContextValue>(
     () => ({
       tabs,
+      defaultTabKey,
       isLoaded,
       saveTabs,
       resetTabs,
     }),
-    [tabs, isLoaded, saveTabs, resetTabs],
+    [tabs, defaultTabKey, isLoaded, saveTabs, resetTabs],
   );
 
   return <HomeTabsContext.Provider value={value}>{children}</HomeTabsContext.Provider>;

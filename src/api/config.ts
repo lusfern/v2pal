@@ -53,6 +53,8 @@ export const LATEST_FEED_TAB: FeedTabConfig = {
   type: 'latest',
 };
 
+export const DEFAULT_HOME_TAB_KEY = 'tab:all';
+
 /** V2EX 网页端首页板块（通过 HTML /?tab=<tabName> 获取；最热优先合并 API v1） */
 export const V2EX_SECTION_TABS: FeedTabConfig[] = [
   { key: 'tab:all', label: '全部', type: 'tab', tabName: 'all' },
@@ -70,8 +72,8 @@ export const V2EX_SECTION_TABS: FeedTabConfig[] = [
 ];
 
 export const HOME_FEED_TABS: FeedTabConfig[] = [
-  { key: 'tab:all', label: '全部', type: 'tab', tabName: 'all' },
   LATEST_FEED_TAB,
+  { key: 'tab:all', label: '全部', type: 'tab', tabName: 'all' },
   { key: 'hot', label: '最热', type: 'hot', tabName: 'hot' },
   { key: 'tab:tech', label: '技术', type: 'tab', tabName: 'tech' },
   { key: 'tab:creative', label: '创意', type: 'tab', tabName: 'creative' },
