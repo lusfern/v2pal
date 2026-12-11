@@ -22,6 +22,7 @@ interface FeedTabPanelProps {
   selectedTopicId?: number | null;
   onSelectTopic?: (topic: TopicSummary) => void;
   onRegisterRefresh?: (feedKey: string, handler: (() => void) | null) => void;
+  onPressMoreLatest?: () => void;
 }
 
 export function FeedTabPanel({
@@ -29,6 +30,7 @@ export function FeedTabPanel({
   selectedTopicId = null,
   onSelectTopic,
   onRegisterRefresh,
+  onPressMoreLatest,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
   const { isUserBlocked, isTopicHidden } = useModeration();
@@ -170,6 +172,8 @@ export function FeedTabPanel({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage)}
           hasItems={topics.length > 0}
+          actionLabel={onPressMoreLatest ? '查看更多新主题' : undefined}
+          onAction={onPressMoreLatest}
         />
       }
     />

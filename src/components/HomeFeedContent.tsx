@@ -12,7 +12,7 @@ import {
   type TabBarRenderProps,
 } from 'react-native-collapsible-tab';
 
-import { useCurrentMember, type TopicSummary } from '@/api';
+import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
@@ -47,6 +47,7 @@ export function HomeFeedContent({
   const navigation = useNavigation();
 
   const tabsSignature = useMemo(() => tabs.map((t) => t.key).join('|'), [tabs]);
+  const hasLatestTab = useMemo(() => tabs.some((t) => t.key === LATEST_FEED_TAB.key), [tabs]);
   const tabsRef = useRef<CollapsingTabsRef>(null);
   const feedRefreshHandlersRef = useRef(new Map<string, () => void>());
 
@@ -82,6 +83,10 @@ export function HomeFeedContent({
   const handleCreateTopic = useCallback(() => {
     void Haptics.selectionAsync();
     router.push('/create-topic');
+  }, []);
+
+  const handleJumpToLatest = useCallback(() => {
+    tabsRef.current?.jumpToTab(LATEST_FEED_TAB.key, true);
   }, []);
 
   const renderHeader = useCallback(
@@ -147,16 +152,20 @@ export function HomeFeedContent({
         void Haptics.selectionAsync();
       }}
     >
-      {tabs.map((tab) => (
-        <Tabs.Tab key={tab.key} name={tab.key} label={tab.label}>
-          <FeedTabPanel
-            feedKey={tab.key}
-            selectedTopicId={isSplitPrimary ? selectedTopicId : null}
-            onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
-            onRegisterRefresh={registerFeedRefresh}
-          />
-        </Tabs.Tab>
-      ))}
+      {tabs.map((tab) => {
+        const showMoreLatest = hasLatestTab && (tab.type === 'tab' || tab.type === 'hot');
+        return (
+          <Tabs.Tab key={tab.key} name={tab.key} label={tab.label}>
+            <FeedTabPanel
+              feedKey={tab.key}
+              selectedTopicId={isSplitPrimary ? selectedTopicId : null}
+              onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
+              onRegisterRefresh={registerFeedRefresh}
+              onPressMoreLatest={showMoreLatest ? handleJumpToLatest : undefined}
+            />
+          </Tabs.Tab>
+        );
+      })}
     </Tabs.Container>
   );
 
