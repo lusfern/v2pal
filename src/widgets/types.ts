@@ -132,6 +132,7 @@ export interface WidgetPosterTopic extends WidgetHotTopic {
 
 export interface HotTopicPosterWidgetProps {
   topics: WidgetPosterTopic[];
+  activeIndex?: number;
   totalCount: number;
   updatedAt: string;
   imageServiceEnabled?: boolean;
@@ -141,6 +142,7 @@ export interface HotTopicPosterWidgetProps {
 export interface HotTopicPosterWidgetHandle {
   updateSnapshot: (props: HotTopicPosterWidgetProps) => void;
   updateTimeline: (entries: WidgetTimelineEntry<HotTopicPosterWidgetProps>[]) => void;
+  getTimeline: () => Promise<WidgetTimelineEntry<HotTopicPosterWidgetProps>[]>;
   reload: () => void;
 }
 
@@ -148,6 +150,7 @@ export const HOT_TOPIC_POSTER_WIDGET_NAME = 'HotTopicPosterWidget';
 
 export const INITIAL_HOT_TOPIC_POSTER_WIDGET_PROPS: HotTopicPosterWidgetProps = {
   topics: [],
+  activeIndex: 0,
   totalCount: 0,
   updatedAt: '',
 };

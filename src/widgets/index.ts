@@ -7,7 +7,10 @@ export {
   syncDailyCheckinWidget,
   type SyncDailyCheckinWidgetInput,
 } from './syncDailyCheckinWidget';
-export { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
+export {
+  stepHotTopicPosterWidgetIndex,
+  syncHotTopicPosterWidget,
+} from './syncHotTopicPosterWidget';
 export {
   fetchAndSyncHotTopicsWidget,
   setHotTopicsWidgetActiveTab,

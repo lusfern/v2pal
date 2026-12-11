@@ -1,20 +1,29 @@
-import { Background, HStack, Image, Rectangle, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import {
+  Background,
+  Button,
+  HStack,
+  Image,
+  Rectangle,
+  Spacer,
+  Text,
+  VStack,
+} from '@expo/ui/swift-ui';
 import {
   aspectRatio,
   background,
+  buttonStyle,
   clipped,
   containerBackground,
-  cornerRadius,
-  fixedSize,
+  contentShape,
   font,
   foregroundStyle,
   frame,
   lineLimit,
-  monospacedDigit,
   multilineTextAlignment,
   padding,
   resizable,
   shadow,
+  shapes,
   widgetURL,
   type ShapeStyle,
 } from '@expo/ui/swift-ui/modifiers';
@@ -36,10 +45,14 @@ function HotTopicPosterWidgetLayout(
 
   const family = environment?.widgetFamily ?? 'systemMedium';
   const topics = Array.isArray(props?.topics) ? props.topics : [];
-  const totalCount =
-    typeof props?.totalCount === 'number' && props.totalCount > 0
-      ? props.totalCount
-      : topics.length;
+  const rawIndex =
+    typeof props?.activeIndex === 'number' && Number.isFinite(props.activeIndex)
+      ? Math.trunc(props.activeIndex)
+      : 0;
+  const safeIndex =
+    topics.length > 0 ? ((rawIndex % topics.length) + topics.length) % topics.length : 0;
+  const nextIndex = topics.length > 0 ? (safeIndex + 1) % topics.length : 0;
+  const canSwitch = topics.length > 1;
 
   const getFallbackGradient = (rank: number): ShapeStyle => {
     const palettes: [string, string][] = [
@@ -57,12 +70,11 @@ function HotTopicPosterWidgetLayout(
     };
   };
 
-  const formatReplies = (replies: number): string => {
-    const count = typeof replies === 'number' && replies > 0 ? replies : 0;
-    if (count >= 1000) {
-      return `${(count / 1000).toFixed(1)}k`;
-    }
-    return String(count);
+  const bottomScrimGradient: ShapeStyle = {
+    type: 'linearGradient',
+    colors: ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0.52)', 'rgba(0, 0, 0, 0.84)'],
+    startPoint: { x: 0.5, y: 0 },
+    endPoint: { x: 0.5, y: 1 },
   };
 
   const renderPosterCard = (topic: WidgetPosterTopic, variant: 'small' | 'medium') => {
@@ -72,13 +84,9 @@ function HotTopicPosterWidgetLayout(
         : '';
     const hasImage = Boolean(imageUri);
     const rank = typeof topic.rank === 'number' && topic.rank > 0 ? topic.rank : 1;
-    const isTopThree = rank <= 3;
-    const nodeLabel = topic.nodeTitle || 'V2EX';
     const isSmall = variant === 'small';
-
-    const cardPadding = isSmall
-      ? { horizontal: 12, vertical: 11 }
-      : { horizontal: 15, vertical: 13 };
+    const visualBtnSize = isSmall ? 22 : 24;
+    const hitBtnSize = isSmall ? 28 : 30;
     const titleSize = isSmall ? 13.5 : 15.5;
     const titleWeight = isSmall ? 'semibold' : 'bold';
     const titleLines = isSmall ? 3 : 2;
@@ -107,116 +115,71 @@ function HotTopicPosterWidgetLayout(
         <VStack
           alignment="leading"
           spacing={0}
-          modifiers={[
-            frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' }),
-            padding(cardPadding),
-          ]}
+          modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity, alignment: 'topLeading' })]}
         >
-          <HStack alignment="center" spacing={6}>
+          {canSwitch ? (
             <HStack
               alignment="center"
-              spacing={3}
               modifiers={[
-                padding({ horizontal: 7, vertical: 3 }),
-                background('rgba(18, 18, 22, 0.58)'),
-                cornerRadius(999),
+                frame({ maxWidth: Infinity, alignment: 'trailing' }),
+                padding({ top: isSmall ? 7 : 9, trailing: isSmall ? 7 : 9 }),
               ]}
             >
-              <Text
-                modifiers={[
-                  font({ size: 10.5, weight: 'bold' }),
-                  foregroundStyle(isTopThree ? '#FFAA66' : 'rgba(255, 255, 255, 0.9)'),
-                  monospacedDigit(),
-                  fixedSize({ horizontal: true, vertical: false }),
-                ]}
+              <Button
+                target="poster_next"
+                onPress={(() => ({ activeIndex: nextIndex })) as unknown as () => void}
+                modifiers={[buttonStyle('plain')]}
               >
-                {`#${rank}`}
-              </Text>
-              <Text
-                modifiers={[
-                  font({ size: 10.5, weight: 'regular' }),
-                  foregroundStyle('rgba(255, 255, 255, 0.65)'),
-                  fixedSize({ horizontal: true, vertical: false }),
-                ]}
-              >
-                ·
-              </Text>
-              <Text
-                modifiers={[
-                  font({ size: 10.5, weight: 'semibold' }),
-                  foregroundStyle('#FFFFFF'),
-                  lineLimit(1),
-                ]}
-              >
-                {nodeLabel}
-              </Text>
+                <VStack
+                  alignment="center"
+                  modifiers={[
+                    frame({ width: hitBtnSize, height: hitBtnSize, alignment: 'center' }),
+                    contentShape(shapes.rectangle()),
+                  ]}
+                >
+                  <VStack
+                    alignment="center"
+                    modifiers={[
+                      frame({ width: visualBtnSize, height: visualBtnSize, alignment: 'center' }),
+                      background('rgba(18, 18, 22, 0.28)', shapes.circle()),
+                    ]}
+                  >
+                    <Image
+                      systemName="arrow.triangle.2.circlepath"
+                      size={isSmall ? 10 : 11}
+                      color="rgba(255, 255, 255, 0.72)"
+                    />
+                  </VStack>
+                </VStack>
+              </Button>
             </HStack>
-
-            <Spacer />
-
-            <HStack
-              alignment="center"
-              spacing={3}
-              modifiers={[
-                padding({ horizontal: 7, vertical: 3 }),
-                background('rgba(18, 18, 22, 0.58)'),
-                cornerRadius(999),
-              ]}
-            >
-              <Image systemName="bubble.left.fill" size={9} color="rgba(255, 255, 255, 0.88)" />
-              <Text
-                modifiers={[
-                  font({ size: 10.5, weight: 'semibold' }),
-                  foregroundStyle('#FFFFFF'),
-                  monospacedDigit(),
-                  fixedSize({ horizontal: true, vertical: false }),
-                ]}
-              >
-                {formatReplies(topic.replies)}
-              </Text>
-            </HStack>
-          </HStack>
+          ) : null}
 
           <Spacer />
 
-          <VStack alignment="leading" spacing={isSmall ? 2 : 4}>
+          <VStack
+            alignment="leading"
+            spacing={0}
+            modifiers={[
+              frame({ maxWidth: Infinity, alignment: 'bottomLeading' }),
+              padding({
+                top: isSmall ? 26 : 30,
+                horizontal: isSmall ? 12 : 15,
+                bottom: isSmall ? 11 : 13,
+              }),
+              background(bottomScrimGradient),
+            ]}
+          >
             <Text
               modifiers={[
                 font({ size: titleSize, weight: titleWeight }),
                 foregroundStyle('#FFFFFF'),
                 lineLimit(titleLines),
-                shadow({ color: 'rgba(0, 0, 0, 0.72)', radius: 5, x: 0, y: 1 }),
+                shadow({ color: 'rgba(0, 0, 0, 0.55)', radius: 4, x: 0, y: 1 }),
               ]}
             >
               {topic.title}
             </Text>
-
-            {!isSmall ? (
-              <HStack alignment="center" spacing={6}>
-                <Text
-                  modifiers={[
-                    font({ size: 11, weight: 'medium' }),
-                    foregroundStyle('rgba(255, 255, 255, 0.85)'),
-                    lineLimit(1),
-                    shadow({ color: 'rgba(0, 0, 0, 0.72)', radius: 4, x: 0, y: 1 }),
-                  ]}
-                >
-                  {topic.username ? `@${topic.username}` : nodeLabel}
-                </Text>
-                <Spacer />
-                <Text
-                  modifiers={[
-                    font({ size: 10, weight: 'medium' }),
-                    foregroundStyle('rgba(255, 255, 255, 0.75)'),
-                    monospacedDigit(),
-                    fixedSize({ horizontal: true, vertical: false }),
-                    shadow({ color: 'rgba(0, 0, 0, 0.72)', radius: 4, x: 0, y: 1 }),
-                  ]}
-                >
-                  {totalCount > 1 ? `今日热议 · ${rank}/${totalCount}` : '今日热议'}
-                </Text>
-              </HStack>
-            ) : null}
           </VStack>
         </VStack>
       </Background>
@@ -253,7 +216,7 @@ function HotTopicPosterWidgetLayout(
     );
   }
 
-  return renderPosterCard(topics[0], family === 'systemSmall' ? 'small' : 'medium');
+  return renderPosterCard(topics[safeIndex], family === 'systemSmall' ? 'small' : 'medium');
 }
 
 export const HotTopicPosterWidget: HotTopicPosterWidgetHandle = createWidget(

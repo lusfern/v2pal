@@ -133,7 +133,7 @@
             {
               "name": "HotTopicPosterWidget",
               "displayName": "热议画报",
-              "description": "以大图背景与底部文字展示今日热议主题，自动轮播更新，支持小、中尺寸",
+              "description": "以大图背景与底部文字展示今日热议主题，支持点击按钮切换与自动轮播，支持小、中尺寸",
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",

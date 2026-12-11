@@ -811,6 +811,8 @@ private enum V2PalHotTopicPosterFetcher {
   static let maxImagePixelSize: CGFloat = 800
   static let liveCacheKey = "__v2pal_live_hot_topic_poster"
   static let imageConfigCacheKey = "__v2pal_hot_topic_poster_img_cfg"
+  static let lastStateCacheKey = "__v2pal_hot_topic_poster_last_state"
+  static let lastFetchMsCacheKey = "__v2pal_hot_topic_poster_last_fetch_ms"
   static let defaultImageServiceTemplate = ${defaultTemplateLiteral}
 
   static func appGroupDefaults() -> UserDefaults? {
@@ -929,6 +931,99 @@ private enum V2PalHotTopicPosterFetcher {
     appGroupDefaults()?.set(props, forKey: liveCacheKey)
   }
 
+  static func resolvedActiveIndex(from props: [String: Any]?) -> Int {
+    guard let topics = props?["topics"] as? [[String: Any]], !topics.isEmpty else {
+      return 0
+    }
+    let raw = (props?["activeIndex"] as? NSNumber)?.intValue ?? 0
+    let count = topics.count
+    return ((raw % count) + count) % count
+  }
+
+  static func resolvedActiveTopicId(from props: [String: Any]?) -> Int? {
+    guard let topics = props?["topics"] as? [[String: Any]], !topics.isEmpty else {
+      return nil
+    }
+    let idx = resolvedActiveIndex(from: props)
+    return (topics[idx]["id"] as? NSNumber)?.intValue
+  }
+
+  static func activeStoredEntry(
+    in storedEntries: [(date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)],
+    now: Date
+  ) -> (date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)? {
+    guard !storedEntries.isEmpty else {
+      return nil
+    }
+    var current = storedEntries[0]
+    for item in storedEntries {
+      if item.date <= now {
+        current = item
+      }
+    }
+    return current
+  }
+
+  static func saveLastState(timestampMs: Double, indices: [Int]) {
+    let payload: [String: Any] = [
+      "timestampMs": timestampMs,
+      "indices": indices,
+    ]
+    appGroupDefaults()?.set(payload, forKey: lastStateCacheKey)
+  }
+
+  static func saveLastFetchMs(_ ms: Double) {
+    if ms > 0 {
+      appGroupDefaults()?.set(ms, forKey: lastFetchMsCacheKey)
+    }
+  }
+
+  static func loadLastFetchMs() -> Double {
+    return appGroupDefaults()?.double(forKey: lastFetchMsCacheKey) ?? 0
+  }
+
+  static func saveTimelineEntries(_ entries: [HotTopicPosterWidgetTimelineEntry]) {
+    guard !entries.isEmpty else { return }
+    var rawTimeline: [[String: Any]] = []
+    var indices: [Int] = []
+    rawTimeline.reserveCapacity(entries.count)
+    indices.reserveCapacity(entries.count)
+
+    for entry in entries {
+      let timestampMs = Int(entry.date.timeIntervalSince1970 * 1000)
+      rawTimeline.append([
+        "timestamp": timestampMs,
+        "props": entry.props ?? [:],
+      ])
+      indices.append(resolvedActiveIndex(from: entry.props))
+    }
+
+    appGroupDefaults()?.set(rawTimeline, forKey: "__expo_widgets_\\(widgetName)_timeline")
+    let firstTs = Double(Int(entries[0].date.timeIntervalSince1970 * 1000))
+    saveLastState(timestampMs: firstTs, indices: indices)
+  }
+
+  static func detectUserSwitch(
+    in storedEntries: [(date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)]
+  ) -> (props: [String: Any], activeIndex: Int)? {
+    guard let first = storedEntries.first,
+          let saved = appGroupDefaults()?.dictionary(forKey: lastStateCacheKey),
+          let savedTs = (saved["timestampMs"] as? NSNumber)?.doubleValue,
+          let savedIndices = saved["indices"] as? [Int],
+          savedIndices.count == storedEntries.count,
+          abs(first.timestampMs - savedTs) < 1.0 else {
+      return nil
+    }
+
+    for (idx, item) in storedEntries.enumerated() {
+      let currentIndex = resolvedActiveIndex(from: item.props)
+      if currentIndex != savedIndices[idx] {
+        return (props: item.props, activeIndex: currentIndex)
+      }
+    }
+    return nil
+  }
+
   static func posterFileURL(for topicId: Int, in dir: URL) -> URL {
     return dir.appendingPathComponent("hot-poster-\\(topicId).jpg", isDirectory: false)
   }
@@ -1030,6 +1125,7 @@ private enum V2PalHotTopicPosterFetcher {
 
   static func buildRotatingEntries(
     from orderedTopics: [[String: Any]],
+    startIndex: Int = 0,
     now: Date,
     updatedAt: String,
     imageEnabled: Bool,
@@ -1039,16 +1135,16 @@ private enum V2PalHotTopicPosterFetcher {
       return []
     }
     let count = orderedTopics.count
+    let normalizedStart = ((startIndex % count) + count) % count
     var entries: [HotTopicPosterWidgetTimelineEntry] = []
     entries.reserveCapacity(count)
 
     for offset in 0..<count {
-      let rotatedHead = Array(orderedTopics[offset..<count])
-      let rotatedTail = offset > 0 ? Array(orderedTopics[0..<offset]) : []
-      let slice = Array((rotatedHead + rotatedTail).prefix(1))
+      let activeIndex = (normalizedStart + offset) % count
       let entryDate = now.addingTimeInterval(TimeInterval(offset) * rotationInterval)
       let props: [String: Any] = [
-        "topics": slice,
+        "topics": orderedTopics,
+        "activeIndex": activeIndex,
         "totalCount": count,
         "updatedAt": updatedAt,
         "imageServiceEnabled": imageEnabled,
@@ -1059,7 +1155,7 @@ private enum V2PalHotTopicPosterFetcher {
           date: entryDate,
           name: widgetName,
           props: props,
-          entryIndex: nil
+          entryIndex: offset
         )
       )
     }
@@ -1201,30 +1297,40 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
     in context: Context,
     completion: @escaping @Sendable (HotTopicPosterWidgetTimelineEntry) -> Void
   ) {
+    let now = Date()
     let storedEntries = V2PalHotTopicPosterFetcher.storedTimelineEntries()
-    if let first = storedEntries.first {
-      V2PalHotTopicPosterFetcher.persistImageConfigIfPresent(from: first.props)
+    if let active = V2PalHotTopicPosterFetcher.activeStoredEntry(in: storedEntries, now: now) {
+      V2PalHotTopicPosterFetcher.persistImageConfigIfPresent(from: active.props)
       completion(
         HotTopicPosterWidgetTimelineEntry(
-          date: Date(),
+          date: now,
           name: V2PalHotTopicPosterFetcher.widgetName,
-          props: first.props,
-          entryIndex: first.entryIndex
+          props: active.props,
+          entryIndex: active.entryIndex
         )
       )
       return
     }
 
-    if let cached = V2PalHotTopicPosterFetcher.loadCachedProps() {
-      completion(
-        HotTopicPosterWidgetTimelineEntry(
-          date: Date(),
-          name: V2PalHotTopicPosterFetcher.widgetName,
-          props: cached,
-          entryIndex: nil
-        )
+    if let cached = V2PalHotTopicPosterFetcher.loadCachedProps(),
+       let cachedTopics = cached["topics"] as? [[String: Any]],
+       !cachedTopics.isEmpty {
+      let cfg = V2PalHotTopicPosterFetcher.resolveImageConfig(from: cached)
+      let startIndex = V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: cached)
+      let updatedAt = (cached["updatedAt"] as? String) ?? V2PalHotTopicPosterFetcher.formatTime(now)
+      let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
+        from: cachedTopics,
+        startIndex: startIndex,
+        now: now,
+        updatedAt: updatedAt,
+        imageEnabled: cfg.enabled,
+        imageTemplate: cfg.template
       )
-      return
+      V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
+      if let first = entries.first {
+        completion(first)
+        return
+      }
     }
 
     if context.isPreview {
@@ -1233,26 +1339,26 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
     }
 
     Task {
-      let now = Date()
+      let taskNow = Date()
       if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(storedProps: nil, timeout: 4) {
         let cfg = V2PalHotTopicPosterFetcher.resolveImageConfig(from: nil)
-        let snapshotProps: [String: Any] = [
-          "topics": Array(ordered.prefix(1)),
-          "totalCount": ordered.count,
-          "updatedAt": V2PalHotTopicPosterFetcher.formatTime(now),
-          "imageServiceEnabled": cfg.enabled,
-          "imageServiceTemplate": cfg.template,
-        ]
-        V2PalHotTopicPosterFetcher.saveCachedProps(snapshotProps)
-        completion(
-          HotTopicPosterWidgetTimelineEntry(
-            date: now,
-            name: V2PalHotTopicPosterFetcher.widgetName,
-            props: snapshotProps,
-            entryIndex: nil
-          )
+        let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
+          from: ordered,
+          startIndex: 0,
+          now: taskNow,
+          updatedAt: V2PalHotTopicPosterFetcher.formatTime(taskNow),
+          imageEnabled: cfg.enabled,
+          imageTemplate: cfg.template
         )
-        return
+        V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
+        if let firstProps = entries.first?.props {
+          V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
+        }
+        V2PalHotTopicPosterFetcher.saveLastFetchMs(taskNow.timeIntervalSince1970 * 1000)
+        if let first = entries.first {
+          completion(first)
+          return
+        }
       }
       completion(placeholder(in: context))
     }
@@ -1268,9 +1374,39 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
     let firstStored = storedEntries.first
     V2PalHotTopicPosterFetcher.persistImageConfigIfPresent(from: firstStored?.props)
 
+    // Instant response when user tapped Prev/Next button on the widget
+    if let switched = V2PalHotTopicPosterFetcher.detectUserSwitch(in: storedEntries),
+       let orderedTopics = switched.props["topics"] as? [[String: Any]],
+       !orderedTopics.isEmpty {
+      let cfg = V2PalHotTopicPosterFetcher.resolveImageConfig(from: switched.props)
+      let updatedAt = (switched.props["updatedAt"] as? String) ?? V2PalHotTopicPosterFetcher.formatTime(now)
+      let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
+        from: orderedTopics,
+        startIndex: switched.activeIndex,
+        now: now,
+        updatedAt: updatedAt,
+        imageEnabled: cfg.enabled,
+        imageTemplate: cfg.template
+      )
+      V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
+      if let firstProps = entries.first?.props {
+        V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
+      }
+      let storedFetchMs = V2PalHotTopicPosterFetcher.loadLastFetchMs()
+      let lastFetchMs = storedFetchMs > 0 ? storedFetchMs : (firstStored?.timestampMs ?? nowMs)
+      let elapsed = max(0, (nowMs - lastFetchMs) / 1000.0)
+      let remaining = max(V2PalHotTopicPosterFetcher.retryInterval, V2PalHotTopicPosterFetcher.refreshInterval - elapsed)
+      let nextRefresh = now.addingTimeInterval(remaining)
+      completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+      return
+    }
+
     if let firstStored,
        firstStored.timestampMs > 0,
        nowMs - firstStored.timestampMs < V2PalHotTopicPosterFetcher.freshWindowMs {
+      let indices = storedEntries.map { V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: $0.props) }
+      V2PalHotTopicPosterFetcher.saveLastState(timestampMs: firstStored.timestampMs, indices: indices)
+      V2PalHotTopicPosterFetcher.saveLastFetchMs(firstStored.timestampMs)
       let entries = storedEntries.map { item in
         HotTopicPosterWidgetTimelineEntry(
           date: item.date,
@@ -1285,28 +1421,43 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
     }
 
     Task {
+      let activeEntry = V2PalHotTopicPosterFetcher.activeStoredEntry(in: storedEntries, now: now)
       let imageConfig = V2PalHotTopicPosterFetcher.resolveImageConfig(from: firstStored?.props)
       if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(
         storedProps: firstStored?.props,
         timeout: 8
       ) {
+        let prevTopicId = V2PalHotTopicPosterFetcher.resolvedActiveTopicId(from: activeEntry?.props)
+        var preservedIndex = 0
+        if let prevTopicId,
+           let matchedIndex = ordered.firstIndex(where: { ($0["id"] as? NSNumber)?.intValue == prevTopicId }) {
+          preservedIndex = matchedIndex
+        } else if let activeEntry {
+          preservedIndex = V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: activeEntry.props) % max(1, ordered.count)
+        }
+
         let updatedAt = V2PalHotTopicPosterFetcher.formatTime(now)
         let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
           from: ordered,
+          startIndex: preservedIndex,
           now: now,
           updatedAt: updatedAt,
           imageEnabled: imageConfig.enabled,
           imageTemplate: imageConfig.template
         )
+        V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
         if let firstProps = entries.first?.props {
           V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
         }
+        V2PalHotTopicPosterFetcher.saveLastFetchMs(nowMs)
         let nextRefresh = now.addingTimeInterval(V2PalHotTopicPosterFetcher.refreshInterval)
         completion(Timeline(entries: entries, policy: .after(nextRefresh)))
         return
       }
 
-      if !storedEntries.isEmpty {
+      if !storedEntries.isEmpty, let firstStored {
+        let indices = storedEntries.map { V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: $0.props) }
+        V2PalHotTopicPosterFetcher.saveLastState(timestampMs: firstStored.timestampMs, indices: indices)
         let entries = storedEntries.map { item in
           HotTopicPosterWidgetTimelineEntry(
             date: item.date,
@@ -1320,9 +1471,26 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
         return
       }
 
-      let fallbackProps =
-        V2PalHotTopicPosterFetcher.loadCachedProps() ??
-        WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicPosterFetcher.widgetName)
+      if let cached = V2PalHotTopicPosterFetcher.loadCachedProps(),
+         let cachedTopics = cached["topics"] as? [[String: Any]],
+         !cachedTopics.isEmpty {
+        let startIndex = V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: cached)
+        let updatedAt = (cached["updatedAt"] as? String) ?? V2PalHotTopicPosterFetcher.formatTime(now)
+        let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
+          from: cachedTopics,
+          startIndex: startIndex,
+          now: now,
+          updatedAt: updatedAt,
+          imageEnabled: imageConfig.enabled,
+          imageTemplate: imageConfig.template
+        )
+        V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
+        let retryAt = now.addingTimeInterval(V2PalHotTopicPosterFetcher.retryInterval)
+        completion(Timeline(entries: entries, policy: .after(retryAt)))
+        return
+      }
+
+      let fallbackProps = WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicPosterFetcher.widgetName)
       let entry = HotTopicPosterWidgetTimelineEntry(
         date: now,
         name: V2PalHotTopicPosterFetcher.widgetName,

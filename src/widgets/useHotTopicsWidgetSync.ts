@@ -9,14 +9,21 @@ import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { getBuiltInImageServiceTemplate, useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 
-import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
+import {
+  stepHotTopicPosterWidgetIndex,
+  syncHotTopicPosterWidget,
+} from './syncHotTopicPosterWidget';
 import {
   setHotTopicsWidgetActiveTab,
   syncHistoryTopicsToWidget,
   syncHotTopicsToWidget,
   syncLatestTopicsToWidget,
 } from './syncHotTopicsWidget';
-import { HOT_TOPICS_WIDGET_NAME, type HotTopicsWidgetTab } from './types';
+import {
+  HOT_TOPIC_POSTER_WIDGET_NAME,
+  HOT_TOPICS_WIDGET_NAME,
+  type HotTopicsWidgetTab,
+} from './types';
 
 /** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议与最新（同时更新首页与桌面小组件） */
 const HOT_FOREGROUND_REFRESH_MS = 5 * 60 * 1000;
@@ -59,12 +66,20 @@ export function useHotTopicsWidgetSync(): void {
     }
 
     const subscription = addUserInteractionListener((event) => {
-      if (event.source !== HOT_TOPICS_WIDGET_NAME) {
+      if (event.source === HOT_TOPICS_WIDGET_NAME) {
+        const nextTab = parseTabTarget(event.target);
+        if (nextTab) {
+          setHotTopicsWidgetActiveTab(nextTab);
+        }
         return;
       }
-      const nextTab = parseTabTarget(event.target);
-      if (nextTab) {
-        setHotTopicsWidgetActiveTab(nextTab);
+
+      if (event.source === HOT_TOPIC_POSTER_WIDGET_NAME) {
+        if (event.target === 'poster_next') {
+          stepHotTopicPosterWidgetIndex(1);
+        } else if (event.target === 'poster_prev') {
+          stepHotTopicPosterWidgetIndex(-1);
+        }
       }
     });
 
@@ -81,10 +96,7 @@ export function useHotTopicsWidgetSync(): void {
     const hotKey = v2exKeys.hotApi();
     const latestKey = v2exKeys.feed('latest', hasToken);
 
-    const refreshIfStale = (
-      queryKey: readonly unknown[],
-      prefetch: () => Promise<unknown>,
-    ) => {
+    const refreshIfStale = (queryKey: readonly unknown[], prefetch: () => Promise<unknown>) => {
       const state = queryClient.getQueryState(queryKey);
       if (state?.fetchStatus === 'fetching') {
         return;

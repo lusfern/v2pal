@@ -14,6 +14,7 @@ import {
   height,
   padding,
   paddingAll,
+  width,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createWidget, type Widget, type WidgetEnvironment } from 'expo-widgets';
 import type { ComponentProps, JSX } from 'react';
@@ -35,7 +36,15 @@ function HotTopicPosterWidgetLayout(
   'widget';
 
   const topics = Array.isArray(props?.topics) ? props.topics : [];
-  const topic = topics[0];
+  const rawIndex =
+    typeof props?.activeIndex === 'number' && Number.isFinite(props.activeIndex)
+      ? Math.trunc(props.activeIndex)
+      : 0;
+  const safeIndex =
+    topics.length > 0 ? ((rawIndex % topics.length) + topics.length) % topics.length : 0;
+  const nextIndex = topics.length > 0 ? (safeIndex + 1) % topics.length : 0;
+  const canSwitch = topics.length > 1;
+  const topic = topics[safeIndex];
 
   if (!topic) {
     return (
@@ -66,69 +75,68 @@ function HotTopicPosterWidgetLayout(
     typeof topic.imageUri === 'string' && topic.imageUri.startsWith('file://')
       ? topic.imageUri
       : '';
-  const rank = typeof topic.rank === 'number' && topic.rank > 0 ? topic.rank : 1;
-  const nodeLabel = topic.nodeTitle || 'V2EX';
-  const replies = typeof topic.replies === 'number' && topic.replies > 0 ? topic.replies : 0;
 
   return (
-    <Button target={`v2pal://topic/${topic.id}`} modifiers={[fillMaxSize()]}>
-      <Box
-        contentAlignment="bottomStart"
-        modifiers={[fillMaxSize(), background('#171923'), cornerRadius(16)]}
-      >
-        {imageUri ? (
-          <Image source={{ uri: imageUri }} contentScale="crop" modifiers={[fillMaxSize()]} />
-        ) : null}
-
-        <Box contentAlignment="topStart" modifiers={[fillMaxSize(), paddingAll(12)]}>
-          <Box
-            contentAlignment="center"
-            modifiers={[
-              background('rgba(18, 18, 22, 0.62)'),
-              cornerRadius(999),
-              padding(7, 3, 7, 3),
-            ]}
-          >
-            <Text
-              color={rank <= 3 ? '#FFAA66' : '#FFFFFF'}
-              style={{ fontSize: 10, fontWeight: 'bold' }}
-              maxLines={1}
-            >
-              {`#${rank} · ${nodeLabel}`}
-            </Text>
-          </Box>
-        </Box>
-
-        <Box contentAlignment="topEnd" modifiers={[fillMaxSize(), paddingAll(12)]}>
-          <Box
-            contentAlignment="center"
-            modifiers={[
-              background('rgba(18, 18, 22, 0.62)'),
-              cornerRadius(999),
-              padding(7, 3, 7, 3),
-            ]}
-          >
-            <Text color="#FFFFFF" style={{ fontSize: 10, fontWeight: 'bold' }} maxLines={1}>
-              {`${replies} 回复`}
-            </Text>
-          </Box>
-        </Box>
-
-        <Column modifiers={[fillMaxWidth(), padding(12, 10, 12, 12)]}>
-          <Text color="#FFFFFF" style={{ fontSize: 14, fontWeight: 'bold' }} maxLines={2}>
-            {topic.title}
-          </Text>
-          {topic.username ? (
-            <>
-              <Spacer modifiers={[height(3)]} />
-              <Text color="rgba(255, 255, 255, 0.78)" style={{ fontSize: 11 }} maxLines={1}>
-                {`@${topic.username}`}
-              </Text>
-            </>
+    <Box
+      contentAlignment="bottomStart"
+      modifiers={[fillMaxSize(), background('#171923'), cornerRadius(16)]}
+    >
+      <Button target={`v2pal://topic/${topic.id}`} modifiers={[fillMaxSize()]}>
+        <Box
+          contentAlignment="bottomStart"
+          modifiers={[fillMaxSize(), background('#171923'), cornerRadius(16)]}
+        >
+          {imageUri ? (
+            <Image source={{ uri: imageUri }} contentScale="crop" modifiers={[fillMaxSize()]} />
           ) : null}
-        </Column>
-      </Box>
-    </Button>
+
+          <Column modifiers={[fillMaxWidth()]}>
+            <Box modifiers={[fillMaxWidth(), height(10), background('rgba(0, 0, 0, 0.16)')]} />
+            <Box modifiers={[fillMaxWidth(), height(12), background('rgba(0, 0, 0, 0.42)')]} />
+            <Column
+              modifiers={[
+                fillMaxWidth(),
+                background('rgba(0, 0, 0, 0.72)'),
+                padding(12, 8, 12, 12),
+              ]}
+            >
+              <Text color="#FFFFFF" style={{ fontSize: 14, fontWeight: 'bold' }} maxLines={2}>
+                {topic.title}
+              </Text>
+            </Column>
+          </Column>
+        </Box>
+      </Button>
+
+      {canSwitch ? (
+        <Box contentAlignment="topEnd" modifiers={[fillMaxSize(), paddingAll(7)]}>
+          <Button
+            target="poster_next"
+            onClick={(() => ({ activeIndex: nextIndex })) as unknown as () => void}
+          >
+            <Box contentAlignment="center" modifiers={[width(30), height(30)]}>
+              <Box
+                contentAlignment="center"
+                modifiers={[
+                  width(24),
+                  height(24),
+                  background('rgba(18, 18, 22, 0.28)'),
+                  cornerRadius(999),
+                ]}
+              >
+                <Text
+                  color="rgba(255, 255, 255, 0.72)"
+                  style={{ fontSize: 12, fontWeight: 'bold' }}
+                  maxLines={1}
+                >
+                  ↻
+                </Text>
+              </Box>
+            </Box>
+          </Button>
+        </Box>
+      ) : null}
+    </Box>
   );
 }
 
@@ -159,6 +167,9 @@ export const HotTopicPosterWidget: HotTopicPosterWidgetHandle = {
     if (latest) {
       getWidgetInstance()?.updateSnapshot(latest);
     }
+  },
+  getTimeline() {
+    return Promise.resolve([]);
   },
   reload() {
     getWidgetInstance()?.reload();

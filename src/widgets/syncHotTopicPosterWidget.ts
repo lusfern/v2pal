@@ -15,6 +15,9 @@ const POSTER_FILE_PREFIX = 'hot-poster-';
 
 let latestSyncSeq = 0;
 let lastUsedTemplate: string | null = null;
+let cachedActiveIndex = 0;
+let cachedActiveTopicId: number | null = null;
+let cachedOrderedTopics: WidgetPosterTopic[] = [];
 const inFlightDownloads = new Map<string, Promise<string | undefined>>();
 
 function isWidgetPlatform(): boolean {
@@ -183,25 +186,103 @@ function orderTopicsForDisplay(topics: WidgetPosterTopic[]): WidgetPosterTopic[]
   return [...withImage, ...withoutImage];
 }
 
-function rotateTopics(topics: WidgetPosterTopic[], offset: number): WidgetPosterTopic[] {
-  if (topics.length === 0) {
-    return [];
+function normalizeIndex(index: number, count: number): number {
+  if (count <= 0 || !Number.isFinite(index)) {
+    return 0;
   }
-  const normalizedOffset = ((offset % topics.length) + topics.length) % topics.length;
-  return [topics[normalizedOffset]];
+  return ((Math.trunc(index) % count) + count) % count;
+}
+
+/**
+ * 记录用户在「热议画报」小组件上点击切换后的当前索引，避免后台同步覆盖刚切换的画面。
+ */
+export function stepHotTopicPosterWidgetIndex(delta: 1 | -1): void {
+  const count = cachedOrderedTopics.length;
+  if (count <= 0) {
+    cachedActiveIndex = Math.max(0, cachedActiveIndex + delta);
+    return;
+  }
+  const nextIndex = normalizeIndex(cachedActiveIndex + delta, count);
+  cachedActiveIndex = nextIndex;
+  cachedActiveTopicId = cachedOrderedTopics[nextIndex]?.id ?? null;
+}
+
+function matchIndexInOrdered(
+  orderedTopics: WidgetPosterTopic[],
+  topicId: number | null,
+  fallbackIndex: number,
+): number {
+  if (orderedTopics.length === 0) {
+    return 0;
+  }
+  if (topicId !== null) {
+    const matched = orderedTopics.findIndex((item) => item.id === topicId);
+    if (matched >= 0) {
+      return matched;
+    }
+  }
+  return normalizeIndex(fallbackIndex, orderedTopics.length);
+}
+
+async function resolveStartIndex(orderedTopics: WidgetPosterTopic[]): Promise<number> {
+  if (orderedTopics.length === 0) {
+    return 0;
+  }
+
+  if (Platform.OS === 'ios') {
+    try {
+      const timeline = await HotTopicPosterWidget.getTimeline();
+      if (timeline && timeline.length > 0) {
+        const nowMs = Date.now();
+        let activeEntry = timeline[0];
+        for (const entry of timeline) {
+          if (entry.date.getTime() <= nowMs) {
+            activeEntry = entry;
+          }
+        }
+
+        const entryTopics = Array.isArray(activeEntry?.props?.topics)
+          ? activeEntry.props.topics
+          : [];
+        const rawIndex = activeEntry?.props?.activeIndex;
+        const entryIndex =
+          typeof rawIndex === 'number' && Number.isFinite(rawIndex) ? Math.trunc(rawIndex) : 0;
+        const normalizedEntryIndex =
+          entryTopics.length > 0 ? normalizeIndex(entryIndex, entryTopics.length) : 0;
+        const entryTopicId = entryTopics[normalizedEntryIndex]?.id ?? null;
+
+        const resolved = matchIndexInOrdered(orderedTopics, entryTopicId, normalizedEntryIndex);
+        cachedActiveIndex = resolved;
+        cachedActiveTopicId = orderedTopics[resolved]?.id ?? null;
+        return resolved;
+      }
+    } catch {
+      // Fall back to in-memory cachedActiveTopicId / cachedActiveIndex
+    }
+  }
+
+  const resolved = matchIndexInOrdered(orderedTopics, cachedActiveTopicId, cachedActiveIndex);
+  cachedActiveIndex = resolved;
+  cachedActiveTopicId = orderedTopics[resolved]?.id ?? null;
+  return resolved;
 }
 
 function pushPosterWidgetTimeline(
   orderedTopics: WidgetPosterTopic[],
   config: { enabled: boolean; urlTemplate: string },
+  startIndex = 0,
 ): void {
   const now = new Date();
   const updatedAt = formatUpdatedAt(now);
+  cachedOrderedTopics = orderedTopics;
 
   try {
     if (orderedTopics.length === 0) {
+      cachedActiveIndex = 0;
+      cachedActiveTopicId = null;
       HotTopicPosterWidget.updateSnapshot({
         topics: [],
+        activeIndex: 0,
         totalCount: 0,
         updatedAt,
         imageServiceEnabled: config.enabled,
@@ -210,12 +291,17 @@ function pushPosterWidgetTimeline(
       return;
     }
 
+    const normalizedStart = normalizeIndex(startIndex, orderedTopics.length);
+    cachedActiveIndex = normalizedStart;
+    cachedActiveTopicId = orderedTopics[normalizedStart]?.id ?? null;
+
     if (Platform.OS === 'ios') {
       const entries: WidgetTimelineEntry<HotTopicPosterWidgetProps>[] = orderedTopics.map(
         (_, offset) => ({
           date: new Date(now.getTime() + offset * ROTATION_INTERVAL_MS),
           props: {
-            topics: rotateTopics(orderedTopics, offset),
+            topics: orderedTopics,
+            activeIndex: normalizeIndex(normalizedStart + offset, orderedTopics.length),
             totalCount: orderedTopics.length,
             updatedAt,
             imageServiceEnabled: config.enabled,
@@ -227,9 +313,9 @@ function pushPosterWidgetTimeline(
       return;
     }
 
-    const slot = Math.floor(now.getTime() / ROTATION_INTERVAL_MS) % orderedTopics.length;
     HotTopicPosterWidget.updateSnapshot({
-      topics: rotateTopics(orderedTopics, slot),
+      topics: orderedTopics,
+      activeIndex: normalizedStart,
       totalCount: orderedTopics.length,
       updatedAt,
       imageServiceEnabled: config.enabled,
@@ -293,10 +379,20 @@ export async function syncHotTopicPosterWidget(
     imageUri: canLoadImages ? getExistingLocalPosterUri(topic.id) : undefined,
   }));
 
-  pushPosterWidgetTimeline(orderTopicsForDisplay(initialTopics), {
-    enabled: config.enabled,
-    urlTemplate: config.urlTemplate,
-  });
+  const initialOrdered = orderTopicsForDisplay(initialTopics);
+  const initialStartIndex = await resolveStartIndex(initialOrdered);
+  if (seq !== latestSyncSeq) {
+    return;
+  }
+
+  pushPosterWidgetTimeline(
+    initialOrdered,
+    {
+      enabled: config.enabled,
+      urlTemplate: config.urlTemplate,
+    },
+    initialStartIndex,
+  );
 
   if (!canLoadImages || baseTopics.length === 0) {
     return;
@@ -341,8 +437,18 @@ export async function syncHotTopicPosterWidget(
     imageUri: topic.imageUri ?? downloadedMap.get(topic.id),
   }));
 
-  pushPosterWidgetTimeline(orderTopicsForDisplay(updatedTopics), {
-    enabled: config.enabled,
-    urlTemplate: config.urlTemplate,
-  });
+  const updatedOrdered = orderTopicsForDisplay(updatedTopics);
+  const updatedStartIndex = await resolveStartIndex(updatedOrdered);
+  if (seq !== latestSyncSeq) {
+    return;
+  }
+
+  pushPosterWidgetTimeline(
+    updatedOrdered,
+    {
+      enabled: config.enabled,
+      urlTemplate: config.urlTemplate,
+    },
+    updatedStartIndex,
+  );
 }
