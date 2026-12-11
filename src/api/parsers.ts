@@ -146,6 +146,20 @@ export function parseOnceFromHtml(html: string): string | undefined {
   return fallbackMatch?.[1];
 }
 
+/**
+ * 优先从 `/2fa` 表单内部提取 anti-CSRF `once`，避免误取页面其他位置的旧参数
+ */
+export function parseTwoFactorOnceFromHtml(html: string): string | undefined {
+  const formMatch = html.match(/<form\b[^>]*\baction=["'][^"']*\/2fa["'][^>]*>([\s\S]*?)<\/form>/i);
+  if (formMatch?.[1]) {
+    const formOnce = parseOnceFromHtml(formMatch[1]);
+    if (formOnce) {
+      return formOnce;
+    }
+  }
+  return parseOnceFromHtml(html);
+}
+
 export function parseWebUserFromHtml(html: string): {
   username?: string;
   avatar?: string;
@@ -647,9 +661,7 @@ export function parseWebTopicsHtml(
       created,
       lastTouched: created || undefined,
       lastReplyBy,
-      member: username
-        ? { id: memberId, username, avatar, isPro: isPro || undefined }
-        : undefined,
+      member: username ? { id: memberId, username, avatar, isPro: isPro || undefined } : undefined,
       node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     });
   }

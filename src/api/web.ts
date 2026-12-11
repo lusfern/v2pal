@@ -22,6 +22,7 @@ import {
   parseProblemFromHtml,
   parseSigninFormHtml,
   parseTopicRepliesHtml,
+  parseTwoFactorOnceFromHtml,
   parseWebNotificationsHtml,
   parseWebBlacklistFromHtml,
   parseWebTopicsHtml,
@@ -461,7 +462,26 @@ export const web = {
       }
 
       if (isTwoFactorPage(html)) {
-        const twoStepOnce = parseOnceFromHtml(html);
+        // POST /signin -> 302 -> /2fa 过程中 iOS NSURLSession 可能在 Set-Cookie 落盘前跟随重定向，
+        // 补发一次独立的 GET /2fa 确保拿到的 once 与已落盘的 PB3_SESSION / A2 Cookie 完全同步。
+        try {
+          const fresh2fa = await requestWebWithMeta('/2fa', {
+            method: 'GET',
+            refererPath: '/signin',
+            skipStoredCookie: true,
+            hostOverride: finalOrigin,
+          });
+          if (!isCloudflareChallenge(fresh2fa.html)) {
+            html = fresh2fa.html;
+            finalOrigin = fresh2fa.finalOrigin;
+          }
+        } catch {
+          // keep original 2fa html
+        }
+      }
+
+      if (isTwoFactorPage(html)) {
+        const twoStepOnce = parseTwoFactorOnceFromHtml(html);
         if (!twoStepOnce) {
           throw new V2exApiError(
             '需要两步验证但未能解析凭证，请点击底部「网页登录」',
@@ -485,12 +505,20 @@ export const web = {
         let user = parseWebUserFromHtml(html);
         if (!user.username) {
           try {
-            const fresh = await web.auth.sessionStatus();
-            user = {
-              username: fresh.username ?? user.username,
-              avatar: fresh.avatar ?? user.avatar,
-              once: fresh.once ?? user.once,
-            };
+            const freshHome = await requestWebWithMeta('/', {
+              method: 'GET',
+              refererPath: '/signin',
+              skipStoredCookie: true,
+              hostOverride: finalOrigin,
+            });
+            if (!isCloudflareChallenge(freshHome.html)) {
+              const fresh = parseWebUserFromHtml(freshHome.html);
+              user = {
+                username: fresh.username ?? user.username,
+                avatar: fresh.avatar ?? user.avatar,
+                once: fresh.once ?? user.once,
+              };
+            }
           } catch {
             // ignore fallback failure
           }
@@ -541,33 +569,63 @@ export const web = {
       once,
       signinHost,
     }: TwoStepSigninParams): Promise<TwoStepSigninResult> {
-      let { html, finalOrigin } = await requestWebWithMeta('/2fa', {
-        method: 'POST',
-        formBody: {
-          code: code.trim(),
-          once,
-        },
-        refererPath: '/2fa',
-        includeOrigin: true,
-        skipStoredCookie: true,
-        hostOverride: signinHost,
-      });
+      const trimmedCode = code.trim();
 
-      assertNotCloudflare(html, '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录');
+      const submit2faOnce = async (targetOnce: string, host?: string) => {
+        const res = await requestWebWithMeta('/2fa', {
+          method: 'POST',
+          formBody: {
+            code: trimmedCode,
+            once: targetOnce,
+          },
+          refererPath: '/2fa',
+          includeOrigin: true,
+          skipStoredCookie: true,
+          hostOverride: host,
+        });
+        assertNotCloudflare(
+          res.html,
+          '两步验证触发了 Cloudflare 验证，请点击底部「网页登录」完成登录',
+        );
+        return res;
+      };
 
-      if (!parseProblemFromHtml(html) && !isTwoFactorPage(html) && !isSignedInHtml(html)) {
+      const verifySettledHome = async (currentHtml: string, currentOrigin: string) => {
         try {
           const check = await requestWebWithMeta('/', {
             method: 'GET',
             refererPath: '/2fa',
             skipStoredCookie: true,
-            hostOverride: finalOrigin,
+            hostOverride: currentOrigin,
           });
           if (!isCloudflareChallenge(check.html)) {
-            html = check.html;
+            return check;
           }
         } catch {
           // keep original html
+        }
+        return { html: currentHtml, finalOrigin: currentOrigin };
+      };
+
+      let { html, finalOrigin } = await submit2faOnce(once, signinHost);
+
+      // 注意：iOS NSURLSession 在 POST /2fa 验证通过返回 302 -> / 时，跟随重定向的那一跳可能尚未附带
+      // 刚落盘的 2FA 已验证 Cookie，导致 GET / 又被 302 回 /2fa（此时 isTwoFactorPage 为 true 且无 problem，
+      // 同时 /2fa 顶栏也含 /signout）。因此只要没有明确 problem，若仍停留在 /2fa 或未登录，都必须补发一次
+      // 独立的 GET / 读取已落盘 Cookie 下的真实状态。
+      if (!parseProblemFromHtml(html) && (isTwoFactorPage(html) || !isSignedInHtml(html))) {
+        ({ html, finalOrigin } = await verifySettledHome(html, finalOrigin));
+
+        // 若独立 GET / 后仍在 /2fa 且无报错，说明首次提交的 once 已静默失效/轮换（未消耗 TOTP 验证码），
+        // 使用页面返回的最新 once 自动补交一次。
+        if (!parseProblemFromHtml(html) && isTwoFactorPage(html)) {
+          const refreshedOnce = parseTwoFactorOnceFromHtml(html);
+          if (refreshedOnce && refreshedOnce !== once) {
+            ({ html, finalOrigin } = await submit2faOnce(refreshedOnce, finalOrigin));
+            if (!parseProblemFromHtml(html) && (isTwoFactorPage(html) || !isSignedInHtml(html))) {
+              ({ html, finalOrigin } = await verifySettledHome(html, finalOrigin));
+            }
+          }
         }
       }
 
@@ -576,7 +634,7 @@ export const web = {
         return {
           ok: false,
           message: problem,
-          nextOnce: parseOnceFromHtml(html),
+          nextOnce: parseTwoFactorOnceFromHtml(html),
         };
       }
 
@@ -584,7 +642,7 @@ export const web = {
         return {
           ok: false,
           message: '两步验证码不正确或已过期，请重试',
-          nextOnce: parseOnceFromHtml(html),
+          nextOnce: parseTwoFactorOnceFromHtml(html),
         };
       }
 
@@ -592,12 +650,20 @@ export const web = {
         let user = parseWebUserFromHtml(html);
         if (!user.username) {
           try {
-            const fresh = await web.auth.sessionStatus();
-            user = {
-              username: fresh.username ?? user.username,
-              avatar: fresh.avatar ?? user.avatar,
-              once: fresh.once ?? user.once,
-            };
+            const freshHome = await requestWebWithMeta('/', {
+              method: 'GET',
+              refererPath: '/2fa',
+              skipStoredCookie: true,
+              hostOverride: finalOrigin,
+            });
+            if (!isCloudflareChallenge(freshHome.html)) {
+              const fresh = parseWebUserFromHtml(freshHome.html);
+              user = {
+                username: fresh.username ?? user.username,
+                avatar: fresh.avatar ?? user.avatar,
+                once: fresh.once ?? user.once,
+              };
+            }
           } catch {
             // ignore fallback failure
           }
@@ -621,7 +687,7 @@ export const web = {
       return {
         ok: false,
         message: '两步验证失败，请重试',
-        nextOnce: parseOnceFromHtml(html),
+        nextOnce: parseTwoFactorOnceFromHtml(html),
       };
     },
 
