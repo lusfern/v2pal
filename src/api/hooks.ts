@@ -743,8 +743,8 @@ export function useMyBalance(enabled = true) {
     queryKey: v2exKeys.balance(),
     queryFn: () => members.balance(),
     enabled: isHydrated && hasWebSession && enabled,
-    staleTime: 2 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
+    staleTime: 60 * 1000,
+    refetchInterval: 2 * 60 * 1000,
     refetchIntervalInBackground: false,
   });
 }

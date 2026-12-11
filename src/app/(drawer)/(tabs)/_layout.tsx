@@ -7,8 +7,10 @@ import { Platform, type ColorValue } from 'react-native';
 import { useMyBalance } from '@/api';
 import { useDuo } from '@/hooks/useDuo';
 import {
-  getBackgroundNotificationsEnabled,
+  hasMessageNotificationsEnabled,
   syncAppBadgeCount,
+  useNotificationPreferences,
+  useTokenUnreadCount,
 } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -38,24 +40,29 @@ const RefinedIonicons = {
 export default function TabsLayout() {
   const { colors } = useAppTheme();
   const { isDuo } = useDuo();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, hasWebSession } = useAuth();
   const { data: myBalance } = useMyBalance();
   const segments = useSegments();
   const [isTabBarHidden, setIsTabBarHidden] = useState(false);
   const [isHomeTab, setIsHomeTab] = useState(true);
 
-  const unreadCount = isAuthenticated ? (myBalance?.unreadNotifications ?? 0) : 0;
+  const { preferences: notifyPrefs } = useNotificationPreferences();
+  const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
+  const tokenUnreadCount = useTokenUnreadCount();
+
+  const unreadCount = isAuthenticated
+    ? hasWebSession
+      ? (myBalance?.unreadNotifications ?? 0)
+      : tokenUnreadCount
+    : 0;
   const unreadBadge =
     unreadCount > 0 ? (unreadCount > 99 ? '99+' : String(unreadCount)) : undefined;
 
   useEffect(() => {
-    void (async () => {
-      const enabled = await getBackgroundNotificationsEnabled();
-      if (enabled) {
-        await syncAppBadgeCount(unreadCount);
-      }
-    })();
-  }, [unreadCount]);
+    if (messageNotifyEnabled) {
+      void syncAppBadgeCount(unreadCount);
+    }
+  }, [messageNotifyEnabled, unreadCount]);
 
   if (segments[1] === '(tabs)') {
     const subSegment = segments[3];

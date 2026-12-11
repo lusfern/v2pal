@@ -20,6 +20,7 @@ import {
   type Member,
   type WebSession,
 } from '@/api';
+import { sendCheckinSuccessNotification } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import {
   getPrefItem,
@@ -238,14 +239,13 @@ async function hydrateWebSessionForBackground(): Promise<{
     try {
       const parsedAccounts = JSON.parse(savedAccountsRaw) as unknown;
       if (Array.isArray(parsedAccounts)) {
-        const matched = parsedAccounts.find(
-          (item): item is { token: string; username: string } =>
-            Boolean(
-              item &&
-                typeof item === 'object' &&
-                (item as { token?: unknown }).token === savedToken &&
-                typeof (item as { username?: unknown }).username === 'string',
-            ),
+        const matched = parsedAccounts.find((item): item is { token: string; username: string } =>
+          Boolean(
+            item &&
+            typeof item === 'object' &&
+            (item as { token?: unknown }).token === savedToken &&
+            typeof (item as { username?: unknown }).username === 'string',
+          ),
         );
         activeTokenUsername = matched?.username;
       }
@@ -355,7 +355,14 @@ export async function runBackgroundAutoCheckin(): Promise<boolean> {
       avatarUrl: webSession.avatar,
     });
 
-    return !result.alreadyCheckedIn && result.checkedIn;
+    const newlyCheckedIn = !result.alreadyCheckedIn && result.checkedIn;
+    if (newlyCheckedIn) {
+      await sendCheckinSuccessNotification(result).catch(() => {
+        // Best-effort local notification
+      });
+    }
+
+    return newlyCheckedIn;
   })();
 
   inFlightBackgroundCheckin = task;
@@ -514,9 +521,9 @@ export function useAutoCheckin(): void {
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
   const pendingWidgetCheckinRef = useRef(false);
   const scheduledTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tryAutoCheckinRef = useRef<((options?: { ignoreCooldown?: boolean }) => Promise<void>) | null>(
-    null,
-  );
+  const tryAutoCheckinRef = useRef<
+    ((options?: { ignoreCooldown?: boolean }) => Promise<void>) | null
+  >(null);
 
   const clearScheduledTimer = useCallback(() => {
     if (scheduledTimerRef.current !== null) {
@@ -829,11 +836,16 @@ export function useAutoCheckin(): void {
 
         if (!result.alreadyCheckedIn && result.checkedIn && !flight.notified) {
           flight.notified = true;
-          toastSuccess('自动签到成功', {
-            message: buildCheckinSuccessMessage(result),
-            iosIcon: 'checkmark.circle.fill',
-            iosIconColor: current.successColor,
-          });
+          const sentSystemNotification = await sendCheckinSuccessNotification(result).catch(
+            () => false,
+          );
+          if (!sentSystemNotification && AppState.currentState === 'active') {
+            toastSuccess('自动签到成功', {
+              message: buildCheckinSuccessMessage(result),
+              iosIcon: 'checkmark.circle.fill',
+              iosIconColor: current.successColor,
+            });
+          }
         }
       } catch (err) {
         const kind = classifyCheckinError(err);

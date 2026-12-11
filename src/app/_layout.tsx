@@ -12,6 +12,7 @@ import { V2exApiError } from '@/api';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { PhotoEditorHost } from '@/components/PhotoEditorModal';
 import { useDuo } from '@/hooks/useDuo';
+import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
@@ -44,6 +45,7 @@ function RootNavigator() {
   useAutoCheckin();
   useHotTopicsWidgetSync();
   useNodeTopicsWidgetSync();
+  useForegroundNotificationSync();
   useNotificationResponseHandler();
 
   useEffect(() => {
@@ -104,6 +106,13 @@ function RootNavigator() {
           name="appearance"
           options={{
             title: '主题个性化',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="notification-settings"
+          options={{
+            title: '消息通知',
             presentation: 'modal',
           }}
         />

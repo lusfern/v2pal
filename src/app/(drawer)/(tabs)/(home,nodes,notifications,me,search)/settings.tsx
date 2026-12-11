@@ -8,7 +8,6 @@ import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -28,12 +27,7 @@ import {
   reloadToApplyUpdate,
 } from '@/services/appUpdates';
 import { useAutoCheckinPreference } from '@/services/autoCheckin';
-import {
-  disableBackgroundNotifications,
-  enableBackgroundNotifications,
-  getBackgroundNotificationsEnabled,
-  sendTestLocalNotification,
-} from '@/services/backgroundNotifications';
+import { useNotificationPreferences } from '@/services/backgroundNotifications';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useImgurConfig } from '@/store/ImgurProvider';
@@ -168,8 +162,16 @@ export default function SettingsScreen() {
   const [currentAppIcon, setCurrentAppIcon] = useState(() => getCachedAppIconAsset());
   const { enabled: autoCheckinEnabled, setEnabled: setAutoCheckinEnabled } =
     useAutoCheckinPreference();
-  const [bgNotifyEnabled, setBgNotifyEnabled] = useState(false);
-  const [togglingNotify, setTogglingNotify] = useState(false);
+  const { preferences: notifyPrefs } = useNotificationPreferences();
+  const notifySummaryLabel = useMemo(() => {
+    const active: string[] = [];
+    if (notifyPrefs.checkin) active.push('签到');
+    if (notifyPrefs.reply) active.push('回复');
+    if (notifyPrefs.collect) active.push('收藏');
+    if (active.length === 0) return '已关闭';
+    if (active.length === 3) return '已全部开启';
+    return active.join(' · ');
+  }, [notifyPrefs.checkin, notifyPrefs.collect, notifyPrefs.reply]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const currentUpdateLabel = getCurrentUpdateLabel();
 
@@ -192,12 +194,6 @@ export default function SettingsScreen() {
           const latestIcon = getCurrentAppIconAsset();
           setCurrentAppIcon((prev) => (prev.name === latestIcon.name ? prev : latestIcon));
 
-          void getBackgroundNotificationsEnabled().then((enabled) => {
-            if (!cancelled) {
-              setBgNotifyEnabled(enabled);
-            }
-          });
-
           void inspectAppStorageAsync(queryClient).then((breakdown) => {
             if (!cancelled) {
               setCacheSizeLabel(formatBytes(breakdown.clearableBytes));
@@ -219,47 +215,6 @@ export default function SettingsScreen() {
   const handleToggleAutoCheckin = async (nextValue: boolean) => {
     void Haptics.selectionAsync();
     await setAutoCheckinEnabled(nextValue);
-  };
-
-  const handleToggleBgNotifications = async (nextValue: boolean) => {
-    if (togglingNotify) return;
-    setTogglingNotify(true);
-    try {
-      if (nextValue) {
-        const result = await enableBackgroundNotifications();
-        if (!result.granted) {
-          setBgNotifyEnabled(false);
-          Alert.alert('未开启系统通知权限', '请在系统设置中允许 V2Pal 发送通知后再开启此功能。', [
-            { text: '取消', style: 'cancel' },
-            {
-              text: '前往系统设置',
-              onPress: () => void Linking.openSettings(),
-            },
-          ]);
-          return;
-        }
-        setBgNotifyEnabled(true);
-        toastSuccess(
-          result.backgroundAvailable ? '已开启后台消息通知' : '已开启本地通知（系统后台刷新受限）',
-        );
-      } else {
-        await disableBackgroundNotifications();
-        setBgNotifyEnabled(false);
-        toastSuccess('已关闭后台消息通知');
-      }
-    } finally {
-      setTogglingNotify(false);
-    }
-  };
-
-  const handleSendTestNotification = async () => {
-    void Haptics.selectionAsync();
-    try {
-      await sendTestLocalNotification();
-      toastSuccess('已发送示例通知');
-    } catch (err) {
-      toastError(err instanceof Error ? err.message : '发送示例通知失败');
-    }
   };
 
   const handleCheckUpdate = async () => {
@@ -592,13 +547,56 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
-        {/* Image Service */}
+        {/* Features & Services */}
         <Text
           style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
         >
-          扩展服务
+          功能与服务
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card }]}>
+          <View style={styles.switchRow}>
+            <Ionicons name="calendar-outline" size={18} color={colors.textSecondary} />
+            <View style={styles.switchMeta}>
+              <Text style={[typography.body, { color: colors.textPrimary }]}>自动签到</Text>
+              <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                {hasWebSession
+                  ? '每日 08:00 后自动领取登录铜币'
+                  : '每日 08:00 后自动领取铜币，需先网页登录'}
+              </Text>
+            </View>
+            <Switch
+              value={autoCheckinEnabled}
+              onValueChange={(val) => void handleToggleAutoCheckin(val)}
+              trackColor={{ false: colors.surface2, true: colors.brand }}
+              ios_backgroundColor={colors.surface2}
+            />
+          </View>
+
+          {Platform.OS !== 'web' ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/notification-settings');
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="notifications-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  消息通知
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  {notifySummaryLabel}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+            </>
+          ) : null}
+
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
@@ -646,115 +644,11 @@ export default function SettingsScreen() {
           ) : null}
         </View>
 
-        {/* Auto Check-in */}
+        {/* Data & Safety */}
         <Text
           style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
         >
-          每日签到
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          <View style={styles.actionRow}>
-            <Ionicons name="calendar-outline" size={18} color={colors.textSecondary} />
-            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>自动签到</Text>
-            <Switch
-              value={autoCheckinEnabled}
-              onValueChange={(val) => void handleToggleAutoCheckin(val)}
-              trackColor={{ false: colors.surface2, true: colors.brand }}
-              ios_backgroundColor={colors.surface2}
-            />
-          </View>
-          <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-            {hasWebSession
-              ? '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）在前台跨天、网络恢复及系统后台唤醒时自动领取登录铜币，失败会自动重试，已签到时不打扰。'
-              : '按 V2EX 官方 UTC 时区（北京时间每日 08:00 后）支持前台补签与系统后台自动领取登录铜币，需先完成网页登录。'}
-          </Text>
-        </View>
-
-        {Platform.OS !== 'web' ? (
-          <>
-            {/* Notifications */}
-            <Text
-              style={[
-                typography.sectionHeader,
-                styles.sectionTitle,
-                { color: colors.textSecondary },
-              ]}
-            >
-              消息通知
-            </Text>
-            <View style={[styles.card, { backgroundColor: colors.card }]}>
-              <View style={styles.actionRow}>
-                <Ionicons name="notifications-outline" size={18} color={colors.textSecondary} />
-                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
-                  后台消息通知
-                </Text>
-                <Switch
-                  value={bgNotifyEnabled}
-                  disabled={togglingNotify}
-                  onValueChange={(val) => void handleToggleBgNotifications(val)}
-                  trackColor={{ false: colors.surface2, true: colors.brand }}
-                  ios_backgroundColor={colors.surface2}
-                />
-              </View>
-              <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                由系统在后台定时检查新消息并弹出本地通知，同步更新桌面角标，账号凭证仅保存在本机。
-              </Text>
-              {__DEV__ && bgNotifyEnabled ? (
-                <>
-                  <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-                  <Pressable
-                    onPress={() => void handleSendTestNotification()}
-                    style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-                  >
-                    <Ionicons name="paper-plane-outline" size={18} color={colors.brand} />
-                    <Text style={[typography.body, { color: colors.brand, flex: 1 }]}>
-                      发送示例通知
-                    </Text>
-                    <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
-          </>
-        ) : null}
-
-        {/* Data & Cache */}
-        <Text
-          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
-        >
-          数据与缓存
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          {rateLimit ? (
-            <>
-              <View style={styles.kvRow}>
-                <Text style={[typography.body, { color: colors.textPrimary }]}>API 剩余配额</Text>
-                <Text style={[typography.body, { color: colors.textSecondary }]}>
-                  {rateLimit.remaining} / {rateLimit.limit}（每小时）
-                </Text>
-              </View>
-              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-            </>
-          ) : null}
-
-          <Pressable
-            onPress={handleOpenStorage}
-            style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-          >
-            <Ionicons name="trash-bin-outline" size={18} color={colors.textSecondary} />
-            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>清理缓存</Text>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              {cacheSizeLabel}
-            </Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
-          </Pressable>
-        </View>
-
-        {/* Safety & Legal */}
-        <Text
-          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
-        >
-          安全与关于
+          数据与安全
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card }]}>
           <Pressable
@@ -774,6 +668,38 @@ export default function SettingsScreen() {
 
           <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
+          <Pressable
+            onPress={handleOpenStorage}
+            style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Ionicons name="trash-bin-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>清理缓存</Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              {cacheSizeLabel}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </Pressable>
+
+          {rateLimit ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              <View style={styles.kvRow}>
+                <Text style={[typography.body, { color: colors.textPrimary }]}>API 剩余配额</Text>
+                <Text style={[typography.body, { color: colors.textSecondary }]}>
+                  {rateLimit.remaining} / {rateLimit.limit}（每小时）
+                </Text>
+              </View>
+            </>
+          ) : null}
+        </View>
+
+        {/* About */}
+        <Text
+          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
+        >
+          关于
+        </Text>
+        <View style={[styles.card, { backgroundColor: colors.card }]}>
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
@@ -1087,6 +1013,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     paddingVertical: 4,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: 2,
+  },
+  switchMeta: {
+    flex: 1,
+    gap: 2,
   },
   themeDot: {
     width: 14,

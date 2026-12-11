@@ -20,7 +20,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { SafeScreen } from '@/components/SafeScreen';
-import { syncAppBadgeCount } from '@/services/backgroundNotifications';
+import { clearTokenUnreadCount, syncAppBadgeCount } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -67,6 +67,7 @@ export default function NotificationsScreen() {
         const result = await refetch();
         if (!active || result.isError || !result.data) return;
 
+        clearTokenUnreadCount();
         await syncAppBadgeCount(0);
         await setPrefItem(STORAGE_KEYS.LAST_NOTIFIED_UNREAD_COUNT, '0');
 
