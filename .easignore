@@ -43,3 +43,6 @@ example
 AGENTS.md
 DESIGN*.md
 *.ipa
+*.apk
+assets/app-store/
+scripts/app-store/
