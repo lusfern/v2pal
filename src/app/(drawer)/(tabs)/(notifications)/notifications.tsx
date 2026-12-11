@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
-import { Alert, RefreshControl, StyleSheet } from 'react-native';
+import { Alert, Platform, RefreshControl, StyleSheet } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import {
   type NotificationKind,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -170,10 +171,31 @@ export default function NotificationsScreen() {
     [colors.brand, colors.textSecondary, colors.card, colors.divider],
   );
 
+  const toolbar =
+    Platform.OS !== 'web' ? (
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'notification-settings',
+            label: '通知设置',
+            sfIcon: 'gearshape',
+            androidIcon: 'settings-outline',
+            accessibilityLabel: '消息通知设置',
+            onPress: () => {
+              void Haptics.selectionAsync();
+              router.push('/notification-settings');
+            },
+          },
+        ]}
+      />
+    ) : null;
+
   if (!isAuthenticated) {
     return (
       <SafeScreen>
         <Stack.Screen options={{ title: '消息' }} />
+        {toolbar}
         <EmptyState
           icon="notifications-off-outline"
           title="登录后查看提醒"
@@ -188,6 +210,7 @@ export default function NotificationsScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '消息' }} />
+      {toolbar}
 
       <Tabs.Container
         renderTabBar={renderTabBar}

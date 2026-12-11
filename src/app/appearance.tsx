@@ -14,10 +14,14 @@ import {
   View,
 } from 'react-native';
 
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { AmbientBrandGlow } from '@/components/OnboardingMotion';
 import { SafeScreen } from '@/components/SafeScreen';
 import {
   useAppTheme,
+  useDeferredAccentColor,
   type ExternalLinkMode,
   type FontSizeMode,
   type ThemeMode,
@@ -33,7 +37,6 @@ import {
 
 export default function AppearanceSettingsScreen() {
   const {
-    colors,
     typography: scaledTypography,
     themeMode,
     setThemeMode,
@@ -43,11 +46,11 @@ export default function AppearanceSettingsScreen() {
     setReplyQuoteMode,
     fontSizeMode,
     setFontSizeMode,
-    accentColor,
-    setAccentColor,
     externalLinkMode,
     setExternalLinkMode,
   } = useAppTheme();
+  const { colors, accentColor, setAccentColor } = useDeferredAccentColor();
+  const insets = useSafeAreaInsets();
 
   const [hexInput, setHexInput] = useState(colors.brand);
 
@@ -76,7 +79,14 @@ export default function AppearanceSettingsScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '主题个性化' }} />
+      <Stack.Screen
+        options={{
+          title: '主题个性化',
+          headerTransparent: true,
+          headerStyle: { backgroundColor: 'transparent' },
+          headerShadowVisible: false,
+        }}
+      />
       {Platform.OS === 'ios' ? (
         <HeaderToolbar
           placement="right"
@@ -91,343 +101,349 @@ export default function AppearanceSettingsScreen() {
           ]}
         />
       ) : null}
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text
-          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
+      <View style={styles.container}>
+        <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} />
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={[
+            styles.content,
+            Platform.OS === 'android' ? { paddingTop: insets.top + 56 } : null,
+          ]}
+          contentInsetAdjustmentBehavior="automatic"
+          keyboardShouldPersistTaps="handled"
         >
-          主题外观
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>主题模式</Text>
-          <View style={styles.optionRow}>
-            {(
-              [
-                { key: 'system', label: '跟随系统' },
-                { key: 'light', label: '浅色' },
-                { key: 'dark', label: '深色' },
-              ] as { key: ThemeMode; label: string }[]
-            ).map((opt) => {
-              const active = themeMode === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setThemeMode(opt.key);
-                  }}
-                  style={[
-                    styles.optionPill,
-                    {
-                      backgroundColor: active ? colors.brand : colors.surface2,
-                    },
-                  ]}
-                >
-                  <Text
+          <Text
+            style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
+          >
+            主题外观
+          </Text>
+          <View style={[styles.card, { backgroundColor: colors.card }]}>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>主题模式</Text>
+            <View style={styles.optionRow}>
+              {(
+                [
+                  { key: 'system', label: '跟随系统' },
+                  { key: 'light', label: '浅色' },
+                  { key: 'dark', label: '深色' },
+                ] as { key: ThemeMode; label: string }[]
+              ).map((opt) => {
+                const active = themeMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setThemeMode(opt.key);
+                    }}
                     style={[
-                      typography.nodePill,
-                      styles.optionText,
-                      { color: active ? '#FFFFFF' : colors.textPrimary },
+                      styles.optionPill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.surface2,
+                      },
                     ]}
                   >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Text
+                      style={[
+                        typography.nodePill,
+                        styles.optionText,
+                        { color: active ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>主题色</Text>
-          <View style={styles.accentRow}>
-            {ACCENT_COLOR_PRESETS.map((preset) => {
-              const active = accentColor === preset.key;
-              const swatch = colors.isDark ? preset.dark : preset.light;
-              return (
-                <Pressable
-                  key={preset.key}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setAccentColor(preset.key);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityLabel={preset.label}
-                  accessibilityState={{ selected: active }}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-                >
-                  <View
-                    style={[styles.accentRing, { borderColor: active ? swatch : 'transparent' }]}
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>主题色</Text>
+            <View style={styles.accentRow}>
+              {ACCENT_COLOR_PRESETS.map((preset) => {
+                const active = accentColor === preset.key;
+                const swatch = colors.isDark ? preset.dark : preset.light;
+                return (
+                  <Pressable
+                    key={preset.key}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setAccentColor(preset.key);
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityLabel={preset.label}
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
                   >
-                    <View style={[styles.accentCircle, { backgroundColor: swatch }]}>
-                      {active ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                    <View
+                      style={[styles.accentRing, { borderColor: active ? swatch : 'transparent' }]}
+                    >
+                      <View style={[styles.accentCircle, { backgroundColor: swatch }]}>
+                        {active ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+                      </View>
                     </View>
-                  </View>
-                </Pressable>
-              );
-            })}
+                  </Pressable>
+                );
+              })}
 
-            {Platform.OS === 'ios' ? (
-              <SwiftUIHost matchContents colorScheme={colors.isDark ? 'dark' : 'light'}>
-                <SwiftUIColorPicker
-                  selection={colors.brand}
-                  supportsOpacity={false}
-                  onSelectionChange={handleNativeColorPick}
-                />
-              </SwiftUIHost>
-            ) : null}
-          </View>
+              {Platform.OS === 'ios' ? (
+                <SwiftUIHost matchContents colorScheme={colors.isDark ? 'dark' : 'light'}>
+                  <SwiftUIColorPicker
+                    selection={colors.brand}
+                    supportsOpacity={false}
+                    onSelectionChange={handleNativeColorPick}
+                  />
+                </SwiftUIHost>
+              ) : null}
+            </View>
 
-          <View style={styles.hexRow}>
-            <View
-              style={[
-                styles.hexInputWrap,
-                {
-                  backgroundColor: colors.surface2,
-                  borderColor: colors.divider,
-                },
-              ]}
-            >
+            <View style={styles.hexRow}>
               <View
                 style={[
-                  styles.hexDot,
+                  styles.hexInputWrap,
                   {
-                    backgroundColor: parsedHexPreview ?? colors.brand,
+                    backgroundColor: colors.surface2,
                     borderColor: colors.divider,
                   },
                 ]}
-              />
-              <TextInput
-                value={hexInput}
-                onChangeText={setHexInput}
-                placeholder="#FF4500"
-                placeholderTextColor={colors.textTertiary}
-                autoCapitalize="characters"
-                autoCorrect={false}
-                maxLength={7}
-                returnKeyType="done"
-                onSubmitEditing={handleApplyHexColor}
-                style={[styles.hexInput, { color: colors.textPrimary }]}
-              />
-            </View>
-            <Pressable
-              onPress={handleApplyHexColor}
-              disabled={!parsedHexPreview || parsedHexPreview === colors.brand.toUpperCase()}
-              style={({ pressed }) => [
-                styles.hexApplyBtn,
-                {
-                  backgroundColor:
-                    parsedHexPreview && parsedHexPreview !== colors.brand.toUpperCase()
-                      ? pressed
-                        ? colors.brandPressed
-                        : colors.brand
-                      : colors.surface2,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  typography.nodePill,
+              >
+                <View
+                  style={[
+                    styles.hexDot,
+                    {
+                      backgroundColor: parsedHexPreview ?? colors.brand,
+                      borderColor: colors.divider,
+                    },
+                  ]}
+                />
+                <TextInput
+                  value={hexInput}
+                  onChangeText={setHexInput}
+                  placeholder="#FF4500"
+                  placeholderTextColor={colors.textTertiary}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={7}
+                  returnKeyType="done"
+                  onSubmitEditing={handleApplyHexColor}
+                  style={[styles.hexInput, { color: colors.textPrimary }]}
+                />
+              </View>
+              <Pressable
+                onPress={handleApplyHexColor}
+                disabled={!parsedHexPreview || parsedHexPreview === colors.brand.toUpperCase()}
+                style={({ pressed }) => [
+                  styles.hexApplyBtn,
                   {
-                    color:
+                    backgroundColor:
                       parsedHexPreview && parsedHexPreview !== colors.brand.toUpperCase()
-                        ? '#FFFFFF'
-                        : colors.textTertiary,
+                        ? pressed
+                          ? colors.brandPressed
+                          : colors.brand
+                        : colors.surface2,
                   },
                 ]}
               >
-                应用
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <Text
-          style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
-        >
-          阅读与排版
-        </Text>
-        <View style={[styles.card, { backgroundColor: colors.card }]}>
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>列表样式</Text>
-          <View style={styles.optionRow}>
-            {(
-              [
-                { key: 'card', label: '卡片视图' },
-                { key: 'classic', label: '经典紧凑' },
-              ] as { key: ViewMode; label: string }[]
-            ).map((opt) => {
-              const active = viewMode === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setViewMode(opt.key);
-                  }}
+                <Text
                   style={[
-                    styles.optionPill,
+                    typography.nodePill,
                     {
-                      backgroundColor: active ? colors.brand : colors.surface2,
+                      color:
+                        parsedHexPreview && parsedHexPreview !== colors.brand.toUpperCase()
+                          ? '#FFFFFF'
+                          : colors.textTertiary,
                     },
                   ]}
                 >
-                  <Text
-                    style={[
-                      typography.nodePill,
-                      styles.optionText,
-                      { color: active ? '#FFFFFF' : colors.textPrimary },
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+                  应用
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>回复样式</Text>
-          <View style={styles.optionRow}>
-            {(
-              [
-                { key: false, label: '平铺' },
-                { key: true, label: '引用' },
-              ] as { key: boolean; label: string }[]
-            ).map((opt) => {
-              const active = replyQuoteMode === opt.key;
-              return (
-                <Pressable
-                  key={opt.label}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setReplyQuoteMode(opt.key);
-                  }}
-                  style={[
-                    styles.optionPill,
-                    {
-                      backgroundColor: active ? colors.brand : colors.surface2,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      typography.nodePill,
-                      styles.optionText,
-                      { color: active ? '#FFFFFF' : colors.textPrimary },
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>外链打开方式</Text>
-          <View style={styles.optionRow}>
-            {(
-              [
-                { key: 'in_app', label: '内置浏览器' },
-                { key: 'external', label: '外置浏览器' },
-              ] as { key: ExternalLinkMode; label: string }[]
-            ).map((opt) => {
-              const active = externalLinkMode === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setExternalLinkMode(opt.key);
-                  }}
-                  style={[
-                    styles.optionPill,
-                    {
-                      backgroundColor: active ? colors.brand : colors.surface2,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      typography.nodePill,
-                      styles.optionText,
-                      { color: active ? '#FFFFFF' : colors.textPrimary },
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Text style={[typography.metadata, { color: colors.textSecondary }]}>文字大小</Text>
-          <View style={styles.optionRow}>
-            {(
-              [
-                { key: 'small', label: '小' },
-                { key: 'standard', label: '标准' },
-                { key: 'large', label: '大' },
-                { key: 'xlarge', label: '特大' },
-              ] as { key: FontSizeMode; label: string }[]
-            ).map((opt) => {
-              const active = fontSizeMode === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setFontSizeMode(opt.key);
-                  }}
-                  style={[
-                    styles.optionPill,
-                    {
-                      backgroundColor: active ? colors.brand : colors.surface2,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      typography.nodePill,
-                      styles.optionText,
-                      { color: active ? '#FFFFFF' : colors.textPrimary },
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <View
-            style={[
-              styles.fontPreviewBox,
-              { backgroundColor: colors.surface2, borderColor: colors.divider },
-            ]}
+          <Text
+            style={[typography.sectionHeader, styles.sectionTitle, { color: colors.textSecondary }]}
           >
-            <Text
-              style={[scaledTypography.postTitle, { color: colors.textPrimary }]}
-              numberOfLines={1}
+            阅读与排版
+          </Text>
+          <View style={[styles.card, { backgroundColor: colors.card }]}>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>列表样式</Text>
+            <View style={styles.optionRow}>
+              {(
+                [
+                  { key: 'card', label: '卡片视图' },
+                  { key: 'classic', label: '经典紧凑' },
+                ] as { key: ViewMode; label: string }[]
+              ).map((opt) => {
+                const active = viewMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setViewMode(opt.key);
+                    }}
+                    style={[
+                      styles.optionPill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.surface2,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.nodePill,
+                        styles.optionText,
+                        { color: active ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>回复样式</Text>
+            <View style={styles.optionRow}>
+              {(
+                [
+                  { key: false, label: '平铺' },
+                  { key: true, label: '引用' },
+                ] as { key: boolean; label: string }[]
+              ).map((opt) => {
+                const active = replyQuoteMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.label}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setReplyQuoteMode(opt.key);
+                    }}
+                    style={[
+                      styles.optionPill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.surface2,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.nodePill,
+                        styles.optionText,
+                        { color: active ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>外链打开方式</Text>
+            <View style={styles.optionRow}>
+              {(
+                [
+                  { key: 'in_app', label: '内置浏览器' },
+                  { key: 'external', label: '外置浏览器' },
+                ] as { key: ExternalLinkMode; label: string }[]
+              ).map((opt) => {
+                const active = externalLinkMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setExternalLinkMode(opt.key);
+                    }}
+                    style={[
+                      styles.optionPill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.surface2,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.nodePill,
+                        styles.optionText,
+                        { color: active ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>文字大小</Text>
+            <View style={styles.optionRow}>
+              {(
+                [
+                  { key: 'small', label: '小' },
+                  { key: 'standard', label: '标准' },
+                  { key: 'large', label: '大' },
+                  { key: 'xlarge', label: '特大' },
+                ] as { key: FontSizeMode; label: string }[]
+              ).map((opt) => {
+                const active = fontSizeMode === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setFontSizeMode(opt.key);
+                    }}
+                    style={[
+                      styles.optionPill,
+                      {
+                        backgroundColor: active ? colors.brand : colors.surface2,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        typography.nodePill,
+                        styles.optionText,
+                        { color: active ? '#FFFFFF' : colors.textPrimary },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View
+              style={[
+                styles.fontPreviewBox,
+                { backgroundColor: colors.surface2, borderColor: colors.divider },
+              ]}
             >
-              V2EX 创意工作者们的社区
-            </Text>
-            <Text
-              style={[scaledTypography.body, { color: colors.textSecondary }]}
-              numberOfLines={2}
-            >
-              这里预览帖子标题与正文在不同文字大小下的阅读效果，设置会实时生效并自动保存。
-            </Text>
+              <Text
+                style={[scaledTypography.postTitle, { color: colors.textPrimary }]}
+                numberOfLines={1}
+              >
+                V2EX 创意工作者们的社区
+              </Text>
+              <Text
+                style={[scaledTypography.body, { color: colors.textSecondary }]}
+                numberOfLines={2}
+              >
+                这里预览帖子标题与正文在不同文字大小下的阅读效果，设置会实时生效并自动保存。
+              </Text>
+            </View>
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </View>
     </SafeScreen>
   );
 }

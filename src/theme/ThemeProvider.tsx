@@ -1,9 +1,24 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  startTransition,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useColorScheme } from 'react-native';
 
 import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
+import {
+  deletePrefItem,
+  getPrefItem,
+  scopedPrefKey,
+  setPrefItem,
+  STORAGE_KEYS,
+} from '@/store/storage';
 import {
   darkColors,
   FONT_SIZE_SCALE,
@@ -29,6 +44,7 @@ export type { AccentColorKey, AccentColorValue, ExternalLinkMode, FontSizeMode }
 interface AppThemeContextValue {
   colors: AppColors;
   typography: AppTypography;
+  isHydrated: boolean;
   fontScale: number;
   fontSizeMode: FontSizeMode;
   setFontSizeMode: (mode: FontSizeMode) => void;
@@ -48,6 +64,7 @@ interface AppThemeContextValue {
 const AppThemeContext = createContext<AppThemeContextValue>({
   colors: lightColors,
   typography: baseTypography,
+  isHydrated: false,
   fontScale: 1,
   fontSizeMode: 'standard',
   setFontSizeMode: () => {},
@@ -64,11 +81,40 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   resetTheme: () => {},
 });
 
+/**
+ * 读取设备级外观偏好；若存在旧版按账号隔离的键，则一次性迁移到设备级键并清理旧键，
+ * 确保老用户升级不丢失设置，且游客在引导页配置的偏好在登录后保持不变。
+ */
+async function loadDevicePrefWithLegacyMigration(
+  baseKey: string,
+  accountKey: string,
+): Promise<string | null> {
+  const legacyKeys =
+    accountKey !== 'guest'
+      ? [scopedPrefKey(baseKey, accountKey), scopedPrefKey(baseKey, 'guest')]
+      : [scopedPrefKey(baseKey, 'guest')];
+
+  const legacyValues = await Promise.all(legacyKeys.map((key) => getPrefItem(key)));
+  const migratedValue = legacyValues.find((val) => val !== null) ?? null;
+
+  if (migratedValue !== null) {
+    await setPrefItem(baseKey, migratedValue);
+    await Promise.all(
+      legacyKeys.map((key, idx) => (legacyValues[idx] !== null ? deletePrefItem(key) : undefined)),
+    );
+    return migratedValue;
+  }
+
+  return getPrefItem(baseKey);
+}
+
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const { isDuo } = useDuo();
   const defaultViewMode: ViewMode = isDuo ? 'classic' : 'card';
-  const { accountKey, isHydrated } = useAuth();
+  const { accountKey, isHydrated: isAuthHydrated } = useAuth();
+  const [isThemeHydrated, setIsThemeHydrated] = useState(false);
+  const hasHydratedRef = useRef(false);
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [viewMode, setViewModeState] = useState<ViewMode>(defaultViewMode);
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(false);
@@ -77,118 +123,111 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isAuthHydrated || hasHydratedRef.current) return;
+    hasHydratedRef.current = true;
     let active = true;
     (async () => {
-      const [
-        savedTheme,
-        savedView,
-        savedReplyQuoteMode,
-        savedFontSize,
-        savedAccent,
-        savedExternalLink,
-      ] = await Promise.all([
-        getScopedPrefItem(STORAGE_KEYS.THEME_MODE, accountKey),
-        getScopedPrefItem(STORAGE_KEYS.VIEW_MODE, accountKey),
-        getScopedPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
-        getScopedPrefItem(STORAGE_KEYS.FONT_SIZE, accountKey),
-        getScopedPrefItem(STORAGE_KEYS.ACCENT_COLOR, accountKey),
-        getScopedPrefItem(STORAGE_KEYS.EXTERNAL_LINK_MODE, accountKey),
-      ]);
-      if (!active) return;
+      try {
+        const [
+          savedTheme,
+          savedView,
+          savedReplyQuoteMode,
+          savedFontSize,
+          savedAccent,
+          savedExternalLink,
+        ] = await Promise.all([
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.THEME_MODE, accountKey),
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.VIEW_MODE, accountKey),
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.FONT_SIZE, accountKey),
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.ACCENT_COLOR, accountKey),
+          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.EXTERNAL_LINK_MODE, accountKey),
+        ]);
+        if (!active) return;
 
-      setThemeModeState(
-        savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'
-          ? savedTheme
-          : 'system',
-      );
-      setViewModeState(
-        savedView === 'card' || savedView === 'classic' ? savedView : defaultViewMode,
-      );
-      setReplyQuoteModeState(savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1');
-      setFontSizeModeState(
-        savedFontSize === 'small' ||
-          savedFontSize === 'standard' ||
-          savedFontSize === 'large' ||
-          savedFontSize === 'xlarge'
-          ? savedFontSize
-          : 'standard',
-      );
+        setThemeModeState(
+          savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'
+            ? savedTheme
+            : 'system',
+        );
+        setViewModeState(
+          savedView === 'card' || savedView === 'classic' ? savedView : defaultViewMode,
+        );
+        setReplyQuoteModeState(savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1');
+        setFontSizeModeState(
+          savedFontSize === 'small' ||
+            savedFontSize === 'standard' ||
+            savedFontSize === 'large' ||
+            savedFontSize === 'xlarge'
+            ? savedFontSize
+            : 'standard',
+        );
 
-      if (savedAccent && isPresetAccentKey(savedAccent)) {
-        setAccentColorState(savedAccent);
-      } else if (savedAccent) {
-        setAccentColorState(normalizeHexColor(savedAccent) ?? 'v2ex');
-      } else {
-        setAccentColorState('v2ex');
+        if (savedAccent && isPresetAccentKey(savedAccent)) {
+          setAccentColorState(savedAccent);
+        } else if (savedAccent) {
+          setAccentColorState(normalizeHexColor(savedAccent) ?? 'v2ex');
+        } else {
+          setAccentColorState('v2ex');
+        }
+
+        const resolvedLinkMode: ExternalLinkMode =
+          savedExternalLink === 'external' ? 'external' : 'in_app';
+        setExternalLinkModeState(resolvedLinkMode);
+        setRuntimeExternalLinkMode(resolvedLinkMode);
+      } finally {
+        if (active) {
+          setIsThemeHydrated(true);
+        }
       }
-
-      const resolvedLinkMode: ExternalLinkMode =
-        savedExternalLink === 'external' ? 'external' : 'in_app';
-      setExternalLinkModeState(resolvedLinkMode);
-      setRuntimeExternalLinkMode(resolvedLinkMode);
     })();
     return () => {
       active = false;
     };
-  }, [accountKey, defaultViewMode, isHydrated]);
+  }, [accountKey, defaultViewMode, isAuthHydrated]);
 
-  const setThemeMode = useCallback(
-    (mode: ThemeMode) => {
-      setThemeModeState(mode);
-      void setScopedPrefItem(STORAGE_KEYS.THEME_MODE, accountKey, mode);
-    },
-    [accountKey],
-  );
+  const setThemeMode = useCallback((mode: ThemeMode) => {
+    setThemeModeState(mode);
+    void setPrefItem(STORAGE_KEYS.THEME_MODE, mode);
+  }, []);
 
-  const setViewMode = useCallback(
-    (mode: ViewMode) => {
-      setViewModeState(mode);
-      void setScopedPrefItem(STORAGE_KEYS.VIEW_MODE, accountKey, mode);
-    },
-    [accountKey],
-  );
+  const setViewMode = useCallback((mode: ViewMode) => {
+    setViewModeState(mode);
+    void setPrefItem(STORAGE_KEYS.VIEW_MODE, mode);
+  }, []);
 
-  const setReplyQuoteMode = useCallback(
-    (enabled: boolean) => {
-      setReplyQuoteModeState(enabled);
-      void setScopedPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey, enabled ? 'quote' : 'flat');
-    },
-    [accountKey],
-  );
+  const setReplyQuoteMode = useCallback((enabled: boolean) => {
+    setReplyQuoteModeState(enabled);
+    void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
+  }, []);
 
-  const setFontSizeMode = useCallback(
-    (mode: FontSizeMode) => {
-      setFontSizeModeState(mode);
-      void setScopedPrefItem(STORAGE_KEYS.FONT_SIZE, accountKey, mode);
-    },
-    [accountKey],
-  );
+  const setFontSizeMode = useCallback((mode: FontSizeMode) => {
+    setFontSizeModeState(mode);
+    void setPrefItem(STORAGE_KEYS.FONT_SIZE, mode);
+  }, []);
 
-  const setAccentColor = useCallback(
-    (next: AccentColorValue) => {
-      if (isPresetAccentKey(next)) {
+  const setAccentColor = useCallback((next: AccentColorValue) => {
+    if (isPresetAccentKey(next)) {
+      startTransition(() => {
         setAccentColorState(next);
-        void setScopedPrefItem(STORAGE_KEYS.ACCENT_COLOR, accountKey, next);
-        return;
-      }
-      const normalized = normalizeHexColor(next);
-      if (normalized) {
+      });
+      void setPrefItem(STORAGE_KEYS.ACCENT_COLOR, next);
+      return;
+    }
+    const normalized = normalizeHexColor(next);
+    if (normalized) {
+      startTransition(() => {
         setAccentColorState(normalized);
-        void setScopedPrefItem(STORAGE_KEYS.ACCENT_COLOR, accountKey, normalized);
-      }
-    },
-    [accountKey],
-  );
+      });
+      void setPrefItem(STORAGE_KEYS.ACCENT_COLOR, normalized);
+    }
+  }, []);
 
-  const setExternalLinkMode = useCallback(
-    (mode: ExternalLinkMode) => {
-      setExternalLinkModeState(mode);
-      setRuntimeExternalLinkMode(mode);
-      void setScopedPrefItem(STORAGE_KEYS.EXTERNAL_LINK_MODE, accountKey, mode);
-    },
-    [accountKey],
-  );
+  const setExternalLinkMode = useCallback((mode: ExternalLinkMode) => {
+    setExternalLinkModeState(mode);
+    setRuntimeExternalLinkMode(mode);
+    void setPrefItem(STORAGE_KEYS.EXTERNAL_LINK_MODE, mode);
+  }, []);
 
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
@@ -216,6 +255,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return {
       colors,
       typography: getScaledTypography(fontScale),
+      isHydrated: isThemeHydrated,
       fontScale,
       fontSizeMode,
       setFontSizeMode,
@@ -234,6 +274,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   }, [
     resolvedDark,
     accentColor,
+    isThemeHydrated,
     fontScale,
     fontSizeMode,
     setFontSizeMode,
@@ -254,4 +295,87 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
 
 export function useAppTheme() {
   return useContext(AppThemeContext);
+}
+
+/**
+ * 供主题色选择页（引导页 / 主题个性化 Modal）使用的防抖同步 Hook：
+ * 选色或拖动原生调色盘时，先同步更新当前页面的本地色值（零后台重渲染、无掉帧），
+ * 停止操作后（或离开页面时）再以非阻塞方式一次性提交到全局 AppThemeProvider。
+ */
+export function useDeferredAccentColor(commitDelayMs = 220) {
+  const { colors, accentColor, setAccentColor } = useAppTheme();
+  const [draftAccent, setDraftAccent] = useState<AccentColorValue>(accentColor);
+  const pendingRef = useRef<AccentColorValue | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setAccentColorRef = useRef(setAccentColor);
+  setAccentColorRef.current = setAccentColor;
+
+  useEffect(() => {
+    if (pendingRef.current === null) {
+      setDraftAccent(accentColor);
+    }
+  }, [accentColor]);
+
+  const flushAccentColor = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (pendingRef.current !== null) {
+      const valueToCommit = pendingRef.current;
+      pendingRef.current = null;
+      setAccentColorRef.current(valueToCommit);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      flushAccentColor();
+    };
+  }, [flushAccentColor]);
+
+  const selectAccentColor = useCallback(
+    (next: AccentColorValue) => {
+      const resolvedNext: AccentColorValue | null = isPresetAccentKey(next)
+        ? next
+        : normalizeHexColor(next);
+      if (!resolvedNext) return;
+
+      setDraftAccent(resolvedNext);
+      pendingRef.current = resolvedNext;
+
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+      }
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (pendingRef.current !== null) {
+          const valueToCommit = pendingRef.current;
+          pendingRef.current = null;
+          setAccentColorRef.current(valueToCommit);
+        }
+      }, commitDelayMs);
+    },
+    [commitDelayMs],
+  );
+
+  const previewColors = useMemo<AppColors>(() => {
+    const resolved = resolveAccentColors(draftAccent, colors.isDark);
+    if (resolved.brand === colors.brand && resolved.brandPressed === colors.brandPressed) {
+      return colors;
+    }
+    return {
+      ...colors,
+      brand: resolved.brand,
+      brandPressed: resolved.brandPressed,
+      link: resolved.brand,
+    };
+  }, [colors, draftAccent]);
+
+  return {
+    colors: previewColors,
+    accentColor: draftAccent,
+    setAccentColor: selectAccentColor,
+    flushAccentColor,
+  };
 }

@@ -703,6 +703,21 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
+              router.push({ pathname: '/onboarding', params: { source: 'settings' } });
+            }}
+            style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Ionicons name="compass-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>新手引导</Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>重新配置</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </Pressable>
+
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
               router.push({ pathname: '/legal', params: { tab: 'privacy' } });
             }}
             style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
@@ -747,9 +762,10 @@ export default function SettingsScreen() {
 
           <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          <View style={styles.kvRow}>
-            <Text style={[typography.body, { color: colors.textPrimary }]}>当前版本</Text>
-            <Text style={[typography.body, { color: colors.textSecondary }]}>
+          <View style={styles.actionRow}>
+            <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>当前版本</Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
               v{appVersion}
               {currentUpdateLabel ? ` (${currentUpdateLabel})` : ''}
             </Text>

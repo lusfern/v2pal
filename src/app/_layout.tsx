@@ -1,8 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import {
+  DarkTheme,
+  DefaultTheme,
+  router,
+  Stack,
+  ThemeProvider,
+  usePathname,
+  useRootNavigationState,
+} from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
@@ -16,7 +24,12 @@ import { useForegroundNotificationSync } from '@/hooks/useForegroundNotification
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
-import { AuthProvider } from '@/store/AuthProvider';
+import {
+  captureStartupStorageSnapshot,
+  shouldShowStartupOnboarding,
+  waitForOnboardingReady,
+} from '@/services/onboarding';
+import { AuthProvider, useAuth } from '@/store/AuthProvider';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
@@ -37,9 +50,25 @@ SplashScreen.setOptions({
 });
 
 function RootNavigator() {
-  const { colors } = useAppTheme();
+  const { colors, isHydrated: isThemeHydrated } = useAppTheme();
+  const { isHydrated: isAuthHydrated, isAuthenticated, savedTokenAccounts } = useAuth();
   const { isDuo } = useDuo();
+  const pathname = usePathname();
+  const rootNavigationState = useRootNavigationState();
   const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
+
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const authSnapshotRef = useRef({
+    isAuthenticated,
+    hasSavedAccounts: savedTokenAccounts.length > 0,
+  });
+  authSnapshotRef.current = {
+    isAuthenticated,
+    hasSavedAccounts: savedTokenAccounts.length > 0,
+  };
+  const startupHandledRef = useRef(false);
+  const rootReady = Boolean(rootNavigationState?.key);
 
   useNetworkRecovery();
   useAutoCheckin();
@@ -49,32 +78,57 @@ function RootNavigator() {
   useNotificationResponseHandler();
 
   useEffect(() => {
-    void SplashScreen.hideAsync();
-  }, []);
+    if (startupHandledRef.current) return;
+    if (!isAuthHydrated || !isThemeHydrated || !rootReady) return;
+    startupHandledRef.current = true;
 
-  const navTheme = colors.isDark
-    ? {
-        ...DarkTheme,
-        colors: {
-          ...DarkTheme.colors,
-          primary: colors.brand,
-          background: navigationBackgroundColor,
-          card: colors.tabBarBg,
-          text: colors.textPrimary,
-          border: colors.divider,
-        },
+    void (async () => {
+      try {
+        const showOnboarding = await shouldShowStartupOnboarding(authSnapshotRef.current);
+        if (showOnboarding && pathnameRef.current !== '/onboarding') {
+          router.push('/onboarding');
+          await waitForOnboardingReady(450);
+        }
+      } finally {
+        await SplashScreen.hideAsync().catch(() => {});
       }
-    : {
-        ...DefaultTheme,
-        colors: {
-          ...DefaultTheme.colors,
-          primary: colors.brand,
-          background: navigationBackgroundColor,
-          card: colors.tabBarBg,
-          text: colors.textPrimary,
-          border: colors.divider,
-        },
-      };
+    })();
+  }, [isAuthHydrated, isThemeHydrated, rootReady]);
+
+  const navTheme = useMemo(
+    () =>
+      colors.isDark
+        ? {
+            ...DarkTheme,
+            colors: {
+              ...DarkTheme.colors,
+              primary: colors.brand,
+              background: navigationBackgroundColor,
+              card: colors.tabBarBg,
+              text: colors.textPrimary,
+              border: colors.divider,
+            },
+          }
+        : {
+            ...DefaultTheme,
+            colors: {
+              ...DefaultTheme.colors,
+              primary: colors.brand,
+              background: navigationBackgroundColor,
+              card: colors.tabBarBg,
+              text: colors.textPrimary,
+              border: colors.divider,
+            },
+          },
+    [
+      colors.isDark,
+      colors.brand,
+      navigationBackgroundColor,
+      colors.tabBarBg,
+      colors.textPrimary,
+      colors.divider,
+    ],
+  );
 
   return (
     <ThemeProvider value={navTheme}>
@@ -88,6 +142,16 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="onboarding"
+          options={{
+            title: '',
+            presentation: 'modal',
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
+          }}
+        />
         <Stack.Screen
           name="create-topic"
           options={{
@@ -107,6 +171,9 @@ function RootNavigator() {
           options={{
             title: '主题个性化',
             presentation: 'modal',
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -160,6 +227,10 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    void captureStartupStorageSnapshot();
+  }, []);
+
   const [queryClient] = useState(
     () =>
       new QueryClient({
