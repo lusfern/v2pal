@@ -220,11 +220,30 @@ export default function CreateTopicScreen() {
       .slice(0, 60);
   }, [allNodes, nodeSearch]);
 
+  const hasUnsavedDraft =
+    title.trim().length > 0 || content.trim().length > 0 || uploadedImages.length > 0;
+
   const canSubmit =
     hasWebSession &&
     title.trim().length > 0 &&
     Boolean(selectedNode?.name) &&
     !createTopicMutation.isPending;
+
+  const handleClose = () => {
+    if (submittingRef.current || createTopicMutation.isPending) return;
+    if (hasUnsavedDraft) {
+      Alert.alert('放弃草稿？', '当前编辑的主题内容尚未发布，确定要关闭吗？', [
+        { text: '继续编辑', style: 'cancel' },
+        {
+          text: '放弃',
+          style: 'destructive',
+          onPress: () => router.back(),
+        },
+      ]);
+      return;
+    }
+    router.back();
+  };
 
   const submitTopicNow = async (trimmedTitle: string) => {
     if (submittingRef.current || createTopicMutation.isPending) return;
@@ -239,7 +258,14 @@ export default function CreateTopicScreen() {
       recordRecentNode(selectedNode);
       toastSuccess('主题已发布');
       if (result.topicId) {
-        router.replace({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
+        if (router.canDismiss()) {
+          router.dismiss();
+          requestAnimationFrame(() => {
+            router.push({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
+          });
+        } else {
+          router.replace({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
+        }
       } else {
         router.back();
       }
@@ -291,6 +317,20 @@ export default function CreateTopicScreen() {
     return (
       <SafeScreen>
         <Stack.Screen options={{ title: '发布新主题' }} />
+        {Platform.OS === 'ios' ? (
+          <HeaderToolbar
+            placement="left"
+            items={[
+              {
+                key: 'close',
+                label: '取消',
+                sfIcon: 'xmark',
+                accessibilityLabel: '关闭',
+                onPress: () => router.back(),
+              },
+            ]}
+          />
+        ) : null}
         <EmptyState
           icon="create-outline"
           title="发帖需要 V2EX 网页登录"
@@ -304,7 +344,21 @@ export default function CreateTopicScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '发布新主题' }} />
+      <Stack.Screen options={{ title: '发布新主题', gestureEnabled: !hasUnsavedDraft }} />
+      {Platform.OS === 'ios' ? (
+        <HeaderToolbar
+          placement="left"
+          items={[
+            {
+              key: 'cancel',
+              label: '取消',
+              sfIcon: 'xmark',
+              accessibilityLabel: '关闭',
+              onPress: handleClose,
+            },
+          ]}
+        />
+      ) : null}
       <HeaderToolbar
         placement="right"
         items={[

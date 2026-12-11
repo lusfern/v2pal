@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -23,7 +22,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { auth, ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL, type SigninInfo } from '@/api';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
-import { PRIVACY_SECTIONS, TERMS_SECTIONS } from '@/constants/legalContent';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -286,7 +284,6 @@ export default function SigninScreen() {
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [submittingToken, setSubmittingToken] = useState(false);
   const [switchingToken, setSwitchingToken] = useState<string | null>(null);
-  const [legalSheetTab, setLegalSheetTab] = useState<'terms' | 'privacy' | null>(null);
 
   const signinUrl = `${host}/signin`;
 
@@ -487,7 +484,7 @@ export default function SigninScreen() {
 
   const handleOpenLegal = (tab: 'terms' | 'privacy') => {
     void Haptics.selectionAsync();
-    setLegalSheetTab(tab);
+    router.push({ pathname: '/legal', params: { tab } });
   };
 
   const legalFooter = (
@@ -1495,61 +1492,6 @@ export default function SigninScreen() {
           )}
         </>
       )}
-
-      <Modal
-        visible={legalSheetTab !== null}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setLegalSheetTab(null)}
-      >
-        <View style={[styles.legalModalRoot, { backgroundColor: colors.canvas }]}>
-          <View
-            style={[
-              styles.legalModalHeader,
-              { backgroundColor: colors.card, borderBottomColor: colors.divider },
-            ]}
-          >
-            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-              {legalSheetTab === 'privacy' ? '隐私政策' : '用户协议与社区规范'}
-            </Text>
-            <Pressable
-              hitSlop={8}
-              onPress={() => setLegalSheetTab(null)}
-              accessibilityRole="button"
-              accessibilityLabel="关闭"
-            >
-              <Ionicons name="close" size={22} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <ScrollView contentContainerStyle={styles.legalModalScroll}>
-            <View style={[styles.legalModalCard, { backgroundColor: colors.card }]}>
-              {(legalSheetTab === 'privacy' ? PRIVACY_SECTIONS : TERMS_SECTIONS).map(
-                (section, idx) => (
-                  <View
-                    key={section.heading}
-                    style={idx > 0 ? styles.legalModalSectionSpacing : undefined}
-                  >
-                    <Text
-                      style={[
-                        typography.body,
-                        { color: colors.textPrimary, fontWeight: '600', marginBottom: 6 },
-                      ]}
-                    >
-                      {section.heading}
-                    </Text>
-                    <Text
-                      style={[typography.body, { color: colors.textSecondary, lineHeight: 22 }]}
-                    >
-                      {section.body}
-                    </Text>
-                  </View>
-                ),
-              )}
-            </View>
-          </ScrollView>
-        </View>
-      </Modal>
     </SafeScreen>
   );
 }
@@ -1775,27 +1717,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
-  },
-  legalModalRoot: {
-    flex: 1,
-  },
-  legalModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  legalModalScroll: {
-    padding: spacing.lg,
-    paddingBottom: 40,
-  },
-  legalModalCard: {
-    borderRadius: radius.card,
-    padding: spacing.lg,
-  },
-  legalModalSectionSpacing: {
-    marginTop: spacing.lg,
   },
 });

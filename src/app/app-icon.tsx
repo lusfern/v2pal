@@ -1,8 +1,9 @@
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppIconPicker } from '@/components/app-icon-picker';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -13,6 +14,20 @@ export default function AppIconScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '应用图标' }} />
+      {Platform.OS === 'ios' ? (
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'close',
+              label: '完成',
+              sfIcon: 'xmark',
+              accessibilityLabel: '关闭',
+              onPress: () => router.back(),
+            },
+          ]}
+        />
+      ) : null}
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}

@@ -3,6 +3,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -89,14 +90,43 @@ function RootNavigator() {
           name="create-topic"
           options={{
             title: '发布新主题',
-            headerBackButtonDisplayMode: 'minimal',
+            presentation: 'modal',
           }}
         />
         <Stack.Screen
           name="imgur-config"
           options={{
             title: 'Imgur 图床',
-            headerBackButtonDisplayMode: 'minimal',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="appearance"
+          options={{
+            title: '主题个性化',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="app-icon"
+          options={{
+            title: '应用图标',
+            ...(Platform.OS === 'ios'
+              ? {
+                  presentation: 'formSheet',
+                  sheetAllowedDetents: [0.45, 0.75],
+                  sheetGrabberVisible: true,
+                }
+              : {
+                  headerBackButtonDisplayMode: 'minimal',
+                }),
+          }}
+        />
+        <Stack.Screen
+          name="legal"
+          options={{
+            title: '隐私与条款',
+            presentation: 'modal',
           }}
         />
         <Stack.Screen

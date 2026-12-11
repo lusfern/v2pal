@@ -1,7 +1,7 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import {
   useAppTheme,
@@ -76,6 +77,20 @@ export default function AppearanceSettingsScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '主题个性化' }} />
+      {Platform.OS === 'ios' ? (
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'close',
+              label: '完成',
+              sfIcon: 'xmark',
+              accessibilityLabel: '关闭',
+              onPress: () => router.back(),
+            },
+          ]}
+        />
+      ) : null}
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}

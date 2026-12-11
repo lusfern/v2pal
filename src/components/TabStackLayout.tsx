@@ -61,20 +61,6 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
-        name="appearance"
-        options={{
-          title: '主题个性化',
-          headerBackButtonDisplayMode: 'minimal',
-        }}
-      />
-      <Stack.Screen
-        name="app-icon"
-        options={{
-          title: '应用图标',
-          headerBackButtonDisplayMode: 'minimal',
-        }}
-      />
-      <Stack.Screen
         name="storage"
         options={{
           title: '清理缓存',
@@ -85,13 +71,6 @@ export function TabStackLayout() {
         name="moderation"
         options={{
           title: '屏蔽管理',
-          headerBackButtonDisplayMode: 'minimal',
-        }}
-      />
-      <Stack.Screen
-        name="legal"
-        options={{
-          title: '隐私与条款',
           headerBackButtonDisplayMode: 'minimal',
         }}
       />

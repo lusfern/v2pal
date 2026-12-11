@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useImgurConfig, validateImgurClientId } from '@/store/ImgurProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -86,6 +87,20 @@ export default function ImgurConfigScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: 'Imgur 图床' }} />
+      {Platform.OS === 'ios' ? (
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'close',
+              label: '关闭',
+              sfIcon: 'xmark',
+              accessibilityLabel: '关闭',
+              onPress: () => router.back(),
+            },
+          ]}
+        />
+      ) : null}
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
