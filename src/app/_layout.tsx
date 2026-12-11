@@ -184,6 +184,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="node-widget-config"
+          options={{
+            title: '节点小组件',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
           name="app-icon"
           options={{
             title: '应用图标',

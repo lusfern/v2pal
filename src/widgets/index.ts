@@ -19,6 +19,7 @@ export {
   syncLatestTopicsToWidget,
 } from './syncHotTopicsWidget';
 export {
+  getNodeTopicsWidgetDefaultNode,
   getStaleWidgetNodesToRefresh,
   markWidgetPriorityNode,
   resyncNodeTopicsWidgetForModeration,

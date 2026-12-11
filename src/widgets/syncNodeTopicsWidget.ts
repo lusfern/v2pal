@@ -315,6 +315,20 @@ export async function syncNodeTopicsToWidget(
 }
 
 /**
+ * 获取当前节点桌面小组件的默认节点名称与展示标题。
+ */
+export async function getNodeTopicsWidgetDefaultNode(): Promise<{
+  nodeName: string;
+  nodeTitle: string;
+}> {
+  await ensureHydrated();
+  const nodeName = memoryState.defaultNodeName || DEFAULT_WIDGET_NODE_NAME;
+  const nodeTitle =
+    memoryState.entries[nodeName]?.bucket.nodeTitle || memoryState.nodeTitles[nodeName] || nodeName;
+  return { nodeName, nodeTitle };
+}
+
+/**
  * 将用户从小组件进入或明确关注的节点提升为高优先级，以便后续优先自动刷新。
  */
 export async function markWidgetPriorityNode(

@@ -38,6 +38,7 @@ import { formatDate } from '@/utils/format';
 import { openSupportForm } from '@/utils/moderationActions';
 import { formatBytes, getLastStorageBreakdown, inspectAppStorageAsync } from '@/utils/storageCache';
 import { toastError, toastSuccess } from '@/utils/toast';
+import { getNodeTopicsWidgetDefaultNode } from '@/widgets';
 
 const AUTH_MODE_LABEL = {
   hybrid: '网页登录 + API v2 Token（完整模式）',
@@ -173,12 +174,21 @@ export default function SettingsScreen() {
     return active.join(' · ');
   }, [notifyPrefs.checkin, notifyPrefs.collect, notifyPrefs.reply]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [androidWidgetNodeTitle, setAndroidWidgetNodeTitle] = useState('程序员');
   const currentUpdateLabel = getCurrentUpdateLabel();
 
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       let timerId: ReturnType<typeof setTimeout> | null = null;
+
+      if (Platform.OS === 'android') {
+        void getNodeTopicsWidgetDefaultNode().then(({ nodeTitle }) => {
+          if (!cancelled) {
+            setAndroidWidgetNodeTitle(nodeTitle);
+          }
+        });
+      }
 
       const cached = getLastStorageBreakdown();
       if (cached) {
@@ -386,8 +396,6 @@ export default function SettingsScreen() {
                 </>
               ) : null}
 
-              <ApiTokenBanner />
-
               {webSessionExpired ? (
                 <Pressable
                   onPress={() => {
@@ -479,11 +487,11 @@ export default function SettingsScreen() {
                   </View>
                 </Pressable>
               ) : null}
+
+              <ApiTokenBanner />
             </View>
           ) : (
             <View style={styles.loginForm}>
-              <ApiTokenBanner />
-
               <Pressable
                 onPress={handleOpenSignin}
                 style={({ pressed }) => [
@@ -496,6 +504,8 @@ export default function SettingsScreen() {
                 <Ionicons name="log-in-outline" size={18} color="#FFFFFF" />
                 <Text style={[typography.button, { color: '#FFFFFF' }]}>登录 V2EX</Text>
               </Pressable>
+
+              <ApiTokenBanner />
             </View>
           )}
         </View>
@@ -589,6 +599,29 @@ export default function SettingsScreen() {
                 </Text>
                 <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                   {notifySummaryLabel}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+            </>
+          ) : null}
+
+          {Platform.OS === 'android' ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/node-widget-config');
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="grid-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  节点小组件
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  {androidWidgetNodeTitle}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
               </Pressable>
