@@ -58,7 +58,6 @@ export function ReplyItem({
         },
       ]}
     >
-      {isOp ? <View style={[styles.indentBar, { backgroundColor: colors.brand }]} /> : null}
       <View style={styles.content}>
         <View style={styles.header}>
           <Pressable
@@ -329,11 +328,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  indentBar: {
-    width: 2,
-    borderRadius: 1,
-    marginRight: 10,
   },
   content: {
     flex: 1,
