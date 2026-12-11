@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ENABLE_IMAGE_UPLOAD, useAllNodes, useCreateTopic, type NodeSummary } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import {
@@ -304,15 +305,19 @@ export default function CreateTopicScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '发布新主题' }} />
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button
-          icon="paperplane.fill"
-          disabled={!canSubmit}
-          onPress={() => void handleSubmit()}
-        >
-          发布
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'submit',
+            label: '发布',
+            sfIcon: 'paperplane.fill',
+            androidIcon: 'send',
+            disabled: !canSubmit,
+            onPress: () => void handleSubmit(),
+          },
+        ]}
+      />
 
       <KeyboardAvoidingView
         style={styles.flex}

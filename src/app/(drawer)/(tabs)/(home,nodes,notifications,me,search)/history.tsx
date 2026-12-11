@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { TopicSummary } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
@@ -84,11 +85,18 @@ export default function BrowsingHistoryScreen() {
     <SafeScreen>
       <Stack.Screen options={{ title: '浏览历史' }} />
       {historyItems.length > 0 ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button icon="trash" onPress={handleConfirmClear}>
-            清空
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'clear',
+              label: '清空',
+              sfIcon: 'trash',
+              androidIcon: 'trash-outline',
+              onPress: handleConfirmClear,
+            },
+          ]}
+        />
       ) : null}
 
       <LegendList

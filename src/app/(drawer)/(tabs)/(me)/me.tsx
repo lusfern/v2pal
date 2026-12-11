@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useCurrentMember } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { MemberProfileContent } from '@/components/MemberProfileContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAuth } from '@/store/AuthProvider';
@@ -21,11 +22,18 @@ export default function MeScreen() {
   const { data: member, isLoading: isLoadingMe, refetch: refetchMe } = useCurrentMember();
 
   const toolbar = (
-    <Stack.Toolbar placement="right">
-      <Stack.Toolbar.Button icon="gearshape" onPress={() => router.push('/settings')}>
-        设置
-      </Stack.Toolbar.Button>
-    </Stack.Toolbar>
+    <HeaderToolbar
+      placement="right"
+      items={[
+        {
+          key: 'settings',
+          label: '设置',
+          sfIcon: 'gearshape',
+          androidIcon: 'settings-outline',
+          onPress: () => router.push('/settings'),
+        },
+      ]}
+    />
   );
 
   if (!isAuthenticated) {

@@ -33,6 +33,7 @@ import {
 } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
@@ -279,9 +280,7 @@ export function TopicDetailContent({
 
   const visibleJustPostedReplies = useMemo(
     () =>
-      justPostedReplies.filter(
-        (item) => !loadedReplyIdSet.has(item.id) && !isReplyHidden(item.id),
-      ),
+      justPostedReplies.filter((item) => !loadedReplyIdSet.has(item.id) && !isReplyHidden(item.id)),
     [justPostedReplies, loadedReplyIdSet, isReplyHidden],
   );
 
@@ -700,126 +699,129 @@ export function TopicDetailContent({
           { backgroundColor: colors.card, borderBottomColor: colors.divider },
         ]}
       >
-      <View style={styles.authorRow}>
-        <Pressable
-          disabled={!topic.member?.username}
-          onPress={() => handleOpenMember(topic.member?.username)}
-          style={({ pressed }) => [styles.authorPressable, pressed && { opacity: 0.65 }]}
-        >
-          {topic.member?.avatar ? (
-            <Image
-              source={{ uri: topic.member.avatar }}
-              style={[styles.avatar, { backgroundColor: colors.surface2 }]}
-              contentFit="cover"
-            />
-          ) : (
-            <View
-              style={[
-                styles.avatar,
-                styles.avatarPlaceholder,
-                { backgroundColor: colors.surface2 },
-              ]}
-            >
-              <Ionicons name="person" size={14} color={colors.textSecondary} />
-            </View>
-          )}
-
-          <View style={styles.authorMeta}>
-            <View style={styles.authorNameRow}>
-              <Text style={[typography.username, { color: colors.textPrimary }]}>
-                {topic.member?.username ?? '匿名'}
-              </Text>
-              {topic.member?.isPro ? <ProBadge /> : null}
-            </View>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              {formatRelativeTime(topic.created)} • {topic.replies} 条回复
-            </Text>
-          </View>
-        </Pressable>
-
-        {topic.node ? (
+        <View style={styles.authorRow}>
           <Pressable
-            onPress={() =>
-              router.push({
-                pathname: '/node/[name]',
-                params: { name: topic.node!.name },
-              })
-            }
-            style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
+            disabled={!topic.member?.username}
+            onPress={() => handleOpenMember(topic.member?.username)}
+            style={({ pressed }) => [styles.authorPressable, pressed && { opacity: 0.65 }]}
           >
-            <Text style={[typography.nodePill, { color: colors.textPrimary }]}>
-              {topic.node.title || topic.node.name}
+            {topic.member?.avatar ? (
+              <Image
+                source={{ uri: topic.member.avatar }}
+                style={[styles.avatar, { backgroundColor: colors.surface2 }]}
+                contentFit="cover"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.avatar,
+                  styles.avatarPlaceholder,
+                  { backgroundColor: colors.surface2 },
+                ]}
+              >
+                <Ionicons name="person" size={14} color={colors.textSecondary} />
+              </View>
+            )}
+
+            <View style={styles.authorMeta}>
+              <View style={styles.authorNameRow}>
+                <Text style={[typography.username, { color: colors.textPrimary }]}>
+                  {topic.member?.username ?? '匿名'}
+                </Text>
+                {topic.member?.isPro ? <ProBadge /> : null}
+              </View>
+              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                {formatRelativeTime(topic.created)} • {topic.replies} 条回复
+              </Text>
+            </View>
+          </Pressable>
+
+          {topic.node ? (
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/node/[name]',
+                  params: { name: topic.node!.name },
+                })
+              }
+              style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
+            >
+              <Text style={[typography.nodePill, { color: colors.textPrimary }]}>
+                {topic.node.title || topic.node.name}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <Text
+          style={[typography.largeTitle, styles.title, { color: colors.textPrimary }]}
+          selectable
+        >
+          {topic.title}
+        </Text>
+
+        {hasBody ? (
+          <RichContent content={topic.content} contentRendered={topic.contentRendered} />
+        ) : null}
+
+        {topic.supplements && topic.supplements.length > 0 ? (
+          <View style={styles.supplementsWrap}>
+            {topic.supplements.map((sup, idx) => (
+              <View
+                key={sup.id ?? idx}
+                style={[
+                  styles.supplementBox,
+                  {
+                    backgroundColor: colors.surface2,
+                    borderLeftColor: colors.brand,
+                  },
+                ]}
+              >
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  附言 {idx + 1} • {formatRelativeTime(sup.created)}
+                </Text>
+                <RichContent content={sup.content} contentRendered={sup.content_rendered} />
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
+          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+            全部回复 ({topic.replies})
+          </Text>
+          <Pressable
+            hitSlop={10}
+            onPress={handleToggleQuoteMode}
+            accessibilityRole="button"
+            accessibilityLabel={
+              replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
+            }
+            style={({ pressed }) => [
+              styles.replyModeBtn,
+              {
+                backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
+                opacity: pressed ? 0.65 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
+              size={14}
+              color={replyQuoteMode ? colors.brand : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.replyModeBtnText,
+                { color: replyQuoteMode ? colors.brand : colors.textSecondary },
+              ]}
+              allowFontScaling={false}
+            >
+              {replyQuoteMode ? '引用' : '平铺'}
             </Text>
           </Pressable>
-        ) : null}
-      </View>
-
-      <Text style={[typography.largeTitle, styles.title, { color: colors.textPrimary }]} selectable>
-        {topic.title}
-      </Text>
-
-      {hasBody ? (
-        <RichContent content={topic.content} contentRendered={topic.contentRendered} />
-      ) : null}
-
-      {topic.supplements && topic.supplements.length > 0 ? (
-        <View style={styles.supplementsWrap}>
-          {topic.supplements.map((sup, idx) => (
-            <View
-              key={sup.id ?? idx}
-              style={[
-                styles.supplementBox,
-                {
-                  backgroundColor: colors.surface2,
-                  borderLeftColor: colors.brand,
-                },
-              ]}
-            >
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                附言 {idx + 1} • {formatRelativeTime(sup.created)}
-              </Text>
-              <RichContent content={sup.content} contentRendered={sup.content_rendered} />
-            </View>
-          ))}
         </View>
-      ) : null}
-
-      <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
-        <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-          全部回复 ({topic.replies})
-        </Text>
-        <Pressable
-          hitSlop={10}
-          onPress={handleToggleQuoteMode}
-          accessibilityRole="button"
-          accessibilityLabel={
-            replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
-          }
-          style={({ pressed }) => [
-            styles.replyModeBtn,
-            {
-              backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
-              opacity: pressed ? 0.65 : 1,
-            },
-          ]}
-        >
-          <Ionicons
-            name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
-            size={14}
-            color={replyQuoteMode ? colors.brand : colors.textSecondary}
-          />
-          <Text
-            style={[
-              styles.replyModeBtnText,
-              { color: replyQuoteMode ? colors.brand : colors.textSecondary },
-            ]}
-            allowFontScaling={false}
-          >
-            {replyQuoteMode ? '引用' : '平铺'}
-          </Text>
-        </Pressable>
       </View>
-    </View>
 
       {visibleJustPostedReplies.length > 0 ? (
         <View style={styles.justPostedSection}>
@@ -875,10 +877,7 @@ export function TopicDetailContent({
   const justPostedBannerContent = justPostedBanner ? (
     <>
       <Ionicons name="checkmark-circle" size={16} color={colors.brand} />
-      <Text
-        style={[styles.justPostedBannerLabel, { color: colors.textPrimary }]}
-        numberOfLines={1}
-      >
+      <Text style={[styles.justPostedBannerLabel, { color: colors.textPrimary }]} numberOfLines={1}>
         {justPostedBanner.floor ? `回复已发布 · #${justPostedBanner.floor}` : '回复已发布'}
       </Text>
       <Pressable
@@ -1531,18 +1530,22 @@ export function TopicDetailContent({
         }}
       />
       {!isTopicModerated ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button
-            icon="ellipsis.circle"
-            accessibilityLabel="更多操作"
-            onPress={() => {
-              void Haptics.selectionAsync();
-              handleTopicMore();
-            }}
-          >
-            更多
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'more',
+              label: '更多',
+              sfIcon: 'ellipsis.circle',
+              androidIcon: 'ellipsis-horizontal-circle-outline',
+              accessibilityLabel: '更多操作',
+              onPress: () => {
+                void Haptics.selectionAsync();
+                handleTopicMore();
+              },
+            },
+          ]}
+        />
       ) : null}
       {!isTopicModerated && isDuo && !composerOpen ? (
         <Stack.Toolbar
@@ -1550,19 +1553,21 @@ export function TopicDetailContent({
           tintColor={colors.textPrimary}
           backgroundColor={colors.card}
         >
-          <Stack.Toolbar.Button
-            icon="bubble.left"
+          <ToolbarActionButton
+            label="回复"
+            sfIcon="bubble.left"
+            androidIcon="chatbubble-outline"
             accessibilityLabel="回复"
             onPress={() => {
               void Haptics.selectionAsync();
               handleOpenComposer();
             }}
-          >
-            回复
-          </Stack.Toolbar.Button>
+          />
           <Stack.Toolbar.Spacer />
-          <Stack.Toolbar.Button
-            icon={isCollected ? 'bookmark.fill' : 'bookmark'}
+          <ToolbarActionButton
+            label={isCollected ? '已收藏' : '收藏'}
+            sfIcon={isCollected ? 'bookmark.fill' : 'bookmark'}
+            androidIcon={isCollected ? 'bookmark' : 'bookmark-outline'}
             tintColor={isCollected ? colors.brand : undefined}
             disabled={toggleFavoriteMutation.isPending}
             accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
@@ -1570,11 +1575,11 @@ export function TopicDetailContent({
               void Haptics.selectionAsync();
               void handleToggleFavorite();
             }}
-          >
-            {isCollected ? '已收藏' : '收藏'}
-          </Stack.Toolbar.Button>
-          <Stack.Toolbar.Button
-            icon={isTopicThanked ? 'heart.fill' : 'heart'}
+          />
+          <ToolbarActionButton
+            label={isTopicThanked ? '已感谢' : '感谢'}
+            sfIcon={isTopicThanked ? 'heart.fill' : 'heart'}
+            androidIcon={isTopicThanked ? 'heart' : 'heart-outline'}
             tintColor={isTopicThanked ? colors.brand : undefined}
             disabled={isTopicThanked || thankTopicMutation.isPending}
             accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
@@ -1582,9 +1587,7 @@ export function TopicDetailContent({
               void Haptics.selectionAsync();
               handleThankTopic();
             }}
-          >
-            {isTopicThanked ? '已感谢' : '感谢'}
-          </Stack.Toolbar.Button>
+          />
         </Stack.Toolbar>
       ) : null}
       {mainBody}

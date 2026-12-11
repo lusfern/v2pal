@@ -14,6 +14,7 @@ import {
 
 import { useCurrentMember, type TopicSummary } from '@/api';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
@@ -264,29 +265,21 @@ export function HomeFeedContent({
         </Stack.Toolbar>
       )}
       {isAuthenticated ? (
-        <Stack.Toolbar placement="right">
-          {Platform.OS === 'android' ? (
-            <Stack.Toolbar.View>
-              <Pressable
-                onPress={handleCreateTopic}
-                accessibilityRole="button"
-                accessibilityLabel="发布新主题"
-                style={({ pressed }) => [styles.headerActionButton, pressed && { opacity: 0.7 }]}
-              >
-                <Ionicons name="create-outline" size={24} color={colors.textPrimary} />
-              </Pressable>
-            </Stack.Toolbar.View>
-          ) : (
-            <Stack.Toolbar.Button
-              icon="square.and.pencil"
-              onPress={handleCreateTopic}
-              accessibilityLabel="发布新主题"
-              tintColor={isDuo ? colors.textPrimary : undefined}
-            >
-              发帖
-            </Stack.Toolbar.Button>
-          )}
-        </Stack.Toolbar>
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'create-topic',
+              label: '发帖',
+              sfIcon: 'square.and.pencil',
+              androidIcon: 'create-outline',
+              iconSize: 24,
+              accessibilityLabel: '发布新主题',
+              tintColor: isDuo ? colors.textPrimary : undefined,
+              onPress: handleCreateTopic,
+            },
+          ]}
+        />
       ) : null}
       {usesDuoRail && (
         <View style={[styles.duoHeader, { backgroundColor: colors.card }]}>

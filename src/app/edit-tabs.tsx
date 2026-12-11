@@ -33,6 +33,7 @@ import {
   type FeedTabConfig,
   type NodeSummary,
 } from '@/api';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
@@ -218,7 +219,11 @@ function DraggableTabRow({
 
       <View style={styles.tabMeta}>
         <Text
-          style={[typography.body, styles.tabTitle, { color: colors.textPrimary, fontWeight: '600' }]}
+          style={[
+            typography.body,
+            styles.tabTitle,
+            { color: colors.textPrimary, fontWeight: '600' },
+          ]}
           numberOfLines={1}
         >
           {tab.label}
@@ -488,14 +493,27 @@ export default function EditTabsScreen() {
       behavior={Platform.OS === 'android' ? 'height' : undefined}
     >
       <Stack.Screen options={{ title: '编辑首页标签' }} />
-      <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button onPress={() => router.back()}>取消</Stack.Toolbar.Button>
-      </Stack.Toolbar>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button variant="done" onPress={() => void handleSave()}>
-          完成
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      <HeaderToolbar
+        placement="left"
+        items={[
+          {
+            key: 'cancel',
+            label: '取消',
+            onPress: () => router.back(),
+          },
+        ]}
+      />
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'done',
+            label: '完成',
+            variant: 'done',
+            onPress: () => void handleSave(),
+          },
+        ]}
+      />
 
       <ScrollView
         ref={scrollViewRef}
@@ -607,9 +625,7 @@ export default function EditTabsScreen() {
                 return (
                   <Pressable
                     key={tab.key}
-                    onPress={() =>
-                      requiresWebLogin ? handlePromptWebLogin(tab) : handleAdd(tab)
-                    }
+                    onPress={() => (requiresWebLogin ? handlePromptWebLogin(tab) : handleAdd(tab))}
                     style={({ pressed }) => [
                       styles.chip,
                       {
@@ -642,9 +658,7 @@ export default function EditTabsScreen() {
           </>
         ) : null}
 
-        <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-          节点（/go/ 节点）
-        </Text>
+        <Text style={[typography.metadata, { color: colors.textTertiary }]}>节点（/go/ 节点）</Text>
 
         {isLoadingNodes && suggestedNodes.length === 0 ? (
           <View style={styles.loadingRow}>

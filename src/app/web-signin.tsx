@@ -21,6 +21,7 @@ import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTyp
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { auth, ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL, type SigninInfo } from '@/api';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { PRIVACY_SECTIONS, TERMS_SECTIONS } from '@/constants/legalContent';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
@@ -1129,14 +1130,25 @@ export default function SigninScreen() {
       <Stack.Screen options={{ title: showWebView ? '网页登录' : '登录 V2EX' }} />
 
       {showWebView && Platform.OS !== 'web' ? (
-        <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Button icon="arrow.clockwise" onPress={handleReloadWebView}>
-            刷新
-          </Stack.Toolbar.Button>
-          <Stack.Toolbar.Button icon="checkmark.circle" onPress={() => triggerCheck(true)}>
-            检测登录
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'reload',
+              label: '刷新',
+              sfIcon: 'arrow.clockwise',
+              androidIcon: 'refresh',
+              onPress: handleReloadWebView,
+            },
+            {
+              key: 'check',
+              label: '检测登录',
+              sfIcon: 'checkmark.circle',
+              androidIcon: 'checkmark-circle-outline',
+              onPress: () => triggerCheck(true),
+            },
+          ]}
+        />
       ) : null}
 
       {showWebView ? (

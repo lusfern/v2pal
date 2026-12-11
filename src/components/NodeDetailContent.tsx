@@ -7,7 +7,6 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -24,6 +23,7 @@ import {
   type TopicSummary,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
@@ -329,46 +329,22 @@ export function NodeDetailContent({
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: nodeDisplayTitle }} />
-      <Stack.Toolbar placement="right">
-        {Platform.OS === 'android' ? (
-          <Stack.Toolbar.View>
-            <Pressable
-              hitSlop={8}
-              disabled={toggleFavoriteMutation.isPending}
-              onPress={() => void handleToggleFavorite()}
-              accessibilityRole="button"
-              accessibilityLabel={isFavorite ? '取消关注节点' : '关注节点'}
-              style={({ pressed }) => [
-                styles.headerIconBtn,
-                (pressed || toggleFavoriteMutation.isPending) && { opacity: 0.65 },
-              ]}
-            >
-              {toggleFavoriteMutation.isPending ? (
-                <ActivityIndicator
-                  size="small"
-                  color={isFavorite ? colors.brand : colors.textSecondary}
-                />
-              ) : (
-                <Ionicons
-                  name={isFavorite ? 'star' : 'star-outline'}
-                  size={20}
-                  color={isFavorite ? colors.brand : colors.textPrimary}
-                />
-              )}
-            </Pressable>
-          </Stack.Toolbar.View>
-        ) : (
-          <Stack.Toolbar.Button
-            icon={isFavorite ? 'star.fill' : 'star'}
-            tintColor={isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined}
-            disabled={toggleFavoriteMutation.isPending}
-            accessibilityLabel={isFavorite ? '取消关注节点' : '关注节点'}
-            onPress={() => void handleToggleFavorite()}
-          >
-            {isFavorite ? '已关注' : '关注'}
-          </Stack.Toolbar.Button>
-        )}
-      </Stack.Toolbar>
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'favorite',
+            label: isFavorite ? '已关注' : '关注',
+            sfIcon: isFavorite ? 'star.fill' : 'star',
+            androidIcon: isFavorite ? 'star' : 'star-outline',
+            iconSize: 20,
+            loading: toggleFavoriteMutation.isPending,
+            tintColor: isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined,
+            accessibilityLabel: isFavorite ? '取消关注节点' : '关注节点',
+            onPress: () => void handleToggleFavorite(),
+          },
+        ]}
+      />
       {listBody}
     </SafeScreen>
   );
