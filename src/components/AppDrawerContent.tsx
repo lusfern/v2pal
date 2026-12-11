@@ -30,8 +30,16 @@ const AUTH_MODE_BADGE = {
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors } = useAppTheme();
-  const { isAuthenticated, isHydrated, hasWebSession, webSession, hasToken, authMode, accountKey } =
-    useAuth();
+  const {
+    isAuthenticated,
+    isHydrated,
+    hasWebSession,
+    webSessionExpired,
+    webSession,
+    hasToken,
+    authMode,
+    accountKey,
+  } = useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
@@ -112,15 +120,21 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     if (isCheckinBusy) return;
     void Haptics.selectionAsync();
 
-    if (!hasWebSession) {
-      Alert.alert('需要网页登录', '每日签到依赖 V2EX 网页会话，是否前往完成网页登录？', [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '前往登录',
-          onPress: () =>
-            closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })),
-        },
-      ]);
+    if (!hasWebSession || webSessionExpired) {
+      Alert.alert(
+        webSessionExpired ? '网页登录已过期' : '需要网页登录',
+        webSessionExpired
+          ? '当前 V2EX 网页会话已失效，是否前往重新登录以继续签到？'
+          : '每日签到依赖 V2EX 网页会话，是否前往完成网页登录？',
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: webSessionExpired ? '重新登录' : '前往登录',
+            onPress: () =>
+              closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })),
+          },
+        ],
+      );
       return;
     }
 
@@ -147,6 +161,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const handlePromptApiToken = () => {
     void Haptics.selectionAsync();
     closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'token' } }));
+  };
+
+  const handlePromptWebRelogin = () => {
+    void Haptics.selectionAsync();
+    closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } }));
   };
 
   return (
@@ -265,6 +284,48 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             </View>
           )}
 
+          {isAuthenticated && webSessionExpired ? (
+            <Pressable
+              onPress={handlePromptWebRelogin}
+              accessibilityRole="button"
+              accessibilityLabel="网页登录已过期，点击重新登录"
+              style={({ pressed }) => [
+                styles.reloginCard,
+                {
+                  backgroundColor: `${colors.alert}14`,
+                  borderColor: `${colors.alert}3D`,
+                  opacity: pressed ? 0.78 : 1,
+                },
+              ]}
+            >
+              <View style={[styles.checkinIconWrap, { backgroundColor: `${colors.alert}22` }]}>
+                <Ionicons name="alert-circle-outline" size={17} color={colors.alert} />
+              </View>
+              <View style={styles.checkinTextWrap}>
+                <Text
+                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                  numberOfLines={1}
+                >
+                  网页登录已过期
+                </Text>
+                <Text
+                  style={[styles.checkinDesc, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                >
+                  点击重新登录以恢复签到与互动
+                </Text>
+              </View>
+              <View style={[styles.checkinPill, { backgroundColor: colors.alert }]}>
+                <Text
+                  style={[styles.checkinPillText, { color: '#FFFFFF' }]}
+                  allowFontScaling={false}
+                >
+                  重新登录
+                </Text>
+              </View>
+            </Pressable>
+          ) : null}
+
           {isAuthenticated ? (
             <Pressable
               onPress={() => {
@@ -333,17 +394,19 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 >
                   {!hasWebSession
                     ? '需先完成网页登录后签到'
-                    : checkinMutation.isPending
-                      ? '正在领取今日登录铜币奖励'
-                      : isRechecking
-                        ? '正在刷新今日签到状态'
-                        : isCheckedIn
-                          ? checkinStatus?.streakDays
-                            ? `已连续登录 ${checkinStatus.streakDays} 天`
-                            : '今日登录奖励已领取'
-                          : checkinStatus?.streakDays
-                            ? `已连续登录 ${checkinStatus.streakDays} 天 · 领铜币`
-                            : '领取今日登录铜币奖励'}
+                    : webSessionExpired
+                      ? '网页会话已过期，需重新登录后签到'
+                      : checkinMutation.isPending
+                        ? '正在领取今日登录铜币奖励'
+                        : isRechecking
+                          ? '正在刷新今日签到状态'
+                          : isCheckedIn
+                            ? checkinStatus?.streakDays
+                              ? `已连续登录 ${checkinStatus.streakDays} 天`
+                              : '今日登录奖励已领取'
+                            : checkinStatus?.streakDays
+                              ? `已连续登录 ${checkinStatus.streakDays} 天 · 领铜币`
+                              : '领取今日登录铜币奖励'}
                 </Text>
               </View>
 
@@ -461,14 +524,7 @@ interface DrawerMenuRowProps {
   onPress: () => void;
 }
 
-function DrawerMenuRow({
-  icon,
-  label,
-  badge,
-  rightAccessory,
-  style,
-  onPress,
-}: DrawerMenuRowProps) {
+function DrawerMenuRow({ icon, label, badge, rightAccessory, style, onPress }: DrawerMenuRowProps) {
   const { colors } = useAppTheme();
 
   return (
@@ -552,6 +608,16 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   checkinCard: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reloginCard: {
     marginTop: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',

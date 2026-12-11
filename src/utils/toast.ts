@@ -42,7 +42,9 @@ export function toastSuccess(title: string, options: ToastSuccessOptions = {}): 
   }
 }
 
-export function toastError(title: string, message?: string, duration = 2.5): void {
+export function toastError(title: string, message?: string, duration?: number): void {
+  const textLength = title.length + (message?.length ?? 0);
+  const resolvedDuration = duration ?? (textLength > 24 ? 5.5 : 4.5);
   try {
     Burnt.toast({
       title,
@@ -50,14 +52,15 @@ export function toastError(title: string, message?: string, duration = 2.5): voi
       preset: 'error',
       haptic: 'error',
       from: 'top',
-      duration,
+      duration: resolvedDuration,
     });
   } catch {
     // Ignore when native module is unavailable
   }
 }
 
-export function toastInfo(title: string, message?: string, duration = 2): void {
+export function toastInfo(title: string, message?: string, duration?: number): void {
+  const resolvedDuration = duration ?? (message ? 3.5 : 2.5);
   try {
     Burnt.toast({
       title,
@@ -65,7 +68,7 @@ export function toastInfo(title: string, message?: string, duration = 2): void {
       preset: 'none',
       haptic: 'none',
       from: 'top',
-      duration,
+      duration: resolvedDuration,
     });
   } catch {
     // Ignore when native module is unavailable

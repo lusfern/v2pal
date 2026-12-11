@@ -65,19 +65,26 @@ export class V2exApiError extends Error {
 interface ClientRuntimeConfig {
   token: string | null;
   webSession: WebSession | null;
+  webSessionExpired?: boolean;
   host: ApiHost;
   onRateLimit?: (info: RateLimitInfo) => void;
   onUnauthorized?: () => void;
+  onWebSessionExpired?: () => void;
+  onWebSessionActive?: () => void;
 }
 
 const runtimeConfig: ClientRuntimeConfig = {
   token: null,
   webSession: null,
+  webSessionExpired: false,
   host: DEFAULT_API_HOST,
 };
 
 export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
   Object.assign(runtimeConfig, next);
+  if ('webSession' in next && next.webSessionExpired === undefined) {
+    runtimeConfig.webSessionExpired = false;
+  }
 }
 
 export function getApiToken(): string | null {
@@ -94,6 +101,24 @@ export function hasApiToken(): boolean {
 
 export function hasWebSession(): boolean {
   return Boolean(runtimeConfig.webSession?.username);
+}
+
+export function isWebSessionExpired(): boolean {
+  return hasWebSession() && Boolean(runtimeConfig.webSessionExpired);
+}
+
+export function notifyWebSessionExpired(): void {
+  if (hasWebSession() && !runtimeConfig.webSessionExpired) {
+    runtimeConfig.webSessionExpired = true;
+    runtimeConfig.onWebSessionExpired?.();
+  }
+}
+
+export function notifyWebSessionActive(): void {
+  if (hasWebSession() && runtimeConfig.webSessionExpired) {
+    runtimeConfig.webSessionExpired = false;
+    runtimeConfig.onWebSessionActive?.();
+  }
 }
 
 export function getApiHost(): ApiHost {

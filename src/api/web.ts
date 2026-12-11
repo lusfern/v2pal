@@ -2,6 +2,9 @@ import {
   clearNativeCookies,
   getWebSession,
   hasWebSession,
+  isWebSessionExpired,
+  notifyWebSessionActive,
+  notifyWebSessionExpired,
   requestWeb,
   requestWebImageDataUri,
   requestWebWithMeta,
@@ -231,17 +234,52 @@ function isSignedInHtml(html: string): boolean {
   return html.includes('/signout') || html.includes('登出') || html.includes('Sign Out');
 }
 
+function isSigninPageHtml(html: string): boolean {
+  return /\b(?:href|action)=["']\/signin(?:[?"'#]|$)/i.test(html) && !isSignedInHtml(html);
+}
+
+function syncWebSessionHealthFromHtml(html: string): void {
+  if (!hasWebSession() || !isSignedInHtml(html)) {
+    return;
+  }
+  const expected = getWebSession()?.username?.trim().toLowerCase();
+  if (!expected) {
+    return;
+  }
+  const pageUser = parseWebUserFromHtml(html);
+  if (!pageUser.username || pageUser.username.trim().toLowerCase() === expected) {
+    notifyWebSessionActive();
+  }
+}
+
+function throwWebExpired(message: string): never {
+  notifyWebSessionExpired();
+  throw new V2exApiError(message, 401, 'UNAUTHORIZED');
+}
+
 function assertWebLoggedIn(html: string): void {
   if (isTwoFactorPage(html)) {
-    throw new V2exApiError(
-      '当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证',
-      401,
-      'UNAUTHORIZED',
-    );
+    throwWebExpired('当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证');
   }
-  if (html.includes('/signin') && !html.includes('/signout')) {
-    throw new V2exApiError('网页登录态已过期，请重新登录', 401, 'UNAUTHORIZED');
+  if (isSigninPageHtml(html)) {
+    throwWebExpired('网页登录态已过期，请重新登录');
   }
+  syncWebSessionHealthFromHtml(html);
+}
+
+function assertActionOnce(
+  html: string,
+  once: string | undefined,
+  fallbackMessage: string,
+): asserts once is string {
+  if (once) {
+    return;
+  }
+  if (!isSignedInHtml(html)) {
+    throwWebExpired('网页登录态已失效，请重新网页登录');
+  }
+  const notice = parseProblemFromHtml(html) || parseMessageFromHtml(html);
+  throw new V2exApiError(notice || fallbackMessage, 400, 'API_ERROR');
 }
 
 function assertAjaxSuccessJson(resText: string, fallbackMessage: string): void {
@@ -272,15 +310,18 @@ export function subscribeWebBlacklist(listener: WebBlacklistListener): () => voi
 
 function emitWebBlacklistIfPresent(html: string): WebBlacklistSnapshot {
   const snapshot = parseWebBlacklistFromHtml(html);
-  if (isSignedInHtml(html) && snapshot.hasBlacklistMarker) {
-    for (const listener of webBlacklistListeners) {
-      try {
-        listener({
-          blockedMemberIds: snapshot.blockedMemberIds,
-          ignoredTopicIds: snapshot.ignoredTopicIds,
-        });
-      } catch {
-        // Ignore subscriber errors
+  if (isSignedInHtml(html)) {
+    syncWebSessionHealthFromHtml(html);
+    if (snapshot.hasBlacklistMarker) {
+      for (const listener of webBlacklistListeners) {
+        try {
+          listener({
+            blockedMemberIds: snapshot.blockedMemberIds,
+            ignoredTopicIds: snapshot.ignoredTopicIds,
+          });
+        } catch {
+          // Ignore subscriber errors
+        }
       }
     }
   }
@@ -305,8 +346,8 @@ export const web = {
      * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
      */
     async signinInfo(): Promise<SigninInfo> {
-      // 未登录网页会话时先清理可能残留的旧 PB3_SESSION / 跨子域 Cookie，避免与新登录会话冲突引发 CSRF 失效
-      if (!hasWebSession()) {
+      // 未登录或网页会话已过期时先清理可能残留的旧 PB3_SESSION / 跨子域 Cookie，避免与新登录会话冲突引发 CSRF 失效
+      if (!hasWebSession() || isWebSessionExpired()) {
         await clearNativeCookies();
       }
 
@@ -682,14 +723,11 @@ export const web = {
       syntax = 'markdown',
     }: CreateTopicParams): Promise<{ topicId?: number }> {
       const writeHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`);
-      if (writeHtml.includes('/signin') && !writeHtml.includes('/signout')) {
-        throw new V2exApiError('网页登录态已过期，请重新登录', 401, 'UNAUTHORIZED');
-      }
+      assertNotCloudflare(writeHtml);
+      assertWebLoggedIn(writeHtml);
 
       const once = parseOnceFromHtml(writeHtml);
-      if (!once) {
-        throw new V2exApiError('无法获取发帖凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(writeHtml, once, '当前节点暂无法发帖或未能获取发帖凭证');
 
       const resHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`, {
         method: 'POST',
@@ -701,6 +739,9 @@ export const web = {
         },
         refererPath: `/new/${encodeURIComponent(nodeName)}`,
       });
+
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
 
       const problem = parseProblemFromHtml(resHtml);
       if (problem) {
@@ -741,9 +782,7 @@ export const web = {
       assertWebLoggedIn(topicHtml);
 
       const once = parseOnceFromHtml(topicHtml);
-      if (!once) {
-        throw new V2exApiError('网页登录态已失效或无法获取 once，请重新登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(topicHtml, once, '当前主题暂无法回复或未能获取回复凭证');
 
       const resHtml = await requestWeb(`/t/${topicId}`, {
         method: 'POST',
@@ -845,8 +884,8 @@ export const web = {
       const favHrefMatch = pageHtml.match(
         new RegExp(`href=["'](\\/(?:un)?favorite\\/topic\\/${topicId}[^"']*)["']`, 'i'),
       );
-      if (!freshOnce && !favHrefMatch?.[1]) {
-        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+      if (!favHrefMatch?.[1]) {
+        assertActionOnce(pageHtml, freshOnce, '无法获取收藏操作凭证，请刷新后重试');
       }
 
       const actionType: 'unfavorite' | 'favorite' = currentlyCollected ? 'unfavorite' : 'favorite';
@@ -883,9 +922,7 @@ export const web = {
       assertWebLoggedIn(html);
 
       const once = parseOnceFromHtml(html);
-      if (!once) {
-        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(html, once, '无法获取感谢操作凭证，请刷新后重试');
 
       const resText = await requestWeb(`/thank/topic/${topicId}?once=${encodeURIComponent(once)}`, {
         method: 'POST',
@@ -905,9 +942,7 @@ export const web = {
       assertWebLoggedIn(html);
 
       const once = parseOnceFromHtml(html);
-      if (!once) {
-        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(html, once, '无法获取感谢操作凭证，请刷新后重试');
 
       const resText = await requestWeb(`/thank/reply/${replyId}?once=${encodeURIComponent(once)}`, {
         method: 'POST',
@@ -931,6 +966,7 @@ export const web = {
     /** GET /my/topics?p=:page 我收藏的主题 */
     async favoriteTopics(page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/my/topics?p=${page}`);
+      assertNotCloudflare(html);
       assertWebLoggedIn(html);
       return parseWebTopicsHtml(html, page);
     },
@@ -938,6 +974,7 @@ export const web = {
     /** GET /my/nodes 我收藏的节点 */
     async favoriteNodes(): Promise<NodeSummary[]> {
       const html = await requestWeb('/my/nodes');
+      assertNotCloudflare(html);
       assertWebLoggedIn(html);
       return parseMyNodesHtml(html);
     },
@@ -1046,9 +1083,7 @@ export const web = {
         assertNotCloudflare(homeHtml);
         assertWebLoggedIn(homeHtml);
         const once = parseOnceFromHtml(homeHtml);
-        if (!once) {
-          throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-        }
+        assertActionOnce(homeHtml, once, '无法获取屏蔽操作凭证，请刷新后重试');
 
         const resHtml = await requestWeb(
           `/${actionType}/${memberId}?once=${encodeURIComponent(once)}`,
@@ -1072,9 +1107,7 @@ export const web = {
       assertNotCloudflare(homeHtml);
       assertWebLoggedIn(homeHtml);
       const once = parseOnceFromHtml(homeHtml);
-      if (!once) {
-        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(homeHtml, once, '无法获取操作凭证，请刷新后重试');
 
       const resHtml = await requestWeb(`/settings/reset/blocked?once=${encodeURIComponent(once)}`, {
         method: 'GET',
@@ -1092,6 +1125,7 @@ export const web = {
       memberIdOverride?: number,
     ): Promise<boolean> {
       const pageHtml = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      assertNotCloudflare(pageHtml);
       assertWebLoggedIn(pageHtml);
 
       const actionType: 'unfollow' | 'follow' = currentlyFollowing ? 'unfollow' : 'follow';
@@ -1114,6 +1148,7 @@ export const web = {
         method: 'GET',
         refererPath: `/member/${encodeURIComponent(username)}`,
       });
+      assertNotCloudflare(resHtml);
       assertWebLoggedIn(resHtml);
 
       return !currentlyFollowing;
@@ -1122,6 +1157,7 @@ export const web = {
     /** GET / 或 /balance 解析当前账号金/银/铜币余额 */
     async balance(): Promise<BalanceInfo | null> {
       const homeHtml = await requestWeb('/');
+      assertNotCloudflare(homeHtml);
       assertWebLoggedIn(homeHtml);
       emitWebBlacklistIfPresent(homeHtml);
       const fromHome = parseBalanceFromHtml(homeHtml);
@@ -1130,6 +1166,7 @@ export const web = {
       }
 
       const balanceHtml = await requestWeb('/balance');
+      assertNotCloudflare(balanceHtml);
       assertWebLoggedIn(balanceHtml);
       return parseBalanceFromHtml(balanceHtml);
     },
@@ -1232,9 +1269,7 @@ export const web = {
         new RegExp(`deleteNotification\\(${notificationId},\\s*['"]?(\\d+)['"]?\\)`, 'i'),
       );
       const once = itemOnceMatch?.[1] ?? parseOnceFromHtml(html);
-      if (!once) {
-        throw new V2exApiError('无法获取操作凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
-      }
+      assertActionOnce(html, once, '无法获取删除提醒凭证，请刷新后重试');
 
       const resText = await requestWeb(
         `/delete/notification/${notificationId}?once=${encodeURIComponent(once)}`,
@@ -1321,8 +1356,9 @@ export const web = {
         const resolvedNodeId =
           (anyFavMatch?.[1] ? Number(anyFavMatch[1]) : undefined) ?? nodeIdOverride;
         const freshOnce = anyFavMatch?.[2] ?? parseOnceFromHtml(pageHtml);
-        if (!resolvedNodeId || !freshOnce) {
-          throw new V2exApiError('无法获取节点关注凭证 (once)，请重新网页登录', 401, 'UNAUTHORIZED');
+        assertActionOnce(pageHtml, freshOnce, '无法获取节点关注凭证，请刷新后重试');
+        if (!resolvedNodeId) {
+          throw new V2exApiError('无法解析节点信息，请刷新后重试', 400, 'API_ERROR');
         }
         requestPath = `/${actionType}/node/${resolvedNodeId}?once=${encodeURIComponent(freshOnce)}`;
       }
