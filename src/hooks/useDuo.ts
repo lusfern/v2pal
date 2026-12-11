@@ -39,16 +39,19 @@ export function useDuo() {
   };
 }
 
-const DUO_SPLIT_MIN_WIDTH = 560;
+const DUO_SPLIT_MIN_WIDTH = 700;
 
 export function useDuoSplitLayout() {
   const isDuo = detectIsDuo();
   const { width, height } = useWindowDimensions();
-  // 遵循 expo-hinge 建议：布局切换以窗口宽度为准，展开态进入双栏分屏，折叠态自动退回单列导航栈。
-  const isSplitMode = isDuo && width >= DUO_SPLIT_MIN_WIDTH;
+  const isLandscape = width > height;
+  // 遵循 expo-hinge 建议：布局切换以窗口尺寸为准；仅在展开横屏态进入双栏分屏，
+  // 展开竖屏态（如 669×951）与折叠态保持单列导航栈。
+  const isSplitMode = isDuo && isLandscape && width >= DUO_SPLIT_MIN_WIDTH;
 
   return {
     isDuo,
+    isLandscape,
     isSplitMode,
     width,
     height,

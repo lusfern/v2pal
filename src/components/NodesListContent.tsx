@@ -629,7 +629,7 @@ export function NodesListContent({
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '节点' }} />
+      <Stack.Screen options={{ title: '节点', headerShown: true }} />
       {body}
     </SafeScreen>
   );

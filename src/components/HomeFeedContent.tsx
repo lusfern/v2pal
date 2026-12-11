@@ -234,7 +234,7 @@ export function HomeFeedContent({
           title: '首页',
           headerShown: true,
           headerTitle: usesDuoRail ? '' : '首页',
-          headerTransparent: usesDuoRail ? true : undefined,
+          headerTransparent: usesDuoRail,
           headerStyle: { backgroundColor: usesDuoRail ? 'transparent' : colors.card },
           scrollEdgeEffects: { top: 'hidden' },
         }}

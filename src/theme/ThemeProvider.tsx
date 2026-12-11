@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
 
+import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import {
@@ -65,9 +66,11 @@ const AppThemeContext = createContext<AppThemeContextValue>({
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
+  const { isDuo } = useDuo();
+  const defaultViewMode: ViewMode = isDuo ? 'classic' : 'card';
   const { accountKey, isHydrated } = useAuth();
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
-  const [viewMode, setViewModeState] = useState<ViewMode>('card');
+  const [viewMode, setViewModeState] = useState<ViewMode>(defaultViewMode);
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(false);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
@@ -99,7 +102,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           ? savedTheme
           : 'system',
       );
-      setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : 'card');
+      setViewModeState(
+        savedView === 'card' || savedView === 'classic' ? savedView : defaultViewMode,
+      );
       setReplyQuoteModeState(savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1');
       setFontSizeModeState(
         savedFontSize === 'small' ||
@@ -126,7 +131,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [accountKey, isHydrated]);
+  }, [accountKey, defaultViewMode, isHydrated]);
 
   const setThemeMode = useCallback(
     (mode: ThemeMode) => {
@@ -187,13 +192,13 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
 
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
-    setViewModeState('card');
+    setViewModeState(defaultViewMode);
     setReplyQuoteModeState(false);
     setFontSizeModeState('standard');
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');
     setRuntimeExternalLinkMode('in_app');
-  }, []);
+  }, [defaultViewMode]);
 
   const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
   const fontScale = FONT_SIZE_SCALE[fontSizeMode];
