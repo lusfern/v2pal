@@ -599,12 +599,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: radius.soft,
+    flexShrink: 0,
   },
   modeBadgeText: {
     fontSize: 10,
     fontWeight: '600',
   },
   drawerBalanceWrap: {
+    alignItems: 'flex-start',
     marginTop: 2,
   },
   checkinCard: {

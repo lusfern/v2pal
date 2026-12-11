@@ -20,6 +20,7 @@ export function ProBadge() {
     >
       <Text
         style={[styles.text, { color: colors.isDark ? colors.brand : '#FFFFFF' }]}
+        numberOfLines={1}
         allowFontScaling={false}
       >
         PRO
@@ -36,6 +37,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   text: {
     fontSize: 9,

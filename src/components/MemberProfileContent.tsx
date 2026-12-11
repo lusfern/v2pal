@@ -460,7 +460,7 @@ export function MemberProfileContent({
 
         <View style={styles.profileInfo}>
           <View style={styles.topRow}>
-            <View style={styles.nameBalanceRow}>
+            <View style={styles.nameRow}>
               <Text
                 style={[typography.largeTitle, { color: colors.textPrimary, flexShrink: 1 }]}
                 numberOfLines={1}
@@ -469,7 +469,6 @@ export function MemberProfileContent({
                 {member?.username ?? username ?? (isLoadingMember ? '加载中...' : 'V2EX 用户')}
               </Text>
               {member?.isPro ? <ProBadge /> : null}
-              {isSelf && myBalance ? <BalanceBadge balance={myBalance} /> : null}
             </View>
 
             {!isOwnProfile && targetUsername ? (
@@ -557,6 +556,11 @@ export function MemberProfileContent({
               </Text>
             ) : null}
           </View>
+          {isSelf && myBalance ? (
+            <View style={styles.balanceRow}>
+              <BalanceBadge balance={myBalance} />
+            </View>
+          ) : null}
         </View>
       </View>
     ),
@@ -1087,12 +1091,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  nameBalanceRow: {
+  nameRow: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: 6,
+  },
+  balanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
   },
   headerActions: {
     flexDirection: 'row',

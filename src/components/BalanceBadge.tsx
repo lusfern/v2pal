@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import type { BalanceInfo } from '@/api/parsers';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -8,6 +8,7 @@ import { radius } from '@/theme/tokens';
 interface BalanceBadgeProps {
   balance: BalanceInfo;
   compact?: boolean;
+  style?: StyleProp<ViewStyle>;
 }
 
 type CoinKey = 'gold' | 'silver' | 'bronze';
@@ -18,7 +19,7 @@ const COIN_ITEMS: { key: CoinKey; color: string; label: string }[] = [
   { key: 'bronze', color: '#C87D4B', label: '铜币' },
 ];
 
-export function BalanceBadge({ balance, compact = false }: BalanceBadgeProps) {
+export function BalanceBadge({ balance, compact = false, style }: BalanceBadgeProps) {
   const { colors } = useAppTheme();
 
   const visibleCoins = COIN_ITEMS.filter((coin) => balance[coin.key] > 0 || coin.key === 'bronze');
@@ -29,6 +30,7 @@ export function BalanceBadge({ balance, compact = false }: BalanceBadgeProps) {
         styles.pill,
         compact ? styles.pillCompact : null,
         { backgroundColor: colors.surface2 },
+        style,
       ]}
       accessibilityLabel={`余额：${balance.gold} 金币 ${balance.silver} 银币 ${balance.bronze} 铜币`}
     >
@@ -40,6 +42,7 @@ export function BalanceBadge({ balance, compact = false }: BalanceBadgeProps) {
               compact ? styles.countTextCompact : null,
               { color: colors.textPrimary },
             ]}
+            numberOfLines={1}
             allowFontScaling={false}
           >
             {balance[coin.key]}
@@ -55,7 +58,7 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
+    flexShrink: 0,
     gap: 8,
     paddingHorizontal: 9,
     paddingVertical: 3,
@@ -69,6 +72,7 @@ const styles = StyleSheet.create({
   coinItem: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 0,
     gap: 3,
   },
   countText: {
