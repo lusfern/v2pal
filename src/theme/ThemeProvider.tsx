@@ -74,7 +74,7 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setThemeMode: () => {},
   viewMode: 'card',
   setViewMode: () => {},
-  replyQuoteMode: false,
+  replyQuoteMode: true,
   setReplyQuoteMode: () => {},
   externalLinkMode: 'in_app',
   setExternalLinkMode: () => {},
@@ -117,7 +117,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const hasHydratedRef = useRef(false);
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [viewMode, setViewModeState] = useState<ViewMode>(defaultViewMode);
-  const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(false);
+  const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
@@ -153,7 +153,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         setViewModeState(
           savedView === 'card' || savedView === 'classic' ? savedView : defaultViewMode,
         );
-        setReplyQuoteModeState(savedReplyQuoteMode === 'quote' || savedReplyQuoteMode === '1');
+        setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
         setFontSizeModeState(
           savedFontSize === 'small' ||
             savedFontSize === 'standard' ||
@@ -232,7 +232,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
     setViewModeState(defaultViewMode);
-    setReplyQuoteModeState(false);
+    setReplyQuoteModeState(true);
     setFontSizeModeState('standard');
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');

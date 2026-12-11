@@ -713,12 +713,15 @@ export default function SettingsScreen() {
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
 
-          {rateLimit ? (
+          {hasToken && rateLimit ? (
             <>
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              <View style={styles.kvRow}>
-                <Text style={[typography.body, { color: colors.textPrimary }]}>API 剩余配额</Text>
-                <Text style={[typography.body, { color: colors.textSecondary }]}>
+              <View style={styles.actionRow}>
+                <Ionicons name="speedometer-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  API 剩余配额
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                   {rateLimit.remaining} / {rateLimit.limit}（每小时）
                 </Text>
               </View>
@@ -1051,11 +1054,6 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-  },
-  kvRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
   },
   actionRow: {
     flexDirection: 'row',

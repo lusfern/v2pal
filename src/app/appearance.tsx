@@ -310,8 +310,8 @@ export default function AppearanceSettingsScreen() {
             <View style={styles.optionRow}>
               {(
                 [
-                  { key: false, label: '平铺' },
                   { key: true, label: '引用' },
+                  { key: false, label: '平铺' },
                 ] as { key: boolean; label: string }[]
               ).map((opt) => {
                 const active = replyQuoteMode === opt.key;
