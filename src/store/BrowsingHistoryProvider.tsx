@@ -1,8 +1,8 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import type { TopicSummary } from '@/api';
-import { useAuth } from '@/store/AuthProvider';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export interface BrowsingHistoryItem extends TopicSummary {
   /** Unix timestamp in milliseconds when the user last viewed this topic. */
@@ -18,6 +18,32 @@ interface BrowsingHistoryContextValue {
 }
 
 const MAX_HISTORY_ITEMS = 200;
+const LEGACY_SCOPED_PREFIX = `${STORAGE_KEYS.BROWSING_HISTORY}::`;
+
+function parseRawHistory(raw: string | null): unknown[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function mergeHistoryLists(...lists: BrowsingHistoryItem[][]): BrowsingHistoryItem[] {
+  const byId = new Map<number, BrowsingHistoryItem>();
+  for (const list of lists) {
+    for (const item of list) {
+      const existing = byId.get(item.id);
+      if (!existing || item.viewedAt > existing.viewedAt) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.viewedAt - a.viewedAt)
+    .slice(0, MAX_HISTORY_ITEMS);
+}
 
 const BrowsingHistoryContext = createContext<BrowsingHistoryContextValue>({
   items: [],
@@ -133,25 +159,49 @@ function sanitizeHistory(raw: unknown): BrowsingHistoryItem[] {
 }
 
 export function BrowsingHistoryProvider({ children }: { children: React.ReactNode }) {
-  const { accountKey, isHydrated } = useAuth();
   const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
-    if (!isHydrated) return;
     let active = true;
     (async () => {
       try {
-        const saved = await getScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey);
-        if (!active) return;
-        if (saved) {
-          setItems(sanitizeHistory(JSON.parse(saved)));
-        } else {
-          setItems([]);
+        const primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
+        const primaryItems = sanitizeHistory(parseRawHistory(primaryRaw));
+
+        let legacyKeys: string[] = [];
+        try {
+          const allKeys = await AsyncStorage.getAllKeys();
+          legacyKeys = allKeys.filter((key) => key.startsWith(LEGACY_SCOPED_PREFIX));
+        } catch {
+          legacyKeys = [];
         }
+
+        let loadedItems = primaryItems;
+        if (legacyKeys.length > 0) {
+          const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
+          const legacyLists = legacyPairs.map(([, value]) =>
+            sanitizeHistory(parseRawHistory(value)),
+          );
+          loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
+          await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
+          try {
+            await AsyncStorage.multiRemove(legacyKeys);
+          } catch {
+            // ignore cleanup failure
+          }
+        }
+
+        if (!active) return;
+        setItems((prev) => {
+          if (prev.length === 0) return loadedItems;
+          const merged = mergeHistoryLists(prev, loadedItems);
+          void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(merged));
+          return merged;
+        });
       } catch {
         if (active) {
-          setItems([]);
+          setItems((prev) => prev);
         }
       } finally {
         if (active) {
@@ -162,39 +212,33 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
     return () => {
       active = false;
     };
-  }, [accountKey, isHydrated]);
+  }, []);
 
-  const recordTopicView = useCallback(
-    (topic: TopicSummary) => {
-      if (!topic || !topic.id || !topic.title?.trim()) return;
-      const nextItem = toHistoryItem(topic, Date.now());
-      setItems((prev) => {
-        const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
-          0,
-          MAX_HISTORY_ITEMS,
-        );
-        void setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify(next));
-        return next;
-      });
-    },
-    [accountKey],
-  );
+  const recordTopicView = useCallback((topic: TopicSummary) => {
+    if (!topic || !topic.id || !topic.title?.trim()) return;
+    const nextItem = toHistoryItem(topic, Date.now());
+    setItems((prev) => {
+      const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
+        0,
+        MAX_HISTORY_ITEMS,
+      );
+      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
 
-  const removeHistoryItem = useCallback(
-    (topicId: number) => {
-      setItems((prev) => {
-        const next = prev.filter((item) => item.id !== topicId);
-        void setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify(next));
-        return next;
-      });
-    },
-    [accountKey],
-  );
+  const removeHistoryItem = useCallback((topicId: number) => {
+    setItems((prev) => {
+      const next = prev.filter((item) => item.id !== topicId);
+      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
 
   const clearHistory = useCallback(async () => {
     setItems([]);
-    await setScopedPrefItem(STORAGE_KEYS.BROWSING_HISTORY, accountKey, JSON.stringify([]));
-  }, [accountKey]);
+    await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify([]));
+  }, []);
 
   const value = useMemo<BrowsingHistoryContextValue>(
     () => ({
