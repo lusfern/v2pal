@@ -1,4 +1,12 @@
-import { Box, Column, Image, Row, Spacer, Text } from '@expo/ui/jetpack-compose';
+import {
+  Box,
+  Button as JetpackButton,
+  Column,
+  Image,
+  Row,
+  Spacer,
+  Text,
+} from '@expo/ui/jetpack-compose';
 import {
   background,
   cornerRadius,
@@ -6,18 +14,21 @@ import {
   fillMaxWidth,
   height,
   padding,
-  paddingAll,
   size,
-  weight,
   width,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createWidget, type Widget, type WidgetEnvironment } from 'expo-widgets';
+import type { ComponentProps, JSX } from 'react';
 
 import {
   DAILY_CHECKIN_WIDGET_NAME,
   type DailyCheckinWidgetHandle,
   type DailyCheckinWidgetProps,
 } from './types';
+
+const Button = JetpackButton as unknown as (
+  props: ComponentProps<typeof JetpackButton> & { target?: string },
+) => JSX.Element;
 
 function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: WidgetEnvironment) {
   'widget';
@@ -42,6 +53,7 @@ function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: W
 
   const isCheckedIn = status === 'checked_in';
   const isNotCheckedIn = status === 'not_checked_in';
+  const targetUrl = isNotCheckedIn ? 'v2pal://?checkin=1' : 'v2pal://';
 
   const coins: { key: string; value: number; color: string }[] = [];
   if (balance) {
@@ -65,70 +77,89 @@ function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: W
             : '今日奖励已领取';
 
     return (
-      <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
-        <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
-          {avatarUri ? (
-            <Image
-              source={{ uri: avatarUri }}
-              contentScale="crop"
-              modifiers={[size(38, 38), cornerRadius(19)]}
-            />
-          ) : (
-            <Box
-              contentAlignment="center"
-              modifiers={[size(38, 38), background(surfaceColor), cornerRadius(19)]}
-            >
-              <Text color={textSecondary} style={{ fontSize: 12, fontWeight: 'bold' }}>
-                V2
-              </Text>
-            </Box>
-          )}
-          <Spacer modifiers={[weight(1)]} />
-          <Box
-            contentAlignment="center"
-            modifiers={[background(successColor), cornerRadius(10), padding(6, 2, 6, 2)]}
-          >
-            <Text color="#FFFFFF" style={{ fontSize: 10, fontWeight: 'bold' }} maxLines={1}>
-              ✓
-            </Text>
-          </Box>
-        </Row>
+      <Button target={targetUrl} modifiers={[fillMaxSize()]}>
+        <Box
+          contentAlignment="centerStart"
+          modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), padding(10, 7, 10, 7)]}
+        >
+          <Column modifiers={[fillMaxWidth()]}>
+            <Row verticalAlignment="center" modifiers={[fillMaxWidth()]}>
+              {avatarUri ? (
+                <Image
+                  source={{ uri: avatarUri }}
+                  contentScale="crop"
+                  modifiers={[size(32, 32), cornerRadius(16)]}
+                />
+              ) : (
+                <Box
+                  contentAlignment="center"
+                  modifiers={[size(32, 32), background(surfaceColor), cornerRadius(16)]}
+                >
+                  <Text color={textSecondary} style={{ fontSize: 11, fontWeight: 'bold' }}>
+                    V2
+                  </Text>
+                </Box>
+              )}
 
-        <Spacer modifiers={[weight(1)]} />
+              <Spacer modifiers={[width(8)]} />
 
-        <Text color={textPrimary} style={{ fontSize: 20, fontWeight: 'bold' }} maxLines={1}>
-          已签到
-        </Text>
-        <Spacer modifiers={[height(2)]} />
-        <Text color={successColor} style={{ fontSize: 11, fontWeight: 'bold' }} maxLines={1}>
-          {checkedDetail}
-        </Text>
-
-        {coins.length > 0 ? (
-          <>
-            <Spacer modifiers={[height(8)]} />
-            <Row
-              verticalAlignment="center"
-              modifiers={[background(surfaceColor), cornerRadius(999), padding(8, 3, 8, 3)]}
-            >
-              {coins.map((coin, index) => (
-                <Row key={coin.key} verticalAlignment="center">
-                  {index > 0 ? <Spacer modifiers={[width(7)]} /> : null}
+              <Column>
+                <Row verticalAlignment="center">
                   <Text
                     color={textPrimary}
-                    style={{ fontSize: 11, fontWeight: 'bold' }}
+                    style={{ fontSize: 15, fontWeight: 'bold' }}
                     maxLines={1}
                   >
-                    {String(coin.value)}
+                    已签到
                   </Text>
-                  <Spacer modifiers={[width(3)]} />
-                  <Box modifiers={[size(7, 7), background(coin.color), cornerRadius(4)]} />
+                  <Spacer modifiers={[width(5)]} />
+                  <Box
+                    contentAlignment="center"
+                    modifiers={[background(successColor), cornerRadius(8), padding(5, 1, 5, 1)]}
+                  >
+                    <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
+                      ✓
+                    </Text>
+                  </Box>
                 </Row>
-              ))}
+                <Spacer modifiers={[height(1)]} />
+                <Text
+                  color={successColor}
+                  style={{ fontSize: 11, fontWeight: 'bold' }}
+                  maxLines={1}
+                >
+                  {checkedDetail}
+                </Text>
+              </Column>
             </Row>
-          </>
-        ) : null}
-      </Column>
+
+            {coins.length > 0 ? (
+              <>
+                <Spacer modifiers={[height(5)]} />
+                <Row
+                  verticalAlignment="center"
+                  modifiers={[background(surfaceColor), cornerRadius(999), padding(7, 2, 7, 2)]}
+                >
+                  {coins.map((coin, index) => (
+                    <Row key={coin.key} verticalAlignment="center">
+                      {index > 0 ? <Spacer modifiers={[width(6)]} /> : null}
+                      <Text
+                        color={textPrimary}
+                        style={{ fontSize: 10, fontWeight: 'bold' }}
+                        maxLines={1}
+                      >
+                        {String(coin.value)}
+                      </Text>
+                      <Spacer modifiers={[width(3)]} />
+                      <Box modifiers={[size(6, 6), background(coin.color), cornerRadius(3)]} />
+                    </Row>
+                  ))}
+                </Row>
+              </>
+            ) : null}
+          </Column>
+        </Box>
+      </Button>
     );
   }
 
@@ -139,83 +170,93 @@ function DailyCheckinWidgetLayout(props: DailyCheckinWidgetProps, environment: W
     : '完成网页登录后同步';
 
   return (
-    <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
-      <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
-        {isNotCheckedIn && avatarUri ? (
-          <Image
-            source={{ uri: avatarUri }}
-            contentScale="crop"
-            modifiers={[size(34, 34), cornerRadius(17)]}
-          />
-        ) : (
-          <Box
-            contentAlignment="center"
-            modifiers={[size(34, 34), background(surfaceColor), cornerRadius(17)]}
-          >
-            <Text color={textSecondary} style={{ fontSize: 12, fontWeight: 'bold' }}>
-              V2
-            </Text>
-          </Box>
-        )}
-        <Spacer modifiers={[weight(1)]} />
-        <Text
-          color={isNotCheckedIn ? brandColor : textSecondary}
-          style={{ fontSize: 10, fontWeight: 'bold' }}
-          maxLines={1}
-        >
-          {isNotCheckedIn ? '待签到' : 'V2Pal'}
-        </Text>
-      </Row>
-
-      <Spacer modifiers={[weight(1)]} />
-
-      <Text color={textPrimary} style={{ fontSize: 18, fontWeight: 'bold' }} maxLines={1}>
-        {isNotCheckedIn ? '未签到' : '每日签到'}
-      </Text>
-      <Spacer modifiers={[height(3)]} />
-
-      {isNotCheckedIn && coins.length > 0 ? (
-        <Row
-          verticalAlignment="center"
-          modifiers={[background(surfaceColor), cornerRadius(999), padding(8, 2, 8, 2)]}
-        >
-          {coins.map((coin, index) => (
-            <Row key={coin.key} verticalAlignment="center">
-              {index > 0 ? <Spacer modifiers={[width(6)]} /> : null}
-              <Text color={textPrimary} style={{ fontSize: 11, fontWeight: 'bold' }} maxLines={1}>
-                {String(coin.value)}
-              </Text>
-              <Spacer modifiers={[width(3)]} />
-              <Box modifiers={[size(7, 7), background(coin.color), cornerRadius(4)]} />
-            </Row>
-          ))}
-        </Row>
-      ) : (
-        <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
-          {pendingSubtitle}
-        </Text>
-      )}
-
-      <Spacer modifiers={[height(10)]} />
-
+    <Button target={targetUrl} modifiers={[fillMaxSize()]}>
       <Box
-        contentAlignment="center"
-        modifiers={[
-          fillMaxWidth(),
-          height(28),
-          background(isNotCheckedIn ? brandColor : surfaceColor),
-          cornerRadius(9),
-        ]}
+        contentAlignment="centerStart"
+        modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), padding(10, 7, 10, 7)]}
       >
-        <Text
-          color={isNotCheckedIn ? '#FFFFFF' : textSecondary}
-          style={{ fontSize: 12, fontWeight: 'bold' }}
-          maxLines={1}
-        >
-          {isNotCheckedIn ? '立即签到' : '前往登录'}
-        </Text>
+        <Column modifiers={[fillMaxWidth()]}>
+          <Row verticalAlignment="center" modifiers={[fillMaxWidth()]}>
+            {isNotCheckedIn && avatarUri ? (
+              <Image
+                source={{ uri: avatarUri }}
+                contentScale="crop"
+                modifiers={[size(32, 32), cornerRadius(16)]}
+              />
+            ) : (
+              <Box
+                contentAlignment="center"
+                modifiers={[size(32, 32), background(surfaceColor), cornerRadius(16)]}
+              >
+                <Text color={textSecondary} style={{ fontSize: 11, fontWeight: 'bold' }}>
+                  V2
+                </Text>
+              </Box>
+            )}
+
+            <Spacer modifiers={[width(8)]} />
+
+            <Column>
+              <Row verticalAlignment="center">
+                <Text
+                  color={textPrimary}
+                  style={{ fontSize: isNotCheckedIn ? 15 : 14, fontWeight: 'bold' }}
+                  maxLines={1}
+                >
+                  {isNotCheckedIn ? '未签到' : '每日签到'}
+                </Text>
+                <Spacer modifiers={[width(6)]} />
+                <Box
+                  contentAlignment="center"
+                  modifiers={[
+                    background(isNotCheckedIn ? brandColor : surfaceColor),
+                    cornerRadius(8),
+                    padding(7, 2, 7, 2),
+                  ]}
+                >
+                  <Text
+                    color={isNotCheckedIn ? '#FFFFFF' : textSecondary}
+                    style={{ fontSize: 10, fontWeight: 'bold' }}
+                    maxLines={1}
+                  >
+                    {isNotCheckedIn ? '签到' : '登录'}
+                  </Text>
+                </Box>
+              </Row>
+              <Spacer modifiers={[height(1)]} />
+              <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
+                {pendingSubtitle}
+              </Text>
+            </Column>
+          </Row>
+
+          {isNotCheckedIn && coins.length > 0 ? (
+            <>
+              <Spacer modifiers={[height(5)]} />
+              <Row
+                verticalAlignment="center"
+                modifiers={[background(surfaceColor), cornerRadius(999), padding(7, 2, 7, 2)]}
+              >
+                {coins.map((coin, index) => (
+                  <Row key={coin.key} verticalAlignment="center">
+                    {index > 0 ? <Spacer modifiers={[width(6)]} /> : null}
+                    <Text
+                      color={textPrimary}
+                      style={{ fontSize: 10, fontWeight: 'bold' }}
+                      maxLines={1}
+                    >
+                      {String(coin.value)}
+                    </Text>
+                    <Spacer modifiers={[width(3)]} />
+                    <Box modifiers={[size(6, 6), background(coin.color), cornerRadius(3)]} />
+                  </Row>
+                ))}
+              </Row>
+            </>
+          ) : null}
+        </Column>
       </Box>
-    </Column>
+    </Button>
   );
 }
 

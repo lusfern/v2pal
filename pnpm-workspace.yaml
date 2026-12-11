@@ -1,2 +1,3 @@
 patchedDependencies:
   '@dahab-tech/react-native-media-editor@0.3.2': patches/@dahab-tech__react-native-media-editor@0.3.2.patch
+  expo-widgets@58.0.31: patches/expo-widgets@58.0.31.patch

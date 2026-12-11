@@ -29,6 +29,10 @@ configureReanimatedLogger({
 });
 
 void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({
+  duration: 300,
+  fade: true,
+});
 
 function RootNavigator() {
   const { colors } = useAppTheme();

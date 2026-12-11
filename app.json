@@ -47,7 +47,7 @@
       "versionCode": 6,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
-        "foregroundImage": "./assets/app-icons/dark-1.png"
+        "foregroundImage": "./assets/app-icons/android/dark-1-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.lusitong.v2pal"
@@ -84,24 +84,24 @@
             "name": "Dark2",
             "ios": "./assets/app-icons/dark-2.png",
             "android": {
-              "foregroundImage": "./assets/app-icons/dark-2.png",
-              "backgroundColor": "#000000"
+              "foregroundImage": "./assets/app-icons/android/dark-2-foreground.png",
+              "backgroundColor": "#01051F"
             }
           },
           {
             "name": "Light1",
             "ios": "./assets/app-icons/light-1.png",
             "android": {
-              "foregroundImage": "./assets/app-icons/light-1.png",
-              "backgroundColor": "#FFFFFF"
+              "foregroundImage": "./assets/app-icons/android/light-1-foreground.png",
+              "backgroundColor": "#D4E4FC"
             }
           },
           {
             "name": "Light2",
             "ios": "./assets/app-icons/light-2.png",
             "android": {
-              "foregroundImage": "./assets/app-icons/light-2.png",
-              "backgroundColor": "#FFFFFF"
+              "foregroundImage": "./assets/app-icons/android/light-2-foreground.png",
+              "backgroundColor": "#D6E5FC"
             }
           }
         ]
@@ -160,10 +160,10 @@
               },
               "android": {
                 "minWidth": 110,
-                "minHeight": 110,
+                "minHeight": 40,
                 "targetCellWidth": 2,
-                "targetCellHeight": 2,
-                "resizeMode": "none"
+                "targetCellHeight": 1,
+                "resizeMode": "both"
               }
             },
             {
@@ -262,6 +262,7 @@
       "expo-notifications",
       "expo-background-task",
       "./plugins/withProductionCompliance",
+      "./plugins/withAndroidWidgetPreviews",
       "@dahab-tech/react-native-media-editor"
     ],
     "experiments": {

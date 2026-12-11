@@ -1,4 +1,12 @@
-import { Box, Column, LazyColumn, Row, Spacer, Text } from '@expo/ui/jetpack-compose';
+import {
+  Box,
+  Button as JetpackButton,
+  Column,
+  LazyColumn,
+  Row,
+  Spacer,
+  Text,
+} from '@expo/ui/jetpack-compose';
 import {
   background,
   cornerRadius,
@@ -10,6 +18,7 @@ import {
   width,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createWidget, type Widget, type WidgetEnvironment } from 'expo-widgets';
+import type { ComponentProps, JSX } from 'react';
 
 import {
   NODE_TOPICS_WIDGET_NAME,
@@ -17,6 +26,10 @@ import {
   type NodeTopicsWidgetHandle,
   type NodeTopicsWidgetProps,
 } from './types';
+
+const Button = JetpackButton as unknown as (
+  props: ComponentProps<typeof JetpackButton> & { target?: string },
+) => JSX.Element;
 
 function NodeTopicsWidgetLayout(
   props: NodeTopicsWidgetProps,
@@ -35,6 +48,7 @@ function NodeTopicsWidgetLayout(
     (typeof props?.nodeTitles?.[nodeName] === 'string' && props.nodeTitles[nodeName].trim()) ||
     nodeName;
   const topics = Array.isArray(bucket?.topics) ? bucket.topics.slice(0, 10) : [];
+  const nodeUrl = `v2pal://node/${encodeURIComponent(nodeName)}?widgetSync=1`;
 
   const bgColor = isDark ? '#1A1A1B' : '#FFFFFF';
   const surfaceColor = isDark ? '#272729' : '#F2F3F5';
@@ -45,77 +59,87 @@ function NodeTopicsWidgetLayout(
 
   return (
     <Column modifiers={[fillMaxSize(), background(bgColor), cornerRadius(16), paddingAll(12)]}>
-      <Row modifiers={[fillMaxWidth()]} verticalAlignment="center">
-        <Box
-          contentAlignment="center"
-          modifiers={[background(accentColor), cornerRadius(4), padding(5, 2, 5, 2)]}
-        >
-          <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
-            NODE
+      <Button target={nodeUrl} modifiers={[fillMaxWidth()]}>
+        <Row modifiers={[fillMaxWidth()]} verticalAlignment="center">
+          <Box
+            contentAlignment="center"
+            modifiers={[background(accentColor), cornerRadius(4), padding(5, 2, 5, 2)]}
+          >
+            <Text color="#FFFFFF" style={{ fontSize: 9, fontWeight: 'bold' }} maxLines={1}>
+              NODE
+            </Text>
+          </Box>
+          <Spacer modifiers={[width(6)]} />
+          <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
+            {nodeTitle}
           </Text>
-        </Box>
-        <Spacer modifiers={[width(6)]} />
-        <Text color={textPrimary} style={{ fontSize: 13, fontWeight: 'bold' }} maxLines={1}>
-          {nodeTitle}
-        </Text>
-      </Row>
+        </Row>
+      </Button>
 
       <Spacer modifiers={[height(8)]} />
 
       {topics.length === 0 ? (
-        <Box contentAlignment="center" modifiers={[fillMaxSize()]}>
-          <Text color={textSecondary} style={{ fontSize: 12, textAlign: 'center' }}>
-            {`打开 App 同步「${nodeTitle}」节点主题`}
-          </Text>
-        </Box>
+        <Button target={nodeUrl} modifiers={[fillMaxSize()]}>
+          <Box contentAlignment="center" modifiers={[fillMaxSize()]}>
+            <Text color={textSecondary} style={{ fontSize: 12, textAlign: 'center' }}>
+              {`打开 App 同步「${nodeTitle}」节点主题`}
+            </Text>
+          </Box>
+        </Button>
       ) : (
         <LazyColumn modifiers={[fillMaxSize()]}>
           {topics.map((topic, index) => (
-            <Column key={String(topic.id)} modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}>
-              <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
-                <Box
-                  contentAlignment="center"
-                  modifiers={[
-                    width(20),
-                    height(20),
-                    background(index === 0 ? accentColor : surfaceColor),
-                    cornerRadius(5),
-                  ]}
-                >
-                  <Text
-                    color={index === 0 ? '#FFFFFF' : textSecondary}
-                    style={{ fontSize: 11, fontWeight: 'bold' }}
-                    maxLines={1}
+            <Button
+              key={String(topic.id)}
+              target={`v2pal://topic/${topic.id}`}
+              modifiers={[fillMaxWidth()]}
+            >
+              <Column modifiers={[fillMaxWidth(), padding(0, 4, 0, 4)]}>
+                <Row modifiers={[fillMaxWidth()]} verticalAlignment="top">
+                  <Box
+                    contentAlignment="center"
+                    modifiers={[
+                      width(20),
+                      height(20),
+                      background(index === 0 ? accentColor : surfaceColor),
+                      cornerRadius(5),
+                    ]}
                   >
-                    {String(index + 1)}
-                  </Text>
-                </Box>
-                <Spacer modifiers={[width(8)]} />
-                <Column modifiers={[fillMaxWidth()]}>
-                  <Text
-                    color={textPrimary}
-                    style={{ fontSize: 13, fontWeight: 'bold' }}
-                    maxLines={2}
-                  >
-                    {topic.title}
-                  </Text>
-                  {topic.username ? (
-                    <>
-                      <Spacer modifiers={[height(2)]} />
-                      <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
-                        {`@${topic.username}`}
-                      </Text>
-                    </>
-                  ) : null}
-                </Column>
-              </Row>
-              {index < topics.length - 1 ? (
-                <>
-                  <Spacer modifiers={[height(6)]} />
-                  <Box modifiers={[fillMaxWidth(), height(1), background(dividerColor)]} />
-                </>
-              ) : null}
-            </Column>
+                    <Text
+                      color={index === 0 ? '#FFFFFF' : textSecondary}
+                      style={{ fontSize: 11, fontWeight: 'bold' }}
+                      maxLines={1}
+                    >
+                      {String(index + 1)}
+                    </Text>
+                  </Box>
+                  <Spacer modifiers={[width(8)]} />
+                  <Column modifiers={[fillMaxWidth()]}>
+                    <Text
+                      color={textPrimary}
+                      style={{ fontSize: 13, fontWeight: 'bold' }}
+                      maxLines={2}
+                    >
+                      {topic.title}
+                    </Text>
+                    {topic.username ? (
+                      <>
+                        <Spacer modifiers={[height(2)]} />
+                        <Text color={textSecondary} style={{ fontSize: 11 }} maxLines={1}>
+                          {`@${topic.username}`}
+                        </Text>
+                      </>
+                    ) : null}
+                  </Column>
+                </Row>
+                {index < topics.length - 1 ? (
+                  <>
+                    <Spacer modifiers={[height(6)]} />
+                    <Box modifiers={[fillMaxWidth(), height(1), background(dividerColor)]} />
+                  </>
+                ) : null}
+              </Column>
+            </Button>
           ))}
         </LazyColumn>
       )}
