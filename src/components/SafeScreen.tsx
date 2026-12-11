@@ -10,6 +10,8 @@ interface SafeScreenProps {
   style?: StyleProp<ViewStyle>;
   includeTop?: boolean;
   includeBottom?: boolean;
+  /** 仅在 iPhone Duo 生效：忽略右侧安全区外边距，允许子视图向右延伸至屏幕边缘 */
+  ignoreRightInset?: boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export function SafeScreen({
   style,
   includeTop = false,
   includeBottom = false,
+  ignoreRightInset = false,
 }: SafeScreenProps) {
   const { colors } = useAppTheme();
   const { isDuo } = useDuo();
@@ -50,7 +53,7 @@ export function SafeScreen({
             {
               backgroundColor: colors.canvas,
               marginLeft: insets.left,
-              marginRight: insets.right,
+              marginRight: ignoreRightInset ? 0 : insets.right,
             },
           ]}
         >

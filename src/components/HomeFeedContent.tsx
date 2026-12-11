@@ -11,6 +11,7 @@ import {
   type CollapsingTabsRef,
   type TabBarRenderProps,
 } from 'react-native-collapsible-tab';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
@@ -39,8 +40,11 @@ export function HomeFeedContent({
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography } = useAppTheme();
   const { isDuo } = useDuo();
+  const insets = useSafeAreaInsets();
   const verticalBarEdge = useVerticalBarEdgeIOS();
   const usesDuoRail = !isSplitPrimary && isDuo && verticalBarEdge !== null;
+  const extendHotTopicsRight = !isSplitPrimary && isDuo && insets.right > 0;
+  const rightSafeInset = extendHotTopicsRight ? insets.right : 0;
   const { isAuthenticated } = useAuth();
   const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
   const { data: member } = useCurrentMember();
@@ -90,8 +94,18 @@ export function HomeFeedContent({
   }, []);
 
   const renderHeader = useCallback(
-    () => <HotTopicsHeader onSelectTopic={isSplitPrimary ? onSelectTopic : undefined} />,
-    [isSplitPrimary, onSelectTopic],
+    () => (
+      <HotTopicsHeader
+        onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
+        rightSafeInset={rightSafeInset}
+      />
+    ),
+    [isSplitPrimary, onSelectTopic, rightSafeInset],
+  );
+
+  const pagerProps = useMemo(
+    () => (rightSafeInset > 0 ? { style: { marginRight: rightSafeInset } } : undefined),
+    [rightSafeInset],
   );
 
   const renderTabBar = useCallback(
@@ -101,6 +115,7 @@ export function HomeFeedContent({
           styles.tabBarRow,
           {
             backgroundColor: colors.card,
+            paddingRight: rightSafeInset,
           },
         ]}
       >
@@ -135,11 +150,23 @@ export function HomeFeedContent({
         </Pressable>
       </View>
     ),
-    [colors.brand, colors.textSecondary, colors.card, colors.divider, handleOpenEditTabs],
+    [
+      colors.brand,
+      colors.textSecondary,
+      colors.card,
+      colors.divider,
+      handleOpenEditTabs,
+      rightSafeInset,
+    ],
   );
 
   const feedBody = !isLoaded ? (
-    <View style={[styles.loadingBody, { backgroundColor: colors.canvas }]} />
+    <View
+      style={[
+        styles.loadingBody,
+        { backgroundColor: colors.canvas, marginRight: rightSafeInset },
+      ]}
+    />
   ) : (
     <Tabs.Container
       ref={tabsRef}
@@ -150,7 +177,9 @@ export function HomeFeedContent({
       renderHeader={renderHeader}
       renderTabBar={renderTabBar}
       headerBackgroundColor={colors.card}
+      containerStyle={extendHotTopicsRight ? { backgroundColor: colors.card } : undefined}
       headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}
+      pagerProps={pagerProps}
       onTabChange={() => {
         void Haptics.selectionAsync();
       }}
@@ -228,7 +257,7 @@ export function HomeFeedContent({
   }
 
   return (
-    <SafeScreen>
+    <SafeScreen ignoreRightInset={extendHotTopicsRight}>
       <Stack.Screen
         options={{
           title: '首页',
@@ -294,7 +323,15 @@ export function HomeFeedContent({
         />
       ) : null}
       {usesDuoRail && (
-        <View style={[styles.duoHeader, { backgroundColor: colors.card }]}>
+        <View
+          style={[
+            styles.duoHeader,
+            {
+              backgroundColor: colors.card,
+              paddingRight: 8 + rightSafeInset,
+            },
+          ]}
+        >
           <Pressable
             onPress={handleOpenDrawer}
             accessibilityRole="button"

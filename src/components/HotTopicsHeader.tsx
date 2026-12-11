@@ -1,3 +1,9 @@
+import {
+  Host as SwiftUIHost,
+  Mask as SwiftUIMask,
+  Rectangle as SwiftUIRectangle,
+} from '@expo/ui/swift-ui';
+import { foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { onlineManager } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
@@ -50,6 +56,32 @@ const SKELETON_ITEMS = [0, 1];
 const IMAGE_RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 /** 页面重新聚焦 / App 回前台触发失败图片重试的最小冷却时间 */
 const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
+/** 右侧渐进模糊在 Safe Area 左侧提前过渡的宽度，避免出现生硬边界 */
+const RIGHT_BLUR_LEAD_IN = 20;
+
+const RIGHT_BLUR_MATERIAL_MODIFIERS = [foregroundStyle({ type: 'material', material: 'thin' })];
+const RIGHT_BLUR_MASK_MODIFIERS = [
+  foregroundStyle({
+    type: 'linearGradient',
+    colors: ['#00000000', '#00000040', '#000000B3', '#000000FF'],
+    startPoint: { x: 0, y: 0.5 },
+    endPoint: { x: 1, y: 0.5 },
+  }),
+];
+
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.replace('#', '');
+  if (cleaned.length !== 6) {
+    return `rgba(255, 255, 255, ${alpha})`;
+  }
+  const r = Number.parseInt(cleaned.slice(0, 2), 16);
+  const g = Number.parseInt(cleaned.slice(2, 4), 16);
+  const b = Number.parseInt(cleaned.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(255, 255, 255, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 interface CardImageState {
   uri?: string;
@@ -67,6 +99,8 @@ interface HotTopicsHeaderProps {
   /** 可选：为每条热门主题提供背景图 URI，留空则使用生图服务配置或默认纯色卡片 */
   getBackgroundUri?: (topic: TopicSummary, index: number) => string | undefined;
   onSelectTopic?: (topic: TopicSummary) => void;
+  /** 仅 iPhone Duo 单列态传入：横向轮播向右侧 Safe Area 延伸的宽度 */
+  rightSafeInset?: number;
 }
 
 interface HotTopicCardProps {
@@ -378,7 +412,11 @@ function PaginationDot({
   );
 }
 
-export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHeaderProps) {
+export function HotTopicsHeader({
+  getBackgroundUri,
+  onSelectTopic,
+  rightSafeInset = 0,
+}: HotTopicsHeaderProps) {
   const { colors } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
@@ -437,10 +475,11 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   }, [data, isTopicHidden, isUserBlocked]);
 
   const effectiveWidth = measuredWidth ?? windowWidth;
+  const contentWidth = Math.max(MIN_CARD_WIDTH, effectiveWidth - rightSafeInset);
   const cardWidth = Math.round(
     Math.min(
-      Math.max(effectiveWidth * CARD_WIDTH_RATIO, MIN_CARD_WIDTH),
-      Math.min(MAX_CARD_WIDTH, Math.max(MIN_CARD_WIDTH, effectiveWidth - HORIZONTAL_PADDING * 2)),
+      Math.max(contentWidth * CARD_WIDTH_RATIO, MIN_CARD_WIDTH),
+      Math.min(MAX_CARD_WIDTH, Math.max(MIN_CARD_WIDTH, contentWidth - HORIZONTAL_PADDING * 2)),
     ),
   );
   const snapInterval = cardWidth + CARD_GAP;
@@ -449,10 +488,13 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
     const count = hotTopics.length;
     if (count === 0) return [];
     const totalContentWidth =
-      HORIZONTAL_PADDING * 2 + count * cardWidth + Math.max(0, count - 1) * CARD_GAP;
+      HORIZONTAL_PADDING * 2 +
+      rightSafeInset +
+      count * cardWidth +
+      Math.max(0, count - 1) * CARD_GAP;
     const maxScrollX = Math.max(0, totalContentWidth - effectiveWidth);
     return hotTopics.map((_, index) => Math.min(index * snapInterval, maxScrollX));
-  }, [hotTopics, cardWidth, effectiveWidth, snapInterval]);
+  }, [hotTopics, cardWidth, effectiveWidth, rightSafeInset, snapInterval]);
 
   const syncActiveIndex = useCallback((nextIndex: number) => {
     activeIndexRef.current = nextIndex;
@@ -616,6 +658,11 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
   const showSkeleton = (isLoading || isRefetching) && hotTopics.length === 0;
   const safeActiveIndex = hotTopics.length > 0 ? Math.min(activeIndex, hotTopics.length - 1) : 0;
   const displayIndex = safeActiveIndex + 1;
+  const rightFadeGradient = useMemo(
+    () =>
+      `linear-gradient(to right, ${hexToRgba(colors.card, 0)} 0%, ${hexToRgba(colors.card, 0.14)} 42%, ${hexToRgba(colors.card, 0.46)} 78%, ${hexToRgba(colors.card, 0.72)} 100%)`,
+    [colors.card],
+  );
 
   const scrollView = (
     <Animated.ScrollView
@@ -633,7 +680,10 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
       contentInsetAdjustmentBehavior="never"
       automaticallyAdjustContentInsets={false}
       showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        rightSafeInset > 0 ? { paddingRight: HORIZONTAL_PADDING + rightSafeInset } : null,
+      ]}
     >
       {showSkeleton
         ? SKELETON_ITEMS.map((idx) => (
@@ -685,7 +735,12 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
 
   return (
     <View onLayout={handleWrapperLayout} style={[styles.wrapper, { backgroundColor: colors.card }]}>
-      <View style={styles.titleRow}>
+      <View
+        style={[
+          styles.titleRow,
+          rightSafeInset > 0 ? { paddingRight: HORIZONTAL_PADDING + rightSafeInset } : null,
+        ]}
+      >
         <View style={styles.titleLeft}>
           <Ionicons name="flame" size={14} color={colors.brand} />
           <Text
@@ -705,22 +760,54 @@ export function HotTopicsHeader({ getBackgroundUri, onSelectTopic }: HotTopicsHe
         ) : null}
       </View>
 
-      {Platform.OS === 'ios' ? (
-        <ScrollViewMarker
-          scrollEdgeEffects={{
-            top: 'hidden',
-            bottom: 'hidden',
-            left: 'hidden',
-            right: 'hidden',
-          }}
-        >
-          {scrollView}
-        </ScrollViewMarker>
-      ) : (
-        scrollView
-      )}
+      <View style={styles.carouselWrap}>
+        {Platform.OS === 'ios' ? (
+          <ScrollViewMarker
+            scrollEdgeEffects={{
+              top: 'hidden',
+              bottom: 'hidden',
+              left: 'hidden',
+              right: 'hidden',
+            }}
+          >
+            {scrollView}
+          </ScrollViewMarker>
+        ) : (
+          scrollView
+        )}
 
-      <View style={styles.paginationRow}>
+        {Platform.OS === 'ios' && rightSafeInset > 0 ? (
+          <View
+            pointerEvents="none"
+            style={[styles.rightBlurOverlay, { width: rightSafeInset + RIGHT_BLUR_LEAD_IN }]}
+          >
+            <SwiftUIHost
+              pointerEvents="none"
+              ignoreSafeArea="all"
+              colorScheme={colors.isDark ? 'dark' : 'light'}
+              style={StyleSheet.absoluteFill}
+            >
+              <SwiftUIMask>
+                <SwiftUIRectangle modifiers={RIGHT_BLUR_MATERIAL_MODIFIERS} />
+                <SwiftUIMask.Content>
+                  <SwiftUIRectangle modifiers={RIGHT_BLUR_MASK_MODIFIERS} />
+                </SwiftUIMask.Content>
+              </SwiftUIMask>
+            </SwiftUIHost>
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundImage: rightFadeGradient }]}
+            />
+          </View>
+        ) : null}
+      </View>
+
+      <View
+        style={[
+          styles.paginationRow,
+          rightSafeInset > 0 ? { paddingRight: rightSafeInset } : null,
+        ]}
+      >
         {hotTopics.length > 1
           ? hotTopics.map(({ topic }, index) => (
               <PaginationDot
@@ -753,6 +840,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: HORIZONTAL_PADDING,
     marginBottom: 6,
+  },
+  carouselWrap: {
+    position: 'relative',
+  },
+  rightBlurOverlay: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 0,
   },
   titleLeft: {
     flexDirection: 'row',
