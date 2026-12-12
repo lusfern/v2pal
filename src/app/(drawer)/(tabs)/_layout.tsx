@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, type ColorValue } from 'react-native';
 
 import { useMyBalance } from '@/api';
-import { useCollapsedDetail } from '@/hooks/useDeviceLayout';
+import { useCollapsedDetail, useSplitTabBar } from '@/hooks/useDeviceLayout';
 import { useDuo } from '@/hooks/useDuo';
 import {
   hasMessageNotificationsEnabled,
@@ -13,6 +13,7 @@ import {
   useNotificationPreferences,
   useTokenUnreadCount,
 } from '@/services/backgroundNotifications';
+import { TabBadgeContext } from '@/store/TabBadgeContext';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
@@ -47,7 +48,8 @@ export default function TabsLayout() {
   const { data: myBalance } = useMyBalance();
   const segments = useSegments();
   const [routeHidesTabs, setIsTabBarHidden] = useState(false);
-  const isTabBarHidden = routeHidesTabs || collapsedDetail;
+  const splitTabBar = useSplitTabBar(segments);
+  const isTabBarHidden = routeHidesTabs || collapsedDetail || splitTabBar;
 
   const { preferences: notifyPrefs } = useNotificationPreferences();
   const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
@@ -86,7 +88,7 @@ export default function TabsLayout() {
   const activeColor = colors.brand;
   const contentStyle = isDuo ? { backgroundColor: colors.card } : undefined;
 
-  return (
+  const tabs = (
     <NativeTabs
       hidden={isTabBarHidden}
       minimizeBehavior={SUPPORTS_TAB_BAR_MINIMIZE ? 'onScrollDown' : undefined}
@@ -162,5 +164,11 @@ export default function TabsLayout() {
         />
       </NativeTabs.Trigger>
     </NativeTabs>
+  );
+
+  return Platform.OS === 'android' ? (
+    <TabBadgeContext.Provider value={unreadBadge}>{tabs}</TabBadgeContext.Provider>
+  ) : (
+    tabs
   );
 }

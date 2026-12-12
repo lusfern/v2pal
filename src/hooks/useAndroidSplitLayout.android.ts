@@ -1,21 +1,12 @@
 import { useFocusEffect } from 'expo-router';
 import { useDrawerStatus } from 'expo-router/drawer';
 import { useCallback } from 'react';
-import { BackHandler, Keyboard, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BackHandler, Keyboard } from 'react-native';
 
-import {
-  retainCollapsedDetail,
-  useIsFoldable,
-  useSplitMode,
-} from '@/hooks/useDeviceLayout.android';
+import { retainCollapsedDetail, useSplitMetrics } from '@/hooks/useDeviceLayout.android';
 
 export function useAndroidSplitLayout(tab: 'home' | 'nodes', onBack: (() => void) | null) {
-  const foldable = useIsFoldable();
-  const mode = useSplitMode();
-  const { width, height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const available = width - insets.left - insets.right;
+  const { split, available } = useSplitMetrics();
   const drawer = useDrawerStatus();
 
   useFocusEffect(
@@ -33,9 +24,6 @@ export function useAndroidSplitLayout(tab: 'home' | 'nodes', onBack: (() => void
     }, [drawer, onBack]),
   );
 
-  const enabled = mode === 'wide' || (mode === 'auto' && foldable);
-  // Window bounds are independent of the reply keyboard's content insets.
-  const split = enabled && available >= 700 && height >= 480;
   const collapsed = !split && onBack !== null;
   useFocusEffect(
     useCallback(() => {

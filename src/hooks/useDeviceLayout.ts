@@ -9,3 +9,7 @@ export function useCollapsedDetail() {
 }
 
 export function resetSplitMode() {}
+
+export function useSplitTabBar(_segments: readonly string[]) {
+  return false;
+}

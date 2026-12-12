@@ -3,6 +3,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { SafeScreen } from '@/components/SafeScreen';
+import { SplitTabBar } from '@/components/SplitTabBar.android';
 import { SplitDetailPlaceholder } from '@/components/SplitDetailPlaceholder';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
@@ -35,6 +36,7 @@ export function FoldableBrowser({ tab, split, primaryWidth, primary, children }:
           }
         >
           {primary}
+          {split && <SplitTabBar active={tab} />}
         </View>
         <View style={split || children ? styles.fill : styles.hidden}>
           {children ?? (split ? <SplitDetailPlaceholder tab={tab} /> : null)}

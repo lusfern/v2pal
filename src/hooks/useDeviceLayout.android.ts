@@ -1,6 +1,8 @@
 import { hasPlatformFeatureAsync } from 'expo-device';
 import * as Hinge from 'expo-hinge';
 import { useSyncExternalStore } from 'react';
+import { useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getPrefItem, setPrefItem } from '@/store/storage';
 
@@ -101,4 +103,26 @@ export function resetSplitMode() {
   modeChanged = true;
   mode = 'auto';
   notify();
+}
+
+// Keep the native tab bar and the two panes on the same window-size thresholds.
+export function useSplitMetrics() {
+  const foldable = useIsFoldable();
+  const mode = useSplitMode();
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const available = width - insets.left - insets.right;
+  const enabled = mode === 'wide' || (mode === 'auto' && foldable);
+  return { available, split: enabled && available >= 700 && height >= 480 };
+}
+
+export function useSplitTabBar(segments: readonly string[]) {
+  const { split } = useSplitMetrics();
+  const [, navigator, group, screen] = segments;
+  return (
+    split &&
+    navigator === '(tabs)' &&
+    ((group === '(home)' && (!screen || screen === 'index')) ||
+      (group === '(nodes)' && screen === 'nodes'))
+  );
 }
