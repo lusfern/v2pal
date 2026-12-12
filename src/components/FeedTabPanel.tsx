@@ -137,7 +137,7 @@ export function FeedTabPanel({
         />
       )}
       onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage) {
+        if (hasNextPage && !isFetchingNextPage && !error) {
           void fetchNextPage();
         }
       }}
@@ -170,10 +170,10 @@ export function FeedTabPanel({
       ListFooterComponent={
         <ListFooter
           isLoadingMore={isFetchingNextPage}
-          hasMore={Boolean(hasNextPage)}
+          hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
-          actionLabel={onPressMoreLatest ? '查看更多新主题' : undefined}
-          onAction={onPressMoreLatest}
+          actionLabel={error ? '加载失败，点击刷新' : onPressMoreLatest ? '查看更多新主题' : undefined}
+          onAction={error ? () => void refetch() : onPressMoreLatest}
         />
       }
     />

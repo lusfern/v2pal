@@ -30,6 +30,7 @@ import {
   clearAllStorage,
   deleteSecureItem,
   getSecureItem,
+  persistCloudLogin,
   setSecureItem,
   STORAGE_KEYS,
 } from '@/store/storage';
@@ -54,7 +55,11 @@ interface AuthContextValue {
   isHydrated: boolean;
   host: ApiHost;
   rateLimit: RateLimitInfo | null;
-  loginWithToken: (rawToken: string) => Promise<Member>;
+  loginWithToken: (
+    rawToken: string,
+    expectedAccount?: string,
+    isCurrent?: () => boolean,
+  ) => Promise<Member>;
   switchTokenAccount: (account: SavedTokenAccount) => Promise<Member>;
   removeSavedTokenAccount: (targetToken: string) => Promise<void>;
   loginWithWebSession: (session: Omit<WebSession, 'loggedInAt'>) => Promise<Member>;
@@ -125,6 +130,16 @@ function parseSavedTokenAccounts(raw: string | null): SavedTokenAccount[] {
   }
 }
 
+function withAccount(accounts: SavedTokenAccount[], next: SavedTokenAccount) {
+  return [
+    next,
+    ...accounts.filter(
+      (item) =>
+        item.token !== next.token && item.username.toLowerCase() !== next.username.toLowerCase(),
+    ),
+  ];
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
@@ -148,12 +163,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const upsertSavedAccount = useCallback(async (nextAccount: SavedTokenAccount) => {
-    const filtered = savedTokenAccountsRef.current.filter(
-      (item) =>
-        item.token !== nextAccount.token &&
-        item.username.toLowerCase() !== nextAccount.username.toLowerCase(),
-    );
-    const updated = [nextAccount, ...filtered];
+    const updated = withAccount(savedTokenAccountsRef.current, nextAccount);
     savedTokenAccountsRef.current = updated;
     setSavedTokenAccounts(updated);
     await setSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, JSON.stringify(updated));
@@ -161,6 +171,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logoutToken = useCallback(async () => {
     setToken(null);
+    setRateLimit(null);
     configureApiClient({ token: null });
     await deleteSecureItem(STORAGE_KEYS.TOKEN);
     void queryClient.invalidateQueries();
@@ -282,10 +293,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [logoutToken, upsertSavedAccount]);
+  }, [logoutToken, queryClient, upsertSavedAccount]);
 
   const loginWithToken = useCallback(
-    async (rawToken: string): Promise<Member> => {
+    async (
+      rawToken: string,
+      expectedAccount?: string,
+      isCurrent?: () => boolean,
+    ): Promise<Member> => {
       if (loggingOutRef.current) {
         await loggingOutRef.current;
       }
@@ -297,16 +312,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const [tokenInfo, member] = await Promise.all([auth.tokenInfo(trimmed), auth.me(trimmed)]);
 
-      await setSecureItem(STORAGE_KEYS.TOKEN, trimmed);
-      configureApiClient({ token: trimmed });
-      setToken(trimmed);
+      if (expectedAccount && member.username.toLowerCase() !== expectedAccount.toLowerCase()) {
+        throw new Error('Token 与所选账号不匹配');
+      }
 
-      await upsertSavedAccount({
+      const entry = {
         token: trimmed,
         username: member.username,
         avatar: member.avatar,
         addedAt: Date.now(),
-      });
+      };
+      if (expectedAccount) {
+        const previous = savedTokenAccountsRef.current;
+        const updated = withAccount(previous, entry);
+        const valid = () =>
+          !loggingOutRef.current &&
+          previous === savedTokenAccountsRef.current &&
+          (isCurrent?.() ?? true);
+        await persistCloudLogin(trimmed, JSON.stringify(updated), valid);
+        if (!valid()) throw new Error('账号已切换');
+        savedTokenAccountsRef.current = updated;
+        setSavedTokenAccounts(updated);
+      } else {
+        await setSecureItem(STORAGE_KEYS.TOKEN, trimmed);
+      }
+      setRateLimit(null);
+      configureApiClient({ token: trimmed });
+      setToken(trimmed);
+      if (!expectedAccount) await upsertSavedAccount(entry);
 
       queryClient.setQueryData(v2exKeys.token(), tokenInfo);
       queryClient.setQueryData(v2exKeys.me(), member);

@@ -1105,7 +1105,7 @@ export function TopicDetailContent({
             />
           )}
           onEndReached={() => {
-            if (hasNextPage && !isFetchingNextPage) {
+            if (hasNextPage && !isFetchingNextPage && !repliesError) {
               void fetchNextPage();
             }
           }}
@@ -1128,8 +1128,10 @@ export function TopicDetailContent({
           ListFooterComponent={
             <ListFooter
               isLoadingMore={isFetchingNextPage}
-              hasMore={Boolean(hasNextPage)}
+              hasMore={Boolean(hasNextPage) && !repliesError}
               hasItems={replies.length > 0}
+              actionLabel={repliesError ? '加载失败，点击刷新' : undefined}
+              onAction={() => void refetchReplies()}
               endLabel="已加载全部回复"
             />
           }

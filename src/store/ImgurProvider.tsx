@@ -1,5 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import { cloudEvents, useCloudRevision } from '@/store/cloudEvents';
 import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from '@/store/storage';
 
 const IMGUR_CLIENT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
@@ -64,12 +73,15 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
   const [clientId, setClientIdState] = useState('');
   const [isLoaded, setIsLoaded] = useState(false);
 
+  const savedVersion = useRef(0);
+  const cloudRevision = useCloudRevision('imgur');
   useEffect(() => {
     let active = true;
+    const version = savedVersion.current;
     (async () => {
       try {
         const saved = await getSecureItem(STORAGE_KEYS.IMGUR_CLIENT_ID);
-        if (!active) return;
+        if (!active || version !== savedVersion.current) return;
         setClientIdState(saved?.trim() ?? '');
       } finally {
         if (active) {
@@ -80,10 +92,16 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [cloudRevision]);
 
   const setClientId = useCallback(async (raw: string) => {
     const normalized = raw.trim();
+    if (cloudEvents.writeImgur) {
+      await cloudEvents.writeImgur(normalized);
+      savedVersion.current++;
+      setClientIdState(normalized);
+      return;
+    }
     setClientIdState(normalized);
     if (normalized) {
       await setSecureItem(STORAGE_KEYS.IMGUR_CLIENT_ID, normalized);
@@ -92,10 +110,7 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const clearClientId = useCallback(async () => {
-    setClientIdState('');
-    await deleteSecureItem(STORAGE_KEYS.IMGUR_CLIENT_ID);
-  }, []);
+  const clearClientId = useCallback(() => setClientId(''), [setClientId]);
 
   const value = useMemo<ImgurContextValue>(() => {
     const hasCustomClientId = clientId.length > 0;

@@ -43,7 +43,7 @@ function parseTabTarget(target: string): HotTopicsWidgetTab | null {
  */
 export function useHotTopicsWidgetSync(): void {
   const queryClient = useQueryClient();
-  const { hasToken, isHydrated } = useAuth();
+  const { accountKey, hasToken, isHydrated } = useAuth();
   const { items: historyItems, isLoaded: historyLoaded } = useBrowsingHistory();
   const {
     blockedUsers,
@@ -94,7 +94,7 @@ export function useHotTopicsWidgetSync(): void {
     }
 
     const hotKey = v2exKeys.hotApi();
-    const latestKey = v2exKeys.feed('latest', hasToken);
+    const latestKey = v2exKeys.feed('latest', hasToken, accountKey);
 
     const refreshIfStale = (queryKey: readonly unknown[], prefetch: () => Promise<unknown>) => {
       const state = queryClient.getQueryState(queryKey);
@@ -153,7 +153,7 @@ export function useHotTopicsWidgetSync(): void {
     return () => {
       subscription.remove();
     };
-  }, [hasToken, isHydrated, queryClient]);
+  }, [accountKey, hasToken, isHydrated, queryClient]);
 
   // Re-sync cached hot & latest topics to widget immediately when moderation filters load or change
   useEffect(() => {
@@ -167,7 +167,7 @@ export function useHotTopicsWidgetSync(): void {
       syncHotTopicsToWidget(hotItems);
     }
 
-    const latestKey = v2exKeys.feed('latest', hasToken);
+    const latestKey = v2exKeys.feed('latest', hasToken, accountKey);
     const cachedLatest =
       queryClient.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(latestKey);
     const latestItems = cachedLatest?.pages[0]?.items;
@@ -180,6 +180,7 @@ export function useHotTopicsWidgetSync(): void {
     syncedBlockedMemberIds,
     syncedIgnoredTopicIds,
     moderationLoaded,
+    accountKey,
     hasToken,
     isHydrated,
     queryClient,

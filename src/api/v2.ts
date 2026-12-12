@@ -1,4 +1,4 @@
-import { requestV2 } from '@/api/client';
+import { requestV2, V2exApiError } from '@/api/client';
 import {
   normalizeMember,
   normalizeNode,
@@ -23,10 +23,23 @@ import type {
   TopicSummary,
 } from '@/api/types';
 
-/**
- * V2EX 官方 API v2（需要 Personal Access Token）
- * 参考 isaced/V2exAPI 的 V2 端点划分，跨平台纯 TypeScript 实现。
- */
+// Keep time for a fallback without shortening authentication or write timeouts.
+const publicOptions = { publicRead: true };
+
+function invalidData(): never {
+  throw new V2exApiError('V2 接口返回了不完整的数据', 502, 'API_ERROR');
+}
+
+function checkedRows<T extends { id: number }>(rows: T[]): T[] {
+  if (
+    !Array.isArray(rows) ||
+    rows.some((row) => !row || !Number.isSafeInteger(row.id) || row.id <= 0)
+  )
+    invalidData();
+  return rows;
+}
+
+// V2EX 官方 API v2（需要 Personal Access Token）
 export const v2 = {
   auth: {
     /** GET /api/v2/token */
@@ -50,7 +63,8 @@ export const v2 = {
   nodes: {
     /** GET /api/v2/nodes/:nodeName */
     async get(nodeName: string): Promise<NodeSummary> {
-      const raw = await requestV2<RawNode>(`/nodes/${encodeURIComponent(nodeName)}`);
+      const raw = await requestV2<RawNode>(`/nodes/${encodeURIComponent(nodeName)}`, publicOptions);
+      if (!raw?.name || !raw.title) invalidData();
       return normalizeNode(raw);
     },
 
@@ -58,8 +72,9 @@ export const v2 = {
     async topics(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const rawList = await requestV2<RawTopic[]>(
         `/nodes/${encodeURIComponent(nodeName)}/topics?p=${page}`,
+        publicOptions,
       );
-      const items = (rawList ?? []).map(normalizeTopic);
+      const items = checkedRows(rawList).map(normalizeTopic);
       return {
         items,
         page,
@@ -72,8 +87,9 @@ export const v2 = {
   topics: {
     /** GET /api/v2/topics/latest?p=:page */
     async latest(page = 1): Promise<PaginatedResult<TopicSummary>> {
-      const rawList = await requestV2<RawTopic[]>(`/topics/latest?p=${page}`);
-      const items = (rawList ?? []).map(normalizeTopic);
+      const rawList = await requestV2<RawTopic[]>(`/topics/latest?p=${page}`, publicOptions);
+      const items = checkedRows(rawList).map(normalizeTopic);
+      if (page === 1 && !items.length) invalidData();
       return {
         items,
         page,
@@ -84,14 +100,18 @@ export const v2 = {
 
     /** GET /api/v2/topics/:topicId */
     async get(topicId: number): Promise<TopicDetail> {
-      const raw = await requestV2<RawTopic>(`/topics/${topicId}`);
+      const raw = await requestV2<RawTopic>(`/topics/${topicId}`, publicOptions);
+      if (raw?.id !== topicId || !raw.title) invalidData();
       return normalizeTopicDetail(raw);
     },
 
     /** GET /api/v2/topics/:topicId/replies?p=:page */
     async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
-      const rawList = await requestV2<RawReply[]>(`/topics/${topicId}/replies?p=${page}`);
-      const items = (rawList ?? []).map(normalizeReply);
+      const rawList = await requestV2<RawReply[]>(
+        `/topics/${topicId}/replies?p=${page}`,
+        publicOptions,
+      );
+      const items = checkedRows(rawList).map(normalizeReply);
       return {
         items,
         page,

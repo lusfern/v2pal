@@ -255,7 +255,7 @@ export function NodeDetailContent({
         />
       )}
       onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage) {
+        if (hasNextPage && !isFetchingNextPage && !error) {
           void fetchNextPage();
         }
       }}
@@ -264,8 +264,10 @@ export function NodeDetailContent({
       ListFooterComponent={
         <ListFooter
           isLoadingMore={isFetchingNextPage}
-          hasMore={Boolean(hasNextPage)}
+          hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
+          actionLabel={error ? '加载失败，点击刷新' : undefined}
+          onAction={() => void refetch()}
           endLabel="已加载全部主题"
         />
       }

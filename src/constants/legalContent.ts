@@ -21,11 +21,13 @@ export const PRIVACY_SECTIONS: SectionBlock[] = [
   },
   {
     heading: '2. 我们如何处理你的数据',
-    body: `V2Pal 不设立开发者自有的用户账号服务器，不收集、不追踪、不向任何第三方出售你的个人数据。你的 V2EX Personal Access Token 与网页会话凭证仅通过系统安全存储（${SECURE_STORAGE_NAME}）保存在你的本地设备中，并仅在向 V2EX 发起 API 或网页请求时使用。`,
+    body: `V2Pal 不设立开发者自有的用户账号服务器，不收集、不追踪、不向任何第三方出售你的个人数据。你的 V2EX Personal Access Token 与网页会话凭证通过系统安全存储（${SECURE_STORAGE_NAME}）保存在本机。网页会话凭证仅用于访问 V2EX。${Platform.OS === 'ios' ? '只有单独开启 API Token 同步后，当前账号的 Token 才会加密同步到你的 iCloud。' : 'Token 仅用于访问 V2EX。'}`,
   },
   {
     heading: '3. 本地偏好与缓存',
-    body: '你的外观主题、字号、首页标签排序、搜索历史及内容屏蔽列表均仅保存在本机，你可随时在「设置 → 清理缓存」或「设置 → 屏蔽管理」中清除。',
+    body: Platform.OS === 'ios'
+      ? '偏好和历史记录默认保存在本机。开启 iCloud 同步后，所选的外观、字号、首页标签、浏览历史、最近发帖节点和搜索历史将存入你的 iCloud 私有数据库。首页标签、最近发帖节点和搜索历史通过 V2EX 用户名区分账号，浏览历史由本机各账号共享。自定义 Imgur Client-ID 和 API Token 可分别开启加密同步，默认关闭。Cookie 和屏蔽记录不参与同步。你可在「设置 → iCloud 同步」中关闭同步或删除云端数据。'
+      : '你的外观主题、字号、首页标签排序、搜索历史及内容屏蔽列表均仅保存在本机，你可随时在「设置 → 清理缓存」或「设置 → 屏蔽管理」中清除。',
   },
   {
     heading: '4. 相机权限说明',

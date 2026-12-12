@@ -1,4 +1,11 @@
-import { getWebSession, hasApiToken, hasWebSession, V2exApiError } from '@/api/client';
+import {
+  publicRead,
+  canFallbackRead,
+  getWebSession,
+  hasApiToken,
+  hasWebSession,
+  V2exApiError,
+} from '@/api/client';
 import type {
   BalanceInfo,
   DailyCheckinResult,
@@ -103,48 +110,99 @@ export const auth = {
   },
 } as const;
 
+// V2, V1 and HTML do not have the same page boundaries. Pin the source after
+// the first page. V1 has no pagination, so resume at the start of the HTML list.
+export type ReadPage = number | { page: number; source: 'web' | 'v2'; seen?: number[] };
+
+export function nextReadPage<T extends { id: number }>(
+  last: PaginatedResult<T>,
+  tokenMode = true,
+): ReadPage | undefined {
+  if (!last.hasMore) return undefined;
+  if (last.source === 'v1') {
+    if (!tokenMode) return { source: 'web', page: last.page + 1 };
+    return { source: 'web', page: 1, seen: last.items.map((item) => item.id) };
+  }
+  return { page: last.page + 1, source: last.source };
+}
+
+async function topicList(
+  cursor: ReadPage,
+  primary: (page: number) => Promise<PaginatedResult<TopicSummary>>,
+  first: (options?: { timeoutMs?: number }) => Promise<TopicSummary[]>,
+  html: (page: number) => Promise<PaginatedResult<TopicSummary>>,
+  latest = false,
+  hadTopics = false,
+): Promise<PaginatedResult<TopicSummary>> {
+  if (typeof cursor !== 'number') {
+    if (cursor.source === 'v2') return primary(cursor.page);
+    const result = await html(cursor.page);
+    if (cursor.seen) {
+      const seen = new Set(cursor.seen);
+      const items = result.items.filter((item) => !seen.has(item.id));
+      if (!items.length && result.hasMore) return html(cursor.page + 1);
+      return { ...result, items };
+    }
+    return result;
+  }
+  if (cursor > 1) return hasApiToken() ? primary(cursor) : html(cursor);
+  const tokenMode = hasApiToken();
+  return publicRead(
+    async () => {
+      const result = await primary(1);
+      if (!result.items.length && hadTopics)
+        throw new V2exApiError('节点未返回已有主题', 502, 'API_ERROR');
+      return result;
+    },
+    async () => {
+      try {
+        const items = await first(tokenMode ? { timeoutMs: 4500 } : undefined);
+        if (items.length || !tokenMode)
+          return {
+            items,
+            page: 1,
+            hasMore: latest ? items.length > 0 : items.length >= 10,
+            source: 'v1',
+          };
+      } catch (error) {
+        if (!tokenMode || (!canFallbackRead(error) && !(error instanceof SyntaxError))) throw error;
+      }
+      const result = await html(1);
+      if (!result.items.length)
+        throw new V2exApiError('备用接口未返回主题，请稍后重试', 502, 'API_ERROR');
+      return result;
+    },
+    latest,
+  );
+}
+
 export const nodes = {
-  /** 获取全部节点列表（API v1，按主题数降序） */
   list(): Promise<NodeSummary[]> {
     return v1.nodes.list();
   },
 
-  /** 获取单个节点详情（API v2 -> API v1） */
   get(nodeName: string): Promise<NodeSummary> {
-    if (hasApiToken()) {
-      return v2.nodes.get(nodeName);
-    }
-    return v1.nodes.get(nodeName);
+    return publicRead(
+      () => v2.nodes.get(nodeName),
+      () => v1.nodes.get(nodeName),
+    );
   },
 
-  /** 获取指定节点下的主题列表（API v2 -> API v1 首页 / Web 翻页） */
-  async topics(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
-    if (hasApiToken()) {
-      const result = await v2.nodes.topics(nodeName, page);
-      if (page === 1 && result.items.length > 0) {
-        void syncNodeTopicsToWidget(nodeName, result.items);
-      }
-      return result;
-    }
-
-    if (page === 1) {
-      const items = await v1.topics.byNode(nodeName);
-      if (items.length > 0) {
-        void syncNodeTopicsToWidget(nodeName, items);
-      }
-      return {
-        items,
-        page: 1,
-        hasMore: items.length >= 10,
-        source: 'v1',
-      };
-    }
-
-    try {
-      return await web.topics.byNode(nodeName, page);
-    } catch {
-      return { items: [], page, hasMore: false, source: 'web' };
-    }
+  async topics(
+    nodeName: string,
+    page: ReadPage = 1,
+    hadTopics = false,
+  ): Promise<PaginatedResult<TopicSummary>> {
+    const result = await topicList(
+      page,
+      (p) => v2.nodes.topics(nodeName, p),
+      (opts) => v1.topics.byNode(nodeName, opts),
+      (p) => web.topics.byNode(nodeName, p),
+      false,
+      hadTopics,
+    );
+    if (page === 1 && result.items.length) void syncNodeTopicsToWidget(nodeName, result.items);
+    return result;
   },
 
   /** 获取节点关注状态与 once（网页登录） */
@@ -156,11 +214,7 @@ export const nodes = {
   },
 
   /** 关注/取消关注节点（网页登录） */
-  toggleFavorite(
-    nodeName: string,
-    currentlyFavorite: boolean,
-    nodeId?: number,
-  ): Promise<boolean> {
+  toggleFavorite(nodeName: string, currentlyFavorite: boolean, nodeId?: number): Promise<boolean> {
     if (!hasWebSession()) {
       throw new V2exApiError('关注节点需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
     }
@@ -174,10 +228,7 @@ export const nodes = {
  * - 对同 ID 主题以网页数据补充回复数、最后回复人、Pro 标识与缺失字段；
  * - 将网页端多出的最热主题按原顺序追加到末尾并去重。
  */
-export function mergeHotTopics(
-  apiItems: TopicSummary[],
-  webItems: TopicSummary[],
-): TopicSummary[] {
+export function mergeHotTopics(apiItems: TopicSummary[], webItems: TopicSummary[]): TopicSummary[] {
   if (webItems.length === 0) return apiItems;
   if (apiItems.length === 0) return webItems;
 
@@ -260,41 +311,24 @@ export const topics = {
   },
 
   /** 获取最新主题（API v2 -> API v1 首页 / Web 翻页） */
-  async latest(page = 1): Promise<PaginatedResult<TopicSummary>> {
-    if (hasApiToken()) {
-      try {
-        const result = await v2.topics.latest(page);
-        if (page === 1 && result.items.length > 0) {
-          syncLatestTopicsToWidget(result.items);
-        }
-        return result;
-      } catch {
-        // Fallback to V1 / Web if V2 latest endpoint is unavailable
-      }
-    }
-
-    if (page === 1) {
-      const items = await v1.topics.latest();
-      if (items.length > 0) {
-        syncLatestTopicsToWidget(items);
-      }
-      return {
-        items,
-        page: 1,
-        hasMore: items.length > 0,
-        source: 'v1',
-      };
-    }
-
-    try {
-      return await web.topics.recent(page);
-    } catch {
-      return { items: [], page, hasMore: false, source: 'web' };
-    }
+  async latest(page: ReadPage = 1): Promise<PaginatedResult<TopicSummary>> {
+    const result = await topicList(
+      page,
+      v2.topics.latest,
+      v1.topics.latest,
+      web.topics.recent,
+      true,
+    );
+    if (page === 1 && result.items.length) syncLatestTopicsToWidget(result.items);
+    return result;
   },
 
   /** 按 feedKey 获取首页信息流（'latest' | 'hot' | 'tab:<tabName>' | 'node:<nodeName>'） */
-  feed(feedKey: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
+  feed(
+    feedKey: string,
+    page: ReadPage = 1,
+    hadTopics = false,
+  ): Promise<PaginatedResult<TopicSummary>> {
     if (feedKey === 'hot' || feedKey === 'tab:hot') {
       return topics.hot();
     }
@@ -308,57 +342,53 @@ export const topics = {
       return topics.tab(feedKey.slice(4));
     }
     const nodeName = feedKey.startsWith('node:') ? feedKey.slice(5) : feedKey;
-    return nodes.topics(nodeName, page);
+    return nodes.topics(nodeName, page, hadTopics);
   },
 
   /** 获取主题详情（API v2 -> API v1） */
   get(topicId: number): Promise<TopicDetail> {
-    if (hasApiToken()) {
-      return v2.topics.get(topicId);
-    }
-    return v1.topics.get(topicId);
+    return publicRead(
+      () => v2.topics.get(topicId),
+      () => v1.topics.get(topicId),
+    );
   },
 
-  /** 获取主题回复列表（Token 登录 -> API v2；无 Token -> API v1 快速超时，失败或慢时自动降级网页 HTML 解析） */
-  async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
-    if (hasApiToken()) {
-      return v2.topics.replies(topicId, page);
+  async replies(
+    topicId: number,
+    page: ReadPage = 1,
+    expectReplies = () => false,
+  ): Promise<PaginatedResult<Reply>> {
+    if (typeof page !== 'number') {
+      return page.source === 'web'
+        ? web.topics.replies(topicId, page.page)
+        : v2.topics.replies(topicId, page.page);
     }
+    if (page > 1)
+      return hasApiToken() ? v2.topics.replies(topicId, page) : web.topics.replies(topicId, page);
 
-    // API v1 不支持分页，第 2 页起直接走网页 HTML 解析
-    if (page > 1) {
-      return web.topics.replies(topicId, page);
-    }
-
-    const V1_REPLIES_TIMEOUT_MS = 4_500;
-    try {
-      const items = await v1.replies.list(topicId, { timeoutMs: V1_REPLIES_TIMEOUT_MS });
-      if (items.length > 0 || !hasWebSession()) {
-        return {
-          items,
-          page: 1,
-          hasMore: false,
-          source: 'v1',
-        };
-      }
-
-      // 已网页登录且 v1 返回空数组（如受限/需登录节点），尝试走网页 HTML 解析补充
-      try {
-        return await web.topics.replies(topicId, 1);
-      } catch {
-        return {
-          items,
-          page: 1,
-          hasMore: false,
-          source: 'v1',
-        };
-      }
-    } catch (v1Error) {
-      if (__DEV__) {
-        console.warn('[V2EX] replies v1 failed/slow, falling back to web HTML:', v1Error);
-      }
-      return web.topics.replies(topicId, 1);
-    }
+    return publicRead(
+      async () => {
+        const result = await v2.topics.replies(topicId, 1);
+        if (!result.items.length && expectReplies())
+          throw new V2exApiError('未返回已有回复', 502, 'API_ERROR');
+        return result;
+      },
+      async () => {
+        let items: Reply[] | undefined;
+        try {
+          items = await v1.replies.list(topicId, { timeoutMs: 4500 });
+        } catch (error) {
+          if (!canFallbackRead(error) && !(error instanceof SyntaxError)) throw error;
+        }
+        if (items && (items.length || (!hasWebSession() && !expectReplies()))) {
+          return { items, page: 1, hasMore: false, source: 'v1' };
+        }
+        const result = await web.topics.replies(topicId, 1);
+        if (expectReplies() && !result.items.length)
+          throw new V2exApiError('备用接口未返回已有回复，请稍后重试', 502, 'API_ERROR');
+        return result;
+      },
+    );
   },
 
   /** 发表主题回复（API v2 优先；仅当确定未被服务端受理时才降级 Web 会话，避免超时/5xx 重复提交） */

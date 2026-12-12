@@ -1,6 +1,7 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
+import { ReadGuard } from '@/api/readPolicy';
 import type { RateLimitInfo, V2ApiResponse, WebSession } from '@/api/types';
 
 interface NativeNetworkingModule {
@@ -80,7 +81,47 @@ const runtimeConfig: ClientRuntimeConfig = {
   host: DEFAULT_API_HOST,
 };
 
+let readGuard = new ReadGuard();
+
+export function canFallbackRead(err: unknown) {
+  return (
+    err instanceof V2exApiError &&
+    (err.code === 'NETWORK_ERROR' ||
+      err.code === 'RATE_LIMITED' ||
+      err.status === 408 ||
+      err.status >= 500)
+  );
+}
+
+// Only use for idempotent reads that have an equivalent public endpoint.
+export async function publicRead<T>(
+  primary: () => Promise<T>,
+  fallback: () => Promise<T>,
+  allowMissingEndpoint = false,
+): Promise<T> {
+  const guard = readGuard;
+  if (!runtimeConfig.token || guard.limited() || guard.suspended()) return fallback();
+  try {
+    const result = await primary();
+    guard.success();
+    return result;
+  } catch (error) {
+    if (guard !== readGuard) throw error;
+    if (allowMissingEndpoint && error instanceof V2exApiError && error.status === 404)
+      return fallback();
+    if (!canFallbackRead(error)) throw error;
+    if (error instanceof V2exApiError && error.code !== 'RATE_LIMITED') guard.failure();
+    return fallback();
+  }
+}
+
 export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
+  if (
+    ('token' in next && runtimeConfig.token !== next.token) ||
+    ('host' in next && runtimeConfig.host !== next.host)
+  ) {
+    readGuard = new ReadGuard();
+  }
   Object.assign(runtimeConfig, next);
   if ('webSession' in next && next.webSessionExpired === undefined) {
     runtimeConfig.webSessionExpired = false;
@@ -127,7 +168,7 @@ export function getApiHost(): ApiHost {
 
 function captureRateLimit(headers: Headers) {
   const limit = Number(headers.get('X-Rate-Limit-Limit'));
-  const remaining = Number(headers.get('X-Rate-Limit-Remaining'));
+  const remaining = Number(headers.get('X-Rate-Limit-Remaining') ?? NaN);
   const reset = Number(headers.get('X-Rate-Limit-Reset'));
 
   if (!Number.isNaN(limit) && limit > 0 && !Number.isNaN(remaining)) {
@@ -170,6 +211,7 @@ export interface V2RequestOptions {
   body?: Record<string, unknown>;
   tokenOverride?: string;
   skipAuthCallback?: boolean;
+  publicRead?: boolean;
 }
 
 export async function requestV2<T>(path: string, options: V2RequestOptions = {}): Promise<T> {
@@ -178,6 +220,12 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     throw new V2exApiError('请先配置 Personal Access Token', 401, 'UNAUTHORIZED');
   }
 
+  const guard = readGuard;
+  const currentRead = !options.tokenOverride && (options.method ?? 'GET') === 'GET';
+  if (currentRead && options.publicRead && guard.suspended())
+    throw new V2exApiError('V2 接口暂不可用，请下拉刷新', 0, 'NETWORK_ERROR');
+  if (currentRead && guard.limited())
+    throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');
   const url = `${runtimeConfig.host}/api/v2${path}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -192,11 +240,15 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
 
   let res: Response;
   try {
-    res = await fetchWithTimeout(url, {
-      method: options.method ?? 'GET',
-      headers,
-      body: bodyString,
-    });
+    res = await fetchWithTimeout(
+      url,
+      {
+        method: options.method ?? 'GET',
+        headers,
+        body: bodyString,
+      },
+      options.publicRead ? 5_000 : DEFAULT_TIMEOUT_MS,
+    );
   } catch (err) {
     if (__DEV__) {
       console.warn(`[V2EX V2] ${options.method ?? 'GET'} ${url} failed:`, err);
@@ -209,10 +261,16 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     );
   }
 
-  captureRateLimit(res.headers);
+  // Late responses from a previous account must not log out or throttle the new one.
+  if (guard === readGuard && token === runtimeConfig.token) {
+    captureRateLimit(res.headers);
+    if (res.status === 429 || (res.ok && res.headers.get('X-Rate-Limit-Remaining') === '0')) {
+      guard.limit(res.headers);
+    }
+  }
 
   if (res.status === 401) {
-    if (!options.skipAuthCallback) {
+    if (guard === readGuard && token === runtimeConfig.token && !options.skipAuthCallback) {
       runtimeConfig.onUnauthorized?.();
     }
     throw new V2exApiError('Token 无效或已过期，请重新登录', 401, 'UNAUTHORIZED');
@@ -253,12 +311,23 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     throw new V2exApiError(message, res.status, 'API_ERROR');
   }
 
-  const text = await res.text();
-  if (!text) {
-    return undefined as T;
+  let json: V2ApiResponse<T>;
+  try {
+    const text = await res.text();
+    if (!text && options.method && options.method !== 'GET') return undefined as T;
+    if (
+      /cf-browser-verification|challenge-platform|<title>\s*Just a moment/i.test(
+        text.slice(0, 2048),
+      ) &&
+      text.trimStart().startsWith('<')
+    ) {
+      throw new V2exApiError('请求触发了 Cloudflare 验证，请稍后重试', 403, 'API_ERROR');
+    }
+    json = JSON.parse(text) as V2ApiResponse<T>;
+  } catch (error) {
+    if (error instanceof V2exApiError) throw error;
+    throw new V2exApiError('V2 接口响应不完整，请稍后重试', 502, 'API_ERROR');
   }
-
-  const json = JSON.parse(text) as V2ApiResponse<T>;
   if (json && typeof json === 'object' && 'success' in json) {
     if (!json.success) {
       throw new V2exApiError(json.message || 'V2EX API 返回失败', res.status, 'API_ERROR');
@@ -292,8 +361,6 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
       'NETWORK_ERROR',
     );
   }
-
-  captureRateLimit(res.headers);
 
   if (res.status === 429) {
     throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');

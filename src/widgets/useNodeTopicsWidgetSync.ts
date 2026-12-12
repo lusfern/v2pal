@@ -38,7 +38,7 @@ function isWidgetPlatform(): boolean {
 export function useNodeTopicsWidgetSync(): void {
   const enabledPlatform = isWidgetPlatform();
   const queryClient = useQueryClient();
-  const { hasToken, isHydrated } = useAuth();
+  const { accountKey, hasToken, isHydrated } = useAuth();
   const { tabs, isLoaded: tabsLoaded } = useHomeTabs();
   const {
     blockedUsers,
@@ -105,7 +105,7 @@ export function useNodeTopicsWidgetSync(): void {
             break;
           }
 
-          const queryKey = v2exKeys.nodeTopics(nodeName, hasToken);
+          const queryKey = v2exKeys.nodeTopics(nodeName, hasToken, accountKey);
           const state = queryClient.getQueryState(queryKey);
           if (state?.fetchStatus === 'fetching') {
             continue;
@@ -170,6 +170,7 @@ export function useNodeTopicsWidgetSync(): void {
   }, [
     enabledPlatform,
     favoriteNodes,
+    accountKey,
     hasToken,
     homeTabNodes,
     isHydrated,

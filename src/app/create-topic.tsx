@@ -33,6 +33,7 @@ import {
 } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { useCloudRevision } from '@/store/cloudEvents';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -105,9 +106,13 @@ export default function CreateTopicScreen() {
   const bodySelectionRef = useRef<TextSelection | null>(null);
   const userPickedNodeRef = useRef(false);
 
+  const cloudRevision = useCloudRevision('nodes');
+  useEffect(() => {
+    userPickedNodeRef.current = false;
+  }, [accountKey]);
+
   useEffect(() => {
     let active = true;
-    userPickedNodeRef.current = false;
 
     (async () => {
       const raw = await getScopedPrefItem(STORAGE_KEYS.RECENT_PUBLISH_NODES, accountKey);
@@ -122,7 +127,7 @@ export default function CreateTopicScreen() {
     return () => {
       active = false;
     };
-  }, [accountKey]);
+  }, [accountKey, cloudRevision]);
 
   const recordRecentNode = useCallback(
     (node: NodeOption) => {

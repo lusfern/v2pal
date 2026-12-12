@@ -33,6 +33,7 @@ import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { useCloudRevision } from '@/store/cloudEvents';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -89,6 +90,7 @@ export default function SearchScreen() {
     };
   }, []);
 
+  const cloudRevision = useCloudRevision('search');
   // Load persisted search history scoped to current account
   useEffect(() => {
     if (!isHydrated) return;
@@ -114,7 +116,7 @@ export default function SearchScreen() {
     return () => {
       active = false;
     };
-  }, [accountKey, isHydrated]);
+  }, [accountKey, isHydrated, cloudRevision]);
 
   const persistHistory = useCallback(
     (next: string[]) => {

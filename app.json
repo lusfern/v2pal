@@ -21,7 +21,12 @@
       "bundleIdentifier": "com.lusitong.v2pal",
       "buildNumber": "13",
       "supportsTablet": false,
+      "entitlements": {
+        "com.apple.developer.icloud-container-identifiers": ["iCloud.com.lusitong.v2pal"],
+        "com.apple.developer.icloud-services": ["CloudKit"]
+      },
       "infoPlist": {
+        "UIBackgroundModes": ["fetch", "remote-notification"],
         "CFBundleDevelopmentRegion": "zh-Hans",
         "CFBundleLocalizations": [
           "zh-Hans"
@@ -259,7 +264,7 @@
           "microphonePermission": false
         }
       ],
-      "expo-notifications",
+      ["expo-notifications", { "enableBackgroundRemoteNotifications": true }],
       "expo-background-task",
       "./plugins/withProductionCompliance",
       "./plugins/withAndroidWidgetPreviews",

@@ -2,6 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
+import { cloudEvents } from './cloudEvents';
+
 export const STORAGE_KEYS = {
   TOKEN: 'v2ex_personal_access_token',
   SAVED_TOKEN_ACCOUNTS: 'v2ex_saved_token_accounts',
@@ -72,6 +74,24 @@ export async function setSecureItem(key: string, value: string): Promise<void> {
   }
 }
 
+// Only a verified iCloud restore uses this stricter path. Update UI and API state
+// after both writes succeed. Roll back the saved list if the active key fails.
+export async function persistCloudLogin(token: string, accounts: string, isCurrent: () => boolean) {
+  const previous = await SecureStore.getItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
+  if (!isCurrent()) throw new Error('账号已切换');
+  await SecureStore.setItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, accounts);
+  try {
+    if (!isCurrent()) throw new Error('账号已切换');
+    await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, token);
+  } catch (error) {
+    if (isCurrent()) {
+      if (previous === null) await SecureStore.deleteItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
+      else await SecureStore.setItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, previous);
+    }
+    throw error;
+  }
+}
+
 export async function deleteSecureItem(key: string): Promise<void> {
   if (Platform.OS === 'web') {
     try {
@@ -98,9 +118,13 @@ export async function getPrefItem(key: string): Promise<string | null> {
   }
 }
 
-export async function setPrefItem(key: string, value: string): Promise<void> {
+export async function setPrefItem(
+  key: string,
+  value: string,
+  removedTopic?: number,
+): Promise<void> {
   try {
-    await AsyncStorage.setItem(key, value);
+    await (cloudEvents.write?.([[key, value]], removedTopic) ?? AsyncStorage.setItem(key, value));
   } catch {
     // ignore
   }
@@ -141,7 +165,17 @@ export async function setScopedPrefItem(
   await setPrefItem(scopedPrefKey(baseKey, accountKey), value);
 }
 
+export async function saveHomeTabs(scope: string, tabs: string, selected: string) {
+  const key = scopedPrefKey(STORAGE_KEYS.HOME_TABS, scope);
+  const pairs: [string, string][] = [
+    [key, tabs],
+    [scopedPrefKey(STORAGE_KEYS.HOME_DEFAULT_TAB, scope), selected],
+  ];
+  await (cloudEvents.write?.(pairs) ?? AsyncStorage.multiSet(pairs));
+}
+
 export async function clearAllStorage(): Promise<void> {
+  await cloudEvents.reset?.();
   await Promise.all([
     deleteSecureItem(STORAGE_KEYS.TOKEN),
     deleteSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS),

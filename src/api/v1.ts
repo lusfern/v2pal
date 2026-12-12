@@ -1,4 +1,4 @@
-import { requestV1 } from '@/api/client';
+import { requestV1, V2exApiError } from '@/api/client';
 import {
   normalizeMember,
   normalizeNode,
@@ -25,8 +25,8 @@ export const v1 = {
     },
 
     /** GET /api/topics/latest.json */
-    async latest(): Promise<TopicSummary[]> {
-      const rawList = await requestV1<RawTopic[]>('/topics/latest.json');
+    async latest(options?: { timeoutMs?: number }): Promise<TopicSummary[]> {
+      const rawList = await requestV1<RawTopic[]>('/topics/latest.json', options);
       return (rawList ?? []).map(normalizeTopic);
     },
 
@@ -34,16 +34,17 @@ export const v1 = {
     async get(topicId: number): Promise<TopicDetail> {
       const rawList = await requestV1<RawTopic[]>(`/topics/show.json?id=${topicId}`);
       const first = Array.isArray(rawList) ? rawList[0] : (rawList as unknown as RawTopic);
-      if (!first) {
-        throw new Error('未找到该主题');
+      if (first?.id !== topicId || !first.title) {
+        throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
       }
       return normalizeTopicDetail(first);
     },
 
     /** GET /api/topics/show.json?node_name=:nodeName */
-    async byNode(nodeName: string): Promise<TopicSummary[]> {
+    async byNode(nodeName: string, options?: { timeoutMs?: number }): Promise<TopicSummary[]> {
       const rawList = await requestV1<RawTopic[]>(
         `/topics/show.json?node_name=${encodeURIComponent(nodeName)}`,
+        options,
       );
       return (rawList ?? []).map(normalizeTopic);
     },
@@ -78,6 +79,7 @@ export const v1 = {
     /** GET /api/nodes/show.json?name=:nodeName */
     async get(nodeName: string): Promise<NodeSummary> {
       const raw = await requestV1<RawNode>(`/nodes/show.json?name=${encodeURIComponent(nodeName)}`);
+      if (!raw?.name || !raw.title) throw new V2exApiError('未找到该节点', 404, 'API_ERROR');
       return normalizeNode(raw);
     },
   },

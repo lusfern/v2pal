@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Alert,
   Platform,
@@ -26,11 +26,9 @@ export default function ImgurConfigScreen() {
   const { clientId, hasCustomClientId, hasDefaultClientIds, setClientId, clearClientId } =
     useImgurConfig();
 
-  const [draftClientId, setDraftClientId] = useState(clientId);
-
-  useEffect(() => {
-    setDraftClientId(clientId);
-  }, [clientId]);
+  // Follow iCloud updates until the user starts editing, including an explicit empty draft.
+  const [draft, setDraftClientId] = useState<string | null>(null);
+  const draftClientId = draft ?? clientId;
 
   const validation = validateImgurClientId(draftClientId);
   const trimmedDraft = draftClientId.trim();
@@ -57,7 +55,13 @@ export default function ImgurConfigScreen() {
       return;
     }
 
-    await setClientId(check.normalized);
+    try {
+      await setClientId(check.normalized);
+    } catch {
+      Alert.alert('保存失败', '暂时无法保存图床 ID，请稍后重试。');
+      return;
+    }
+    setDraftClientId((current) => (current === draft ? null : current));
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     toastSuccess(check.normalized ? 'Imgur Client-ID 已保存' : '已清除 Imgur Client-ID', {
       iosIcon: 'checkmark.circle.fill',
@@ -75,8 +79,13 @@ export default function ImgurConfigScreen() {
         text: '清除',
         style: 'destructive',
         onPress: async () => {
-          await clearClientId();
-          setDraftClientId('');
+          try {
+            await clearClientId();
+          } catch {
+            Alert.alert('清除失败', '暂时无法清除图床 ID，请稍后重试。');
+            return;
+          }
+          setDraftClientId(null);
           void Haptics.selectionAsync();
           toastSuccess('已清除 Imgur Client-ID');
         },
@@ -175,8 +184,11 @@ export default function ImgurConfigScreen() {
 
           <Text style={[typography.metadata, { color: colors.textSecondary, lineHeight: 19 }]}>
             {hasDefaultClientIds
-              ? '已内置默认 Imgur Client-ID，留空即可直接上传图片；如需使用个人额度，可在此填写你自己的 Client-ID（仅加密保存在本机，上传时直接请求 Imgur 官方接口）。'
-              : 'V2Pal 不内置公共 Client-ID。你的 Client-ID 仅加密保存在本机，发帖或回复上传图片时将直接请求 Imgur 官方接口，不经过任何第三方中转。'}
+              ? '已内置默认 Imgur Client-ID，留空即可直接上传图片；如需使用个人额度，可在此填写你自己的 Client-ID，上传时直接请求 Imgur 官方接口。'
+              : 'V2Pal 不内置公共 Client-ID。发帖或回复上传图片时将直接请求 Imgur 官方接口，不经过任何第三方中转。'}
+            {Platform.OS === 'ios'
+              ? '自定义 ID 默认保存在本机钥匙串，可在 iCloud 同步中单独开启加密同步。'
+              : '自定义 ID 仅加密保存在本机。'}
           </Text>
 
           <View style={styles.buttonRow}>

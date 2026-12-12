@@ -17,6 +17,7 @@ import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-rean
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { V2exApiError } from '@/api';
+import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { PhotoEditorHost } from '@/components/PhotoEditorModal';
 import { useDuo } from '@/hooks/useDuo';
@@ -187,6 +188,9 @@ function RootNavigator() {
             headerShadowVisible: false,
           }}
         />
+        {Platform.OS === 'ios' && (
+          <Stack.Screen name="icloud" options={{ title: 'iCloud 同步', presentation: 'modal' }} />
+        )}
         <Stack.Screen
           name="notification-settings"
           options={{
@@ -284,6 +288,7 @@ export default function RootLayout() {
                   <ImgurProvider>
                     <ModerationProvider>
                       <AppThemeProvider>
+                        {Platform.OS === 'ios' && <CloudStartup />}
                         <RootNavigator />
                       </AppThemeProvider>
                     </ModerationProvider>

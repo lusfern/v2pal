@@ -40,7 +40,7 @@ const POPULAR_NODES_LIMIT = 60;
 
 export default function NodeWidgetConfigScreen() {
   const { colors } = useAppTheme();
-  const { hasToken, hasWebSession } = useAuth();
+  const { accountKey, hasToken, hasWebSession } = useAuth();
   const { tabs } = useHomeTabs();
   const { data: allNodes = [], isLoading: isLoadingAllNodes } = useAllNodes();
   const { data: favoriteNodes = [] } = useFavoriteNodes(hasWebSession);
@@ -173,7 +173,7 @@ export default function NodeWidgetConfigScreen() {
       try {
         await markWidgetPriorityNode(item.name, item.title);
 
-        const queryKey = v2exKeys.nodeTopics(item.name, hasToken);
+        const queryKey = v2exKeys.nodeTopics(item.name, hasToken, accountKey);
         const cached = queryClient.getQueryData<{
           pages: PaginatedResult<TopicSummary>[];
         }>(queryKey);
@@ -198,7 +198,7 @@ export default function NodeWidgetConfigScreen() {
         setSavingNodeName(null);
       }
     },
-    [hasToken, queryClient, savingNodeName],
+    [accountKey, hasToken, queryClient, savingNodeName],
   );
 
   return (

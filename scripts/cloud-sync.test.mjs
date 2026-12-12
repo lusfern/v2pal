@@ -1,0 +1,638 @@
+// Exercise the real iOS controller against independent stores and a shared,
+// version-checked CloudKit record. No network, credentials or wall-clock sleeps.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import ts from 'typescript';
+
+const compiled = new Map();
+function load(file, imports = {}) {
+  if (!compiled.has(file)) {
+    const { outputText } = ts.transpileModule(
+      readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'),
+      {
+        fileName: file,
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.CommonJS,
+          target: ts.ScriptTarget.ES2022,
+          esModuleInterop: true,
+        },
+      },
+    );
+    compiled.set(file, new Function('require', 'exports', outputText));
+  }
+  const result = {};
+  compiled.get(file)((name) => {
+    assert.ok(name in imports, name);
+    return imports[name];
+  }, result);
+  return result;
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const theme = 'v2ex_theme_mode',
+  img = 'v2ex_imgur_client_id',
+  cfg = 'v2pal_icloud_v1',
+  history = 'v2ex_browsing_history_v1',
+  tabs = 'v2ex_home_tabs::guest';
+const react = {
+  createContext: () => ({ Provider: true }),
+  useState: (v) => [v, () => {}],
+  useMemo: (f) => f(),
+  useRef: (current) => ({ current }),
+  useEffect: () => {},
+  useCallback: (f) => f,
+  useSyncExternalStore: (_, read) => read(),
+};
+const jsx = { react: react, 'react/jsx-runtime': { jsx: (t, p) => p.value } };
+function server() {
+  return {
+    tag: '',
+    payload: '',
+    owner: 'one',
+    protected: {},
+    reads: 0,
+    writes: 0,
+    field(key) {
+      return JSON.parse(this.payload).fields[key]?.values[0];
+    },
+    async exchangeV2(owner, tag, payload, keys) {
+      if (this.offline) return { error: 'network' };
+      if (owner && owner !== this.owner) return { error: 'changed' };
+      if (payload === null) {
+        this.reads++;
+        return {
+          owner: this.owner,
+          tag: this.tag,
+          payload: this.payload,
+          ...Object.fromEntries(Object.keys(keys).map((k) => [k, this.protected[k] ?? ''])),
+        };
+      }
+      if (tag !== this.tag) return { error: 'conflict' };
+      this.payload = payload;
+      Object.assign(this.protected, keys);
+      this.tag = 'v' + ++this.writes;
+      await this.afterSave?.();
+      return { tag: this.tag };
+    },
+    setImgur(value) {
+      this.protected.imgurID = JSON.stringify({ custom: { value, at: 1000 } });
+      this.tag = 'v' + ++this.writes;
+    },
+  };
+}
+async function device(t, cloud, data = {}, active, enable = true) {
+  const secure = new Map(),
+    raw = new Map(Object.entries(data)),
+    refreshed = [],
+    alerts = [];
+  const keychain = {
+    getItemAsync: async (k) => secure.get(k) ?? null,
+    setItemAsync: async (k, v) => secure.set(k, v),
+    deleteItemAsync: async (k) => secure.delete(k),
+  };
+  const storage = {
+    getItem: async (k) => raw.get(k) ?? null,
+    setItem: async (k, v) => raw.set(k, v),
+    multiGet: async (keys) => keys.map((k) => [k, raw.get(k) ?? null]),
+    multiSet: async (pairs) => pairs.forEach(([k, v]) => raw.set(k, v)),
+    clear: async () => raw.clear(),
+  };
+  const events = {
+    cloudEvents: {},
+    refreshGroups: (g) => refreshed.push(...g),
+    useCloudRevision: () => 0,
+  };
+  const rn = {
+    Platform: { OS: 'ios' },
+    AppState: {
+      currentState: 'active',
+      addEventListener(_, fn) {
+        this.listener = fn;
+        return { remove() {} };
+      },
+    },
+    Alert: {
+      alert: (title, msg, buttons) => {
+        alerts.push({ title, msg, buttons });
+        if (title === '发现 iCloud 数据') buttons[rn.choice ?? 0].onPress();
+        else if (buttons?.[0]?.text === '合并本机记录') buttons[0].onPress();
+      },
+    },
+  };
+  const sources = {
+    ...jsx,
+    '@react-native-async-storage/async-storage': storage,
+    'react-native': rn,
+    'expo-secure-store': keychain,
+    './cloudEvents': events,
+    '@/store/cloudEvents': events,
+    expo: { requireOptionalNativeModule: () => cloud },
+  };
+  const store = load('store/storage.ts', sources);
+  sources['@/store/storage'] = store;
+  const controller = load('services/cloud/sync.ios.ts', {
+    ...sources,
+    '@/api/config': load('api/config.ts'),
+    './merge': load('services/cloud/merge.ts'),
+    './secure.ios': load('services/cloud/secure.ios.ts', sources),
+  });
+  const stop = controller.startCloud(active ? 'user:example' : 'guest', active);
+  t.after(stop);
+  await tick();
+  const status = controller.useCloudStatus;
+  const on = async (group) => {
+    await controller.configure(group, true);
+    if (group !== 'enabled') await controller.synchronize();
+    assert.equal(status().error, '');
+  };
+  if (enable) await on('enabled');
+  return {
+    rn,
+    keychain,
+    refreshed,
+    raw,
+    secure,
+    events,
+    store,
+    storage,
+    ...controller,
+    stop,
+    status,
+    on,
+    alerts,
+    sources,
+  };
+}
+const user = (token) => ({ username: 'example', token, addedAt: 10 });
+for (const [group, key] of [
+  ['search', 'v2ex_search_history::guest'],
+  ['nodes', 'v2ex_recent_publish_nodes_v1::guest'],
+]) {
+  for (const size of [0, 12])
+    test(group + ' 首次合并保留本机记录，云端' + size + '条', async (t) => {
+      const row = (k) => (group === 'search' ? k : { name: k, title: k });
+      const cloud = server(),
+        a = await device(t, cloud);
+      await a.on(group);
+      await a.store.setPrefItem(
+        key,
+        JSON.stringify(Array.from({ length: size }, (_, i) => row('cloud' + i))),
+      );
+      await a.synchronize();
+      const b = await device(t, cloud, { [key]: JSON.stringify([row('local')]) });
+      await b.on(group);
+      assert.deepEqual(JSON.parse(b.raw.get(key))[0], row('local'));
+      assert.equal(b.raw.get(key), cloud.field(key));
+      assert.ok(JSON.parse(cloud.field(key)).length <= 12);
+    });
+}
+test('上传期间撤销主题和标签编辑，保留最后一次操作', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud, { [theme]: 'dark' });
+  const save = (items) =>
+    d.store.saveHomeTabs('guest', JSON.stringify(items.map((key) => ({ key }))), 'latest');
+  await d.store.setPrefItem(theme, 'light');
+  await save(['latest', 'hot']);
+  cloud.afterSave = async () => {
+    cloud.afterSave = null;
+    await d.store.setPrefItem(theme, 'dark');
+    await save(['latest', 'tech']);
+  };
+  await d.synchronize();
+  await d.synchronize();
+  assert.equal(cloud.field(theme), 'dark');
+  assert.deepEqual(
+    JSON.parse(cloud.field(tabs)).map((i) => i.key),
+    ['latest', 'tech'],
+  );
+});
+test('开启并覆盖云端期间发生本地写入，提交已生效且新修改继续同步', async (t) => {
+  const cloud = server();
+  await device(t, cloud, { [theme]: 'dark' });
+  const b = await device(t, cloud, { [theme]: 'light' }, null, false);
+  b.rn.choice = 2;
+  cloud.afterSave = async () => {
+    cloud.afterSave = null;
+    await b.store.setPrefItem(theme, 'system');
+  };
+  await b.on('enabled');
+  assert.ok(b.status().config.enabled);
+  assert.equal(cloud.field(theme), 'light');
+  await b.synchronize();
+  assert.equal(cloud.field(theme), 'system');
+});
+test('离线清空后暂停、重启再开启，不能恢复已删除记录，时钟领先也能清空', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud, {
+      [history]: JSON.stringify([{ id: 1, viewedAt: Date.now() + 60000 }]),
+    });
+  await d.on('history');
+  cloud.offline = true;
+  await d.store.setPrefItem(history, '[]');
+  await d.synchronize();
+  await d.configure('history', false);
+  await d.configure('enabled', false);
+  d.stop();
+  cloud.offline = false;
+  const e = await device(t, cloud, Object.fromEntries(d.raw));
+  assert.equal(e.status().config.groups.history, false);
+  await e.on('history');
+  assert.equal(e.raw.get(history), '[]');
+  assert.equal(cloud.field(history), '[]');
+});
+test('暂停标签后恢复同步，不能复活另一台设备删除的标签', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, { [tabs]: '[{"key":"latest"},{"key":"hot"}]' }),
+    b = await device(t, cloud);
+  await b.configure('tabs', false);
+  await a.store.saveHomeTabs('guest', '[{"key":"latest"}]', 'latest');
+  await a.synchronize();
+  await b.on('tabs');
+  assert.equal(b.raw.get(tabs), '[{"key":"latest"}]');
+});
+test('写入失败可见并可重试，不能把旧数据当作成功', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud, { [theme]: 'dark' }),
+    save = d.storage.multiSet;
+  d.storage.multiSet = async () => {
+    throw Error('mock disk full');
+  };
+  await d.store.setPrefItem(theme, 'light');
+  await d.synchronize();
+  assert.ok(d.status().error);
+  assert.ok(d.status().config.pending.includes(theme));
+  d.storage.multiSet = save;
+  await d.synchronize();
+  assert.equal(cloud.field(theme), 'light');
+});
+test('Token 冲突不触发后台上传，其他偏好变化后仍能处理，失败全局提示', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, {}, user('dummyA'));
+  await a.on('token');
+  const b = await device(t, cloud, {}, user('dummyB'));
+  await b.on('token');
+  const mod = load('components/CloudStartup.ios.tsx', {
+    ...b.sources,
+    '@/services/cloud/sync.ios': b,
+    '@/store/AuthProvider': {},
+    '@/store/BrowsingHistoryProvider': {},
+    '@/store/HomeTabsProvider': {},
+    '@/theme/ThemeProvider': {},
+  });
+  const before = cloud.reads;
+  b.rn.AppState.listener('background');
+  await tick();
+  assert.equal(cloud.reads, before);
+  assert.deepEqual(b.status().config.pending, []);
+  let calls = 0;
+  mod.promptTokenConflict('user:example', b.status().conflictTag, async () => {
+    calls++;
+    throw Error('expired');
+  });
+  const alert = b.alerts.at(-1);
+  await b.store.setPrefItem(theme, 'light');
+  await b.synchronize();
+  await alert.buttons[2].onPress();
+  await tick();
+  assert.equal(calls, 1);
+  assert.notEqual(b.alerts.at(-1), alert);
+  await b.synchronize();
+  await b.resolveTokenConflict(b.status().conflictTag, 'local', async () => assert.fail());
+  assert.match(cloud.protected.apiTokens, /dummyB/);
+  assert.doesNotMatch(
+    JSON.stringify([...b.raw, ...a.raw, cloud.payload, b.status()]),
+    /dummyA|dummyB/,
+  );
+});
+test('读取图床配置期间保存本机 ID，云端旧值不能覆盖新值', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud);
+  await d.on('imgur');
+  cloud.setImgur('CloudOld');
+  const provider = load('store/ImgurProvider.tsx', d.sources).ImgurProvider({});
+  const gate = Promise.withResolvers(),
+    read = Promise.withResolvers(),
+    write = Promise.withResolvers();
+  d.keychain.getItemAsync = async (k) => {
+    const value = d.secure.get(k);
+    read.resolve();
+    await gate.promise;
+    return value;
+  };
+  d.keychain.setItemAsync = async (k, v) => {
+    await write.promise;
+    d.secure.set(k, v);
+  };
+  const sync = d.synchronize();
+  await read.promise;
+  const save = provider.setClientId('LocalNew');
+  gate.resolve();
+  await tick();
+  write.resolve();
+  await Promise.all([save, sync]);
+  await d.synchronize();
+  assert.equal(d.secure.get(img), 'LocalNew');
+  assert.match(cloud.protected.imgurID, /LocalNew/);
+});
+test('写入 Keychain 期间其他偏好变动，图床时间与界面同步更新', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud);
+  await d.on('imgur');
+  cloud.setImgur('CloudNew');
+  let change;
+  d.keychain.setItemAsync = async (k, v) => {
+    d.secure.set(k, v);
+    change = d.store.setPrefItem(theme, 'dark');
+  };
+  await d.synchronize();
+  await change;
+  assert.equal(d.status().config.imgurAt, 1000);
+  assert.ok(d.refreshed.includes('imgur'));
+});
+test('重置失效的同步任务不能刷新界面和恢复磁盘配置', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, { [theme]: 'dark' }),
+    b = await device(t, cloud);
+  await a.store.setPrefItem(theme, 'light');
+  await a.synchronize();
+  b.refreshed.length = 0;
+  let reset;
+  const persist = b.storage.multiSet;
+  b.storage.multiSet = async (pairs) => {
+    await persist(pairs);
+    reset = b.store.clearAllStorage();
+  };
+  await b.synchronize();
+  await reset;
+  assert.equal(b.raw.has(cfg), false);
+  assert.deepEqual(b.refreshed, []);
+});
+
+test('已退出账号的不同 Token 需要确认，选保留不登录、不覆盖', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, {}, user('dummyCloud'));
+  await a.on('token');
+  const b = await device(t, cloud);
+  await b.on('token');
+  const key = b.store.STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS;
+  b.secure.set(key, JSON.stringify([user('dummySaved')]));
+  b.rn.Alert.alert = (title, msg, buttons) => {
+    assert.equal(title, '本机已保存其他 Token');
+    buttons[0].onPress();
+  };
+  assert.equal(await b.restoreToken('user:example', async () => assert.fail()), null);
+  assert.match(b.secure.get(key), /dummySaved/);
+  assert.match(cloud.protected.apiTokens, /dummyCloud/);
+});
+
+test('恢复 Token 时第二次 Keychain 写入失败，保留原账号并且不报告登录成功', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, {}, user('dummyCloud'));
+  await a.on('token');
+  const b = await device(t, cloud);
+  await b.on('token');
+  const { TOKEN, SAVED_TOKEN_ACCOUNTS } = b.store.STORAGE_KEYS;
+  const old = JSON.stringify([user('dummyLocal')]);
+  b.secure.set(SAVED_TOKEN_ACCOUNTS, old);
+  b.rn.Alert.alert = (_, __, buttons) => buttons[1].onPress();
+  const api = {
+    auth: { me: async () => ({ username: 'example' }), tokenInfo: async () => ({}) },
+    v2exKeys: { token() {}, me() {}, feeds() {}, notifications() {} },
+  };
+  let loggedIn = false;
+  const { loginWithToken } = load('store/AuthProvider.tsx', {
+    ...b.sources,
+    react: { ...react, useEffect: (fn) => fn() },
+    '@/api': {
+      ...api,
+      configureApiClient: ({ token }) => {
+        if (token) loggedIn = true;
+      },
+    },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ setQueryData() {}, invalidateQueries() {} }),
+    },
+    '@/services/backgroundNotifications': {},
+  }).AuthProvider({});
+  await tick();
+  const set = b.keychain.setItemAsync;
+  b.keychain.setItemAsync = async (k, v) => {
+    if (k === TOKEN) throw Error('Keychain locked');
+    await set(k, v);
+  };
+  assert.equal(await b.restoreToken('user:example', loginWithToken), false);
+  assert.equal(loggedIn, false);
+  assert.equal(b.secure.get(SAVED_TOKEN_ACCOUNTS), old);
+  assert.equal(b.secure.has(TOKEN), false);
+  b.keychain.setItemAsync = set;
+  assert.equal(await b.restoreToken('user:example', loginWithToken), true);
+  assert.equal(loggedIn, true);
+  assert.equal(b.secure.get(TOKEN), 'dummyCloud');
+});
+test('Token 本身改变后拒绝过时决定，不能覆盖其他设备的新 Token', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, {}, user('dummyA'));
+  await a.on('token');
+  const b = await device(t, cloud, {}, user('dummyB'));
+  await b.on('token');
+  const old = b.status().conflictTag;
+  cloud.protected.apiTokens = cloud.protected.apiTokens.replace('dummyA', 'dummyC');
+  cloud.tag = 'changed';
+  assert.ok(await b.resolveTokenConflict(old, 'local', async () => assert.fail()));
+  assert.match(cloud.protected.apiTokens, /dummyC/);
+  await b.synchronize();
+  assert.notEqual(b.status().conflictTag, old);
+});
+test('删除云端后离线设备不能写回，账户变化不能跨账户上传', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, { [theme]: 'light' }),
+    b = await device(t, cloud);
+  await b.store.setPrefItem(theme, 'dark');
+  await a.synchronize('delete');
+  await b.synchronize();
+  assert.equal(b.status().config.enabled, false);
+  assert.deepEqual(JSON.parse(cloud.payload).fields, {});
+  await b.on('enabled');
+  cloud.owner = 'two';
+  await b.store.setPrefItem(theme, 'light');
+  const before = cloud.writes;
+  await b.synchronize();
+  assert.equal(b.status().config.enabled, false);
+  assert.equal(cloud.writes, before);
+});
+test('重启后恢复待上传操作，保留其他账号的修改且不发送未开启的选项', async (t) => {
+  const cloud = server(),
+    a = await device(
+      t,
+      cloud,
+      { v2ex_font_size: 'large', v2ex_moderation_v1: 'blocked' },
+      user('dummy'),
+    );
+  await a.store.setPrefItem(theme, 'dark');
+  cloud.offline = true;
+  await a.synchronize();
+  a.stop();
+  assert.deepEqual(JSON.parse(a.raw.get(cfg)).pending, [theme]);
+  const b = await device(t, cloud, Object.fromEntries(a.raw), undefined, false);
+  cloud.offline = false;
+  await b.synchronize();
+  assert.equal(cloud.field(theme), 'dark');
+  assert.doesNotMatch(cloud.payload, /blocked|dummy|large/);
+  assert.deepEqual(cloud.protected, {});
+});
+
+test('下载落盘失败后重试，补发界面刷新且不反向覆盖远端', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, { [theme]: 'dark' }),
+    b = await device(t, cloud);
+  await a.store.setPrefItem(theme, 'light');
+  await a.synchronize();
+  b.refreshed.length = 0;
+  const original = b.storage.multiSet;
+  b.storage.multiSet = async () => {
+    throw Error('mock disk full');
+  };
+  await b.synchronize();
+  assert.ok(b.status().error);
+  assert.equal(b.raw.get(theme), 'dark');
+  b.storage.multiSet = original;
+  await b.synchronize();
+  assert.equal(b.raw.get(theme), 'light');
+  assert.equal(cloud.field(theme), 'light');
+  assert.deepEqual(b.refreshed, ['appearance']);
+});
+test('同步中切换账号，已上传的全局偏好仍确认，凭据和账号配置不串用', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, {}, user('dummyA'));
+  await a.on('token');
+  const b = await device(t, cloud, {}, user('dummyB'));
+  await b.on('token');
+  await b.store.setPrefItem(theme, 'dark');
+  cloud.afterSave = async () => {
+    cloud.afterSave = null;
+    b.stop();
+    const stop = b.startCloud('guest');
+    t.after(stop);
+    await tick();
+  };
+  await b.synchronize();
+  assert.equal(b.status().config.base[theme][0], 'dark');
+  assert.equal(b.status().conflictTag, '');
+  assert.deepEqual(b.status().accounts, []);
+  assert.match(cloud.protected.apiTokens, /dummyA/);
+});
+test('关闭期间本机写入有实际时间，云端清空只能删除旧搜索，重启后保留新搜索', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud),
+    b = await device(t, cloud);
+  const key = 'v2ex_search_history::guest';
+  await a.on('search');
+  await a.store.setPrefItem(key, '["old"]');
+  await a.synchronize();
+  await b.on('search');
+  await b.configure('search', false);
+  await a.store.setPrefItem(key, '[]');
+  await a.synchronize();
+  const cleared = JSON.parse(cloud.payload).fields[key].cleared;
+  t.mock.method(Date, 'now', () => cleared + 100);
+  await b.store.setPrefItem(key, '["new","old"]');
+  b.stop();
+  const c = await device(t, cloud, Object.fromEntries(b.raw), null, false);
+  await c.on('search');
+  assert.equal(cloud.field(key), '["new"]');
+  assert.equal(c.raw.get(key), '["new"]');
+});
+
+test('静默推送触发拉取，完成后只确认一次，不触发重复上传', async (t) => {
+  const cloud = server(),
+    a = await device(t, cloud, { [theme]: 'light' });
+  const acknowledgements = [];
+  let push;
+  Object.assign(cloud, {
+    subscribeChanges: async () => true,
+    pendingChange: async () => 0,
+    addListener: (event, fn) => {
+      assert.equal(event, 'onCloudChange');
+      push = fn;
+      return { remove() {} };
+    },
+    finishChange: async (id, changed) => acknowledgements.push([id, changed]),
+  });
+  const b = await device(t, cloud);
+  await a.store.setPrefItem(theme, 'dark');
+  await a.synchronize();
+  const before = cloud.writes;
+  push({ id: 7 });
+  await b.synchronize();
+  await b.synchronize();
+  assert.equal(b.raw.get(theme), 'dark');
+  assert.equal(cloud.writes, before);
+  assert.deepEqual(acknowledgements, [[7, true]]);
+});
+test('旧历史遇到云端清空标记，可明确选择只保留云端', async (t) => {
+  const cloud = server(),
+    key = 'v2ex_search_history::guest',
+    a = await device(t, cloud);
+  await a.on('search');
+  await a.store.setPrefItem(key, '[]');
+  await a.synchronize();
+  const b = await device(t, cloud, { [key]: '["old"]' });
+  let prompted = false;
+  b.rn.Alert.alert = (_, __, buttons) => {
+    prompted = true;
+    buttons[1].onPress();
+  };
+  await b.on('search');
+  assert.ok(prompted);
+  assert.equal(b.raw.get(key), '[]');
+  assert.equal(cloud.field(key), '[]');
+});
+test('图床云端恢复正在写入时本机保存优先，写入失败不会虚报成功', async (t) => {
+  const cloud = server(),
+    d = await device(t, cloud);
+  await d.on('imgur');
+  cloud.setImgur('CloudOld');
+  const provider = load('store/ImgurProvider.tsx', d.sources).ImgurProvider({});
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  d.keychain.setItemAsync = async (k, v) => {
+    if (v === 'CloudOld') {
+      entered.resolve();
+      await release.promise;
+    }
+    d.secure.set(k, v);
+  };
+  const sync = d.synchronize();
+  await entered.promise;
+  const save = provider.setClientId('LocalNew');
+  release.resolve();
+  await Promise.all([save, sync]);
+  await d.synchronize();
+  assert.equal(d.secure.get(img), 'LocalNew');
+  assert.match(cloud.protected.imgurID, /LocalNew/);
+  d.keychain.setItemAsync = async () => {
+    throw Error('mock locked');
+  };
+  await assert.rejects(provider.setClientId('FailTest'));
+  await d.synchronize();
+  assert.match(cloud.protected.imgurID, /LocalNew/);
+});
+test('iOS 配置声明 CloudKit、后台推送和原生事件订阅', () => {
+  const json = (file) => JSON.parse(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
+  const { ios, plugins } = json('app.json').expo;
+  assert.ok(ios.infoPlist.UIBackgroundModes.includes('remote-notification'));
+  assert.ok(ios.entitlements['com.apple.developer.icloud-services'].includes('CloudKit'));
+  assert.deepEqual(ios.entitlements['com.apple.developer.icloud-container-identifiers'], [
+    'iCloud.com.lusitong.v2pal',
+  ]);
+  assert.ok(
+    plugins.some(
+      ([name, options]) =>
+        name === 'expo-notifications' && options?.enableBackgroundRemoteNotifications,
+    ),
+  );
+  const module = json('modules/v2pal-cloud/expo-module.config.json');
+  assert.deepEqual(module.platforms, ['apple']);
+  assert.ok(module.apple.appDelegateSubscribers.includes('CloudChangeSubscriber'));
+});

@@ -7,7 +7,17 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 
-import { auth, members, mergeHotTopics, nodes, notifications, search, topics } from '@/api/api';
+import {
+  auth,
+  members,
+  mergeHotTopics,
+  nextReadPage,
+  nodes,
+  notifications,
+  search,
+  topics,
+  type ReadPage,
+} from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
@@ -84,7 +94,7 @@ export function useHotTopicsWeb(enabled = true) {
 }
 
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
-  const { hasToken, isHydrated } = useAuth();
+  const { hasToken, isHydrated, accountKey } = useAuth();
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
   const sectionTabName = !isHotFeed
     ? feedKey === 'all'
@@ -95,13 +105,21 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
     : null;
   const standardQueryKey = sectionTabName
     ? v2exKeys.sectionTab(sectionTabName)
-    : v2exKeys.feed(feedKey, hasToken);
+    : v2exKeys.feed(feedKey, hasToken, accountKey);
 
   const standardFeed = useInfiniteQuery({
     queryKey: standardQueryKey,
-    queryFn: ({ pageParam }) => topics.feed(feedKey, pageParam),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    queryFn: ({ pageParam, client, queryKey }) =>
+      topics.feed(
+        feedKey,
+        pageParam,
+        Boolean(
+          client.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(queryKey)?.pages[0]
+            ?.items.length,
+        ),
+      ),
+    initialPageParam: 1 as ReadPage,
+    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
     enabled: isHydrated && !isHotFeed,
     staleTime: QUERY_STALE_TIME.FEED,
   });
@@ -109,9 +127,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   const hotApiQuery = useHotTopicsApi(isHotFeed);
   const hotWebQuery = useHotTopicsWeb(isHotFeed);
 
-  const mergedHotData = useMemo<
-    InfiniteData<PaginatedResult<TopicSummary>> | undefined
-  >(() => {
+  const mergedHotData = useMemo<InfiniteData<PaginatedResult<TopicSummary>> | undefined>(() => {
     if (!isHotFeed) return undefined;
     if (!hotApiQuery.data && !hotWebQuery.data) return undefined;
 
@@ -186,9 +202,9 @@ export function useAllNodes() {
 }
 
 export function useNodeDetail(nodeName: string) {
-  const { isHydrated } = useAuth();
+  const { isHydrated, hasToken, accountKey } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.node(nodeName),
+    queryKey: v2exKeys.nodeDetail(nodeName, hasToken, accountKey),
     queryFn: () => nodes.get(nodeName),
     enabled: isHydrated && Boolean(nodeName),
     staleTime: QUERY_STALE_TIME.NODE,
@@ -196,12 +212,20 @@ export function useNodeDetail(nodeName: string) {
 }
 
 export function useNodeTopics(nodeName: string) {
-  const { hasToken, isHydrated } = useAuth();
+  const { hasToken, isHydrated, accountKey } = useAuth();
   return useInfiniteQuery({
-    queryKey: v2exKeys.nodeTopics(nodeName, hasToken),
-    queryFn: ({ pageParam }) => nodes.topics(nodeName, pageParam),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    queryKey: v2exKeys.nodeTopics(nodeName, hasToken, accountKey),
+    queryFn: ({ pageParam, client, queryKey }) =>
+      nodes.topics(
+        nodeName,
+        pageParam,
+        Boolean(
+          client.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(queryKey)?.pages[0]
+            ?.items.length,
+        ),
+      ),
+    initialPageParam: 1 as ReadPage,
+    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
     enabled: isHydrated && Boolean(nodeName),
     staleTime: QUERY_STALE_TIME.FEED,
   });
@@ -218,9 +242,10 @@ export function useNodeActionState(nodeName: string) {
 }
 
 export function useToggleFavoriteNode(nodeName: string) {
+  const { hasToken, accountKey } = useAuth();
   const queryClient = useQueryClient();
   const actionKey = v2exKeys.nodeActionState(nodeName);
-  const nodeKey = v2exKeys.node(nodeName);
+  const nodeKey = v2exKeys.nodeDetail(nodeName, hasToken, accountKey);
 
   return useMutation({
     mutationFn: (params: { currentlyFavorite: boolean; nodeId?: number }) =>
@@ -264,9 +289,9 @@ export function useToggleFavoriteNode(nodeName: string) {
 }
 
 export function useTopicDetail(topicId: number) {
-  const { isHydrated } = useAuth();
+  const { isHydrated, hasToken, accountKey } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.topic(topicId),
+    queryKey: v2exKeys.topic(topicId, hasToken, accountKey),
     queryFn: () => topics.get(topicId),
     enabled: isHydrated && topicId > 0,
     staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
@@ -274,12 +299,19 @@ export function useTopicDetail(topicId: number) {
 }
 
 export function useTopicReplies(topicId: number) {
-  const { hasToken, isHydrated } = useAuth();
+  const { hasToken, isHydrated, accountKey } = useAuth();
   return useInfiniteQuery({
-    queryKey: v2exKeys.topicReplies(topicId, hasToken),
-    queryFn: ({ pageParam }) => topics.replies(topicId, pageParam),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    queryKey: v2exKeys.topicReplies(topicId, hasToken, accountKey),
+    queryFn: ({ pageParam, client, queryKey }) =>
+      topics.replies(topicId, pageParam, () => {
+        const detail = client.getQueryData<TopicDetail>(
+          v2exKeys.topic(topicId, hasToken, accountKey),
+        );
+        const previous = client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey);
+        return (detail?.replies ?? previous?.pages[0]?.items.length ?? 0) > 0;
+      }),
+    initialPageParam: 1 as ReadPage,
+    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
     enabled: isHydrated && topicId > 0,
     staleTime: QUERY_STALE_TIME.REPLIES,
   });
@@ -355,9 +387,9 @@ export function useThankTopic(topicId: number) {
 
 export function useThankReply(topicId: number) {
   const queryClient = useQueryClient();
-  const { hasToken } = useAuth();
+  const { hasToken, accountKey } = useAuth();
   const actionStateKey = v2exKeys.topicActionState(topicId);
-  const repliesKey = v2exKeys.topicReplies(topicId, hasToken);
+  const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey);
 
   return useMutation({
     mutationKey: ['thankReply', topicId],
@@ -525,14 +557,13 @@ export function resolveCreateReplyPlacement(
       }
     }
   }
-  const isAtEnd =
-    !lastPage.hasMore || (knownTotalReplies > 0 && loadedCount >= knownTotalReplies);
+  const isAtEnd = !lastPage.hasMore || (knownTotalReplies > 0 && loadedCount >= knownTotalReplies);
   return { isAtEnd, loadedCount, maxLoadedFloor };
 }
 
 export function useCreateReply(topicId: number) {
   const queryClient = useQueryClient();
-  const { hasToken, webSession } = useAuth();
+  const { hasToken, webSession, accountKey } = useAuth();
 
   return useMutation({
     mutationFn: async (content: string): Promise<CreateReplyResult> => {
@@ -540,9 +571,10 @@ export function useCreateReply(topicId: number) {
       const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
       const nowSec = Math.floor(Date.now() / 1000);
 
-      const repliesKey = v2exKeys.topicReplies(topicId, hasToken);
-      const topicKey = v2exKeys.topic(topicId);
-      const prevReplies = queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+      const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey);
+      const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
+      const prevReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
       const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
 
       const pages = prevReplies?.pages ?? [];

@@ -20,6 +20,7 @@ import {
 import { ENABLE_IMAGE_UPLOAD, ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
 import { getCachedAppIconAsset, getCurrentAppIconAsset } from '@/components/app-icon-picker';
 import { ApiTokenBanner } from '@/components/ApiTokenBanner';
+import { CloudEnabledLabel } from '@/components/CloudStartup';
 import { SafeScreen } from '@/components/SafeScreen';
 import {
   checkAndFetchOtaUpdate,
@@ -60,6 +61,7 @@ export default function SettingsScreen() {
     rateLimit,
     switchTokenAccount,
     removeSavedTokenAccount,
+    logoutToken,
     logout,
   } = useAuth();
   const { data: member } = useCurrentMember();
@@ -131,6 +133,23 @@ export default function SettingsScreen() {
         style: 'destructive',
         onPress: async () => {
           await removeSavedTokenAccount(account.token);
+          void Haptics.selectionAsync();
+        },
+      },
+    ]);
+  };
+
+  const handleLogoutToken = () => {
+    const message = hasWebSession
+      ? '仅停止在本机使用当前 API Token，保留网页登录状态。'
+      : '停止在本机使用当前 API Token 后，将以游客身份浏览。';
+    Alert.alert('退出 Token', message, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '退出 Token',
+        style: 'destructive',
+        onPress: async () => {
+          await logoutToken();
           void Haptics.selectionAsync();
         },
       },
@@ -684,6 +703,28 @@ export default function SettingsScreen() {
           数据与安全
         </Text>
         <View style={[styles.card, { backgroundColor: colors.card }]}>
+          {Platform.OS === 'ios' && (
+            <>
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/icloud');
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="cloud-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  iCloud 同步
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  <CloudEnabledLabel />
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+            </>
+          )}
+
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
@@ -835,6 +876,20 @@ export default function SettingsScreen() {
         <Text style={[typography.metadata, styles.disclaimerText, { color: colors.textTertiary }]}>
           V2Pal 是独立的非官方第三方 V2EX 社区客户端，与 V2EX 官方无隶属关系。
         </Text>
+
+        {hasToken ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={handleLogoutToken}
+            style={({ pressed }) => [
+              styles.bottomLogoutBtn,
+              { backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 },
+            ]}
+          >
+            <Ionicons name="key-outline" size={18} color={colors.alert} />
+            <Text style={[typography.button, { color: colors.alert }]}>退出 Token</Text>
+          </Pressable>
+        ) : null}
 
         {isAuthenticated ? (
           <Pressable

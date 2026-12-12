@@ -9,7 +9,8 @@ import {
   type V2exSectionTabName,
 } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { useCloudRevision } from '@/store/cloudEvents';
+import { getScopedPrefItem, saveHomeTabs, STORAGE_KEYS } from '@/store/storage';
 
 interface HomeTabsContextValue {
   tabs: FeedTabConfig[];
@@ -161,6 +162,7 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   const [defaultTabKey, setDefaultTabKey] = useState<string>(DEFAULT_HOME_TAB_KEY);
   const [isLoaded, setIsLoaded] = useState(false);
 
+  const cloudRevision = useCloudRevision('tabs');
   useEffect(() => {
     if (!isHydrated) return;
     let active = true;
@@ -189,18 +191,15 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [accountKey, isHydrated]);
+  }, [accountKey, isHydrated, cloudRevision]);
 
   const saveTabs = useCallback(
     async (nextTabs: FeedTabConfig[], nextDefaultTabKey?: string) => {
       const sanitized = sanitizeTabs(nextTabs) ?? HOME_FEED_TABS;
       const resolvedDefault = resolveDefaultTabKey(sanitized, nextDefaultTabKey ?? defaultTabKey);
+      await saveHomeTabs(accountKey, JSON.stringify(sanitized), resolvedDefault);
       setTabs(sanitized);
       setDefaultTabKey(resolvedDefault);
-      await Promise.all([
-        setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(sanitized)),
-        setScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey, resolvedDefault),
-      ]);
     },
     [accountKey, defaultTabKey],
   );
@@ -208,10 +207,7 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   const resetTabs = useCallback(async () => {
     setTabs(HOME_FEED_TABS);
     setDefaultTabKey(DEFAULT_HOME_TAB_KEY);
-    await Promise.all([
-      setScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey, JSON.stringify(HOME_FEED_TABS)),
-      setScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey, DEFAULT_HOME_TAB_KEY),
-    ]);
+    await saveHomeTabs(accountKey, JSON.stringify(HOME_FEED_TABS), DEFAULT_HOME_TAB_KEY);
   }, [accountKey]);
 
   const value = useMemo<HomeTabsContextValue>(

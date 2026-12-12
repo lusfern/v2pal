@@ -11,6 +11,7 @@ import React, {
 import { useColorScheme } from 'react-native';
 
 import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
+import { useCloudRevision } from '@/store/cloudEvents';
 import { useAuth } from '@/store/AuthProvider';
 import {
   deletePrefItem,
@@ -117,7 +118,10 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const defaultViewMode = useDefaultViewMode();
   const { accountKey, isHydrated: isAuthHydrated } = useAuth();
   const [isThemeHydrated, setIsThemeHydrated] = useState(false);
-  const hasHydratedRef = useRef(false);
+  const appearanceRevision = useCloudRevision('appearance');
+  const fontRevision = useCloudRevision('font');
+  const revision = appearanceRevision + fontRevision;
+  const hydratedRevision = useRef(-1);
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [preferredViewMode, setViewModeState] = useState<ViewMode | null>(null);
   const viewMode = preferredViewMode ?? defaultViewMode;
@@ -128,8 +132,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
 
   useEffect(() => {
-    if (!isAuthHydrated || hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isAuthHydrated || hydratedRevision.current === revision) return;
     let active = true;
     (async () => {
       try {
@@ -185,6 +188,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         setRuntimeExternalLinkMode(resolvedLinkMode);
       } finally {
         if (active) {
+          hydratedRevision.current = revision;
           setIsThemeHydrated(true);
         }
       }
@@ -192,7 +196,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [accountKey, isAuthHydrated]);
+  }, [accountKey, isAuthHydrated, revision]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);

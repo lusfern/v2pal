@@ -37,6 +37,7 @@ import {
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
+import { mergeTabValues } from '@/services/cloud/merge';
 import { useAuth } from '@/store/AuthProvider';
 import { resolveDefaultTabKey, useHomeTabs } from '@/store/HomeTabsProvider';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -295,6 +296,7 @@ export default function EditTabsScreen() {
   const { tabs, defaultTabKey, saveTabs } = useHomeTabs();
   const { data: allNodes = [], isLoading: isLoadingNodes } = useAllNodes();
 
+  const [opened] = useState({ accountKey, tabs, defaultTabKey });
   const [draftTabs, setDraftTabs] = useState<FeedTabConfig[]>(tabs);
   const [draftDefaultTabKey, setDraftDefaultTabKey] = useState<string>(() =>
     resolveDefaultTabKey(tabs, defaultTabKey),
@@ -543,9 +545,27 @@ export default function EditTabsScreen() {
   };
 
   const handleSave = async () => {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    await saveTabs(draftTabs, draftDefaultTabKey);
-    router.back();
+    if (opened.accountKey !== accountKey) {
+      Alert.alert('账号已切换', '请重新打开标签编辑页，避免把修改保存到其他账号。');
+      return;
+    }
+    try {
+      if (Platform.OS === 'ios' && (opened.tabs !== tabs || opened.defaultTabKey !== defaultTabKey)) {
+        // A push may have updated the provider while the user was editing a draft.
+        const [merged, selected] = mergeTabValues(
+          [JSON.stringify(draftTabs), draftDefaultTabKey],
+          [JSON.stringify(tabs), defaultTabKey],
+          [JSON.stringify(opened.tabs), opened.defaultTabKey],
+        );
+        await saveTabs(JSON.parse(merged), selected ?? undefined);
+      } else {
+        await saveTabs(draftTabs, draftDefaultTabKey);
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    } catch {
+      Alert.alert('保存失败', '请稍后重试。');
+    }
   };
 
   const content = (

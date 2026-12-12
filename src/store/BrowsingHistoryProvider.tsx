@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import type { TopicSummary } from '@/api';
+import { useCloudRevision } from '@/store/cloudEvents';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export interface BrowsingHistoryItem extends TopicSummary {
@@ -162,12 +163,18 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
+  const cloudRevision = useCloudRevision('history');
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         const primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
         const primaryItems = sanitizeHistory(parseRawHistory(primaryRaw));
+
+        if (cloudRevision > 0) {
+          if (active) setItems(primaryItems);
+          return;
+        }
 
         let legacyKeys: string[] = [];
         try {
@@ -212,7 +219,7 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
     return () => {
       active = false;
     };
-  }, []);
+  }, [cloudRevision]);
 
   const recordTopicView = useCallback((topic: TopicSummary) => {
     if (!topic || !topic.id || !topic.title?.trim()) return;
@@ -230,7 +237,7 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   const removeHistoryItem = useCallback((topicId: number) => {
     setItems((prev) => {
       const next = prev.filter((item) => item.id !== topicId);
-      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next));
+      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next), topicId);
       return next;
     });
   }, []);

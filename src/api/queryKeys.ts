@@ -3,22 +3,25 @@ export const v2exKeys = {
   token: () => [...v2exKeys.all, 'token'] as const,
   me: () => [...v2exKeys.all, 'me'] as const,
   feeds: () => [...v2exKeys.all, 'feed'] as const,
-  feed: (feedKey: string, isAuthenticated: boolean) =>
-    [...v2exKeys.feeds(), feedKey, isAuthenticated ? 'v2' : 'v1'] as const,
+  feed: (feedKey: string, isAuthenticated: boolean, accountKey: string) =>
+    [...v2exKeys.feeds(), feedKey, isAuthenticated ? 'v2' : 'v1', accountKey] as const,
   sectionTab: (tabName: string) => [...v2exKeys.feeds(), 'tab', tabName] as const,
   hotApi: () => [...v2exKeys.feeds(), 'hot', 'api'] as const,
   hotWeb: () => [...v2exKeys.feeds(), 'hot', 'web'] as const,
   nodes: () => [...v2exKeys.all, 'node'] as const,
   allNodes: () => [...v2exKeys.nodes(), 'all'] as const,
   node: (nodeName: string) => [...v2exKeys.nodes(), nodeName] as const,
+  nodeDetail: (nodeName: string, hasToken: boolean, accountKey: string) =>
+    [...v2exKeys.node(nodeName), 'detail', hasToken ? 'v2' : 'v1', accountKey] as const,
   nodeActionState: (nodeName: string) => [...v2exKeys.nodes(), nodeName, 'actionState'] as const,
-  nodeTopics: (nodeName: string, isAuthenticated: boolean) =>
-    [...v2exKeys.nodes(), nodeName, 'topics', isAuthenticated ? 'v2' : 'v1'] as const,
+  nodeTopics: (nodeName: string, isAuthenticated: boolean, accountKey: string) =>
+    [...v2exKeys.nodes(), nodeName, 'topics', isAuthenticated ? 'v2' : 'v1', accountKey] as const,
   topics: () => [...v2exKeys.all, 'topic'] as const,
-  topic: (topicId: number) => [...v2exKeys.topics(), topicId] as const,
+  topic: (topicId: number, hasToken: boolean, accountKey: string) =>
+    [...v2exKeys.topics(), topicId, 'detail', hasToken ? 'v2' : 'v1', accountKey] as const,
   topicActionState: (topicId: number) => [...v2exKeys.topics(), topicId, 'actionState'] as const,
-  topicReplies: (topicId: number, isAuthenticated: boolean) =>
-    [...v2exKeys.topics(), topicId, 'replies', isAuthenticated ? 'v2' : 'v1'] as const,
+  topicReplies: (topicId: number, isAuthenticated: boolean, accountKey: string) =>
+    [...v2exKeys.topics(), topicId, 'replies', isAuthenticated ? 'v2' : 'v1', accountKey] as const,
   notifications: () => [...v2exKeys.all, 'notifications'] as const,
   member: (username: string) => [...v2exKeys.all, 'member', username] as const,
   memberActionState: (username: string) =>
