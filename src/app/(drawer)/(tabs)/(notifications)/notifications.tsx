@@ -27,6 +27,7 @@ import { useModeration } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NotificationTabKey = 'reply' | 'collect' | 'thank';
@@ -126,17 +127,20 @@ export default function NotificationsScreen() {
   );
 
   const handlePressItem = useCallback((item: NotificationItem) => {
+    if (isDrawerGestureBlockingTap()) return;
     if (item.topicId) {
       router.push({ pathname: '/topic/[id]', params: { id: String(item.topicId) } });
     }
   }, []);
 
   const handlePressMember = useCallback((username: string) => {
+    if (isDrawerGestureBlockingTap()) return;
     router.push({ pathname: '/member/[username]', params: { username } });
   }, []);
 
   const handleDelete = useCallback(
     (item: NotificationItem) => {
+      if (isDrawerGestureBlockingTap()) return;
       Alert.alert('删除提醒', '确定要删除这条提醒吗？', [
         { text: '取消', style: 'cancel' },
         {
