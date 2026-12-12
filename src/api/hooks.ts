@@ -318,9 +318,9 @@ export function useTopicReplies(topicId: number) {
 }
 
 export function useTopicActionState(topicId: number) {
-  const { isHydrated, hasWebSession } = useAuth();
+  const { isHydrated, hasWebSession, webSession } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.topicActionState(topicId),
+    queryKey: v2exKeys.topicActionState(topicId, webSession?.username),
     queryFn: () => topics.actionState(topicId),
     enabled: isHydrated && hasWebSession && topicId > 0,
     staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
@@ -329,7 +329,8 @@ export function useTopicActionState(topicId: number) {
 
 export function useToggleFavoriteTopic(topicId: number) {
   const queryClient = useQueryClient();
-  const key = v2exKeys.topicActionState(topicId);
+  const { webSession } = useAuth();
+  const key = v2exKeys.topicActionState(topicId, webSession?.username);
 
   return useMutation({
     mutationFn: (params: { currentlyCollected: boolean; once?: string }) =>
@@ -338,7 +339,7 @@ export function useToggleFavoriteTopic(topicId: number) {
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<TopicActionState>(key);
       queryClient.setQueryData<TopicActionState>(key, (prev) => ({
-        once: prev?.once,
+        ...prev,
         isCollected: !currentlyCollected,
         isThanked: prev?.isThanked ?? false,
         thankedReplyIds: prev?.thankedReplyIds ?? [],
@@ -358,7 +359,8 @@ export function useToggleFavoriteTopic(topicId: number) {
 
 export function useThankTopic(topicId: number) {
   const queryClient = useQueryClient();
-  const key = v2exKeys.topicActionState(topicId);
+  const { webSession } = useAuth();
+  const key = v2exKeys.topicActionState(topicId, webSession?.username);
 
   return useMutation({
     mutationKey: ['thankTopic', topicId],
@@ -367,7 +369,7 @@ export function useThankTopic(topicId: number) {
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<TopicActionState>(key);
       queryClient.setQueryData<TopicActionState>(key, (prev) => ({
-        once: prev?.once,
+        ...prev,
         isCollected: prev?.isCollected ?? false,
         isThanked: true,
         thankedReplyIds: prev?.thankedReplyIds ?? [],
@@ -387,8 +389,8 @@ export function useThankTopic(topicId: number) {
 
 export function useThankReply(topicId: number) {
   const queryClient = useQueryClient();
-  const { hasToken, accountKey } = useAuth();
-  const actionStateKey = v2exKeys.topicActionState(topicId);
+  const { hasToken, accountKey, webSession } = useAuth();
+  const actionStateKey = v2exKeys.topicActionState(topicId, webSession?.username);
   const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey);
 
   return useMutation({
@@ -429,7 +431,7 @@ export function useThankReply(topicId: number) {
       queryClient.setQueryData<TopicActionState>(actionStateKey, (prev) => {
         const prevMap = prev?.replyThanksMap ?? {};
         return {
-          once: prev?.once,
+          ...prev,
           isCollected: prev?.isCollected ?? false,
           isThanked: prev?.isThanked ?? false,
           thankedReplyIds: Array.from(new Set([...(prev?.thankedReplyIds ?? []), replyId])),

@@ -8,6 +8,7 @@ import type {
   RawNotification,
   Reply,
   TopicSummary,
+  TopicSupplement,
 } from '@/api/types';
 import { normalizeAvatarUrl } from '@/utils/format';
 
@@ -867,6 +868,62 @@ function parseV2exTimestamp(titleText?: string): number {
   const normalized = titleText.trim().replace(' ', 'T').replace(' +', '+').replace(' -', '-');
   const parsed = Date.parse(normalized);
   return Number.isNaN(parsed) ? 0 : Math.floor(parsed / 1000);
+}
+
+/** 只读取附言容器内的 topic_content，正文也使用相同的 class。 */
+export function parseTopicSupplementsHtml(html: string): TopicSupplement[] {
+  const supplements: TopicSupplement[] = [];
+  if (!html.includes('subtle')) return supplements;
+
+  // 按 div 层级配对，避免 Markdown 内嵌的 div 截断附言或把相邻回复拼进来。
+  const tags = /<\/?div\b[^>]*>/gi;
+  let depth = 0;
+  let headerStart = 0;
+  let contentStart = 0;
+  let header = '';
+  let match: RegExpExecArray | null;
+  while ((match = tags.exec(html))) {
+    const tag = match[0];
+    if (/\sid=["']r_\d+["']/i.test(tag)) break;
+    if (tag.startsWith('</')) {
+      if (!depth) continue;
+      depth--;
+      if (depth === 1 && contentStart) {
+        const rendered = html.slice(contentStart, match.index).trim();
+        contentStart = 0;
+        const content = stripHtml(rendered);
+        if (!content && !/<img\b/i.test(rendered)) continue;
+
+        const timestamp = header.match(
+          /\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*(?:[+-]\d{2}:?\d{2}|Z)/,
+        )?.[0];
+        const created = parseV2exTimestamp(timestamp);
+        const createdText = created ? undefined : stripHtml(header).split('·')[1]?.trim();
+        supplements.push({
+          id: supplements.length + 1,
+          content,
+          content_rendered: rendered,
+          created,
+          createdText,
+        });
+      }
+      continue;
+    }
+
+    const classes = tag.match(/\sclass\s*=\s*["']([^"']*)["']/i)?.[1]?.split(/\s+/);
+    if (classes?.includes('subtle')) {
+      depth = 1;
+      headerStart = tags.lastIndex;
+      contentStart = 0;
+    } else if (depth) {
+      if (depth === 1 && classes?.includes('topic_content')) {
+        header = html.slice(headerStart, match.index);
+        contentStart = tags.lastIndex;
+      }
+      depth++;
+    }
+  }
+  return supplements;
 }
 
 /**

@@ -63,6 +63,7 @@ export interface TopicSupplement {
   content: string;
   content_rendered?: string;
   created: number;
+  createdText?: string;
 }
 
 export interface TopicSummary {

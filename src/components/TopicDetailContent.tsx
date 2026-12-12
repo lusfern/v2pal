@@ -252,6 +252,7 @@ export function TopicDetailContent({
     recordTopicView(topic);
   }, [topic, topicId, isTopicModerated, recordTopicView]);
 
+  const supplements = topic?.supplements?.length ? topic.supplements : actionState?.supplements;
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicThanked = Boolean(actionState?.isThanked);
   const thankedReplySet = useMemo(
@@ -777,9 +778,9 @@ export function TopicDetailContent({
           <RichContent content={topic.content} contentRendered={topic.contentRendered} />
         ) : null}
 
-        {topic.supplements && topic.supplements.length > 0 ? (
+        {supplements && supplements.length > 0 ? (
           <View style={styles.supplementsWrap}>
-            {topic.supplements.map((sup, idx) => (
+            {supplements.map((sup, idx) => (
               <View
                 key={sup.id ?? idx}
                 style={[
@@ -791,7 +792,10 @@ export function TopicDetailContent({
                 ]}
               >
                 <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                  附言 {idx + 1} • {formatRelativeTime(sup.created)}
+                  附言 {idx + 1}
+                  {sup.created || sup.createdText
+                    ? ` • ${formatRelativeTime(sup.created) || sup.createdText}`
+                    : null}
                 </Text>
                 <RichContent content={sup.content} contentRendered={sup.content_rendered} />
               </View>

@@ -22,6 +22,7 @@ import {
   parseProblemFromHtml,
   parseSigninFormHtml,
   parseTopicRepliesHtml,
+  parseTopicSupplementsHtml,
   parseTwoFactorOnceFromHtml,
   parseWebNotificationsHtml,
   parseWebBlacklistFromHtml,
@@ -39,6 +40,7 @@ import type {
   PaginatedResult,
   Reply,
   TopicSummary,
+  TopicSupplement,
 } from '@/api/types';
 
 export interface SigninInfo {
@@ -86,6 +88,7 @@ export type TwoStepSigninResult =
   { ok: true; session: WebSessionIdentity } | { ok: false; message: string; nextOnce?: string };
 
 export interface TopicActionState {
+  supplements?: TopicSupplement[];
   once?: string;
   isCollected: boolean;
   isThanked: boolean;
@@ -907,7 +910,7 @@ export const web = {
       };
     },
 
-    /** GET /t/:topicId 解析当前用户对该主题的收藏、感谢及回复感谢状态 */
+    /** GET /t/:topicId 解析主题附言、收藏和感谢状态 */
     async actionState(topicId: number): Promise<TopicActionState> {
       const html = await requestWeb(`/t/${topicId}`);
       emitWebBlacklistIfPresent(html);
@@ -932,7 +935,14 @@ export const web = {
         }
       }
 
-      return { once, isCollected, isThanked, thankedReplyIds, replyThanksMap };
+      return {
+        once,
+        isCollected,
+        isThanked,
+        thankedReplyIds,
+        replyThanksMap,
+        supplements: parseTopicSupplementsHtml(html),
+      };
     },
 
     /** GET /favorite/topic/:id 或 /unfavorite/topic/:id 收藏/取消收藏主题 */

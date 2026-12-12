@@ -28,6 +28,7 @@ const hooks = registerHooks({
 });
 const { configureApiClient, shouldRetryQuery } = await import('../src/api/client.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
+const { parseTopicSupplementsHtml } = await import('../src/api/parsers.ts');
 hooks.deregister();
 const originalFetch = globalThis.fetch;
 const originalWebTopics = { ...v2exApi.web.topics };
@@ -349,4 +350,74 @@ test('only exhausted Token fallbacks suppress ordinary server-error retries', as
   configureApiClient({ token: null });
   responses.push(fail(503));
   await assert.rejects(topics.get(42), (error) => shouldRetryQuery(0, error));
+});
+
+test('Web 登录从已有的主题操作请求读取多条附言，保留图片和 Markdown 嵌套内容', async (t) => {
+  configureApiClient({ token: null, webSession: { username: 'example' } });
+  t.after(() => {
+    configureApiClient({ webSession: null });
+    delete globalThis.XMLHttpRequest;
+  });
+  const image = '<img src="https://example.org/pic.jpg">';
+  const first = '<div class="markdown_body"><p>A &amp; B</p><div>第二段</div></div><br>结尾';
+  globalThis.XMLHttpRequest = class {
+    open(method, url) {
+      requests.push([new URL(url).pathname]);
+    }
+    setRequestHeader() {}
+    getResponseHeader() {
+      return 'text/html';
+    }
+    send() {
+      this.status = 200;
+      this.responseText = `
+        <div class="topic_content">正文</div>
+        <div class="subtle">
+          <span class="fade">第 1 条附言 &nbsp;·&nbsp;
+            <span title="2026-03-01 12:34:56 +08:00">1 小时前</span>
+          </span>
+          <div class="sep5"></div>
+          <div class="topic_content">${first}</div>
+        </div>
+        <div class='subtle extra'><span>第 2 条附言 · 5 分钟前</span>
+          <div class='topic_content'>${image}</div>
+        </div>
+        <a href="/unfavorite/topic/42">取消收藏</a>
+        <div id="r_123"><div class="reply_content">回复</div></div>`;
+      this.onload();
+    }
+  };
+  responses.push(Response.json([topic]));
+  const [detail, state] = await Promise.all([topics.get(42), topics.actionState(42)]);
+  assert.equal(detail.supplements, undefined);
+  assert.equal(state.isCollected, true);
+  assert.equal(state.supplements.length, 2);
+  assert.equal(state.supplements[0].content, 'A & B\n第二段\n结尾');
+  assert.equal(state.supplements[0].content_rendered, first);
+  assert.equal(state.supplements[0].created, Date.parse('2026-03-01T04:34:56Z') / 1000);
+  assert.equal(state.supplements[1].content_rendered, image);
+  assert.equal(state.supplements[1].createdText, '5 分钟前');
+  assert.deepEqual(
+    requests.map(([path]) => path),
+    ['/api/topics/show.json', '/t/42'],
+  );
+});
+
+test('正文、空附言、其他提示框和回复不会被误识别为附言', () => {
+  assert.deepEqual(
+    parseTopicSupplementsHtml(`
+    <div class="subtle">旧帖提示</div>
+    <div class="topic_content">正文提到第 1 条附言</div>
+    <div class="subtle"><div class="topic_content"><br /></div></div>
+    <div id="r_1"><div class="reply_content">回复</div></div>
+  `),
+    [],
+  );
+});
+
+test('Token 详情保留接口原始附言且不额外请求网页', async () => {
+  const supplements = [{ id: 99, created: 123, content: '原始附言' }];
+  responses.push(ok({ ...topic, supplements }));
+  assert.deepEqual((await topics.get(42)).supplements, supplements);
+  assert.equal(requests.length, 1);
 });
