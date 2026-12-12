@@ -8,7 +8,7 @@ import {
   Rect,
   vec,
 } from '@shopify/react-native-skia';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
@@ -56,7 +56,10 @@ const SECONDARY_RADIAL_CURVE = [1, 0.58, 0.24, 0.055, 0];
  * - 线性顶层微光 + 双层多段缓动径向光晕，切换主题色时平滑插值过渡。
  */
 export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; isDark: boolean }) {
-  const { width } = useWindowDimensions();
+  const { width: windowWidth } = useWindowDimensions();
+  // iPad sheets can be much narrower than their parent window.
+  const [sheetWidth, setSheetWidth] = useState<number>();
+  const width = sheetWidth ?? windowWidth;
   const canvasHeight = 320;
   const washHeight = 270;
 
@@ -157,7 +160,15 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
   }
 
   return (
-    <View pointerEvents="none" style={[styles.glowWrap, { height: canvasHeight }]}>
+    <View
+      pointerEvents="none"
+      style={[styles.glowWrap, { height: canvasHeight }]}
+      onLayout={
+        Platform.OS === 'ios' && Platform.isPad
+          ? (event) => setSheetWidth(event.nativeEvent.layout.width)
+          : undefined
+      }
+    >
       <Canvas style={{ width, height: canvasHeight }}>
         <Group dither>
           <Rect x={0} y={0} width={width} height={washHeight}>

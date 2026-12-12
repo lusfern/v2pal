@@ -1365,9 +1365,7 @@ export function TopicDetailContent({
                 onEmbeddedBack();
               }}
               accessibilityRole="button"
-              accessibilityLabel={
-                Platform.OS === 'android' ? `返回${embeddedBackLabel || ''}` : '返回节点列表'
-              }
+              accessibilityLabel={`返回${embeddedBackLabel || ''}`}
               style={({ pressed }) => [styles.embeddedBackBtn, pressed && { opacity: 0.65 }]}
             >
               <Ionicons name="chevron-back" size={20} color={colors.brand} />

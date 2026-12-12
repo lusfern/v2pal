@@ -293,6 +293,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   dialog: {
+    ...(Platform.OS === 'ios' && Platform.isPad
+      ? { alignSelf: 'center' as const, width: '100%' as const, maxWidth: 520 }
+      : {}),
     borderRadius: radius.card,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

@@ -20,7 +20,7 @@
       "icon": "./assets/app-icons/dark-1.png",
       "bundleIdentifier": "com.lusitong.v2pal",
       "buildNumber": "13",
-      "supportsTablet": false,
+      "supportsTablet": true,
       "entitlements": {
         "com.apple.developer.icloud-container-identifiers": ["iCloud.com.lusitong.v2pal"],
         "com.apple.developer.icloud-services": ["CloudKit"]

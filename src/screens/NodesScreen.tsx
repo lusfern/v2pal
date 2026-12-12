@@ -1,15 +1,12 @@
-import { Stack } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { View } from 'react-native';
 
 import type { NodeSummary, TopicSummary } from '@/api';
 import { NodeDetailContent } from '@/components/NodeDetailContent';
 import { NodesListContent } from '@/components/NodesListContent';
-import { SafeScreen } from '@/components/SafeScreen';
-import { SplitDetailPlaceholder } from '@/components/SplitDetailPlaceholder';
+import { SplitBrowser } from '@/components/SplitBrowser';
 import { TopicDetailContent } from '@/components/TopicDetailContent';
-import { useDuoSplitLayout } from '@/hooks/useDuo';
-import { useAppTheme } from '@/theme/ThemeProvider';
+import { useBrowserLayout } from '@/hooks/useBrowserLayout';
 
 interface EmbeddedNodeTopic {
   id: number;
@@ -17,8 +14,7 @@ interface EmbeddedNodeTopic {
 }
 
 export default function NodesScreen() {
-  const { colors } = useAppTheme();
-  const { isSplitMode, width } = useDuoSplitLayout();
+  const { isPad, split, showBrowser, primaryWidth } = useBrowserLayout('nodes');
   const [selectedNodeName, setSelectedNodeName] = useState<string | null>(null);
   const [selectedTopic, setSelectedTopic] = useState<EmbeddedNodeTopic | null>(null);
 
@@ -31,63 +27,48 @@ export default function NodesScreen() {
     setSelectedTopic({ id: topic.id, nodeTitle });
   }, []);
 
-  if (!isSplitMode) {
-    return <NodesListContent mode="screen" />;
-  }
+  if (!showBrowser) return <NodesListContent mode="screen" />;
 
-  const leftPaneWidth = Math.min(360, Math.max(270, Math.round(width * 0.36)));
+  const nodeDetail = selectedNodeName ? (
+    <NodeDetailContent
+      nodeName={selectedNodeName}
+      embedded
+      onEmbeddedBack={split ? undefined : () => setSelectedNodeName(null)}
+      onOpenTopic={handleOpenNodeTopic}
+    />
+  ) : null;
 
   return (
-    <SafeScreen includeTop>
-      <Stack.Screen options={{ title: '节点', headerShown: false }} />
-      <View style={[styles.splitRow, { backgroundColor: colors.canvas }]}>
-        <View
-          style={[
-            styles.leftPane,
-            {
-              width: leftPaneWidth,
-              borderRightColor: colors.divider,
-            },
-          ]}
-        >
-          <NodesListContent
-            mode="split-primary"
-            selectedNodeName={selectedNodeName}
-            onSelectNode={handleSelectNode}
-          />
-        </View>
-        <View style={styles.rightPane}>
+    <SplitBrowser
+      tab="nodes"
+      split={split}
+      primaryWidth={primaryWidth}
+      primary={
+        <NodesListContent
+          mode="split-primary"
+          selectedNodeName={selectedNodeName}
+          onSelectNode={split ? handleSelectNode : undefined}
+        />
+      }
+    >
+      {selectedNodeName ? (
+        <>
+          {isPad ? (
+            <View style={selectedTopic ? { display: 'none' } : { flex: 1 }}>{nodeDetail}</View>
+          ) : !selectedTopic ? (
+            nodeDetail
+          ) : null}
           {selectedTopic ? (
             <TopicDetailContent
               topicId={selectedTopic.id}
               embedded
+              embeddedSinglePane={!split}
               onEmbeddedBack={() => setSelectedTopic(null)}
               embeddedBackLabel={selectedTopic.nodeTitle}
             />
-          ) : selectedNodeName ? (
-            <NodeDetailContent
-              nodeName={selectedNodeName}
-              embedded
-              onOpenTopic={handleOpenNodeTopic}
-            />
-          ) : (
-            <SplitDetailPlaceholder tab="nodes" />
-          )}
-        </View>
-      </View>
-    </SafeScreen>
+          ) : null}
+        </>
+      ) : null}
+    </SplitBrowser>
   );
 }
-
-const styles = StyleSheet.create({
-  splitRow: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  leftPane: {
-    borderRightWidth: StyleSheet.hairlineWidth,
-  },
-  rightPane: {
-    flex: 1,
-  },
-});

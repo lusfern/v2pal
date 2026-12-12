@@ -31,12 +31,14 @@ interface HomeFeedContentProps {
   mode?: 'screen' | 'split-primary';
   selectedTopicId?: number | null;
   onSelectTopic?: (topic: TopicSummary) => void;
+  onReselectHome?: () => void;
 }
 
 export function HomeFeedContent({
   mode = 'screen',
   selectedTopicId = null,
   onSelectTopic,
+  onReselectHome,
 }: HomeFeedContentProps) {
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography, showHotTopics } = useAppTheme();
@@ -72,13 +74,15 @@ export function HomeFeedContent({
   useEffect(() => {
     return subscribeHomeTabRefresh(() => {
       void Haptics.selectionAsync();
+      // When a resized iPad only shows the detail, return to the list before refreshing it.
+      if (onReselectHome) return onReselectHome();
       tabsRef.current?.scrollToTop(true);
       const activeFeedKey = tabsRef.current?.getFocusedTab() || defaultTabKey || tabs[0]?.key;
       if (activeFeedKey) {
         feedRefreshHandlersRef.current.get(activeFeedKey)?.();
       }
     });
-  }, [defaultTabKey, tabs]);
+  }, [defaultTabKey, onReselectHome, tabs]);
 
   const handleOpenDrawer = useCallback(() => {
     void Haptics.selectionAsync();

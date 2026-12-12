@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDuo } from '@/hooks/useDuo';
@@ -10,6 +10,8 @@ interface SafeScreenProps {
   style?: StyleProp<ViewStyle>;
   includeTop?: boolean;
   includeBottom?: boolean;
+  /** iPad 双栏或网页视图使用全部可用宽度，单栏内容居中。 */
+  fullWidth?: boolean;
   /** 仅在 iPhone Duo 生效：忽略右侧安全区外边距，允许子视图向右延伸至屏幕边缘 */
   ignoreRightInset?: boolean;
 }
@@ -26,6 +28,7 @@ export function SafeScreen({
   style,
   includeTop = false,
   includeBottom = false,
+  fullWidth = false,
   ignoreRightInset = false,
 }: SafeScreenProps) {
   const { colors } = useAppTheme();
@@ -36,6 +39,7 @@ export function SafeScreen({
     <View
       style={[
         styles.container,
+        Platform.OS === 'ios' && Platform.isPad && !fullWidth && styles.readingColumn,
         {
           backgroundColor: isDuo ? colors.card : colors.canvas,
           paddingLeft: isDuo ? 0 : insets.left,
@@ -67,6 +71,11 @@ export function SafeScreen({
 }
 
 const styles = StyleSheet.create({
+  readingColumn: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 820,
+  },
   container: {
     flex: 1,
   },

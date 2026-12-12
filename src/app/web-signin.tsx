@@ -1123,7 +1123,7 @@ export default function SigninScreen() {
   };
 
   return (
-    <SafeScreen>
+    <SafeScreen fullWidth={showWebView}>
       <Stack.Screen options={{ title: showWebView ? '网页登录' : '登录 V2EX' }} />
 
       {showWebView && Platform.OS !== 'web' ? (
