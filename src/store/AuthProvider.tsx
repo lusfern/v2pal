@@ -14,6 +14,8 @@ import {
   clearNativeCookies,
   configureApiClient,
   DEFAULT_API_HOST,
+  getApiToken,
+  getWebSession,
   members,
   v2exKeys,
   type ApiHost,
@@ -30,9 +32,10 @@ import {
   clearAllStorage,
   deleteSecureItem,
   getSecureItem,
-  persistCloudLogin,
+  persistTokenSession,
   setSecureItem,
   STORAGE_KEYS,
+  writeSavedTokenAccounts,
 } from '@/store/storage';
 
 export interface SavedTokenAccount {
@@ -40,12 +43,14 @@ export interface SavedTokenAccount {
   username: string;
   avatar?: string;
   addedAt: number;
+  quickLogin?: boolean;
 }
 
 interface AuthContextValue {
   token: string | null;
   webSession: WebSession | null;
   savedTokenAccounts: SavedTokenAccount[];
+  quickLoginAccount?: SavedTokenAccount;
   accountKey: string;
   hasToken: boolean;
   hasWebSession: boolean;
@@ -64,7 +69,7 @@ interface AuthContextValue {
   removeSavedTokenAccount: (targetToken: string) => Promise<void>;
   loginWithWebSession: (session: Omit<WebSession, 'loggedInAt'>) => Promise<Member>;
   logout: () => Promise<void>;
-  logoutToken: () => Promise<void>;
+  logoutToken: (choice: 'keep' | 'remove') => Promise<void>;
   resetAppAuth: () => Promise<void>;
   setHost: (nextHost: ApiHost) => Promise<void>;
 }
@@ -120,6 +125,7 @@ function parseSavedTokenAccounts(raw: string | null): SavedTokenAccount[] {
           token: candidate.token,
           username: candidate.username,
           avatar: typeof candidate.avatar === 'string' ? candidate.avatar : undefined,
+          quickLogin: candidate.quickLogin === true,
           addedAt: typeof candidate.addedAt === 'number' ? candidate.addedAt : Date.now(),
         });
       }
@@ -152,16 +158,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isHydrated, setIsHydrated] = useState(false);
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | null>(null);
 
-  const persistSavedAccounts = useCallback(async (next: SavedTokenAccount[]) => {
-    savedTokenAccountsRef.current = next;
-    setSavedTokenAccounts(next);
-    if (next.length === 0) {
-      await deleteSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
-    } else {
-      await setSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, JSON.stringify(next));
-    }
-  }, []);
-
   const upsertSavedAccount = useCallback(async (nextAccount: SavedTokenAccount) => {
     const updated = withAccount(savedTokenAccountsRef.current, nextAccount);
     savedTokenAccountsRef.current = updated;
@@ -169,13 +165,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await setSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, JSON.stringify(updated));
   }, []);
 
-  const logoutToken = useCallback(async () => {
+  const deactivateToken = useCallback(() => {
     setToken(null);
     setRateLimit(null);
     configureApiClient({ token: null });
-    await deleteSecureItem(STORAGE_KEYS.TOKEN);
     void queryClient.invalidateQueries();
   }, [queryClient]);
+
+  const logoutToken = useCallback(
+    async (choice: 'keep' | 'remove') => {
+      if (!token || token !== getApiToken() || loggingOutRef.current) {
+        throw new Error('账号已切换');
+      }
+      const current = token;
+      const task = (async () => {
+        let account = savedTokenAccountsRef.current.find((item) => item.token === current);
+        if (choice === 'keep' && !account) {
+          // Older installations may only have the active key.
+          const member = await auth.me(current);
+          account = {
+            token: current,
+            username: member.username,
+            avatar: member.avatar,
+            addedAt: Date.now(),
+          };
+        }
+        const previous = savedTokenAccountsRef.current;
+        const next =
+          choice === 'keep' && account
+            ? withAccount(previous, { ...account, quickLogin: true })
+            : previous.filter((item) => item.token !== current);
+        const valid = () => getApiToken() === current && savedTokenAccountsRef.current === previous;
+        await persistTokenSession(null, next.length ? JSON.stringify(next) : null, valid);
+        if (!valid()) throw new Error('账号已切换');
+        savedTokenAccountsRef.current = next;
+        setSavedTokenAccounts(next);
+        deactivateToken();
+      })();
+      loggingOutRef.current = task;
+      try {
+        await task;
+      } finally {
+        loggingOutRef.current = null;
+      }
+    },
+    [token, deactivateToken],
+  );
 
   const logout = useCallback(async () => {
     if (loggingOutRef.current) {
@@ -220,7 +255,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     configureApiClient({
       onRateLimit: (info) => setRateLimit(info),
       onUnauthorized: () => {
-        void logoutToken();
+        deactivateToken();
+        void deleteSecureItem(STORAGE_KEYS.TOKEN);
       },
       onWebSessionExpired: () => {
         setWebSessionExpired(true);
@@ -269,7 +305,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           void auth
             .me(savedToken)
             .then((member) => {
-              if (!active) return;
+              if (!active || loggingOutRef.current || getApiToken() !== savedToken) return;
               return upsertSavedAccount({
                 token: savedToken,
                 username: member.username,
@@ -293,7 +329,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [logoutToken, queryClient, upsertSavedAccount]);
+  }, [deactivateToken, queryClient, upsertSavedAccount]);
 
   const loginWithToken = useCallback(
     async (
@@ -329,7 +365,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           !loggingOutRef.current &&
           previous === savedTokenAccountsRef.current &&
           (isCurrent?.() ?? true);
-        await persistCloudLogin(trimmed, JSON.stringify(updated), valid);
+        await persistTokenSession(trimmed, JSON.stringify(updated), valid);
         if (!valid()) throw new Error('账号已切换');
         savedTokenAccountsRef.current = updated;
         setSavedTokenAccounts(updated);
@@ -353,20 +389,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const switchTokenAccount = useCallback(
     async (account: SavedTokenAccount): Promise<Member> => {
-      return loginWithToken(account.token);
+      if (!account.quickLogin) return loginWithToken(account.token);
+      const isCurrent = () => {
+        const username = getWebSession()?.username;
+        return (
+          !getApiToken() &&
+          savedTokenAccountsRef.current.includes(account) &&
+          (!username || username.toLowerCase() === account.username.toLowerCase())
+        );
+      };
+      if (!isCurrent()) throw new Error('账号已切换');
+      return loginWithToken(account.token, account.username, isCurrent);
     },
     [loginWithToken],
   );
 
   const removeSavedTokenAccount = useCallback(
     async (targetToken: string) => {
+      if (token === targetToken) return logoutToken('remove');
       const next = savedTokenAccountsRef.current.filter((item) => item.token !== targetToken);
-      await persistSavedAccounts(next);
-      if (token === targetToken) {
-        await logoutToken();
-      }
+      await writeSavedTokenAccounts(next.length ? JSON.stringify(next) : null);
+      savedTokenAccountsRef.current = next;
+      setSavedTokenAccounts(next);
     },
-    [persistSavedAccounts, token, logoutToken],
+    [token, logoutToken],
   );
 
   const loginWithWebSession = useCallback(
@@ -464,6 +510,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const activeTokenAccount = token
     ? savedTokenAccounts.find((acc) => acc.token === token)
     : undefined;
+  // Never offer accounts that were cached before the user explicitly opted in.
+  const quickLoginAccount = !token
+    ? savedTokenAccounts.find(
+        (item) =>
+          item.quickLogin &&
+          (!webSession?.username ||
+            item.username.toLowerCase() === webSession.username.toLowerCase()),
+      )
+    : undefined;
   const activeUsername = activeTokenAccount?.username ?? webSession?.username;
   const accountKey = activeUsername ? `user:${activeUsername.toLowerCase()}` : 'guest';
 
@@ -472,6 +527,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token,
       webSession,
       savedTokenAccounts,
+      quickLoginAccount,
       accountKey,
       hasToken,
       hasWebSession: hasWeb,
@@ -494,6 +550,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token,
       webSession,
       savedTokenAccounts,
+      quickLoginAccount,
       accountKey,
       hasToken,
       hasWeb,

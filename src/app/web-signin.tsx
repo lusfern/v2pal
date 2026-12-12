@@ -233,8 +233,14 @@ true;
 export default function SigninScreen() {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const { host, savedTokenAccounts, loginWithWebSession, loginWithToken, switchTokenAccount } =
-    useAuth();
+  const {
+    host,
+    savedTokenAccounts,
+    quickLoginAccount,
+    loginWithWebSession,
+    loginWithToken,
+    switchTokenAccount,
+  } = useAuth();
   const webViewRef = useRef<WebView<WebViewProps>>(null);
   const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const captchaInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -284,6 +290,13 @@ export default function SigninScreen() {
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [submittingToken, setSubmittingToken] = useState(false);
   const [switchingToken, setSwitchingToken] = useState<string | null>(null);
+
+  const loginAccounts = ENABLE_MULTI_ACCOUNT
+    ? savedTokenAccounts
+    : quickLoginAccount
+      ? [quickLoginAccount]
+      : [];
+  const tokenBusy = submittingToken || Boolean(switchingToken);
 
   const signinUrl = `${host}/signin`;
 
@@ -659,6 +672,7 @@ export default function SigninScreen() {
   };
 
   const verifyAndLoginToken = async (rawToken: string, fromScan = false) => {
+    if (tokenBusy) return;
     const trimmed = rawToken.trim();
     if (!trimmed) {
       setTokenError('请先粘贴或扫描 Personal Access Token');
@@ -701,7 +715,7 @@ export default function SigninScreen() {
   };
 
   const handleQuickTokenLogin = async (account: SavedTokenAccount) => {
-    if (switchingToken) return;
+    if (tokenBusy) return;
     void Haptics.selectionAsync();
     setSwitchingToken(account.token);
     try {
@@ -1326,6 +1340,71 @@ export default function SigninScreen() {
                 keyboardShouldPersistTaps="handled"
                 keyboardDismissMode="on-drag"
               >
+                {loginAccounts.length > 0 ? (
+                  <View
+                    style={[
+                      styles.formCard,
+                      { backgroundColor: colors.card, borderColor: colors.divider },
+                    ]}
+                  >
+                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                      本机保存的 Token 账号
+                    </Text>
+                    <View style={styles.savedList}>
+                      {loginAccounts.map((acc) => {
+                        const isBusy = switchingToken === acc.token;
+                        return (
+                          <Pressable
+                            key={acc.username}
+                            accessibilityRole="button"
+                            accessibilityLabel={`使用 ${acc.username} 的 Token 一键登录`}
+                            disabled={tokenBusy}
+                            onPress={() => void handleQuickTokenLogin(acc)}
+                            style={({ pressed }) => [
+                              styles.savedRow,
+                              {
+                                backgroundColor: pressed ? colors.surface2 : 'transparent',
+                                borderColor: colors.divider,
+                              },
+                            ]}
+                          >
+                            {acc.avatar ? (
+                              <Image
+                                source={{ uri: acc.avatar }}
+                                style={[styles.savedAvatar, { backgroundColor: colors.surface2 }]}
+                                contentFit="cover"
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.savedAvatar,
+                                  styles.avatarPlaceholder,
+                                  { backgroundColor: colors.surface2 },
+                                ]}
+                              >
+                                <Ionicons name="person" size={14} color={colors.textSecondary} />
+                              </View>
+                            )}
+                            <Text
+                              style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
+                              numberOfLines={1}
+                            >
+                              {acc.username}
+                            </Text>
+                            {isBusy ? (
+                              <ActivityIndicator size="small" color={colors.brand} />
+                            ) : (
+                              <Text style={[typography.metadata, { color: colors.brand }]}>
+                                一键登录
+                              </Text>
+                            )}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+
                 <View
                   style={[
                     styles.formCard,
@@ -1371,7 +1450,7 @@ export default function SigninScreen() {
                     {canScanToken ? (
                       <Pressable
                         onPress={() => void handleScanToken()}
-                        disabled={submittingToken}
+                        disabled={tokenBusy}
                         accessibilityRole="button"
                         accessibilityLabel="相机扫描识别 Token"
                         style={({ pressed }) => [
@@ -1394,12 +1473,12 @@ export default function SigninScreen() {
 
                   <Pressable
                     onPress={() => void handleSubmitToken()}
-                    disabled={submittingToken}
+                    disabled={tokenBusy}
                     style={({ pressed }) => [
                       styles.primaryBtn,
                       {
                         backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                        opacity: submittingToken ? 0.7 : 1,
+                        opacity: tokenBusy ? 0.7 : 1,
                       },
                     ]}
                   >
@@ -1423,69 +1502,6 @@ export default function SigninScreen() {
                     </Text>
                   </Pressable>
                 </View>
-
-                {ENABLE_MULTI_ACCOUNT && savedTokenAccounts.length > 0 ? (
-                  <View
-                    style={[
-                      styles.formCard,
-                      { backgroundColor: colors.card, borderColor: colors.divider },
-                    ]}
-                  >
-                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                      已保存的 Token 账号
-                    </Text>
-                    <View style={styles.savedList}>
-                      {savedTokenAccounts.map((acc) => {
-                        const isBusy = switchingToken === acc.token;
-                        return (
-                          <Pressable
-                            key={acc.token}
-                            disabled={Boolean(switchingToken)}
-                            onPress={() => void handleQuickTokenLogin(acc)}
-                            style={({ pressed }) => [
-                              styles.savedRow,
-                              {
-                                backgroundColor: pressed ? colors.surface2 : 'transparent',
-                                borderColor: colors.divider,
-                              },
-                            ]}
-                          >
-                            {acc.avatar ? (
-                              <Image
-                                source={{ uri: acc.avatar }}
-                                style={[styles.savedAvatar, { backgroundColor: colors.surface2 }]}
-                                contentFit="cover"
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.savedAvatar,
-                                  styles.avatarPlaceholder,
-                                  { backgroundColor: colors.surface2 },
-                                ]}
-                              >
-                                <Ionicons name="person" size={14} color={colors.textSecondary} />
-                              </View>
-                            )}
-                            <Text
-                              style={[typography.body, { color: colors.textPrimary, flex: 1 }]}
-                              numberOfLines={1}
-                            >
-                              {acc.username}
-                            </Text>
-                            {isBusy ? (
-                              <ActivityIndicator size="small" color={colors.brand} />
-                            ) : (
-                              <Text style={[typography.metadata, { color: colors.brand }]}>
-                                登录
-                              </Text>
-                            )}
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
               </ScrollView>
               {legalFooter}
             </KeyboardAvoidingView>

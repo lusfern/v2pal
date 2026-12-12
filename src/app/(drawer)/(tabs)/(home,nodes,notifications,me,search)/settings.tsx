@@ -65,6 +65,7 @@ export default function SettingsScreen() {
   const {
     token,
     savedTokenAccounts,
+    quickLoginAccount,
     isAuthenticated,
     hasToken,
     hasWebSession,
@@ -125,46 +126,53 @@ export default function SettingsScreen() {
     setSwitchingToken(account.token);
     try {
       const user = await switchTokenAccount(account);
-      toastSuccess('账号已切换', {
+      toastSuccess(hasToken ? '账号已切换' : 'Token 登录成功', {
         message: user.username,
         iosIcon: 'person.crop.circle.badge.checkmark',
         iosIconColor: colors.brand,
       });
     } catch (err) {
-      toastError('切换失败', err instanceof Error ? err.message : '该 Token 可能已失效');
+      toastError(
+        hasToken ? '切换失败' : '登录失败',
+        err instanceof Error ? err.message : '该 Token 可能已失效',
+      );
     } finally {
       setSwitchingToken(null);
     }
   };
 
   const handleRemoveSavedAccount = (account: SavedTokenAccount) => {
-    Alert.alert('移除已保存账号', `确定移除 ${account.username} 的 Token 吗？`, [
+    Alert.alert('移除已保存账号', `确定从本机移除 ${account.username} 的 Token 吗？`, [
       { text: '取消', style: 'cancel' },
       {
         text: '移除',
         style: 'destructive',
         onPress: async () => {
-          await removeSavedTokenAccount(account.token);
-          void Haptics.selectionAsync();
+          try {
+            await removeSavedTokenAccount(account.token);
+            void Haptics.selectionAsync();
+          } catch {
+            toastError('移除失败', '无法更新本机保存的 Token，请重试');
+          }
         },
       },
     ]);
   };
 
   const handleLogoutToken = () => {
-    const message = hasWebSession
-      ? '仅停止在本机使用当前 API Token，保留网页登录状态。'
-      : '停止在本机使用当前 API Token 后，将以游客身份浏览。';
-    Alert.alert('退出 Token', message, [
+    const exit = async (choice: 'keep' | 'remove') => {
+      try {
+        await logoutToken(choice);
+        toastSuccess(choice === 'keep' ? '已退出，Token 已保留在本机' : '已退出并移除本机 Token');
+      } catch {
+        toastError('退出 Token 失败', '无法更新本机登录信息，请重试');
+      }
+    };
+    const status = hasWebSession ? '退出后仍保持网页登录。' : '退出后将以游客身份浏览。';
+    Alert.alert('退出 Token 模式', status + '是否在本机保留当前 Token，方便下次一键登录？', [
       { text: '取消', style: 'cancel' },
-      {
-        text: '退出 Token',
-        style: 'destructive',
-        onPress: async () => {
-          await logoutToken();
-          void Haptics.selectionAsync();
-        },
-      },
+      { text: '保留并退出', onPress: () => void exit('keep') },
+      { text: '移除并退出', style: 'destructive', onPress: () => void exit('remove') },
     ]);
   };
 
@@ -283,6 +291,41 @@ export default function SettingsScreen() {
     void Haptics.selectionAsync();
     router.push('/storage');
   };
+
+  const tokenEntry =
+    quickLoginAccount && !ENABLE_MULTI_ACCOUNT ? (
+      <View style={[styles.savedAccountRow, { borderColor: colors.divider }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`使用 ${quickLoginAccount.username} 的 Token 一键登录`}
+          disabled={Boolean(switchingToken)}
+          onPress={() => void handleSwitchTokenAccount(quickLoginAccount)}
+          style={({ pressed }) => [styles.quickLogin, { opacity: pressed ? 0.65 : 1 }]}
+        >
+          <Ionicons name="key-outline" size={18} color={colors.brand} />
+          <Text style={[typography.body, { flex: 1, color: colors.textPrimary }]} numberOfLines={1}>
+            {quickLoginAccount.username}
+          </Text>
+          {switchingToken ? (
+            <ActivityIndicator size="small" color={colors.brand} />
+          ) : (
+            <Text style={[typography.metadata, { color: colors.brand }]}>一键登录</Text>
+          )}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`移除 ${quickLoginAccount.username} 的本机 Token`}
+          disabled={Boolean(switchingToken)}
+          onPress={() => handleRemoveSavedAccount(quickLoginAccount)}
+          style={styles.removeAccountBtn}
+          hitSlop={8}
+        >
+          <Ionicons name="trash-outline" size={18} color={colors.textSecondary} />
+        </Pressable>
+      </View>
+    ) : (
+      <ApiTokenBanner />
+    );
 
   return (
     <SafeScreen>
@@ -513,11 +556,12 @@ export default function SettingsScreen() {
                 </Pressable>
               ) : null}
 
-              <ApiTokenBanner />
+              {tokenEntry}
             </View>
           ) : (
             <View style={styles.loginForm}>
               <Pressable
+                disabled={Boolean(switchingToken)}
                 onPress={handleOpenSignin}
                 style={({ pressed }) => [
                   styles.webLoginBtn,
@@ -530,7 +574,7 @@ export default function SettingsScreen() {
                 <Text style={[typography.button, { color: '#FFFFFF' }]}>登录 V2EX</Text>
               </Pressable>
 
-              <ApiTokenBanner />
+              {tokenEntry}
             </View>
           )}
         </View>
@@ -1069,6 +1113,13 @@ const styles = StyleSheet.create({
   },
   flexBtn: {
     flex: 1,
+  },
+  quickLogin: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 28,
   },
   savedAccountList: {
     gap: spacing.xs,

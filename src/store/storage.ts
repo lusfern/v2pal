@@ -58,56 +58,55 @@ export async function getSecureItem(key: string): Promise<string | null> {
 }
 
 export async function setSecureItem(key: string, value: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(key, value);
-      }
-    } catch {
-      // ignore storage errors on web
-    }
-    return;
-  }
   try {
-    await SecureStore.setItemAsync(key, value);
+    await writeCredential(key, value);
   } catch (err) {
-    console.warn(`[storage] Failed to write secure item "${key}":`, err);
+    if (Platform.OS !== 'web') console.warn(`[storage] Failed to write secure item "${key}":`, err);
   }
 }
 
-// Only a verified iCloud restore uses this stricter path. Update UI and API state
-// after both writes succeed. Roll back the saved list if the active key fails.
-export async function persistCloudLogin(token: string, accounts: string, isCurrent: () => boolean) {
-  const previous = await SecureStore.getItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
+// Login and explicit Token logout must report storage failures to the caller.
+async function writeCredential(key: string, value: string | null) {
+  if (Platform.OS === 'web') {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return;
+  }
+  if (value === null) await SecureStore.deleteItemAsync(key);
+  else await SecureStore.setItemAsync(key, value);
+}
+
+export function writeSavedTokenAccounts(accounts: string | null) {
+  return writeCredential(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, accounts);
+}
+
+// Update both keys before publishing the new session. Restore the list if the active key fails.
+export async function persistTokenSession(
+  token: string | null,
+  accounts: string | null,
+  isCurrent: () => boolean,
+) {
+  const previous =
+    Platform.OS === 'web'
+      ? localStorage.getItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS)
+      : await SecureStore.getItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
   if (!isCurrent()) throw new Error('账号已切换');
-  await SecureStore.setItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, accounts);
+  await writeSavedTokenAccounts(accounts);
   try {
     if (!isCurrent()) throw new Error('账号已切换');
-    await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN, token);
+    await writeCredential(STORAGE_KEYS.TOKEN, token);
   } catch (error) {
-    if (isCurrent()) {
-      if (previous === null) await SecureStore.deleteItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS);
-      else await SecureStore.setItemAsync(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS, previous);
-    }
+    if (isCurrent()) await writeSavedTokenAccounts(previous);
     throw error;
   }
 }
 
 export async function deleteSecureItem(key: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(key);
-      }
-    } catch {
-      // ignore
-    }
-    return;
-  }
   try {
-    await SecureStore.deleteItemAsync(key);
+    await writeCredential(key, null);
   } catch (err) {
-    console.warn(`[storage] Failed to delete secure item "${key}":`, err);
+    if (Platform.OS !== 'web')
+      console.warn(`[storage] Failed to delete secure item "${key}":`, err);
   }
 }
 
