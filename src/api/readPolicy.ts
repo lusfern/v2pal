@@ -1,3 +1,11 @@
+// Only first-page reads can switch sources. Later pages stay on their original API.
+export const READ_TIMEOUT_MS = {
+  v2: 2_000,
+  v1Fallback: 2_000,
+  webFallback: 4_000,
+  v2Pagination: 5_000,
+} as const;
+
 // Rate limits apply to the current Token. Transport failures only suspend public reads.
 export function rateLimitDeadline(headers: Headers, now: number): number {
   const reset = Number(headers.get('X-Rate-Limit-Reset')) * 1000;

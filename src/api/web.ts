@@ -761,15 +761,22 @@ export const web = {
     },
 
     /** GET /recent?p=:page */
-    async recent(page = 1): Promise<PaginatedResult<TopicSummary>> {
-      const html = await requestWeb(`/recent?p=${page}`);
+    async recent(
+      page = 1,
+      options?: { timeoutMs?: number },
+    ): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/recent?p=${page}`, options);
       emitWebBlacklistIfPresent(html);
       return parseWebTopicsHtml(html, page);
     },
 
     /** GET /go/:nodeName?p=:page */
-    async byNode(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
-      const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`);
+    async byNode(
+      nodeName: string,
+      page = 1,
+      options?: { timeoutMs?: number },
+    ): Promise<PaginatedResult<TopicSummary>> {
+      const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`, options);
       emitWebBlacklistIfPresent(html);
       return parseWebTopicsHtml(html, page, { name: nodeName });
     },
@@ -823,9 +830,13 @@ export const web = {
     },
 
     /** GET /t/:topicId?p=:page 网页 HTML 解析主题回复列表 */
-    async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
+    async replies(
+      topicId: number,
+      page = 1,
+      options?: { timeoutMs?: number },
+    ): Promise<PaginatedResult<Reply>> {
       const path = `/t/${topicId}?p=${page}`;
-      const html = await requestWeb(path);
+      const html = await requestWeb(path, options);
       if (
         html.includes('cf-browser-verification') ||
         html.includes('challenge-platform') ||

@@ -31,8 +31,8 @@ export const v1 = {
     },
 
     /** GET /api/topics/show.json?id=:topicId */
-    async get(topicId: number): Promise<TopicDetail> {
-      const rawList = await requestV1<RawTopic[]>(`/topics/show.json?id=${topicId}`);
+    async get(topicId: number, options?: { timeoutMs?: number }): Promise<TopicDetail> {
+      const rawList = await requestV1<RawTopic[]>(`/topics/show.json?id=${topicId}`, options);
       const first = Array.isArray(rawList) ? rawList[0] : (rawList as unknown as RawTopic);
       if (first?.id !== topicId || !first.title) {
         throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
@@ -77,8 +77,11 @@ export const v1 = {
     },
 
     /** GET /api/nodes/show.json?name=:nodeName */
-    async get(nodeName: string): Promise<NodeSummary> {
-      const raw = await requestV1<RawNode>(`/nodes/show.json?name=${encodeURIComponent(nodeName)}`);
+    async get(nodeName: string, options?: { timeoutMs?: number }): Promise<NodeSummary> {
+      const raw = await requestV1<RawNode>(
+        `/nodes/show.json?name=${encodeURIComponent(nodeName)}`,
+        options,
+      );
       if (!raw?.name || !raw.title) throw new V2exApiError('未找到该节点', 404, 'API_ERROR');
       return normalizeNode(raw);
     },

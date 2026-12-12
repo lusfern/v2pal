@@ -16,7 +16,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { V2exApiError } from '@/api';
+import { shouldRetryQuery } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { PhotoEditorHost } from '@/components/PhotoEditorModal';
@@ -258,19 +258,7 @@ export default function RootLayout() {
       new QueryClient({
         defaultOptions: {
           queries: {
-            retry: (failureCount, error) => {
-              if (failureCount >= 1) return false;
-              if (error instanceof V2exApiError) {
-                if (
-                  error.code === 'UNAUTHORIZED' ||
-                  error.code === 'RATE_LIMITED' ||
-                  error.code === 'NETWORK_ERROR'
-                ) {
-                  return false;
-                }
-              }
-              return true;
-            },
+            retry: shouldRetryQuery,
             refetchOnWindowFocus: false,
           },
         },

@@ -11,6 +11,7 @@ import {
   type RawTopic,
 } from '@/api/normalizers';
 import { parseNotification } from '@/api/parsers';
+import { READ_TIMEOUT_MS } from '@/api/readPolicy';
 import type {
   Member,
   NodeSummary,
@@ -25,6 +26,7 @@ import type {
 
 // Keep time for a fallback without shortening authentication or write timeouts.
 const publicOptions = { publicRead: true };
+const paginationOptions = { publicRead: true, timeoutMs: READ_TIMEOUT_MS.v2Pagination };
 
 function invalidData(): never {
   throw new V2exApiError('V2 接口返回了不完整的数据', 502, 'API_ERROR');
@@ -72,7 +74,7 @@ export const v2 = {
     async topics(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const rawList = await requestV2<RawTopic[]>(
         `/nodes/${encodeURIComponent(nodeName)}/topics?p=${page}`,
-        publicOptions,
+        page > 1 ? paginationOptions : publicOptions,
       );
       const items = checkedRows(rawList).map(normalizeTopic);
       return {
@@ -87,7 +89,10 @@ export const v2 = {
   topics: {
     /** GET /api/v2/topics/latest?p=:page */
     async latest(page = 1): Promise<PaginatedResult<TopicSummary>> {
-      const rawList = await requestV2<RawTopic[]>(`/topics/latest?p=${page}`, publicOptions);
+      const rawList = await requestV2<RawTopic[]>(
+        `/topics/latest?p=${page}`,
+        page > 1 ? paginationOptions : publicOptions,
+      );
       const items = checkedRows(rawList).map(normalizeTopic);
       if (page === 1 && !items.length) invalidData();
       return {
@@ -109,7 +114,7 @@ export const v2 = {
     async replies(topicId: number, page = 1): Promise<PaginatedResult<Reply>> {
       const rawList = await requestV2<RawReply[]>(
         `/topics/${topicId}/replies?p=${page}`,
-        publicOptions,
+        page > 1 ? paginationOptions : publicOptions,
       );
       const items = checkedRows(rawList).map(normalizeReply);
       return {

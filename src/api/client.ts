@@ -1,7 +1,7 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
-import { ReadGuard } from '@/api/readPolicy';
+import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
 import type { RateLimitInfo, V2ApiResponse, WebSession } from '@/api/types';
 
 interface NativeNetworkingModule {
@@ -49,6 +49,7 @@ export async function clearNativeCookies(): Promise<void> {
 
 export class V2exApiError extends Error {
   status: number;
+  fallbackExhausted = false;
   code: 'UNAUTHORIZED' | 'RATE_LIMITED' | 'API_ERROR' | 'NETWORK_ERROR';
 
   constructor(
@@ -61,6 +62,12 @@ export class V2exApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+export function shouldRetryQuery(failureCount: number, error: Error): boolean {
+  if (failureCount >= 1) return false;
+  if (!(error instanceof V2exApiError)) return true;
+  return !error.fallbackExhausted && error.code === 'API_ERROR';
 }
 
 interface ClientRuntimeConfig {
@@ -99,19 +106,32 @@ export async function publicRead<T>(
   fallback: () => Promise<T>,
   allowMissingEndpoint = false,
 ): Promise<T> {
+  if (!runtimeConfig.token) return fallback();
   const guard = readGuard;
-  if (!runtimeConfig.token || guard.limited() || guard.suspended()) return fallback();
+  if (!guard.limited() && !guard.suspended()) {
+    try {
+      const result = await primary();
+      guard.success();
+      return result;
+    } catch (error) {
+      if (guard !== readGuard) throw error;
+      if (!(error instanceof V2exApiError)) throw error;
+      const missing = allowMissingEndpoint && error.status === 404;
+      if (!missing && !canFallbackRead(error)) throw error;
+      if (!missing && error.code !== 'RATE_LIMITED') guard.failure();
+    }
+  }
+
   try {
-    const result = await primary();
-    guard.success();
-    return result;
+    return await fallback();
   } catch (error) {
-    if (guard !== readGuard) throw error;
-    if (allowMissingEndpoint && error instanceof V2exApiError && error.status === 404)
-      return fallback();
-    if (!canFallbackRead(error)) throw error;
-    if (error instanceof V2exApiError && error.code !== 'RATE_LIMITED') guard.failure();
-    return fallback();
+    // A React Query retry would replay the whole chain, including the slow primary.
+    const failure =
+      error instanceof V2exApiError
+        ? error
+        : new V2exApiError('备用接口返回异常，请稍后重试', 502, 'API_ERROR');
+    failure.fallbackExhausted = true;
+    throw failure;
   }
 }
 
@@ -212,6 +232,7 @@ export interface V2RequestOptions {
   tokenOverride?: string;
   skipAuthCallback?: boolean;
   publicRead?: boolean;
+  timeoutMs?: number;
 }
 
 export async function requestV2<T>(path: string, options: V2RequestOptions = {}): Promise<T> {
@@ -247,7 +268,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
         headers,
         body: bodyString,
       },
-      options.publicRead ? 5_000 : DEFAULT_TIMEOUT_MS,
+      options.timeoutMs ?? (options.publicRead ? READ_TIMEOUT_MS.v2 : DEFAULT_TIMEOUT_MS),
     );
   } catch (err) {
     if (__DEV__) {

@@ -23,6 +23,7 @@ import type {
   TopicDetail,
   TopicSummary,
 } from '@/api/types';
+import { READ_TIMEOUT_MS } from '@/api/readPolicy';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
 import { syncHotTopicsToWidget, syncLatestTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
@@ -126,11 +127,14 @@ export function nextReadPage<T extends { id: number }>(
   return { page: last.page + 1, source: last.source };
 }
 
+const v1Fallback = { timeoutMs: READ_TIMEOUT_MS.v1Fallback };
+const webFallback = { timeoutMs: READ_TIMEOUT_MS.webFallback };
+
 async function topicList(
   cursor: ReadPage,
   primary: (page: number) => Promise<PaginatedResult<TopicSummary>>,
   first: (options?: { timeoutMs?: number }) => Promise<TopicSummary[]>,
-  html: (page: number) => Promise<PaginatedResult<TopicSummary>>,
+  html: (page: number, options?: { timeoutMs?: number }) => Promise<PaginatedResult<TopicSummary>>,
   latest = false,
   hadTopics = false,
 ): Promise<PaginatedResult<TopicSummary>> {
@@ -156,7 +160,7 @@ async function topicList(
     },
     async () => {
       try {
-        const items = await first(tokenMode ? { timeoutMs: 4500 } : undefined);
+        const items = await first(tokenMode ? v1Fallback : undefined);
         if (items.length || !tokenMode)
           return {
             items,
@@ -167,7 +171,7 @@ async function topicList(
       } catch (error) {
         if (!tokenMode || (!canFallbackRead(error) && !(error instanceof SyntaxError))) throw error;
       }
-      const result = await html(1);
+      const result = await html(1, webFallback);
       if (!result.items.length)
         throw new V2exApiError('备用接口未返回主题，请稍后重试', 502, 'API_ERROR');
       return result;
@@ -184,7 +188,7 @@ export const nodes = {
   get(nodeName: string): Promise<NodeSummary> {
     return publicRead(
       () => v2.nodes.get(nodeName),
-      () => v1.nodes.get(nodeName),
+      () => v1.nodes.get(nodeName, hasApiToken() ? v1Fallback : undefined),
     );
   },
 
@@ -197,7 +201,7 @@ export const nodes = {
       page,
       (p) => v2.nodes.topics(nodeName, p),
       (opts) => v1.topics.byNode(nodeName, opts),
-      (p) => web.topics.byNode(nodeName, p),
+      (p, opts) => web.topics.byNode(nodeName, p, opts),
       false,
       hadTopics,
     );
@@ -349,7 +353,7 @@ export const topics = {
   get(topicId: number): Promise<TopicDetail> {
     return publicRead(
       () => v2.topics.get(topicId),
-      () => v1.topics.get(topicId),
+      () => v1.topics.get(topicId, hasApiToken() ? v1Fallback : undefined),
     );
   },
 
@@ -366,6 +370,7 @@ export const topics = {
     if (page > 1)
       return hasApiToken() ? v2.topics.replies(topicId, page) : web.topics.replies(topicId, page);
 
+    const tokenMode = hasApiToken();
     return publicRead(
       async () => {
         const result = await v2.topics.replies(topicId, 1);
@@ -376,14 +381,14 @@ export const topics = {
       async () => {
         let items: Reply[] | undefined;
         try {
-          items = await v1.replies.list(topicId, { timeoutMs: 4500 });
+          items = await v1.replies.list(topicId, tokenMode ? v1Fallback : { timeoutMs: 4_500 });
         } catch (error) {
           if (!canFallbackRead(error) && !(error instanceof SyntaxError)) throw error;
         }
         if (items && (items.length || (!hasWebSession() && !expectReplies()))) {
           return { items, page: 1, hasMore: false, source: 'v1' };
         }
-        const result = await web.topics.replies(topicId, 1);
+        const result = await web.topics.replies(topicId, 1, tokenMode ? webFallback : undefined);
         if (expectReplies() && !result.items.length)
           throw new V2exApiError('备用接口未返回已有回复，请稍后重试', 502, 'API_ERROR');
         return result;

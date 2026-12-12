@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test, beforeEach, after } from 'node:test';
-import { QueryClient } from '@tanstack/react-query';
+import { setImmediate as flush } from 'node:timers/promises';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { ReadGuard, rateLimitDeadline } from '../src/api/readPolicy.ts';
 
 // Exercise the app's real HTTP and routing logic with no live credentials or network.
 const stubs = {
   'react-native': 'export const NativeModules={}, Platform={OS:"ios"}, TurboModuleRegistry={};',
   '@/utils/format': 'export const normalizeAvatarUrl = x => x;',
-  '@/api/parsers': 'export const stripHtml=x=>x, parseNotification=x=>x;',
-  '@/api/web': 'export const web={topics:{}};',
   '@/widgets/syncHotTopicsWidget':
     'export const syncHotTopicsToWidget=()=>{}, syncLatestTopicsToWidget=()=>{};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',
@@ -27,10 +26,11 @@ const hooks = registerHooks({
     return next(name, context);
   },
 });
-const { configureApiClient } = await import('../src/api/client.ts');
+const { configureApiClient, shouldRetryQuery } = await import('../src/api/client.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
 hooks.deregister();
 const originalFetch = globalThis.fetch;
+const originalWebTopics = { ...v2exApi.web.topics };
 globalThis.__DEV__ = false;
 const requests = [];
 const responses = [];
@@ -48,6 +48,7 @@ beforeEach(() => {
       quota = v;
     },
   });
+  Object.assign(v2exApi.web.topics, originalWebTopics);
   requests.length = responses.length = unauthorized = 0;
   quota = null;
   globalThis.fetch = async (url, init) => {
@@ -216,4 +217,136 @@ test('an empty V2 response is retried using V1, a real empty node is left alone'
   assert.equal((await nodes.topics('test')).source, 'v1');
   assert.deepEqual((await nodes.topics('empty')).items, []);
   assert.equal(requests.length, 3);
+});
+
+test('Token first page runs V2, V1, then Web serially with 2s / 2s / 4s timeouts', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  globalThis.fetch = (url, { signal }) =>
+    new Promise((_, reject) => {
+      requests.push(new URL(url).pathname);
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  globalThis.XMLHttpRequest = class {
+    open(method, url) {
+      this.path = new URL(url).pathname;
+    }
+    setRequestHeader() {}
+    send() {
+      requests.push(this.path);
+      setTimeout(() => this.ontimeout(), this.timeout);
+    }
+  };
+  t.after(() => delete globalThis.XMLHttpRequest);
+
+  const result = assert.rejects(topics.latest(), {
+    code: 'NETWORK_ERROR',
+    fallbackExhausted: true,
+  });
+  for (const [index, path] of [
+    '/api/v2/topics/latest',
+    '/api/topics/latest.json',
+    '/recent',
+  ].entries()) {
+    t.mock.timers.tick(index === 2 ? 3999 : 1999);
+    await flush();
+    assert.equal(requests.length, index + 1);
+    assert.equal(requests[index], path);
+    t.mock.timers.tick(1);
+    await flush();
+  }
+  await result;
+});
+
+test('immediate failures switch sources without waiting and leave pinned Web pages at 12s', async (t) => {
+  const webCalls = [];
+  globalThis.XMLHttpRequest = class {
+    open(method, url) {
+      this.url = url;
+    }
+    setRequestHeader() {}
+    getResponseHeader() {
+      return 'text/html';
+    }
+    send() {
+      webCalls.push([new URL(this.url).pathname, this.timeout]);
+      this.status = 200;
+      this.responseText =
+        '<div class="cell item"><span class="item_title"><a href="/t/42">Example</a></span></div>';
+      this.onload();
+    }
+  };
+  t.after(() => delete globalThis.XMLHttpRequest);
+  responses.push(fail(503), fail(500), fail(502), fail(503));
+  assert.equal((await nodes.topics('test')).items[0].id, 42);
+  await topics.replies(42);
+  await topics.latest({ source: 'web', page: 2 });
+  assert.deepEqual(webCalls, [
+    ['/go/test', 4000],
+    ['/t/42', 4000],
+    ['/recent', 12000],
+  ]);
+});
+
+test('detail fallbacks use 2s, while pagination, private calls, writes and guests keep their limits', async (t) => {
+  const timers = t.mock.method(globalThis, 'setTimeout');
+  responses.push(
+    fail(503),
+    Response.json([topic]),
+    fail(503),
+    Response.json({ name: 'test', title: 'Test' }),
+  );
+  await topics.get(42);
+  await nodes.get('test');
+  responses.push(ok([]), ok([]), ok([]), ok({}), ok([]), fail(503));
+  await topics.latest({ source: 'v2', page: 2 });
+  await nodes.topics('test', 2);
+  await topics.replies(42, 2);
+  await v2exApi.auth.tokenInfo();
+  await notifications.list();
+  await assert.rejects(topics.reply(42, 'text'), { status: 503, fallbackExhausted: false });
+  configureApiClient({ token: null });
+  responses.push(Response.json([topic]), Response.json([]));
+  await topics.get(42);
+  await topics.replies(42);
+  assert.deepEqual(
+    timers.mock.calls.map((c) => c.arguments[1]),
+    [2000, 2000, 2000, 2000, 5000, 5000, 5000, 12000, 12000, 12000, 12000, 4500],
+  );
+});
+
+test('stale cache remains visible during a failed background refresh without replaying the chain', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const queryKey = ['cached-topic', 42];
+  client.setQueryData(queryKey, topic);
+  responses.push(fail(503), fail(502));
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: () => topics.get(42),
+    retry: shouldRetryQuery,
+    retryDelay: 0,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    assert.equal(observer.getCurrentResult().data, topic);
+    assert.equal(observer.getCurrentResult().isRefetching, true);
+    await flush();
+    assert.equal(observer.getCurrentResult().error.fallbackExhausted, true);
+    assert.equal(observer.getCurrentResult().data, topic);
+    assert.equal(requests.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test('only exhausted Token fallbacks suppress ordinary server-error retries', async () => {
+  responses.push(fail(503), new Response('{'), fail(503));
+  await assert.rejects(topics.get(42), (error) => !shouldRetryQuery(0, error));
+  await assert.rejects(
+    topics.latest(2),
+    (error) => shouldRetryQuery(0, error) && !shouldRetryQuery(1, error),
+  );
+  configureApiClient({ token: null });
+  responses.push(fail(503));
+  await assert.rejects(topics.get(42), (error) => shouldRetryQuery(0, error));
 });

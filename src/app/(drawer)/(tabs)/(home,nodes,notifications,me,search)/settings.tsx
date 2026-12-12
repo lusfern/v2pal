@@ -4,7 +4,7 @@ import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { Fragment, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -35,11 +35,23 @@ import { useImgurConfig } from '@/store/ImgurProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
+import { openExternalUrl } from '@/utils/externalLink';
 import { formatDate } from '@/utils/format';
-import { openSupportForm } from '@/utils/moderationActions';
+import { SUPPORT_FORM_URL } from '@/utils/moderationActions';
 import { formatBytes, getLastStorageBreakdown, inspectAppStorageAsync } from '@/utils/storageCache';
 import { toastError, toastSuccess } from '@/utils/toast';
 import { getNodeTopicsWidgetDefaultNode } from '@/widgets';
+
+const REPOSITORY_URL = 'https://github.com/lusfern/v2pal';
+const ABOUT_LINKS = [
+  { title: '开源项目仓库', icon: 'logo-github', source: 'GitHub', url: REPOSITORY_URL },
+  {
+    title: '反馈与举报',
+    icon: 'chatbox-ellipses-outline',
+    source: '在线表单',
+    url: SUPPORT_FORM_URL,
+  },
+] as const;
 
 const AUTH_MODE_LABEL = {
   hybrid: '网页登录 + API v2 Token（完整模式）',
@@ -820,22 +832,27 @@ export default function SettingsScreen() {
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
 
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <Pressable
-            onPress={() => {
-              void Haptics.selectionAsync();
-              void openSupportForm();
-            }}
-            style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-          >
-            <Ionicons name="chatbox-ellipses-outline" size={18} color={colors.textSecondary} />
-            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
-              反馈与举报
-            </Text>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>在线表单</Text>
-            <Ionicons name="open-outline" size={15} color={colors.textTertiary} />
-          </Pressable>
+          {ABOUT_LINKS.map(({ title, icon, source, url }) => (
+            <Fragment key={url}>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`${title}，${source}`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  void openExternalUrl(url);
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name={icon} size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  {title}
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>{source}</Text>
+                <Ionicons name="open-outline" size={15} color={colors.textTertiary} />
+              </Pressable>
+            </Fragment>
+          ))}
 
           <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
