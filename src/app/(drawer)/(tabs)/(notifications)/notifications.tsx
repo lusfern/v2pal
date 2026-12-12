@@ -21,6 +21,7 @@ import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { SafeScreen } from '@/components/SafeScreen';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { clearTokenUnreadCount, syncAppBadgeCount } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -126,12 +127,14 @@ export default function NotificationsScreen() {
     [allNotifications],
   );
 
-  const handlePressItem = useCallback((item: NotificationItem) => {
-    if (isDrawerGestureBlockingTap()) return;
-    if (item.topicId) {
-      router.push({ pathname: '/topic/[id]', params: { id: String(item.topicId) } });
-    }
-  }, []);
+  const openTopic = useOpenTopic();
+  const handlePressItem = useCallback(
+    (item: NotificationItem) => {
+      if (isDrawerGestureBlockingTap()) return;
+      if (item.topicId) openTopic(item.topicId);
+    },
+    [openTopic],
+  );
 
   const handlePressMember = useCallback((username: string) => {
     if (isDrawerGestureBlockingTap()) return;

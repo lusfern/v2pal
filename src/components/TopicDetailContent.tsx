@@ -221,6 +221,8 @@ export function TopicDetailContent({
   const {
     data: topic,
     isLoading: isLoadingTopic,
+    isPlaceholderData: isTopicPreview,
+    isPaused: isTopicPaused,
     error: topicError,
     refetch: refetchTopic,
   } = useTopicDetail(topicId);
@@ -250,11 +252,11 @@ export function TopicDetailContent({
   const isTopicModerated = isHiddenTopic || isAuthorBlocked;
 
   useEffect(() => {
-    if (!topic || topic.id !== topicId || isTopicModerated) return;
+    if (isTopicPreview || !topic || topic.id !== topicId || isTopicModerated) return;
     if (recordedTopicIdRef.current === topic.id) return;
     recordedTopicIdRef.current = topic.id;
     recordTopicView(topic);
-  }, [topic, topicId, isTopicModerated, recordTopicView]);
+  }, [topic, topicId, isTopicPreview, isTopicModerated, recordTopicView]);
 
   const supplements = topic?.supplements?.length ? topic.supplements : actionState?.supplements;
   const isCollected = Boolean(actionState?.isCollected);
@@ -765,7 +767,8 @@ export function TopicDetailContent({
                 {topic.member?.isPro ? <ProBadge /> : null}
               </View>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                {formatRelativeTime(topic.created)} • {topic.replies} 条回复
+                {topic.created ? `${formatRelativeTime(topic.created)} • ` : ''}
+                {topic.replies} 条回复
               </Text>
             </View>
           </Pressable>
@@ -797,6 +800,15 @@ export function TopicDetailContent({
         {hasBody ? (
           <RichContent content={topic.content} contentRendered={topic.contentRendered} />
         ) : null}
+
+        {isTopicPreview &&
+          (isTopicPaused ? (
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              网络恢复后将加载完整主题
+            </Text>
+          ) : (
+            <ActivityIndicator color={colors.textSecondary} accessibilityLabel="正在加载主题" />
+          ))}
 
         {supplements && supplements.length > 0 ? (
           <View style={styles.supplementsWrap}>
@@ -1081,6 +1093,7 @@ export function TopicDetailContent({
         />
       ) : (
         <LegendList
+          key={topicId}
           ref={listRef}
           data={replies}
           extraData={listExtraData}
@@ -1129,11 +1142,11 @@ export function TopicDetailContent({
             />
           )}
           onEndReached={() => {
-            if (hasNextPage && !isFetchingNextPage && !repliesError) {
-              void fetchNextPage();
+            if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies && !repliesError) {
+              void fetchNextPage({ cancelRefetch: false });
             }
           }}
-          onEndReachedThreshold={0.4}
+          onEndReachedThreshold={1}
           ListEmptyComponent={
             isLoadingReplies ? (
               <EmptyState loading title="正在加载回复..." />

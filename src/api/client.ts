@@ -89,6 +89,12 @@ const runtimeConfig: ClientRuntimeConfig = {
 };
 
 let readGuard = new ReadGuard();
+// V1 / Web 的限流只暂停预测性预取，不改变用户主动请求的降级策略。
+const publicPrefetchGuard = new ReadGuard();
+
+export function canPrefetchFeed() {
+  return !publicPrefetchGuard.limited() && !readGuard.limited() && !readGuard.suspended();
+}
 
 export function canFallbackRead(err: unknown) {
   return (
@@ -384,6 +390,7 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
   }
 
   if (res.status === 429) {
+    publicPrefetchGuard.limit(res.headers);
     throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');
   }
 
@@ -477,6 +484,11 @@ function nativeXhrRequest<T extends string | Blob>(options: {
 
     xhr.onload = () => {
       const contentType = xhr.getResponseHeader('content-type') ?? '';
+      if (xhr.status === 429) {
+        publicPrefetchGuard.limit(
+          new Headers({ 'Retry-After': xhr.getResponseHeader('Retry-After') ?? '' }),
+        );
+      }
       const finalUrl = xhr.responseURL || options.url;
       const data = (options.responseType === 'blob' ? xhr.response : (xhr.responseText ?? '')) as T;
       resolve({
@@ -572,6 +584,7 @@ export async function requestWebWithMeta(
         options.timeoutMs,
       );
       status = res.status;
+      if (status === 429) publicPrefetchGuard.limit(res.headers);
       finalUrl = res.url || url;
       responseText = await res.text();
     }

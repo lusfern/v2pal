@@ -21,6 +21,13 @@ import {
 import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
+import {
+  feedOptions,
+  hotApiOptions,
+  hotWebOptions,
+  replyOptions,
+  topicOptions,
+} from '@/api/readingQueries';
 import type {
   Member,
   NodeSummary,
@@ -67,61 +74,33 @@ export interface TopicsFeedQueryResult {
   hasNextPage: boolean;
   error: Error | null;
   refetch: () => Promise<unknown>;
-  fetchNextPage: () => Promise<unknown>;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
 }
 
 /** 仅获取今日热议官方 API v1（用于顶部轮播、搜索热帖与桌面小组件） */
 export function useHotTopicsApi(enabled = true) {
   const { isHydrated } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.hotApi(),
-    queryFn: () => topics.hot(),
+    ...hotApiOptions,
     enabled: isHydrated && enabled,
-    staleTime: QUERY_STALE_TIME.FEED,
   });
 }
 
 /** 获取网页端「最热」标签页 HTML 列表（/?tab=hot） */
 export function useHotTopicsWeb(enabled = true) {
-  const { isHydrated } = useAuth();
+  const { isHydrated, webSession } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.hotWeb(),
-    queryFn: () => topics.hotWeb(),
+    ...hotWebOptions(webSession?.username),
     enabled: isHydrated && enabled,
-    staleTime: QUERY_STALE_TIME.FEED,
-    retry: false,
   });
 }
 
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
-  const { hasToken, isHydrated, accountKey } = useAuth();
+  const { hasToken, isHydrated, accountKey, webSession } = useAuth();
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
-  const sectionTabName = !isHotFeed
-    ? feedKey === 'all'
-      ? 'all'
-      : feedKey.startsWith('tab:')
-        ? feedKey.slice(4)
-        : null
-    : null;
-  const standardQueryKey = sectionTabName
-    ? v2exKeys.sectionTab(sectionTabName)
-    : v2exKeys.feed(feedKey, hasToken, accountKey);
-
   const standardFeed = useInfiniteQuery({
-    queryKey: standardQueryKey,
-    queryFn: ({ pageParam, client, queryKey }) =>
-      topics.feed(
-        feedKey,
-        pageParam,
-        Boolean(
-          client.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(queryKey)?.pages[0]
-            ?.items.length,
-        ),
-      ),
-    initialPageParam: 1 as ReadPage,
-    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
+    ...feedOptions(feedKey, { hasToken, accountKey }, webSession?.username),
     enabled: isHydrated && !isHotFeed,
-    staleTime: QUERY_STALE_TIME.FEED,
   });
 
   const hotApiQuery = useHotTopicsApi(isHotFeed);
@@ -290,30 +269,18 @@ export function useToggleFavoriteNode(nodeName: string) {
 
 export function useTopicDetail(topicId: number) {
   const { isHydrated, hasToken, accountKey } = useAuth();
+  const client = useQueryClient();
   return useQuery({
-    queryKey: v2exKeys.topic(topicId, hasToken, accountKey),
-    queryFn: () => topics.get(topicId),
+    ...topicOptions(client, topicId, { hasToken, accountKey }),
     enabled: isHydrated && topicId > 0,
-    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
   });
 }
 
 export function useTopicReplies(topicId: number) {
   const { hasToken, isHydrated, accountKey } = useAuth();
   return useInfiniteQuery({
-    queryKey: v2exKeys.topicReplies(topicId, hasToken, accountKey),
-    queryFn: ({ pageParam, client, queryKey }) =>
-      topics.replies(topicId, pageParam, () => {
-        const detail = client.getQueryData<TopicDetail>(
-          v2exKeys.topic(topicId, hasToken, accountKey),
-        );
-        const previous = client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey);
-        return (detail?.replies ?? previous?.pages[0]?.items.length ?? 0) > 0;
-      }),
-    initialPageParam: 1 as ReadPage,
-    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
+    ...replyOptions(topicId, { hasToken, accountKey }),
     enabled: isHydrated && topicId > 0,
-    staleTime: QUERY_STALE_TIME.REPLIES,
   });
 }
 

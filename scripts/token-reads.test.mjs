@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test, beforeEach, after } from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import {
+  InfiniteQueryObserver,
+  onlineManager,
+  QueryClient,
+  QueryObserver,
+} from '@tanstack/react-query';
 import { ReadGuard, rateLimitDeadline } from '../src/api/readPolicy.ts';
 
 // Exercise the app's real HTTP and routing logic with no live credentials or network.
@@ -29,6 +34,9 @@ const hooks = registerHooks({
 const { configureApiClient, shouldRetryQuery } = await import('../src/api/client.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
 const { parseTopicSupplementsHtml } = await import('../src/api/parsers.ts');
+const { prefetchTopic, topicOptions, replyOptions, feedOptions, hotWebOptions } =
+  await import('../src/api/readingQueries.ts');
+const { prefetchAdjacentFeeds } = await import('../src/api/feedPrefetch.ts');
 hooks.deregister();
 const originalFetch = globalThis.fetch;
 const originalWebTopics = { ...v2exApi.web.topics };
@@ -420,4 +428,127 @@ test('Token 详情保留接口原始附言且不额外请求网页', async () =>
   responses.push(ok({ ...topic, supplements }));
   assert.deepEqual((await topics.get(42)).supplements, supplements);
   assert.equal(requests.length, 1);
+});
+
+const scope = { hasToken: true, accountKey: 'user:example' };
+const tabs = [
+  { key: 'latest', type: 'latest' },
+  { key: 'tab:all', type: 'tab' },
+  { key: 'hot', type: 'hot' },
+  { key: 'tab:tech', type: 'tab' },
+];
+const page = { items: [topic], page: 1, hasMore: true, source: 'v2' };
+
+test('点击与详情页复用请求，摘要不替代正式详情，切帖和切账号隔离', async (t) => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  responses.push(ok({ ...topic, content: '完整正文' }), ok([{ id: 1, content: 'reply' }]));
+  prefetchTopic(client, topic, scope);
+  prefetchTopic(client, topic, scope);
+  const detail = topicOptions(client, topic.id, scope);
+  const observer = new QueryObserver(client, detail);
+  const replies = new InfiniteQueryObserver(client, replyOptions(topic.id, scope));
+  t.after(observer.subscribe(() => {}));
+  t.after(replies.subscribe(() => {}));
+  assert.equal(observer.getCurrentResult().isPlaceholderData, true);
+  assert.equal(observer.getCurrentResult().data.title, topic.title);
+  assert.equal(client.getQueryData(detail.queryKey), undefined);
+  assert.equal(topicOptions(client, 43, scope).placeholderData(), undefined);
+  assert.equal(
+    topicOptions(client, 42, { ...scope, accountKey: 'user:other' }).placeholderData(),
+    undefined,
+  );
+  await flush();
+  assert.equal(observer.getCurrentResult().isPlaceholderData, false);
+  assert.equal(observer.getCurrentResult().data.content, '完整正文');
+  assert.equal(replies.getCurrentResult().data.pages[0].items.length, 1);
+  prefetchTopic(client, topic, scope);
+  assert.deepEqual(
+    requests.map(([path]) => path),
+    ['/api/v2/topics/42', '/api/v2/topics/42/replies'],
+  );
+});
+
+test('快速切换分屏主题时旧请求迟到不会覆盖新主题，失败后可重试', async (t) => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const slow = Promise.withResolvers();
+  responses.push(slow.promise, ok([{ id: 1 }]), fail(404), ok([]));
+  prefetchTopic(client, topic, scope);
+  const observer = new QueryObserver(client, topicOptions(client, 42, scope));
+  t.after(observer.subscribe(() => {}));
+  const next = { ...topic, id: 43, title: 'Next' };
+  prefetchTopic(client, next, scope);
+  observer.setOptions(topicOptions(client, 43, scope));
+  assert.equal(observer.getCurrentResult().data.title, 'Next');
+  slow.resolve(ok(topic));
+  await flush();
+  assert.equal(observer.getCurrentResult().isError, true);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  responses.push(ok(next));
+  assert.equal((await observer.refetch()).data.id, 43);
+});
+
+test('已加载多页的回复与相邻列表不被首屏预取截断', async (t) => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const stale = { updatedAt: 1 };
+  const multi = { pages: [page, { ...page, page: 2 }], pageParams: [1, 2] };
+  const repliesKey = replyOptions(42, scope).queryKey;
+  const feedKey = feedOptions('latest', scope).queryKey;
+  client.setQueryData(topicOptions(client, 42, scope).queryKey, topic);
+  client.setQueryData(repliesKey, multi, stale);
+  client.setQueryData(feedKey, multi, stale);
+  prefetchTopic(client, 42, scope);
+  await prefetchAdjacentFeeds(client, tabs.slice(0, 2), 'tab:all', scope, undefined, () => true);
+  assert.equal(requests.length, 0);
+  assert.equal(client.getQueryData(repliesKey).pages.length, 2);
+  assert.equal(client.getQueryData(feedKey).pages.length, 2);
+});
+
+test('相邻标签按顺序加载最热双来源和最新，重复触发不重复请求', async (t) => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const hold = Promise.withResolvers();
+  const hot = t.mock.method(topics, 'hot', () => hold.promise);
+  const web = t.mock.method(topics, 'hotWeb', async () => page);
+  const feed = t.mock.method(topics, 'feed', async () => page);
+  const run = () => prefetchAdjacentFeeds(client, tabs, 'tab:all', scope, undefined, () => true);
+  const first = run();
+  const second = run();
+  await flush();
+  assert.equal(hot.mock.callCount(), 1);
+  assert.equal(web.mock.callCount() + feed.mock.callCount(), 0);
+  hold.resolve(page);
+  await Promise.all([first, second]);
+  assert.equal(hot.mock.callCount(), 1);
+  assert.equal(web.mock.callCount(), 1);
+  assert.equal(feed.mock.callCount(), 1);
+  assert.deepEqual(feed.mock.calls[0].arguments, ['latest', 1, false]);
+  assert.equal(client.getQueryData(hotWebOptions('other').queryKey), undefined);
+  assert.equal(client.getQueryData(feedOptions('latest', scope).queryKey).pages.length, 1);
+});
+
+test('失焦、离线、登录态切换或 429 时停止相邻预取，不重试失败请求', async (t) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: true, retryDelay: 0 } } });
+  t.after(() => {
+    client.clear();
+    onlineManager.setOnline(true);
+  });
+  const run = (active = true, username) =>
+    prefetchAdjacentFeeds(client, tabs, 'tab:all', scope, username, () => active);
+  onlineManager.setOnline(false);
+  prefetchTopic(client, topic, scope);
+  await run();
+  onlineManager.setOnline(true);
+  await run(false);
+  await run(true, 'old-user');
+  assert.equal(requests.length, 0);
+  responses.push(fail(429));
+  await run();
+  await run();
+  assert.deepEqual(
+    requests.map(([path]) => path),
+    ['/api/topics/hot.json'],
+  );
 });

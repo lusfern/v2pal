@@ -19,6 +19,8 @@ export const v2exKeys = {
   topics: () => [...v2exKeys.all, 'topic'] as const,
   topic: (topicId: number, hasToken: boolean, accountKey: string) =>
     [...v2exKeys.topics(), topicId, 'detail', hasToken ? 'v2' : 'v1', accountKey] as const,
+  topicPreview: (topicId: number, hasToken: boolean, accountKey: string) =>
+    [...v2exKeys.topics(), topicId, 'preview', hasToken ? 'v2' : 'v1', accountKey] as const,
   topicActionState: (topicId: number, webUsername: string | undefined) =>
     [...v2exKeys.topics(), topicId, 'actionState', webUsername] as const,
   topicReplies: (topicId: number, isAuthenticated: boolean, accountKey: string) =>

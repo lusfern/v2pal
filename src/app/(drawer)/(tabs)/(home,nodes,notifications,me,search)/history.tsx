@@ -11,6 +11,7 @@ import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -33,9 +34,7 @@ export default function BrowsingHistoryScreen() {
     [items, isTopicHidden, isUserBlocked],
   );
 
-  const handleOpenTopic = useCallback((topic: TopicSummary) => {
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  }, []);
+  const handleOpenTopic = useOpenTopic();
 
   const handleOpenNode = useCallback((nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });

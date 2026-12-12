@@ -8,7 +8,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { onlineManager } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -34,6 +34,7 @@ import Animated, {
 import { ScrollViewMarker } from 'react-native-screens/experimental';
 
 import { useHotTopicsApi, type TopicSummary } from '@/api';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -629,17 +630,14 @@ export function HotTopicsHeader({
     lastInteractionAtRef.current = Date.now();
   }, []);
 
+  const openTopic = useOpenTopic(onSelectTopic);
   const handlePressTopic = useCallback(
     (topic: TopicSummary) => {
       if (isDrawerGestureBlockingTap()) return;
       void Haptics.selectionAsync();
-      if (onSelectTopic) {
-        onSelectTopic(topic);
-        return;
-      }
-      router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
+      openTopic(topic);
     },
-    [onSelectTopic],
+    [openTopic],
   );
 
   const handlePressDot = useCallback(

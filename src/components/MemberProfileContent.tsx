@@ -38,6 +38,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { MemberReplyRow } from '@/components/MemberReplyRow';
 import { ProBadge } from '@/components/ProBadge';
 import { TopicCard } from '@/components/TopicCard';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -384,9 +385,7 @@ export function MemberProfileContent({
     );
   }, [isSelf, rawHistoryItems, isTopicHidden, isUserBlocked]);
 
-  const handleOpenTopic = useCallback((topic: TopicSummary) => {
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  }, []);
+  const handleOpenTopic = useOpenTopic();
 
   const handleOpenNode = useCallback((nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
@@ -396,9 +395,10 @@ export function MemberProfileContent({
     router.push({ pathname: '/member/[username]', params: { username: memberUsername } });
   }, []);
 
-  const handleOpenReplyTopic = useCallback((item: MemberReplyItem) => {
-    router.push({ pathname: '/topic/[id]', params: { id: String(item.topicId) } });
-  }, []);
+  const handleOpenReplyTopic = useCallback(
+    (item: MemberReplyItem) => handleOpenTopic(item.topicId),
+    [handleOpenTopic],
+  );
 
   const handleHistoryLongPress = useCallback(
     (topic: TopicSummary) => {

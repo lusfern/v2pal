@@ -28,6 +28,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { useDuo } from '@/hooks/useDuo';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -159,14 +160,14 @@ export function NodeDetailContent({
     toggleFavoriteMutation,
   ]);
 
-  const handleOpenTopic = (topic: TopicSummary) => {
-    if (onOpenTopic) {
-      void Haptics.selectionAsync();
-      onOpenTopic(topic, nodeDisplayTitle);
-      return;
-    }
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  };
+  const handleOpenTopic = useOpenTopic(
+    onOpenTopic
+      ? (topic) => {
+          void Haptics.selectionAsync();
+          onOpenTopic(topic, nodeDisplayTitle);
+        }
+      : undefined,
+  );
 
   const handleOpenMember = (username: string) => {
     router.push({ pathname: '/member/[username]', params: { username } });
@@ -255,11 +256,11 @@ export function NodeDetailContent({
         />
       )}
       onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !error) {
-          void fetchNextPage();
+        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+          void fetchNextPage({ cancelRefetch: false });
         }
       }}
-      onEndReachedThreshold={0.4}
+      onEndReachedThreshold={1.2}
       ListEmptyComponent={<EmptyState icon="albums-outline" title="该节点暂无主题" />}
       ListFooterComponent={
         <ListFooter

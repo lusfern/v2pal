@@ -13,6 +13,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { MemberProfileContent } from '@/components/MemberProfileContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -44,9 +45,7 @@ export default function MeScreen() {
     [rawHistoryItems, isTopicHidden, isUserBlocked],
   );
 
-  const handleOpenTopic = useCallback((topic: TopicSummary) => {
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  }, []);
+  const handleOpenTopic = useOpenTopic();
 
   const handleOpenNode = useCallback((nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });

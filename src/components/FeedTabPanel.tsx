@@ -6,10 +6,12 @@ import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTopicsFeed, V2exApiError, v2exKeys, type TopicSummary } from '@/api';
+import { AdjacentFeedPrefetch } from '@/components/AdjacentFeedPrefetch';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -47,6 +49,8 @@ export function FeedTabPanel({
     refetch,
     fetchNextPage,
   } = useTopicsFeed(feedKey);
+
+  const ready = Boolean(data) && !error && !isRefetching && !isFetchingNextPage;
 
   const handleRefresh = useCallback(() => {
     if (isRefetching && !isFetchingNextPage) return;
@@ -92,13 +96,7 @@ export function FeedTabPanel({
     });
   }, [data, isTopicHidden, isUserBlocked]);
 
-  const handleOpenTopic = (topic: TopicSummary) => {
-    if (onSelectTopic) {
-      onSelectTopic(topic);
-      return;
-    }
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  };
+  const handleOpenTopic = useOpenTopic(onSelectTopic);
 
   const handleOpenNode = (nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
@@ -108,7 +106,7 @@ export function FeedTabPanel({
     router.push({ pathname: '/member/[username]', params: { username } });
   };
 
-  return (
+  const list = (
     <TabLegendList
       data={topics}
       extraData={selectedTopicId}
@@ -137,11 +135,11 @@ export function FeedTabPanel({
         />
       )}
       onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !error) {
-          void fetchNextPage();
+        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+          void fetchNextPage({ cancelRefetch: false });
         }
       }}
-      onEndReachedThreshold={0.4}
+      onEndReachedThreshold={1.2}
       ListEmptyComponent={
         isLoading || isRefetching ? (
           <TopicListSkeleton count={6} />
@@ -177,6 +175,13 @@ export function FeedTabPanel({
         />
       }
     />
+  );
+
+  return (
+    <>
+      {list}
+      {ready && <AdjacentFeedPrefetch feedKey={feedKey} />}
+    </>
   );
 }
 

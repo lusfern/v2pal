@@ -31,6 +31,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
@@ -224,10 +225,14 @@ export default function SearchScreen() {
   );
   const hasMoreNodes = visibleNodes.length < matchedNodes.length;
 
-  const handleOpenTopic = useCallback((topic: TopicSummary) => {
-    void Haptics.selectionAsync();
-    router.push({ pathname: '/topic/[id]', params: { id: String(topic.id) } });
-  }, []);
+  const openTopic = useOpenTopic();
+  const handleOpenTopic = useCallback(
+    (topic: TopicSummary | number) => {
+      void Haptics.selectionAsync();
+      openTopic(topic);
+    },
+    [openTopic],
+  );
 
   const handleOpenNode = useCallback((nodeName: string) => {
     void Haptics.selectionAsync();
@@ -573,13 +578,7 @@ export default function SearchScreen() {
               />
               {directTopicId > 0 ? (
                 <Pressable
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    router.push({
-                      pathname: '/topic/[id]',
-                      params: { id: String(directTopicId) },
-                    });
-                  }}
+                  onPress={() => handleOpenTopic(directTopicId)}
                   style={({ pressed }) => [
                     styles.memberShortcut,
                     {
@@ -616,11 +615,11 @@ export default function SearchScreen() {
             />
           )}
           onEndReached={() => {
-            if (hasMoreTopics && !isFetchingMoreTopics) {
-              void fetchMoreTopics();
+            if (hasMoreTopics && !isFetchingMoreTopics && !isRefetchingTopics && !topicsError) {
+              void fetchMoreTopics({ cancelRefetch: false });
             }
           }}
-          onEndReachedThreshold={0.4}
+          onEndReachedThreshold={0.8}
           ListEmptyComponent={
             isLoadingTopics ? (
               <EmptyState loading align="top" title={`正在搜索「${activeQuery}」...`} />
@@ -645,8 +644,10 @@ export default function SearchScreen() {
           ListFooterComponent={
             <ListFooter
               isLoadingMore={isFetchingMoreTopics}
-              hasMore={Boolean(hasMoreTopics)}
+              hasMore={Boolean(hasMoreTopics) && !topicsError}
               hasItems={topics.length > 0}
+              actionLabel={topicsError ? '加载失败，点击重试' : undefined}
+              onAction={() => void refetchTopics()}
               endLabel="已加载全部搜索结果"
             />
           }
