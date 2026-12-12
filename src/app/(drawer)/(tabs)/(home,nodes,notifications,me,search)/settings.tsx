@@ -8,6 +8,7 @@ import { Fragment, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -43,8 +44,19 @@ import { toastError, toastSuccess } from '@/utils/toast';
 import { getNodeTopicsWidgetDefaultNode } from '@/widgets';
 
 const REPOSITORY_URL = 'https://github.com/lusfern/v2pal';
+const APP_STORE_REVIEW_URL = 'https://apps.apple.com/app/id6843578318?action=write-review';
 const ABOUT_LINKS = [
   { title: '开源项目仓库', icon: 'logo-github', source: 'GitHub', url: REPOSITORY_URL },
+  ...(Platform.OS === 'ios'
+    ? [
+        {
+          title: '给 V2Pal 评分',
+          icon: 'star-outline',
+          source: 'App Store',
+          url: APP_STORE_REVIEW_URL,
+        } as const,
+      ]
+    : []),
   {
     title: '反馈与举报',
     icon: 'chatbox-ellipses-outline',
@@ -832,6 +844,32 @@ export default function SettingsScreen() {
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
 
+          {ABOUT_LINKS.map(({ title, icon, source, url }) => (
+            <Fragment key={url}>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel={`${title}，${source}`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  if (url === APP_STORE_REVIEW_URL) {
+                    void Linking.openURL(url).catch(() => toastError('无法打开 App Store'));
+                    return;
+                  }
+                  void openExternalUrl(url);
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name={icon} size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  {title}
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>{source}</Text>
+                <Ionicons name="open-outline" size={15} color={colors.textTertiary} />
+              </Pressable>
+            </Fragment>
+          ))}
+
           <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
           <Pressable
@@ -862,39 +900,6 @@ export default function SettingsScreen() {
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
 
-          {ABOUT_LINKS.map(({ title, icon, source, url }) => (
-            <Fragment key={url}>
-              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              <Pressable
-                accessibilityRole="link"
-                accessibilityLabel={`${title}，${source}`}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  void openExternalUrl(url);
-                }}
-                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
-              >
-                <Ionicons name={icon} size={18} color={colors.textSecondary} />
-                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
-                  {title}
-                </Text>
-                <Text style={[typography.metadata, { color: colors.textSecondary }]}>{source}</Text>
-                <Ionicons name="open-outline" size={15} color={colors.textTertiary} />
-              </Pressable>
-            </Fragment>
-          ))}
-
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-          <View style={styles.actionRow}>
-            <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
-            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>当前版本</Text>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              v{appVersion}
-              {currentUpdateLabel ? ` (${currentUpdateLabel})` : ''}
-            </Text>
-          </View>
-
           {Platform.OS === 'android' ? (
             <>
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
@@ -918,6 +923,17 @@ export default function SettingsScreen() {
               </Pressable>
             </>
           ) : null}
+
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+          <View style={styles.actionRow}>
+            <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>当前版本</Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              v{appVersion}
+              {currentUpdateLabel ? ` (${currentUpdateLabel})` : ''}
+            </Text>
+          </View>
         </View>
 
         <Text style={[typography.metadata, styles.disclaimerText, { color: colors.textTertiary }]}>
