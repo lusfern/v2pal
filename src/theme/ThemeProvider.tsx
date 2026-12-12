@@ -57,6 +57,8 @@ interface AppThemeContextValue {
   setViewMode: (mode: ViewMode) => void;
   showHotTopics: boolean;
   setShowHotTopics: (enabled: boolean) => void;
+  fullWidthImages: boolean;
+  setFullWidthImages: (enabled: boolean) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
   externalLinkMode: ExternalLinkMode;
@@ -79,6 +81,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setViewMode: () => {},
   showHotTopics: true,
   setShowHotTopics: () => {},
+  fullWidthImages: false,
+  setFullWidthImages: () => {},
   replyQuoteMode: true,
   setReplyQuoteMode: () => {},
   externalLinkMode: 'in_app',
@@ -126,6 +130,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [preferredViewMode, setViewModeState] = useState<ViewMode | null>(null);
   const viewMode = preferredViewMode ?? defaultViewMode;
   const [showHotTopics, setShowHotTopicsState] = useState(true);
+  const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
@@ -140,6 +145,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           savedTheme,
           savedView,
           savedShowHotTopics,
+          savedFullWidthImages,
           savedReplyQuoteMode,
           savedFontSize,
           savedAccent,
@@ -148,6 +154,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.THEME_MODE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.VIEW_MODE, accountKey),
           getPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS),
+          getPrefItem(STORAGE_KEYS.FULL_WIDTH_IMAGES),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.FONT_SIZE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.ACCENT_COLOR, accountKey),
@@ -164,6 +171,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           savedView === 'card' || savedView === 'classic' ? savedView : null,
         );
         setShowHotTopicsState(savedShowHotTopics !== '0');
+        setFullWidthImagesState(savedFullWidthImages === '1');
         setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
         setFontSizeModeState(
           savedFontSize === 'small' ||
@@ -213,6 +221,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS, enabled ? '1' : '0');
   }, []);
 
+  const setFullWidthImages = useCallback((enabled: boolean) => {
+    setFullWidthImagesState(enabled);
+    void setPrefItem(STORAGE_KEYS.FULL_WIDTH_IMAGES, enabled ? '1' : '0');
+  }, []);
+
   const setReplyQuoteMode = useCallback((enabled: boolean) => {
     setReplyQuoteModeState(enabled);
     void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
@@ -250,6 +263,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeModeState('system');
     setViewModeState(null);
     setShowHotTopicsState(true);
+    setFullWidthImagesState(false);
     resetSplitMode();
     setReplyQuoteModeState(true);
     setFontSizeModeState('standard');
@@ -286,6 +300,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setViewMode,
       showHotTopics,
       setShowHotTopics,
+      fullWidthImages,
+      setFullWidthImages,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,
@@ -306,6 +322,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewMode,
     showHotTopics,
     setShowHotTopics,
+    fullWidthImages,
+    setFullWidthImages,
     replyQuoteMode,
     setReplyQuoteMode,
     externalLinkMode,

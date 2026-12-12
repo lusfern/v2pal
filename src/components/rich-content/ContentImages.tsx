@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
 
 import {
   isSmallEmojiSize,
@@ -30,12 +30,12 @@ export function BlockImage({
   onMeasure,
   onPress,
 }: BlockImageProps) {
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, fullWidthImages } = useAppTheme();
   const [failed, setFailed] = useState(false);
 
   const handleLoad = (event: ImageLoadEventData) => {
     const { width, height } = event.source;
-    if (width > 0 && height > 0) {
+    if (width > 0 && height > 0 && (cachedSize?.width !== width || cachedSize.height !== height)) {
       onMeasure(uri, { width, height });
     }
   };
@@ -67,8 +67,7 @@ export function BlockImage({
     );
   }
 
-  let frameWidth: number | '100%' = '100%';
-  let frameHeight = 160;
+  let frameSize: ViewStyle = { width: '100%', height: 160 };
   let innerWidth: number | '100%' = '100%';
   let innerHeight: number | '100%' = '100%';
   let isSmall = false;
@@ -77,14 +76,14 @@ export function BlockImage({
     const { width, height } = cachedSize;
     isSmall = isSmallEmojiSize(cachedSize);
     if (isSmall) {
-      frameWidth = Math.max(16, width);
-      frameHeight = Math.max(16, height);
+      frameSize = { width: Math.max(16, width), height: Math.max(16, height) };
+    } else if (fullWidthImages) {
+      frameSize = { width: '100%', aspectRatio: width / height };
     } else {
       const scale = Math.min(1, maxWidth / width, MAX_IMAGE_HEIGHT / height);
       const scaledW = Math.max(16, Math.round(width * scale));
       const scaledH = Math.max(16, Math.round(height * scale));
-      frameWidth = '100%';
-      frameHeight = scaledH;
+      frameSize = { width: '100%', height: scaledH };
       innerWidth = scaledW;
       innerHeight = scaledH;
     }
@@ -106,11 +105,8 @@ export function BlockImage({
               backgroundColor: colors.surface2,
               borderColor: colors.divider,
             },
-        {
-          width: frameWidth,
-          height: frameHeight,
-          opacity: pressed ? 0.9 : 1,
-        },
+        frameSize,
+        { opacity: pressed ? 0.9 : 1 },
       ]}
     >
       <Image

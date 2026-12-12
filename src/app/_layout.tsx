@@ -188,6 +188,16 @@ function RootNavigator() {
             headerShadowVisible: false,
           }}
         />
+        <Stack.Screen
+          name="reading"
+          options={{
+            title: '阅读与排版',
+            presentation: 'modal',
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
+          }}
+        />
         {Platform.OS === 'ios' && (
           <Stack.Screen name="icloud" options={{ title: 'iCloud 同步', presentation: 'modal' }} />
         )}

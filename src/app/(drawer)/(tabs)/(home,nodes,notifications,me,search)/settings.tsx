@@ -18,10 +18,10 @@ import {
 } from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD, ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
-import { getCachedAppIconAsset, getCurrentAppIconAsset } from '@/components/app-icon-picker';
 import { ApiTokenBanner } from '@/components/ApiTokenBanner';
 import { CloudEnabledLabel } from '@/components/CloudStartup';
 import { SafeScreen } from '@/components/SafeScreen';
+import { ThemeColorDot } from '@/components/ThemeColorDot';
 import {
   checkAndFetchOtaUpdate,
   getCurrentUpdateLabel,
@@ -191,7 +191,6 @@ export default function SettingsScreen() {
     const cached = getLastStorageBreakdown();
     return cached ? formatBytes(cached.clearableBytes) : '计算中…';
   });
-  const [currentAppIcon, setCurrentAppIcon] = useState(() => getCachedAppIconAsset());
   const { enabled: autoCheckinEnabled, setEnabled: setAutoCheckinEnabled } =
     useAutoCheckinPreference();
   const { preferences: notifyPrefs } = useNotificationPreferences();
@@ -225,15 +224,10 @@ export default function SettingsScreen() {
       if (cached) {
         setCacheSizeLabel(formatBytes(cached.clearableBytes));
       }
-      const cachedIcon = getCachedAppIconAsset();
-      setCurrentAppIcon((prev) => (prev.name === cachedIcon.name ? prev : cachedIcon));
 
       const rafId = requestAnimationFrame(() => {
         timerId = setTimeout(() => {
           if (cancelled) return;
-
-          const latestIcon = getCurrentAppIconAsset();
-          setCurrentAppIcon((prev) => (prev.name === latestIcon.name ? prev : latestIcon));
 
           void inspectAppStorageAsync(queryClient).then((breakdown) => {
             if (!cancelled) {
@@ -559,12 +553,7 @@ export default function SettingsScreen() {
             <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
               主题个性化
             </Text>
-            <View
-              style={[
-                styles.themeDot,
-                { backgroundColor: colors.brand, borderColor: colors.divider },
-              ]}
-            />
+            <ThemeColorDot color={colors.brand} />
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
 
@@ -573,17 +562,14 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => {
               void Haptics.selectionAsync();
-              router.push('/app-icon');
+              router.push('/reading');
             }}
             style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
           >
-            <Ionicons name="apps-outline" size={18} color={colors.textSecondary} />
-            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>应用图标</Text>
-            <Image
-              source={currentAppIcon.source}
-              style={[styles.appIconPreview, { borderColor: colors.divider }]}
-              contentFit="cover"
-            />
+            <Ionicons name="book-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+              阅读与排版
+            </Text>
             <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
           </Pressable>
         </View>
@@ -1142,19 +1128,6 @@ const styles = StyleSheet.create({
   switchMeta: {
     flex: 1,
     gap: 2,
-  },
-  themeDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  appIconPreview: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
   },
   disclaimerText: {
     textAlign: 'center',

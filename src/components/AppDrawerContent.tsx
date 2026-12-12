@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCurrentMember, useDailyCheckin, useDailyCheckinStatus, useMyBalance } from '@/api';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
+import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -483,13 +484,19 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
         <View style={styles.menuSection}>
           <DrawerMenuRow
             icon="color-palette-outline"
-            label="个性化配置"
-            rightAccessory={
-              <View style={[styles.themeDotRing, { backgroundColor: `${colors.brand}24` }]}>
-                <View style={[styles.themeDotCore, { backgroundColor: colors.brand }]} />
-              </View>
-            }
+            label="主题个性化"
+            rightAccessory={<ThemeColorDot color={colors.brand} />}
             onPress={() => closeAndRun(() => router.push('/appearance'))}
+          />
+          <DrawerMenuRow
+            icon="book-outline"
+            label="阅读与排版"
+            onPress={() => closeAndRun(() => router.push('/reading'))}
+          />
+          <DrawerMenuRow
+            icon="time-outline"
+            label="浏览历史"
+            onPress={() => closeAndRun(() => router.push('/history'))}
           />
         </View>
       </DrawerContentScrollView>
@@ -722,18 +729,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  themeDotRing: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  themeDotCore: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
   },
   footerMenuRow: {
     marginHorizontal: -spacing.sm,

@@ -12,6 +12,7 @@ export const STORAGE_KEYS = {
   THEME_MODE: 'v2ex_theme_mode',
   VIEW_MODE: 'v2ex_view_mode',
   SHOW_HOT_TOPICS: 'v2ex_show_hot_topics',
+  FULL_WIDTH_IMAGES: 'v2ex_full_width_images',
   REPLY_QUOTE_MODE: 'v2ex_reply_quote_mode',
   FONT_SIZE: 'v2ex_font_size',
   ACCENT_COLOR: 'v2ex_accent_color',

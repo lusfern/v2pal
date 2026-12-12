@@ -45,12 +45,13 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
   const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
 
   const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
-    const prev = imageSizeCache.get(uri);
-    if (prev && prev.width === size.width && prev.height === size.height) {
-      return;
-    }
     imageSizeCache.set(uri, size);
-    setKnownSizes((curr) => ({ ...curr, [uri]: size }));
+    // 正文和回复可能同时加载同一张图，每个实例都需要从占位尺寸更新。
+    setKnownSizes((curr) => {
+      const prev = curr[uri];
+      if (prev?.width === size.width && prev.height === size.height) return curr;
+      return { ...curr, [uri]: size };
+    });
   }, []);
 
   const markdown = useMemo(

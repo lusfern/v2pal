@@ -18,7 +18,7 @@ import { spacing, typography } from '@/theme/tokens';
 
 type AppIconsModule = typeof import('expo-alternate-app-icons');
 
-export interface AppIconAsset {
+interface AppIconAsset {
   readonly name: string | null;
   readonly label: string;
   readonly source: number;
@@ -31,33 +31,6 @@ const ALL_APP_ICONS: readonly AppIconAsset[] = [
   { name: 'Light1', label: '浅色 1', source: require('@/assets/app-icons/light-1.png') },
   { name: 'Light2', label: '浅色 2', source: require('@/assets/app-icons/light-2.png') },
 ];
-
-let cachedAppIconAsset: AppIconAsset | null = null;
-
-function resolveAppIconAsset(name: string | null): AppIconAsset {
-  return ALL_APP_ICONS.find((icon) => icon.name === name) ?? ALL_APP_ICONS[0];
-}
-
-export function getCachedAppIconAsset(): AppIconAsset {
-  return cachedAppIconAsset ?? ALL_APP_ICONS[0];
-}
-
-export function getCurrentAppIconAsset(): AppIconAsset {
-  let currentName: string | null = null;
-  if (Platform.OS === 'ios' || Platform.OS === 'android') {
-    try {
-      const module: AppIconsModule = require('expo-alternate-app-icons');
-      if (module.supportsAlternateIcons) {
-        currentName = module.getAppIconName();
-      }
-    } catch {
-      // Fallback to primary icon when native module is unavailable
-    }
-  }
-  const asset = resolveAppIconAsset(currentName);
-  cachedAppIconAsset = asset;
-  return asset;
-}
 
 export function AppIconPicker() {
   const { colors } = useAppTheme();
@@ -72,7 +45,6 @@ export function AppIconPicker() {
     try {
       if (appIcons.current) {
         const iconName = appIcons.current.getAppIconName();
-        cachedAppIconAsset = resolveAppIconAsset(iconName);
         setCurrentIcon(iconName);
         setReadError(false);
       }
@@ -191,17 +163,20 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   tile: {
+    flex: 1,
+    minWidth: 56,
+    maxWidth: 80,
     padding: 4,
     borderWidth: 2,
     borderRadius: 20,
     borderCurve: 'continuous',
   },
   iconWrap: {
-    width: 68,
-    height: 68,
+    width: '100%',
+    aspectRatio: 1,
     borderRadius: 16,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

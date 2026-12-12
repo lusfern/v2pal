@@ -12,14 +12,15 @@ const f = (p) => `file://${encodeURI(p)}`;
 const A = {
   homeLight: f(path.join(SRC, 'screen_home_light_clean.png')),
   homeDark: f(path.join(SRC, 'screen_dark_mode_clean.png')),
-  duoSplit: f(path.join(SRC, 'duo_split.png')),
+  midnight: f(path.join(SRC, 'glass-midnight.png')),
+  ice: f(path.join(SRC, 'glass-ice.png')),
+  headerLight: f(path.join(SRC, 'header-home.png')),
+  headerDark: f(path.join(SRC, 'header-night.png')),
+  topic: f(path.join(SRC, 'topic-cove.png')),
   wNode: f(path.join(SRC, 'widget_node_programmer.png')),
   wPoster: f(path.join(SRC, 'widget_hot_poster.png')),
   wHot: f(path.join(SRC, 'widget_hot_tabs.png')),
-  iconDark1: f(path.join(ICONS, 'dark-1.png')),
-  iconDark2: f(path.join(ICONS, 'dark-2.png')),
-  iconLight1: f(path.join(ICONS, 'light-1.png')),
-  iconLight2: f(path.join(ICONS, 'light-2.png')),
+  icon: f(path.join(ICONS, 'dark-1.png')),
 };
 
 function phoneCard({ src, w, h, radius = 52, pad = 11, darkShadow = false, screenBg = '#FFFFFF', style = '' }) {
@@ -67,63 +68,61 @@ function docShell(w, h, bgCSS, innerHTML) {
 </html>`;
 }
 
-// 1. Universal Header (5244x2950 @ 2x => 2622x1475 CSS)
-//    Apple Art Safe Area: 1402x962 @ (1921, 660) => 701x481 @ (960.5, 330) CSS
+// Positions are in CSS pixels. The renderer exports at 2x.
+function brandIcon(size, darkBackground) {
+  const shadow = darkBackground
+    ? '0 18px 44px #000b33aa, 0 0 52px #008aff66'
+    : '0 10px 22px #1856b838, 0 2px 3px #07398222';
+  return `<div style="position:relative;width:${size}px;height:${size}px;border-radius:24%;
+    background:url('${A.icon}') center/cover;
+    box-shadow:inset 0 0 0 1.5px #ffffff85, inset 0 -3px 7px #53b8ff35, ${shadow}"></div>`;
+}
+
+// Universal safe area: (960.5, 330), 701 × 481. Anchor the whole group to its top center.
 function buildHeader5244() {
-  const W = 2622;
-  const H = 1475;
-  return docShell(
-    W,
-    H,
-    'background: radial-gradient(ellipse 80% 70% at 50% 38%, #132042 0%, #0A1022 48%, #05070E 100%);',
-    `
-    <div class="orb" style="width:1200px;height:1200px;left:711px;top:-220px;background:radial-gradient(circle,rgba(29,155,240,0.22),rgba(99,102,241,0.10) 45%,transparent 70%);"></div>
-    <div class="orb" style="width:920px;height:920px;left:-180px;top:240px;background:radial-gradient(circle,rgba(56,189,248,0.14),transparent 68%);"></div>
-    <div class="orb" style="width:980px;height:980px;right:-160px;top:180px;background:radial-gradient(circle,rgba(124,58,237,0.16),transparent 68%);"></div>
-    <div style="position:absolute;left:50%;top:570px;width:960px;height:960px;margin-left:-480px;margin-top:-480px;border-radius:50%;border:1px solid rgba(148,163,184,0.08);pointer-events:none;"></div>
-    <div style="position:absolute;left:50%;top:570px;width:1380px;height:1380px;margin-left:-690px;margin-top:-690px;border-radius:50%;border:1px solid rgba(148,163,184,0.05);pointer-events:none;"></div>
-
-    <div style="position:absolute;left:76px;top:178px;transform:rotate(-5.5deg);z-index:8;opacity:0.96;">
-      ${widgetCard({ src: A.wPoster, w: 620, radius: 38, darkMode: true })}
-    </div>
-    <div style="position:absolute;left:148px;top:568px;transform:rotate(3.2deg);z-index:10;opacity:0.95;">
-      ${widgetCard({ src: A.wNode, w: 580, radius: 36, darkMode: true })}
-    </div>
-    <div style="position:absolute;left:-40px;top:926px;transform:rotate(-2.6deg);z-index:6;opacity:0.86;">
-      ${widgetCard({ src: A.wHot, w: 600, radius: 36, darkMode: true })}
-    </div>
-
-    <div style="position:absolute;right:52px;top:138px;transform:rotate(7deg);z-index:7;opacity:0.92;">
-      ${phoneCard({ src: A.homeLight, w: 380, h: 808, radius: 52, pad: 10, darkShadow: true })}
-    </div>
-    <div style="position:absolute;right:356px;top:240px;transform:rotate(-4.5deg);z-index:11;">
-      ${phoneCard({ src: A.homeDark, w: 422, h: 896, radius: 56, pad: 12, darkShadow: true, screenBg: '#1A1A1B' })}
-    </div>
-    <div style="position:absolute;right:-36px;bottom:-124px;transform:rotate(-2.2deg);z-index:12;opacity:0.92;">
-      ${phoneCard({ src: A.duoSplit, w: 690, h: 492, radius: 34, pad: 10, darkShadow: true })}
-    </div>
-
-    <!-- Apple Universal Art Safe Area -->
-    <div style="position:absolute;left:961px;top:330px;width:700px;height:481px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:20;">
-      <div style="position:relative;margin-bottom:28px;">
-        <div style="position:absolute;inset:-24px;border-radius:46px;background:radial-gradient(circle,rgba(56,189,248,0.42),transparent 70%);"></div>
-        <img src="${A.iconDark2}" style="position:relative;width:154px;height:154px;border-radius:36px;box-shadow:0 24px 56px rgba(0,0,0,0.65),0 0 0 1.5px rgba(255,255,255,0.20);display:block;"/>
+  return docShell(2622, 1475, 'background:#000519;', `
+    <style>
+      .sky {
+        position:absolute; inset:0;
+        background:radial-gradient(ellipse 27% 31% at 50% 34%,#126eff96,transparent),
+          url('${A.midnight}') center top / 100% 1005px no-repeat;
+        mask-image:linear-gradient(#000 61%,transparent 68%);
+      }
+      .hero {
+        position:absolute; top:330px; left:50%; transform:translateX(-50%);
+        width:701px; height:481px; text-align:center; color:white;
+      }
+      .panels {
+        position:absolute; inset:-100px -120px;
+        mask-image:linear-gradient(#000 42%,#0007 47%,#0001 53%,transparent 56%);
+      }
+      .panel {
+        position:absolute; width:260px; top:140px; padding:6px; border-radius:36px;
+        background:linear-gradient(150deg,#fff9,#82c4ff57 40%,#163b7d66);
+        box-shadow:inset 0 0 0 1px #d3f2ffb0,0 15px 45px #000f42aa;
+      }
+      .panel img {display:block;width:100%;border-radius:30px}
+      .day {right:calc(50% + 50px);transform:rotate(-10deg)}
+      .night {left:calc(50% + 50px);transform:rotate(10deg)}
+      .mark {
+        position:absolute; inset:121px 0 auto; display:flex; flex-direction:column;
+        align-items:center; text-shadow:0 5px 26px #00133c;
+      }
+      .title {font-size:91px;line-height:1.1;letter-spacing:-.052em;font-weight:750;margin:14px 0 5px;-webkit-text-stroke:1.4px}
+      .tagline {font-size:30px;line-height:1.35;font-weight:550;letter-spacing:.06em;color:#e5f5ff}
+    </style>
+    <div class="sky"></div>
+    <div class="hero">
+      <div class="panels">
+        <div class="panel day"><img src="${A.headerLight}"></div>
+        <div class="panel night"><img src="${A.headerDark}"></div>
       </div>
-      <div style="font-size:96px;font-weight:800;letter-spacing:-0.03em;color:#FFFFFF;line-height:1.05;margin-bottom:18px;text-shadow:0 8px 30px rgba(0,0,0,0.45);">V2Pal</div>
-      <div style="font-size:38px;font-weight:600;letter-spacing:0.02em;color:#E2E8F0;line-height:1.3;margin-bottom:18px;">轻盈专注的社区阅读体验</div>
-      <div style="display:inline-flex;align-items:center;gap:14px;font-size:21px;font-weight:500;color:#93C5FD;letter-spacing:0.06em;">
-        <span>今日热议</span>
-        <span style="opacity:0.4;">·</span>
-        <span>多彩主题</span>
-        <span style="opacity:0.4;">·</span>
-        <span>深色模式</span>
-        <span style="opacity:0.4;">·</span>
-        <span>桌面小组件</span>
+      <div class="mark">
+        ${brandIcon(150, true)}
+        <div class="title">V2Pal</div>
+        <div class="tagline">自在浏览，专注阅读</div>
       </div>
-    </div>
-
-    <div style="position:absolute;left:0;right:0;bottom:0;height:380px;background:linear-gradient(to bottom,rgba(5,7,14,0) 0%,rgba(5,7,14,0.72) 65%,rgba(5,7,14,0.94) 100%);pointer-events:none;z-index:15;"></div>`
-  );
+    </div>`);
 }
 
 // 2. Wide 21:9 Header / Search (3840x1646 @ 2x => 1920x823 CSS)
@@ -160,7 +159,7 @@ function buildSearch3840x1646() {
     <!-- Apple 21:9 Art Safe Area -->
     <div style="position:absolute;left:549px;top:247px;width:822px;height:330px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:20;">
       <div style="display:flex;align-items:center;gap:22px;margin-bottom:22px;">
-        <img src="${A.iconDark1}" style="width:94px;height:94px;border-radius:23px;box-shadow:0 16px 36px rgba(15,23,42,0.22);display:block;"/>
+        <img src="${A.icon}" style="width:94px;height:94px;border-radius:23px;box-shadow:0 16px 36px rgba(15,23,42,0.22);display:block;"/>
         <div style="font-size:76px;font-weight:800;letter-spacing:-0.03em;color:#0A0F1E;line-height:1;">V2Pal</div>
       </div>
       <div style="font-size:48px;font-weight:800;letter-spacing:-0.02em;color:#0F172A;line-height:1.18;margin-bottom:14px;">发现好内容，畅享纯粹阅读</div>
@@ -179,68 +178,48 @@ function buildSearch3840x1646() {
   );
 }
 
-// 3. 3:2 Search Results (3840x2560 @ 2x => 1920x1280 CSS)
-//    Apple Art Safe Area: 2168x1030 @ (836, 765) => 1084x515 @ (418, 382.5) CSS
+// Search safe area: (418, 382.5), 1084 × 515. Only the device ends extend beyond it.
 function buildSearch3840x2560() {
-  const W = 1920;
-  const H = 1280;
-  return docShell(
-    W,
-    H,
-    'background: linear-gradient(140deg, #F8FAFF 0%, #EEF3FE 50%, #E1EBFC 100%);',
-    `
-    <div class="orb" style="width:900px;height:900px;left:-180px;top:-220px;background:radial-gradient(circle,rgba(56,189,248,0.16),transparent 68%);"></div>
-    <div class="orb" style="width:940px;height:940px;right:-160px;bottom:-220px;background:radial-gradient(circle,rgba(99,102,241,0.16),transparent 68%);"></div>
-    <div class="orb" style="width:680px;height:680px;left:540px;bottom:-200px;background:radial-gradient(circle,rgba(251,146,60,0.12),transparent 68%);"></div>
-
-    <div style="position:absolute;left:64px;top:86px;transform:rotate(-3.5deg);z-index:6;opacity:0.92;">
-      ${widgetCard({ src: A.wNode, w: 468, radius: 28 })}
-    </div>
-    <div style="position:absolute;left:120px;bottom:76px;transform:rotate(2.2deg);z-index:6;opacity:0.94;">
-      ${widgetCard({ src: A.wHot, w: 492, radius: 28 })}
-    </div>
-    <div style="position:absolute;right:56px;top:66px;transform:rotate(4deg);z-index:6;opacity:0.94;">
-      ${widgetCard({ src: A.wPoster, w: 472, radius: 28 })}
-    </div>
-    <div style="position:absolute;right:48px;bottom:-92px;transform:rotate(-2.4deg);z-index:7;opacity:0.90;">
-      ${phoneCard({ src: A.duoSplit, w: 540, h: 386, radius: 28, pad: 8 })}
-    </div>
-
-    <!-- Apple 3:2 Art Safe Area -->
-    <div style="position:absolute;left:418px;top:383px;width:1084px;height:515px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;z-index:20;">
-      <div style="width:520px;display:flex;flex-direction:column;align-items:flex-start;">
-        <div style="display:flex;align-items:center;gap:20px;margin-bottom:26px;">
-          <img src="${A.iconDark1}" style="width:96px;height:96px;border-radius:24px;box-shadow:0 18px 40px rgba(15,23,42,0.22);display:block;"/>
-          <div>
-            <div style="font-size:66px;font-weight:800;letter-spacing:-0.03em;color:#0A0F1E;line-height:1;">V2Pal</div>
-            <div style="font-size:18px;font-weight:600;color:#0284C7;letter-spacing:0.06em;margin-top:6px;">纯粹专注的社区阅读</div>
-          </div>
-        </div>
-        <div style="font-size:58px;font-weight:800;letter-spacing:-0.025em;color:#0B1221;line-height:1.18;margin-bottom:20px;">
-          发现好内容<br/>畅享纯粹阅读
-        </div>
-        <div style="font-size:22px;font-weight:500;color:#475569;line-height:1.5;margin-bottom:22px;">
-          精选今日热议、自由定制频道与多彩主题<br/>原生深色模式搭配桌面小组件
-        </div>
-        <div style="display:inline-flex;align-items:center;gap:12px;padding:10px 16px;border-radius:18px;background:rgba(255,255,255,0.82);border:1px solid rgba(255,255,255,0.95);box-shadow:0 10px 26px rgba(15,23,42,0.07);">
-          <img src="${A.iconDark1}" style="width:36px;height:36px;border-radius:9px;"/>
-          <img src="${A.iconDark2}" style="width:36px;height:36px;border-radius:9px;"/>
-          <img src="${A.iconLight1}" style="width:36px;height:36px;border-radius:9px;"/>
-          <img src="${A.iconLight2}" style="width:36px;height:36px;border-radius:9px;"/>
-          <span style="font-size:15px;font-weight:600;color:#334155;margin-left:4px;">多款主题与图标</span>
-        </div>
+  return docShell(1920, 1280, `background:url('${A.ice}') center/cover;`, `
+    <style>
+      .group {position:absolute;left:418px;top:382.5px;width:1084px;height:515px}
+      .copy {
+        position:absolute;left:35px;top:50%;transform:translateY(-50%);color:#071c46;
+        font-weight:750;font-size:57px;line-height:1.25;letter-spacing:-.04em;
+      }
+      .brand {
+        display:flex;align-items:center;gap:16px;font-size:54px;line-height:1;
+        letter-spacing:-.052em;margin-bottom:34px;-webkit-text-stroke:1px
+      }
+      .headline {font-size:77px;line-height:1.2;margin-bottom:8px}
+      .blue {background:linear-gradient(115deg,#006ae7,#1a48ee 66%,#6344ef);
+        background-clip:text;color:transparent;letter-spacing:-.055em}
+      .device {
+        position:absolute; border-radius:16% / 7.6%; padding:10px;
+        background:linear-gradient(122deg,#b3bccd,#f5f8ff 10%,#5f7194 27%,#dae6fb 50%,#495778 80%,#e7f4ff);
+        box-shadow:inset 0 0 0 1px #667599, inset 0 0 0 3px #ffffff90,
+          inset 0 0 0 9px #0b0e16, 0 36px 53px -12px #1d519650,0 12px 15px -7px #1b345b44;
+      }
+      .device img {display:block;width:100%;border-radius:14% / 6.7%;box-shadow:0 0 0 2px #080a10}
+      .rear {left:749px;top:-45px;width:283px;transform:rotate(9deg)}
+      .front {left:544px;top:-94px;width:332px;transform:rotate(-6deg)}
+      .story {
+        position:absolute;left:493px;top:315px;width:342px;transform:rotate(-3deg);
+        padding:5px;background:linear-gradient(150deg,#fff,#ffffff82);
+        border-radius:25px;box-shadow:0 22px 42px -8px #0a316c66,0 4px 8px #14295026;
+      }
+      .story img {display:block;width:100%;border-radius:20px}
+    </style>
+    <div class="group">
+      <div class="copy">
+        <div class="brand">${brandIcon(75, false)}V2Pal</div>
+        <div class="headline">探索 <span class="blue">V2EX</span></div>
+        <div>发现有趣的讨论</div>
       </div>
-
-      <div style="position:relative;width:496px;height:515px;">
-        <div style="position:absolute;right:6px;top:36px;transform:rotate(5deg);z-index:8;">
-          ${phoneCard({ src: A.homeDark, w: 236, h: 498, radius: 36, pad: 8, screenBg: '#1A1A1B' })}
-        </div>
-        <div style="position:absolute;left:36px;top:6px;transform:rotate(-3.5deg);z-index:12;">
-          ${phoneCard({ src: A.homeLight, w: 256, h: 540, radius: 38, pad: 9 })}
-        </div>
-      </div>
-    </div>`
-  );
+      <div class="device rear"><img src="${A.homeDark}"></div>
+      <div class="device front"><img src="${A.homeLight}"></div>
+      <div class="story"><img src="${A.topic}"></div>
+    </div>`);
 }
 
 export function buildBanners() {
