@@ -9,7 +9,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -80,6 +79,49 @@ export default function AppearanceSettingsScreen() {
       setAccentColor(normalized);
     }
   };
+
+  const renderBooleanOptions = (
+    title: string,
+    labels: [string, string],
+    value: boolean,
+    onChange: (enabled: boolean) => void,
+  ) => (
+    <>
+      <Text style={[typography.metadata, { color: colors.textSecondary }]}>{title}</Text>
+      <View style={styles.optionRow}>
+        {labels.map((label, index) => {
+          const enabled = index === 0;
+          const active = value === enabled;
+          return (
+            <Pressable
+              key={label}
+              accessibilityRole="button"
+              accessibilityLabel={title + '，' + label}
+              accessibilityState={{ selected: active }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onChange(enabled);
+              }}
+              style={[
+                styles.optionPill,
+                { backgroundColor: active ? colors.brand : colors.surface2 },
+              ]}
+            >
+              <Text
+                style={[
+                  typography.nodePill,
+                  styles.optionText,
+                  { color: active ? '#FFFFFF' : colors.textPrimary },
+                ]}
+              >
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
+  );
 
   return (
     <SafeScreen>
@@ -310,58 +352,13 @@ export default function AppearanceSettingsScreen() {
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-            <View style={styles.switchRow}>
-              <Text style={[scaledTypography.body, styles.switchLabel, { color: colors.textPrimary }]}>
-                显示今日热议
-              </Text>
-              <Switch
-                accessibilityLabel="显示今日热议"
-                value={showHotTopics}
-                onValueChange={setShowHotTopics}
-                trackColor={{ true: colors.brand }}
-              />
-            </View>
+            {renderBooleanOptions('今日热议', ['显示', '隐藏'], showHotTopics, setShowHotTopics)}
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
             {Platform.OS === 'android' && <SplitLayoutSettings />}
 
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>回复样式</Text>
-            <View style={styles.optionRow}>
-              {(
-                [
-                  { key: true, label: '引用' },
-                  { key: false, label: '平铺' },
-                ] as { key: boolean; label: string }[]
-              ).map((opt) => {
-                const active = replyQuoteMode === opt.key;
-                return (
-                  <Pressable
-                    key={opt.label}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      setReplyQuoteMode(opt.key);
-                    }}
-                    style={[
-                      styles.optionPill,
-                      {
-                        backgroundColor: active ? colors.brand : colors.surface2,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        typography.nodePill,
-                        styles.optionText,
-                        { color: active ? '#FFFFFF' : colors.textPrimary },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {renderBooleanOptions('回复样式', ['引用', '平铺'], replyQuoteMode, setReplyQuoteMode)}
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
@@ -488,14 +485,6 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  switchLabel: {
-    flex: 1,
   },
   optionRow: {
     flexDirection: 'row',
