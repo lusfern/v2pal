@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, type ColorValue } from 'react-native';
 
 import { useMyBalance } from '@/api';
+import { useCollapsedDetail } from '@/hooks/useDeviceLayout';
 import { useDuo } from '@/hooks/useDuo';
 import {
   hasMessageNotificationsEnabled,
@@ -41,10 +42,12 @@ const RefinedIonicons = {
 export default function TabsLayout() {
   const { colors } = useAppTheme();
   const { isDuo } = useDuo();
+  const collapsedDetail = useCollapsedDetail();
   const { isAuthenticated, hasWebSession } = useAuth();
   const { data: myBalance } = useMyBalance();
   const segments = useSegments();
-  const [isTabBarHidden, setIsTabBarHidden] = useState(false);
+  const [routeHidesTabs, setIsTabBarHidden] = useState(false);
+  const isTabBarHidden = routeHidesTabs || collapsedDetail;
 
   const { preferences: notifyPrefs } = useNotificationPreferences();
   const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
@@ -67,7 +70,7 @@ export default function TabsLayout() {
   if (segments[1] === '(tabs)') {
     const subSegment = segments[3];
     const shouldHide = Boolean(subSegment && !TOP_LEVEL_TAB_SEGMENTS.has(subSegment));
-    if (shouldHide !== isTabBarHidden) {
+    if (shouldHide !== routeHidesTabs) {
       setIsTabBarHidden(shouldHide);
     }
   }

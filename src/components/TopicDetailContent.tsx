@@ -67,11 +67,14 @@ import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 
 export interface TopicDetailContentProps {
   topicId: number;
-  /** Render inside the right pane of iPhone Duo split view (no Stack.Screen / outer SafeScreen). */
+  /** Render inside a split pane (no Stack.Screen / outer SafeScreen). */
   embedded?: boolean;
   /** Optional back handler when drilled down inside an embedded split pane (e.g. Nodes -> Node -> Topic). */
   onEmbeddedBack?: () => void;
   embeddedBackLabel?: string;
+  /** Hiding the button must not disable dismissal after blocking a topic. */
+  showEmbeddedBack?: boolean;
+  embeddedSinglePane?: boolean;
 }
 
 export function TopicDetailContent({
@@ -79,6 +82,8 @@ export function TopicDetailContent({
   embedded = false,
   onEmbeddedBack,
   embeddedBackLabel,
+  showEmbeddedBack = true,
+  embeddedSinglePane = false,
 }: TopicDetailContentProps) {
   const { colors, typography, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
   const { hasWebSession, webSession } = useAuth();
@@ -1350,7 +1355,7 @@ export function TopicDetailContent({
             { backgroundColor: colors.card, borderBottomColor: colors.divider },
           ]}
         >
-          {onEmbeddedBack ? (
+          {showEmbeddedBack && onEmbeddedBack ? (
             <Pressable
               hitSlop={8}
               onPress={() => {
@@ -1358,7 +1363,9 @@ export function TopicDetailContent({
                 onEmbeddedBack();
               }}
               accessibilityRole="button"
-              accessibilityLabel="返回节点列表"
+              accessibilityLabel={
+                Platform.OS === 'android' ? `返回${embeddedBackLabel || ''}` : '返回节点列表'
+              }
               style={({ pressed }) => [styles.embeddedBackBtn, pressed && { opacity: 0.65 }]}
             >
               <Ionicons name="chevron-back" size={20} color={colors.brand} />
@@ -1377,18 +1384,20 @@ export function TopicDetailContent({
             {topic?.node?.title || '主题详情'}
           </Text>
           <View style={styles.embeddedActions}>
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                router.push({ pathname: '/topic/[id]', params: { id: String(topicId) } });
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="全屏阅读"
-              style={({ pressed }) => [styles.embeddedActionBtn, pressed && { opacity: 0.65 }]}
-            >
-              <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
-            </Pressable>
+            {!embeddedSinglePane ? (
+              <Pressable
+                hitSlop={8}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push({ pathname: '/topic/[id]', params: { id: String(topicId) } });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="全屏阅读"
+                style={({ pressed }) => [styles.embeddedActionBtn, pressed && { opacity: 0.65 }]}
+              >
+                <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
             {!isTopicModerated ? (
               <Pressable
                 hitSlop={8}

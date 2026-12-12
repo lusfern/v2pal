@@ -4,6 +4,7 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 
 import { AppDrawerContent } from '@/components/AppDrawerContent';
+import { useCollapsedDetail } from '@/hooks/useDeviceLayout';
 import { useDuo } from '@/hooks/useDuo';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { onDrawerGestureEnd, onDrawerGestureStart } from '@/utils/drawerGestureGuard';
@@ -13,6 +14,7 @@ const TOP_LEVEL_TAB_PATHS = new Set(['/', '/nodes', '/me', '/search']);
 export default function DrawerLayout() {
   const { colors } = useAppTheme();
   const { isDuo } = useDuo();
+  const collapsedDetail = useCollapsedDetail();
   const pathname = usePathname();
   const isTopLevelTab = TOP_LEVEL_TAB_PATHS.has(pathname);
 
@@ -31,7 +33,7 @@ export default function DrawerLayout() {
         sceneStyle: isDuo ? { backgroundColor: colors.card } : undefined,
         drawerPosition: 'left',
         drawerType: 'front',
-        swipeEnabled: isTopLevelTab,
+        swipeEnabled: isTopLevelTab && !collapsedDetail,
         swipeEdgeWidth: 64,
         swipeMinDistance: 36,
         overlayColor: 'rgba(0, 0, 0, 0.35)',

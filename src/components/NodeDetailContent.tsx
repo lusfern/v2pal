@@ -39,8 +39,9 @@ import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets';
 export interface NodeDetailContentProps {
   nodeName: string;
   widgetSync?: string;
-  /** Render inside the right pane of iPhone Duo split view (no Stack.Screen / outer SafeScreen). */
+  /** Render inside a split pane (no Stack.Screen / outer SafeScreen). */
   embedded?: boolean;
+  onEmbeddedBack?: () => void;
   /** Optional handler to open a topic inline inside the right split pane. */
   onOpenTopic?: (topic: TopicSummary, nodeTitle: string) => void;
   selectedTopicId?: number | null;
@@ -50,6 +51,7 @@ export function NodeDetailContent({
   nodeName,
   widgetSync,
   embedded = false,
+  onEmbeddedBack,
   onOpenTopic,
   selectedTopicId = null,
 }: NodeDetailContentProps) {
@@ -279,6 +281,17 @@ export function NodeDetailContent({
             { backgroundColor: colors.card, borderBottomColor: colors.divider },
           ]}
         >
+          {onEmbeddedBack ? (
+            <Pressable
+              hitSlop={8}
+              onPress={onEmbeddedBack}
+              accessibilityRole="button"
+              accessibilityLabel="返回节点列表"
+              style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.65 }]}
+            >
+              <Ionicons name="chevron-back" size={22} color={colors.brand} />
+            </Pressable>
+          ) : null}
           <Text
             style={[typography.navTitle, styles.embeddedTitle, { color: colors.textPrimary }]}
             numberOfLines={1}
@@ -310,15 +323,17 @@ export function NodeDetailContent({
                 />
               )}
             </Pressable>
-            <Pressable
-              hitSlop={8}
-              onPress={handleExpandFullScreen}
-              accessibilityRole="button"
-              accessibilityLabel="全屏查看节点"
-              style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.65 }]}
-            >
-              <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
-            </Pressable>
+            {!onEmbeddedBack ? (
+              <Pressable
+                hitSlop={8}
+                onPress={handleExpandFullScreen}
+                accessibilityRole="button"
+                accessibilityLabel="全屏查看节点"
+                style={({ pressed }) => [styles.headerIconBtn, pressed && { opacity: 0.65 }]}
+              >
+                <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
           </View>
         </View>
         {listBody}

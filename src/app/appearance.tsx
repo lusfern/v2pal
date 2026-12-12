@@ -16,6 +16,7 @@ import {
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SplitLayoutSettings } from '@/components/SplitLayoutSettings';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { AmbientBrandGlow } from '@/components/OnboardingMotion';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -305,6 +306,8 @@ export default function AppearanceSettingsScreen() {
             </View>
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            {Platform.OS === 'android' && <SplitLayoutSettings />}
 
             <Text style={[typography.metadata, { color: colors.textSecondary }]}>回复样式</Text>
             <View style={styles.optionRow}>

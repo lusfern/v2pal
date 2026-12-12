@@ -10,7 +10,7 @@ import React, {
 } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { useDuo } from '@/hooks/useDuo';
+import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
 import { useAuth } from '@/store/AuthProvider';
 import {
   deletePrefItem,
@@ -110,13 +110,13 @@ async function loadDevicePrefWithLegacyMigration(
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
-  const { isDuo } = useDuo();
-  const defaultViewMode: ViewMode = isDuo ? 'classic' : 'card';
+  const defaultViewMode = useDefaultViewMode();
   const { accountKey, isHydrated: isAuthHydrated } = useAuth();
   const [isThemeHydrated, setIsThemeHydrated] = useState(false);
   const hasHydratedRef = useRef(false);
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
-  const [viewMode, setViewModeState] = useState<ViewMode>(defaultViewMode);
+  const [preferredViewMode, setViewModeState] = useState<ViewMode | null>(null);
+  const viewMode = preferredViewMode ?? defaultViewMode;
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
@@ -151,7 +151,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
             : 'system',
         );
         setViewModeState(
-          savedView === 'card' || savedView === 'classic' ? savedView : defaultViewMode,
+          savedView === 'card' || savedView === 'classic' ? savedView : null,
         );
         setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
         setFontSizeModeState(
@@ -184,7 +184,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [accountKey, defaultViewMode, isAuthHydrated]);
+  }, [accountKey, isAuthHydrated]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);
@@ -231,13 +231,14 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
 
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
-    setViewModeState(defaultViewMode);
+    setViewModeState(null);
+    resetSplitMode();
     setReplyQuoteModeState(true);
     setFontSizeModeState('standard');
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');
     setRuntimeExternalLinkMode('in_app');
-  }, [defaultViewMode]);
+  }, []);
 
   const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
   const fontScale = FONT_SIZE_SCALE[fontSizeMode];
