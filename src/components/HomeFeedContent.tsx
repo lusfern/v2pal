@@ -39,7 +39,7 @@ export function HomeFeedContent({
   onSelectTopic,
 }: HomeFeedContentProps) {
   const isSplitPrimary = mode === 'split-primary';
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, showHotTopics } = useAppTheme();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
   const verticalBarEdge = useVerticalBarEdgeIOS();
@@ -177,7 +177,7 @@ export function HomeFeedContent({
       initialTabName={defaultTabKey}
       lazy
       windowConfig={HOME_TAB_WINDOW_CONFIG}
-      renderHeader={renderHeader}
+      renderHeader={showHotTopics ? renderHeader : undefined}
       renderTabBar={renderTabBar}
       headerBackgroundColor={colors.card}
       containerStyle={extendHotTopicsRight ? { backgroundColor: colors.card } : undefined}

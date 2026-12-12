@@ -9,6 +9,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -43,6 +44,8 @@ export default function AppearanceSettingsScreen() {
     setThemeMode,
     viewMode,
     setViewMode,
+    showHotTopics,
+    setShowHotTopics,
     replyQuoteMode,
     setReplyQuoteMode,
     fontSizeMode,
@@ -307,6 +310,20 @@ export default function AppearanceSettingsScreen() {
 
             <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
+            <View style={styles.switchRow}>
+              <Text style={[scaledTypography.body, styles.switchLabel, { color: colors.textPrimary }]}>
+                显示今日热议
+              </Text>
+              <Switch
+                accessibilityLabel="显示今日热议"
+                value={showHotTopics}
+                onValueChange={setShowHotTopics}
+                trackColor={{ true: colors.brand }}
+              />
+            </View>
+
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
             {Platform.OS === 'android' && <SplitLayoutSettings />}
 
             <Text style={[typography.metadata, { color: colors.textSecondary }]}>回复样式</Text>
@@ -471,6 +488,14 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  switchLabel: {
+    flex: 1,
   },
   optionRow: {
     flexDirection: 'row',

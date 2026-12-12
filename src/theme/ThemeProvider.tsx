@@ -54,6 +54,8 @@ interface AppThemeContextValue {
   setThemeMode: (mode: ThemeMode) => void;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
+  showHotTopics: boolean;
+  setShowHotTopics: (enabled: boolean) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
   externalLinkMode: ExternalLinkMode;
@@ -74,6 +76,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setThemeMode: () => {},
   viewMode: 'card',
   setViewMode: () => {},
+  showHotTopics: true,
+  setShowHotTopics: () => {},
   replyQuoteMode: true,
   setReplyQuoteMode: () => {},
   externalLinkMode: 'in_app',
@@ -117,6 +121,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [preferredViewMode, setViewModeState] = useState<ViewMode | null>(null);
   const viewMode = preferredViewMode ?? defaultViewMode;
+  const [showHotTopics, setShowHotTopicsState] = useState(true);
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
@@ -131,6 +136,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         const [
           savedTheme,
           savedView,
+          savedShowHotTopics,
           savedReplyQuoteMode,
           savedFontSize,
           savedAccent,
@@ -138,6 +144,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         ] = await Promise.all([
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.THEME_MODE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.VIEW_MODE, accountKey),
+          getPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.FONT_SIZE, accountKey),
           loadDevicePrefWithLegacyMigration(STORAGE_KEYS.ACCENT_COLOR, accountKey),
@@ -153,6 +160,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         setViewModeState(
           savedView === 'card' || savedView === 'classic' ? savedView : null,
         );
+        setShowHotTopicsState(savedShowHotTopics !== '0');
         setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
         setFontSizeModeState(
           savedFontSize === 'small' ||
@@ -196,6 +204,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.VIEW_MODE, mode);
   }, []);
 
+  const setShowHotTopics = useCallback((enabled: boolean) => {
+    setShowHotTopicsState(enabled);
+    void setPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS, enabled ? '1' : '0');
+  }, []);
+
   const setReplyQuoteMode = useCallback((enabled: boolean) => {
     setReplyQuoteModeState(enabled);
     void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
@@ -232,6 +245,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
     setViewModeState(null);
+    setShowHotTopicsState(true);
     resetSplitMode();
     setReplyQuoteModeState(true);
     setFontSizeModeState('standard');
@@ -266,6 +280,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setThemeMode,
       viewMode,
       setViewMode,
+      showHotTopics,
+      setShowHotTopics,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,
@@ -284,6 +300,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeMode,
     viewMode,
     setViewMode,
+    showHotTopics,
+    setShowHotTopics,
     replyQuoteMode,
     setReplyQuoteMode,
     externalLinkMode,
