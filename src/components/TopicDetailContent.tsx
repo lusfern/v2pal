@@ -12,6 +12,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -49,6 +50,7 @@ import {
   type UploadedImageItem,
   useImgurImageUpload,
 } from '@/hooks/useImgurImageUpload';
+import { useTopicMenu } from '@/hooks/useTopicMenu';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -57,6 +59,7 @@ import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 import { formatRelativeTime } from '@/utils/format';
 import {
+  type ActionOption,
   promptEulaConsent,
   promptSubmitModerationReport,
   showActionMenu,
@@ -99,6 +102,7 @@ export function TopicDetailContent({
     hideReply,
   } = useModeration();
   const { isDuo } = useDuo();
+  const { showTopicMenu, topicMenu } = useTopicMenu();
   const insets = useSafeAreaInsets();
 
   const handleLeaveTopic = useCallback(() => {
@@ -490,6 +494,7 @@ export function TopicDetailContent({
   };
 
   const handleTopicMore = () => {
+    const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
     const isSelfAuthor = Boolean(
       authorName &&
@@ -497,11 +502,26 @@ export function TopicDetailContent({
       authorName.toLowerCase() === webSession.username.toLowerCase(),
     );
 
-    const options = [
+    const options: ActionOption[] = [
+      {
+        label: '分享',
+        onPress: async () => {
+          const title = topic?.title?.trim() || undefined;
+          try {
+            await Share.share(
+              Platform.OS === 'ios'
+                ? { message: title, url: topicUrl }
+                : { title, message: title ? `${title}\n${topicUrl}` : topicUrl },
+            );
+          } catch {
+            toastError('分享失败', '请稍后重试');
+          }
+        },
+      },
       {
         label: '在浏览器中打开',
         onPress: () => {
-          void openExternalUrl(`https://www.v2ex.com/t/${topicId}`);
+          void openExternalUrl(topicUrl);
         },
       },
       {
@@ -515,7 +535,7 @@ export function TopicDetailContent({
               targetId: `#${topicId}`,
               targetTitle: topic?.title,
               authorUsername: authorName,
-              v2exUrl: `https://www.v2ex.com/t/${topicId}`,
+              v2exUrl: topicUrl,
               reason,
             });
           });
@@ -559,10 +579,10 @@ export function TopicDetailContent({
             ],
           );
         },
-      } as (typeof options)[number]);
+      });
     }
 
-    showActionMenu(topic?.title ? `主题 #${topicId}` : '更多操作', undefined, options);
+    showTopicMenu({ title: topic?.title ? `主题 #${topicId}` : '更多操作', options });
   };
 
   const handleReplyMore = (reply: Reply) => {
@@ -1349,6 +1369,7 @@ export function TopicDetailContent({
           setTimeout(() => inputRef.current?.focus(), 60);
         }}
       />
+      {topicMenu}
     </>
   );
 
