@@ -109,6 +109,11 @@ public final class V2PalCloudModule: Module {
         let database = container.privateCloudDatabase
         let record = try await self.fetch(database)
         let revision = record?.recordChangeTag ?? ""
+        // Production CloudKit Schema contract: V2PalSettings (payload + encrypted protectedKeys).
+        // Ordinary preferences belong inside the `payload` JSON and do not require Schema changes.
+        // Adding a new RecordType, top-level field, or encrypted key requires writing it in Development
+        // and deploying Schema changes to Production in CloudKit Console before TestFlight/App Store
+        // builds (enforced by scripts/check-cloudkit-schema.mjs).
         let protectedKeys = ["imgurID", "apiTokens"]
         guard let payload else {
           var result = [
