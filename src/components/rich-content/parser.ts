@@ -1,26 +1,33 @@
 import { decodeHtmlEntities, stripHtml } from '@/api';
 
 const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
+const HTML_LINKED_IMG_TAG_REGEX = /<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi;
+const HTML_ANCHOR_TAG_REGEX = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
+const HTML_ANCHOR_HREF_TEST_REGEX = /<a\b[^>]*\bhref\s*=/i;
 
 const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg)(?:[?#][^\s]*|![^\s]*)?$/i;
 
-const TRAILING_PUNCT_REGEX = /[.,;:!?)}\]>，。；：！？）】》」』]+$/;
+const TRAILING_PUNCT_REGEX = /[.,;:!?)}\]>，。；：、！？）】》」』”’]+$/;
 
 // Matches a Markdown link/image destination: either <...> or balanced single-level parentheses
 const MD_DEST_PATTERN = '(?:<[^<>\\n]+>|(?:[^()\\n]|\\([^()\\n]*\\))+)';
 
 // Matches fenced code blocks, inline code, HTML <a><img></a>, raw HTML <img>,
-// linked markdown images [![alt](img)](link), markdown images ![alt](img),
-// markdown links [text](url), bare http(s) URLs, or /go/<node> paths
+// HTML <a ...>...</a>, other raw HTML tags, linked markdown images [![alt](img)](link),
+// markdown images ![alt](img), markdown links [text](url), angle autolinks <https://...>,
+// bare http(s) URLs, or /go/<node> paths
 const PREPROCESS_REGEX = new RegExp(
   [
     '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
     '(<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*<\\/a>)',
     '(<img\\b[^>]*>)',
+    '(<a\\b[^>]*>(?:(?!<img\\b)[\\s\\S])*?<\\/a>)',
+    '(<\\/?[a-zA-Z][a-zA-Z0-9-]*(?:\\s+[^<>\\n]*)?\\/?>)',
     `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
     `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
-    `(\\[[^\\]]+\\]\\(${MD_DEST_PATTERN}\\))`,
-    '(https?:\\/\\/[^\\s<>"{}|\\\\^`[\\]，。；：、！？（）【】《》「」『』]+)',
+    `(\\[(?:\\\\.|[^\\]\\\\])+\\]\\(${MD_DEST_PATTERN}\\))`,
+    '(<https?:\\/\\/[^\\s<>]+>)',
+    '(https?:\\/\\/[^\\s<>"{}|\\\\^`[\\]，。；：、！？（）【】《》「」『』“”‘’]+)',
     '(\\/go\\/[a-zA-Z0-9_-]+)',
   ].join('|'),
   'gi',
@@ -217,6 +224,43 @@ function extractHtmlAttr(tag: string, attrName: string): string {
   return match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
 }
 
+function isValidAutolinkUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    const host = parsed.hostname;
+    return Boolean(host) && (host.includes('.') || host === 'localhost' || host.startsWith('['));
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeAutolinkUrl(url: string): string {
+  return url.replace(/ /g, '%20').replace(/</g, '%3C').replace(/>/g, '%3E');
+}
+
+function escapeMarkdownLinkText(text: string): string {
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/([\\[\]])/g, '\\$1')
+    .trim();
+}
+
+function formatMarkdownLink(label: string, url: string): string {
+  const safeUrl = sanitizeAutolinkUrl(url);
+  const trimmedLabel = label.trim();
+  if (!trimmedLabel || trimmedLabel === url || trimmedLabel === safeUrl) {
+    return `<${safeUrl}>`;
+  }
+  const safeLabel = escapeMarkdownLinkText(trimmedLabel);
+  if (!safeLabel) {
+    return `<${safeUrl}>`;
+  }
+  return `[${safeLabel}](<${safeUrl}>)`;
+}
+
 function convertHtmlImgTag(tag: string): string {
   const src = resolveUrl(extractHtmlAttr(tag, 'src'));
   if (!src || !/^https?:\/\//i.test(src)) return '';
@@ -224,12 +268,47 @@ function convertHtmlImgTag(tag: string): string {
   return formatMarkdownImage(alt, src);
 }
 
-function htmlToMarkdownWithImages(html: string): string {
-  const withMdImages = html.replace(HTML_IMG_TAG_REGEX, (tag) => {
-    const mdImg = convertHtmlImgTag(tag);
-    return mdImg ? `\n${mdImg}\n` : '';
-  });
-  return stripHtml(withMdImages);
+function convertHtmlLinkedImgTag(tag: string): string {
+  const imgTagMatch = tag.match(/<img\b[^>]*>/i);
+  const mdImage = imgTagMatch ? convertHtmlImgTag(imgTagMatch[0]) : '';
+  if (!mdImage) return '';
+
+  const href = resolveUrl(extractHtmlAttr(tag, 'href'));
+  const imgSrc = imgTagMatch ? resolveUrl(extractHtmlAttr(imgTagMatch[0], 'src')) : '';
+  if (!href || !isValidAutolinkUrl(href) || isRedundantImageLink(imgSrc, href)) {
+    return mdImage;
+  }
+  return `[${mdImage}](<${sanitizeAutolinkUrl(href)}>)`;
+}
+
+function convertHtmlAnchorTag(tag: string, innerHtml: string): string | null {
+  const href = resolveUrl(extractHtmlAttr(tag, 'href'));
+  if (!href || !isValidAutolinkUrl(href)) return null;
+  const label = stripHtml(innerHtml).trim();
+  return formatMarkdownLink(label, href);
+}
+
+function htmlToMarkdown(html: string): string {
+  const tokens: string[] = [];
+  const stash = (md: string): string => {
+    if (!md) return '';
+    const idx = tokens.length;
+    tokens.push(md);
+    return `\u0000MD_TOKEN_${idx}\u0000`;
+  };
+
+  const withTokens = html
+    .replace(HTML_LINKED_IMG_TAG_REGEX, (tag) => stash(convertHtmlLinkedImgTag(tag)))
+    .replace(HTML_IMG_TAG_REGEX, (tag) => stash(convertHtmlImgTag(tag)))
+    .replace(HTML_ANCHOR_TAG_REGEX, (tag, inner: string) => {
+      const converted = convertHtmlAnchorTag(tag, inner);
+      return converted ? stash(converted) : inner;
+    });
+
+  return stripHtml(withTokens).replace(
+    /\u0000MD_TOKEN_(\d+)\u0000/g,
+    (_, idx: string) => tokens[Number(idx)] ?? '',
+  );
 }
 
 function extractHtmlImageUris(html: string): string[] {
@@ -472,15 +551,18 @@ export function prepareMarkdownSource(
 ): string {
   const renderedImages = contentRendered ? extractHtmlImageUris(contentRendered) : [];
   const renderedImageSet = new Set(renderedImages);
+  const hasRenderedAnchors = contentRendered
+    ? HTML_ANCHOR_HREF_TEST_REGEX.test(contentRendered)
+    : false;
 
   let source = content?.trim() ?? '';
   if (contentRendered) {
     if (!source) {
-      source = htmlToMarkdownWithImages(contentRendered);
-    } else if (renderedImages.length > 0) {
+      source = htmlToMarkdown(contentRendered);
+    } else if (renderedImages.length > 0 || hasRenderedAnchors) {
       if (source === stripHtml(contentRendered)) {
-        source = htmlToMarkdownWithImages(contentRendered);
-      } else {
+        source = htmlToMarkdown(contentRendered);
+      } else if (renderedImages.length > 0) {
         const missingImages = renderedImages.filter((uri) => !sourceContainsImageUri(source, uri));
         if (missingImages.length > 0) {
           source = `${source}\n\n${missingImages.map((uri) => `![](${uri})`).join('\n\n')}`;
@@ -500,33 +582,32 @@ export function prepareMarkdownSource(
       codeSegment?: string,
       htmlLinkedImg?: string,
       htmlImg?: string,
+      htmlAnchor?: string,
+      htmlTag?: string,
       linkedMdImg?: string,
       mdImg?: string,
       mdLink?: string,
+      angleAutolink?: string,
       bareUrl?: string,
       goPath?: string,
       offset?: number,
       fullStr?: string,
     ) => {
-      if (codeSegment || mdLink) {
+      if (codeSegment || htmlTag || mdLink || angleAutolink) {
         return fullMatch;
       }
 
       if (htmlLinkedImg) {
-        const imgTagMatch = htmlLinkedImg.match(/<img\b[^>]*>/i);
-        const mdImage = imgTagMatch ? convertHtmlImgTag(imgTagMatch[0]) : '';
-        if (!mdImage) return fullMatch;
-
-        const href = resolveUrl(extractHtmlAttr(htmlLinkedImg, 'href'));
-        const imgSrc = imgTagMatch ? resolveUrl(extractHtmlAttr(imgTagMatch[0], 'src')) : '';
-        if (!href || isRedundantImageLink(imgSrc, href)) {
-          return mdImage;
-        }
-        return `[${mdImage}](${href})`;
+        return convertHtmlLinkedImgTag(htmlLinkedImg) || fullMatch;
       }
 
       if (htmlImg) {
         return convertHtmlImgTag(htmlImg) || fullMatch;
+      }
+
+      if (htmlAnchor) {
+        const inner = htmlAnchor.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '');
+        return convertHtmlAnchorTag(htmlAnchor, inner) ?? fullMatch;
       }
 
       if (linkedMdImg) {
@@ -555,6 +636,9 @@ export function prepareMarkdownSource(
         const { url, trailing } = stripTrailingPunct(bareUrl);
         if (isImageUrl(url) || renderedImageSet.has(url)) {
           return `![](${url})${trailing}`;
+        }
+        if (isValidAutolinkUrl(url)) {
+          return `<${sanitizeAutolinkUrl(url)}>${trailing}`;
         }
         return fullMatch;
       }

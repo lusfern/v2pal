@@ -1,0 +1,166 @@
+// Run with node --test scripts/rich-content-parser.test.mjs (Node 24).
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+const stubs = {
+  '@/utils/format': 'export const normalizeAvatarUrl = (x) => x;',
+};
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    if (Object.hasOwn(stubs, name)) {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent(stubs[name]),
+      };
+    }
+    if (name === '@/api') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/api/parsers.ts', import.meta.url).href,
+      };
+    }
+    if (name.startsWith('@/api/')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+      };
+    }
+    return next(name, context);
+  },
+});
+
+const { prepareMarkdownSource } = await import('../src/components/rich-content/parser.ts');
+const { stripHtml } = await import('../src/api/parsers.ts');
+hooks.deregister();
+
+test('topic 1263510 API content converts CJK-adjacent bare URLs to autolinks and promotes images', () => {
+  const content = [
+    '知道这里的客户端没有一万也有八千了，但各有各的特色：',
+    '',
+    'https://i.imgur.com/OTMKXzH.png',
+    'https://i.imgur.com/ZGJs6k7.png',
+    'https://i.imgur.com/SRnIwyS.png',
+    '',
+    'github 地址：https://github.com/lusfern/v2pal',
+    'appstore 地址: https://apps.apple.com/us/app/v2pal/id6843578318',
+    '或搜索: v2pal',
+  ].join('\n');
+
+  const contentRendered = [
+    '<p><a href="https://i.imgur.com/OTMKXzH.png" target="_blank"><img src="https://i.imgur.com/OTMKXzH.png"/></a><br/>',
+    '<a href="https://i.imgur.com/ZGJs6k7.png" target="_blank"><img src="https://i.imgur.com/ZGJs6k7.png"/></a><br/>',
+    '<a href="https://i.imgur.com/SRnIwyS.png" target="_blank"><img src="https://i.imgur.com/SRnIwyS.png"/></a></p>',
+    '<p>github 地址：<a href="https://github.com/lusfern/v2pal" rel="nofollow">https://github.com/lusfern/v2pal</a><br/>',
+    'appstore 地址: <a href="https://apps.apple.com/us/app/v2pal/id6843578318" rel="nofollow">https://apps.apple.com/us/app/v2pal/id6843578318</a><br/>',
+    '或搜索: v2pal</p>',
+  ].join('\n');
+
+  const result = prepareMarkdownSource(content, contentRendered);
+
+  assert.match(result, /!\[\]\(https:\/\/i\.imgur\.com\/OTMKXzH\.png\)/);
+  assert.match(result, /!\[\]\(https:\/\/i\.imgur\.com\/ZGJs6k7\.png\)/);
+  assert.match(result, /!\[\]\(https:\/\/i\.imgur\.com\/SRnIwyS\.png\)/);
+  assert.ok(
+    result.includes('github 地址：<https://github.com/lusfern/v2pal>'),
+    `Expected autolink after Chinese colon, got:\n${result}`,
+  );
+  assert.ok(
+    result.includes('appstore 地址: <https://apps.apple.com/us/app/v2pal/id6843578318>'),
+    `Expected autolink after ASCII colon + space, got:\n${result}`,
+  );
+});
+
+test('topic 1263510 reply #68 converts comma-adjacent bare URL to autolink', () => {
+  const html =
+    '<div class="markdown_body"><p>@<a href="/member/error">error</a> #67 感谢建议<br/>' +
+    '链接现在是有识别直接能打开的，可以把有问题的帖子发我看下，<a href="https://github.com/lusfern/v2pal/issues/12" rel="nofollow">https://github.com/lusfern/v2pal/issues/12</a></p></div>';
+  const content = stripHtml(html);
+
+  const result = prepareMarkdownSource(content, html);
+  assert.ok(
+    result.includes('发我看下，<https://github.com/lusfern/v2pal/issues/12>'),
+    `Expected autolink after Chinese comma, got:\n${result}`,
+  );
+  assert.ok(
+    result.includes('@[error](<https://www.v2ex.com/member/error>)'),
+    `Expected member link to be preserved, got:\n${result}`,
+  );
+});
+
+test('handles bare URLs adjacent to CJK punctuation, quotes, balanced parens, ports, and invalid URLs', () => {
+  const input = [
+    '中文括号（https://example.com/a）结束',
+    '中文引号“https://example.com/b”结束',
+    '中文句号https://example.com/c。后面',
+    '冒号:https://example.com:8443/path?a=1&b=2#sec',
+    '维基https://en.wikipedia.org/wiki/Foo_(bar)。',
+    '无效链接 https:// 不应转换',
+    '本地开发 http://localhost:8081/test',
+  ].join('\n');
+
+  const result = prepareMarkdownSource(input);
+
+  assert.ok(result.includes('中文括号（<https://example.com/a>）结束'));
+  assert.ok(result.includes('中文引号“<https://example.com/b>”结束'));
+  assert.ok(result.includes('中文句号<https://example.com/c>。后面'));
+  assert.ok(result.includes('冒号:<https://example.com:8443/path?a=1&b=2#sec>'));
+  assert.ok(result.includes('维基<https://en.wikipedia.org/wiki/Foo_(bar)>。'));
+  assert.ok(result.includes('无效链接 https:// 不应转换'));
+  assert.ok(result.includes('本地开发 <http://localhost:8081/test>'));
+});
+
+test('preserves code segments, existing markdown links, angle autolinks, reference defs, and raw HTML attributes', () => {
+  const input = [
+    '行内代码 `https://inline.example.com` 不转换',
+    '',
+    '```ts',
+    'const url = "https://fenced.example.com";',
+    '```',
+    '',
+    '已有链接 [官网](https://example.com/docs(v1)) 保持原样',
+    '尖括号 <https://already-autolink.example.com> 保持原样',
+    '引用定义 [ref]: https://ref.example.com 不重复包裹吗?',
+    '<div data-url="https://raw-attr.example.com">块</div>',
+  ].join('\n');
+
+  const result = prepareMarkdownSource(input);
+
+  assert.ok(result.includes('`https://inline.example.com`'));
+  assert.ok(result.includes('const url = "https://fenced.example.com";'));
+  assert.ok(result.includes('[官网](https://example.com/docs(v1))'));
+  assert.ok(result.includes('<https://already-autolink.example.com>'));
+  assert.ok(!result.includes('<<https://already-autolink.example.com>>'));
+  assert.ok(result.includes('<div data-url="https://raw-attr.example.com">块</div>'));
+});
+
+test('converts raw HTML anchor tags pasted inside Markdown content', () => {
+  const input = '参考 <a href="https://example.com/guide" target="_blank">使用指南[v1]</a> 获取更多信息。';
+  const result = prepareMarkdownSource(input);
+
+  assert.equal(
+    result,
+    '参考 [使用指南\\[v1\\]](<https://example.com/guide>) 获取更多信息。',
+  );
+});
+
+test('HTML-only content (supplements / web-parsed topics & replies) preserves custom-label links, relative links, and linked images', () => {
+  const html = [
+    '<p>查看 <a href="/t/1263510">原帖地址</a> 和 <a href="/member/tester">tester</a></p>',
+    '<p>外链：<a href="https://example.com/download?q=a&amp;b=1">点击下载</a></p>',
+    '<p><a href="https://example.com/landing"><img src="https://cdn.example.com/banner.png" alt="banner"/></a></p>',
+  ].join('\n');
+
+  const content = stripHtml(html);
+  const result = prepareMarkdownSource(content, html);
+
+  assert.ok(result.includes('[原帖地址](<https://www.v2ex.com/t/1263510>)'));
+  assert.ok(result.includes('[tester](<https://www.v2ex.com/member/tester>)'));
+  assert.ok(result.includes('[点击下载](<https://example.com/download?q=a&b=1>)'));
+  assert.ok(result.includes('[![banner](https://cdn.example.com/banner.png)](https://example.com/landing)'));
+
+  // When content is omitted (web-parsed or supplement fallback)
+  const fallbackResult = prepareMarkdownSource(undefined, html);
+  assert.equal(fallbackResult, result);
+});

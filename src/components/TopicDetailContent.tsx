@@ -1210,10 +1210,13 @@ export function TopicDetailContent({
                   styles.supplementBox,
                   {
                     backgroundColor: colors.surface2,
-                    borderLeftColor: colors.brand,
                   },
                 ]}
               >
+                <View
+                  pointerEvents="none"
+                  style={[styles.supplementAccent, { backgroundColor: colors.brand }]}
+                />
                 <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                   附言 {idx + 1}
                   {sup.created || sup.createdText
@@ -2075,10 +2078,20 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   supplementBox: {
-    padding: spacing.md,
+    position: 'relative',
+    overflow: 'hidden',
+    paddingVertical: spacing.md,
+    paddingRight: spacing.md,
+    paddingLeft: spacing.md + 3,
     borderRadius: radius.md,
-    borderLeftWidth: 3,
     gap: 4,
+  },
+  supplementAccent: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 3,
   },
   appendEntryRow: {
     flexDirection: 'row',
