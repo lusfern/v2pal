@@ -18,10 +18,12 @@ import { FeedTabPanel } from '@/components/FeedTabPanel';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
+import { spacing } from '@/theme/tokens';
 import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
@@ -41,7 +43,7 @@ export function HomeFeedContent({
   onReselectHome,
 }: HomeFeedContentProps) {
   const isSplitPrimary = mode === 'split-primary';
-  const { colors, typography, showHotTopics } = useAppTheme();
+  const { colors, typography, showHotTopics, viewMode } = useAppTheme();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
   const verticalBarEdge = useVerticalBarEdgeIOS();
@@ -187,7 +189,12 @@ export function HomeFeedContent({
   const feedBody = !isLoaded ? (
     <View
       style={[styles.loadingBody, { backgroundColor: colors.canvas, marginRight: rightSafeInset }]}
-    />
+    >
+      <TopicListSkeleton
+        count={6}
+        style={viewMode === 'card' ? styles.loadingSkeletonCard : undefined}
+      />
+    </View>
   ) : (
     <Tabs.Container
       ref={tabsRef}
@@ -389,6 +396,9 @@ export function HomeFeedContent({
 const styles = StyleSheet.create({
   loadingBody: {
     flex: 1,
+  },
+  loadingSkeletonCard: {
+    paddingTop: spacing.sm,
   },
   splitContainer: {
     flex: 1,

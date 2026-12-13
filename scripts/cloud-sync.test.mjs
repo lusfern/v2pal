@@ -636,3 +636,124 @@ test('iOS 配置声明 CloudKit、后台推送和原生事件订阅', () => {
   assert.deepEqual(module.platforms, ['apple']);
   assert.ok(module.apple.appDelegateSubscribers.includes('CloudChangeSubscriber'));
 });
+
+test('发帖草稿在双设备间双向同步并支持清空，且按开关与 V2EX 账号隔离', async (t) => {
+  const cloud = server();
+  const draftKey = 'v2ex_create_topic_draft_v1::user:example';
+  const guestDraftKey = 'v2ex_create_topic_draft_v1::guest';
+  const a = await device(t, cloud, {}, user('tokenA'));
+  const b = await device(t, cloud, {}, user('tokenB'));
+  await a.on('draft');
+  await b.on('draft');
+
+  // 关闭草稿同步的设备（guest）不会上传草稿
+  const c = await device(t, cloud);
+  await c.store.setScopedPrefItem(
+    'v2ex_create_topic_draft_v1',
+    'guest',
+    '{"title":"GuestDraft","content":"local"}',
+  );
+  await c.synchronize();
+  assert.equal(cloud.field(guestDraftKey), undefined);
+
+  // 设备 A 编辑草稿，同步到设备 B 并触发 draft 刷新
+  const draftPayload = JSON.stringify({
+    title: '草稿标题',
+    content: '草稿正文',
+    node: { name: 'apple', title: 'Apple' },
+  });
+  await a.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', draftPayload);
+  await a.synchronize();
+  assert.equal(cloud.field(draftKey), draftPayload);
+
+  b.refreshed.length = 0;
+  await b.synchronize();
+  assert.equal(b.raw.get(draftKey), draftPayload);
+  assert.ok(b.refreshed.includes('draft'));
+
+  // 设备 B 发布或放弃草稿（写入空字符串）后，同步清空设备 A
+  await b.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
+  await b.synchronize();
+  assert.equal(cloud.field(draftKey), '');
+
+  a.refreshed.length = 0;
+  await a.synchronize();
+  assert.equal(a.raw.get(draftKey), '');
+  assert.ok(a.refreshed.includes('draft'));
+});
+
+test('未开启草稿同步时写入保留时间戳不被云端旧空值覆盖，清空未同步草稿也不误删云端', async (t) => {
+  const cloud = server();
+  const key = 'v2ex_create_topic_draft_v1::user:example';
+  const a = await device(t, cloud, {}, user('tokenA'));
+  await a.on('draft');
+  await a.store.setScopedPrefItem(
+    'v2ex_create_topic_draft_v1',
+    'user:example',
+    '{"title":"Old","content":"body"}',
+  );
+  await a.synchronize();
+  await a.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
+  await a.synchronize();
+  const cloudAt = JSON.parse(cloud.payload).fields[key].at;
+
+  // 设备 B 在 draft 关闭期间新建草稿，随后开启 draft，不应被云端更早的空草稿覆盖
+  t.mock.method(Date, 'now', () => cloudAt + 100);
+  const b = await device(t, cloud, {}, user('tokenB'));
+  const localDraft = JSON.stringify({ title: 'LocalNew', content: 'keep me' });
+  await b.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', localDraft);
+  await b.on('draft');
+  assert.equal(b.raw.get(key), localDraft);
+  assert.equal(cloud.field(key), localDraft);
+
+  // 设备 C 在 draft 关闭期间写过未同步草稿后又清空，再开启 draft 不能把云端已有草稿清空
+  const c = await device(t, cloud, {}, user('tokenC'));
+  await c.store.setScopedPrefItem(
+    'v2ex_create_topic_draft_v1',
+    'user:example',
+    '{"title":"Temp","content":"1"}',
+  );
+  await c.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
+  await c.on('draft');
+  assert.equal(cloud.field(key), localDraft);
+  assert.equal(c.raw.get(key), localDraft);
+});
+
+test('升级前的无时间戳本地旧草稿首次合并不会被云端空草稿擦除', async (t) => {
+  const cloud = server();
+  const key = 'v2ex_create_topic_draft_v1::user:example';
+  const a = await device(t, cloud, {}, user('tokenA'));
+  await a.on('draft');
+  await a.store.setScopedPrefItem(
+    'v2ex_create_topic_draft_v1',
+    'user:example',
+    '{"title":"Temp","content":"x"}',
+  );
+  await a.synchronize();
+  await a.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
+  await a.synchronize();
+  assert.equal(cloud.field(key), '');
+
+  const legacyDraft = JSON.stringify({ title: 'LegacyDraft', content: 'from old version' });
+  const b = await device(t, cloud, { [key]: legacyDraft }, user('tokenB'));
+  await b.on('draft');
+  assert.equal(b.raw.get(key), legacyDraft);
+  assert.equal(cloud.field(key), legacyDraft);
+});
+
+test('已同步草稿在暂停期间被清空，重新开启后能同步清空云端草稿', async (t) => {
+  const cloud = server();
+  const key = 'v2ex_create_topic_draft_v1::user:example';
+  const a = await device(t, cloud, {}, user('tokenA'));
+  await a.on('draft');
+  const draft = JSON.stringify({ title: 'Synced', content: 'hello' });
+  await a.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', draft);
+  await a.synchronize();
+  assert.equal(cloud.field(key), draft);
+
+  await a.configure('draft', false);
+  await a.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
+  await a.on('draft');
+  assert.equal(cloud.field(key), '');
+  assert.equal(a.raw.get(key), '');
+});

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 export type Group =
-  'appearance' | 'tabs' | 'history' | 'nodes' | 'search' | 'font' | 'imgur' | 'token';
+  'appearance' | 'tabs' | 'history' | 'nodes' | 'draft' | 'search' | 'font' | 'imgur' | 'token';
 const listeners = new Set<() => void>();
 const versions = new Map<Group, number>();
 const subscribe = (listener: () => void) => {

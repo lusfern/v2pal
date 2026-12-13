@@ -13,6 +13,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { MemberProfileContent } from '@/components/MemberProfileContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
@@ -208,17 +209,17 @@ export default function MeScreen() {
             />
           )}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              {!isHistoryLoaded ? (
-                <EmptyState loading title="正在加载浏览历史..." />
-              ) : (
+            !isHistoryLoaded ? (
+              <TopicListSkeleton count={4} showPreview={false} />
+            ) : (
+              <View style={styles.emptyWrap}>
                 <EmptyState
                   icon="time-outline"
                   title="暂无浏览历史"
                   description="浏览过的主题会自动保存在本地，未登录也可随时回看"
                 />
-              )}
-            </View>
+              </View>
+            )
           }
           ListFooterComponent={
             <ListFooter

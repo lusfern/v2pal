@@ -19,6 +19,7 @@ import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
@@ -79,6 +80,7 @@ export function NodeDetailContent({
 
   const {
     data,
+    isPending,
     isLoading,
     isRefetching,
     isFetchingNextPage,
@@ -214,17 +216,9 @@ export function NodeDetailContent({
     </View>
   ) : null;
 
-  const listBody = isLoading ? (
-    <EmptyState loading title="正在加载节点主题..." />
-  ) : error && topics.length === 0 ? (
-    <EmptyState
-      icon="cloud-offline-outline"
-      title="加载节点失败"
-      description={error instanceof Error ? error.message : '请稍后重试'}
-      actionLabel="重试"
-      onAction={() => void refetch()}
-    />
-  ) : (
+  const showTopicsSkeleton = (Boolean(nodeName) && (isPending || isLoading)) || isRefetching;
+
+  const listBody = (
     <LegendList
       ref={listRef}
       data={topics}
@@ -252,7 +246,24 @@ export function NodeDetailContent({
         }
       }}
       onEndReachedThreshold={1.2}
-      ListEmptyComponent={<EmptyState icon="albums-outline" title="该节点暂无主题" />}
+      ListEmptyComponent={
+        showTopicsSkeleton ? (
+          <TopicListSkeleton
+            count={6}
+            style={viewMode === 'card' && !headerComponent ? styles.skeletonTopPad : undefined}
+          />
+        ) : error ? (
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="加载节点失败"
+            description={error instanceof Error ? error.message : '请稍后重试'}
+            actionLabel="重试"
+            onAction={() => void refetch()}
+          />
+        ) : (
+          <EmptyState icon="albums-outline" title="该节点暂无主题" />
+        )
+      }
       ListFooterComponent={
         <ListFooter
           isLoadingMore={isFetchingNextPage}
@@ -409,5 +420,8 @@ const styles = StyleSheet.create({
   },
   classicListContent: {
     paddingBottom: spacing.xl,
+  },
+  skeletonTopPad: {
+    paddingTop: spacing.sm,
   },
 });

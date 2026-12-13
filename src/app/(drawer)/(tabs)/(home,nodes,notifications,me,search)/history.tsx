@@ -11,6 +11,7 @@ import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -133,7 +134,7 @@ export default function BrowsingHistoryScreen() {
         )}
         ListEmptyComponent={
           !isLoaded ? (
-            <EmptyState loading title="正在加载浏览历史..." />
+            <TopicListSkeleton count={6} showPreview={false} />
           ) : (
             <EmptyState
               icon="time-outline"

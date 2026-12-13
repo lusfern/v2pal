@@ -25,6 +25,7 @@ const options: [Group, string][] = [
   ['tabs', '首页标签配置'],
   ['history', '浏览历史'],
   ['nodes', '最近发帖节点'],
+  ['draft', '发帖草稿'],
   ['search', '搜索历史'],
   ['font', '字体大小'],
   ['imgur', '图床 ID（Imgur）'],
@@ -151,7 +152,7 @@ export default function CloudScreen() {
               ))}
             </View>
             <Text style={hint}>
-              首页标签、最近发帖节点和搜索历史按 V2EX
+              首页标签、最近发帖节点、发帖草稿和搜索历史按 V2EX
               账号分别同步。浏览历史由各账号共享，删除和清空操作也会同步。Cookie
               和屏蔽记录不会上传。
             </Text>

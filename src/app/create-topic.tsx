@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
@@ -7,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -44,7 +44,7 @@ import {
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
-import { getScopedPrefItem, scopedPrefKey, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import {
@@ -122,6 +122,43 @@ function parseRecentNodes(raw: string | null): NodeOption[] {
   }
 }
 
+function normalizeDraftNode(node?: Partial<NodeOption> | null): NodeOption | null {
+  const name = typeof node?.name === 'string' ? node.name.trim() : '';
+  if (!name) return null;
+  const title = typeof node?.title === 'string' && node.title.trim() ? node.title.trim() : name;
+  return { name, title };
+}
+
+function serializeDraft(title: string, content: string, node: NodeOption | null): string {
+  if (title.trim().length === 0 && content.trim().length === 0) return '';
+  const normalizedNode = normalizeDraftNode(node);
+  const payload: StoredDraft = normalizedNode
+    ? { title, content, node: normalizedNode }
+    : { title, content };
+  return JSON.stringify(payload);
+}
+
+function parseStoredDraft(
+  raw: string | null,
+): { title: string; content: string; node: NodeOption | null } | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as StoredDraft;
+    const savedTitle = typeof candidate.title === 'string' ? candidate.title : '';
+    const savedContent = typeof candidate.content === 'string' ? candidate.content : '';
+    if (savedTitle.trim().length === 0 && savedContent.trim().length === 0) return null;
+    return {
+      title: savedTitle,
+      content: savedContent,
+      node: normalizeDraftNode(candidate.node),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function CreateTopicScreen() {
   const { colors } = useAppTheme();
   const { hasWebSession, accountKey } = useAuth();
@@ -139,7 +176,7 @@ export default function CreateTopicScreen() {
   const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [linkInitialLabel, setLinkInitialLabel] = useState('');
   const [nodeSearch, setNodeSearch] = useState('');
-  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftBannerMode, setDraftBannerMode] = useState<'restored' | 'synced' | null>(null);
   const [historyFlags, setHistoryFlags] = useState({ canUndo: false, canRedo: false });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -152,6 +189,9 @@ export default function CreateTopicScreen() {
   const bodyInputRef = useRef<TextInputInstance | null>(null);
   const bodySelectionRef = useRef<EditorSelection | null>(null);
   const draftHydratedRef = useRef(false);
+  const lastPersistedDraftRef = useRef('');
+  const draftDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipDraftPersistRef = useRef(false);
   const historyRef = useRef<EditorHistoryState>({ entries: [''], index: 0 });
   const lastTypedAtRef = useRef(0);
   const latestStateRef = useRef({ title, content, selectedNode });
@@ -159,11 +199,6 @@ export default function CreateTopicScreen() {
   useEffect(() => {
     latestStateRef.current = { title, content, selectedNode };
   }, [title, content, selectedNode]);
-
-  const draftStorageKey = useMemo(
-    () => scopedPrefKey(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey),
-    [accountKey],
-  );
 
   const syncHistoryFlags = useCallback(() => {
     const { entries, index } = historyRef.current;
@@ -212,10 +247,15 @@ export default function CreateTopicScreen() {
     [syncHistoryFlags],
   );
 
-  const cloudRevision = useCloudRevision('nodes');
+  const nodesCloudRevision = useCloudRevision('nodes');
+  const draftCloudRevision = useCloudRevision('draft');
+  const latestDraftCloudRevisionRef = useRef(draftCloudRevision);
+  const appliedDraftCloudRevisionRef = useRef(draftCloudRevision);
+  latestDraftCloudRevisionRef.current = draftCloudRevision;
 
   // Load local draft once per account
   useEffect(() => {
+    skipDraftPersistRef.current = false;
     if (!hasWebSession) {
       draftHydratedRef.current = false;
       return;
@@ -226,28 +266,25 @@ export default function CreateTopicScreen() {
 
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(draftStorageKey);
+        let revisionAtRead = latestDraftCloudRevisionRef.current;
+        let raw = await getScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey);
         if (!active) return;
-        if (raw) {
-          const parsed = JSON.parse(raw) as StoredDraft;
-          const savedTitle = typeof parsed.title === 'string' ? parsed.title : '';
-          const savedContent = typeof parsed.content === 'string' ? parsed.content : '';
-          const savedNodeName =
-            typeof parsed.node?.name === 'string' ? parsed.node.name.trim() : '';
-          const savedNodeTitle =
-            typeof parsed.node?.title === 'string' && parsed.node.title.trim()
-              ? parsed.node.title.trim()
-              : savedNodeName;
-
-          if (savedTitle.length > 0 || savedContent.length > 0) {
-            setTitle(savedTitle);
-            setContent(savedContent);
-            resetHistory(savedContent);
-            setDraftRestored(true);
-            if (savedNodeName) {
-              setSelectedNode({ name: savedNodeName, title: savedNodeTitle });
-            }
-          }
+        if (latestDraftCloudRevisionRef.current !== revisionAtRead) {
+          revisionAtRead = latestDraftCloudRevisionRef.current;
+          raw = await getScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey);
+          if (!active) return;
+        }
+        appliedDraftCloudRevisionRef.current = revisionAtRead;
+        const parsed = parseStoredDraft(raw);
+        if (parsed) {
+          lastPersistedDraftRef.current = serializeDraft(parsed.title, parsed.content, parsed.node);
+          setTitle(parsed.title);
+          setContent(parsed.content);
+          setSelectedNode(parsed.node);
+          resetHistory(parsed.content);
+          setDraftBannerMode('restored');
+        } else {
+          lastPersistedDraftRef.current = '';
         }
       } catch {
         // Ignore malformed local draft
@@ -261,47 +298,123 @@ export default function CreateTopicScreen() {
     return () => {
       active = false;
     };
-  }, [draftStorageKey, hasWebSession, resetHistory]);
+  }, [accountKey, hasWebSession, resetHistory]);
+
+  // Apply incoming iCloud draft updates if there are no unpersisted local edits
+  useEffect(() => {
+    if (
+      !hasWebSession ||
+      !draftHydratedRef.current ||
+      skipDraftPersistRef.current ||
+      submittingRef.current ||
+      draftCloudRevision <= appliedDraftCloudRevisionRef.current
+    ) {
+      return;
+    }
+
+    let active = true;
+    appliedDraftCloudRevisionRef.current = draftCloudRevision;
+
+    (async () => {
+      const raw = await getScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey);
+      if (!active || skipDraftPersistRef.current || submittingRef.current) return;
+      const parsed = parseStoredDraft(raw);
+      const incomingCanonical = parsed
+        ? serializeDraft(parsed.title, parsed.content, parsed.node)
+        : '';
+      if (incomingCanonical === lastPersistedDraftRef.current) return;
+
+      const latest = latestStateRef.current;
+      if (
+        serializeDraft(latest.title, latest.content, latest.selectedNode) !==
+        lastPersistedDraftRef.current
+      ) {
+        return;
+      }
+
+      if (draftDebounceTimerRef.current) {
+        clearTimeout(draftDebounceTimerRef.current);
+        draftDebounceTimerRef.current = null;
+      }
+      lastPersistedDraftRef.current = incomingCanonical;
+      if (parsed) {
+        setTitle(parsed.title);
+        setContent(parsed.content);
+        setSelectedNode(parsed.node);
+        resetHistory(parsed.content);
+        setDraftBannerMode('synced');
+      } else {
+        setTitle('');
+        setContent('');
+        setSelectedNode(null);
+        setUploadedImages([]);
+        bodySelectionRef.current = { start: 0, end: 0 };
+        resetHistory('');
+        setDraftBannerMode(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [accountKey, draftCloudRevision, hasWebSession, resetHistory]);
 
   // Debounced local auto-save of draft
   useEffect(() => {
-    if (!hasWebSession || !draftHydratedRef.current) return;
+    if (!hasWebSession || !draftHydratedRef.current || skipDraftPersistRef.current) return;
+    const nextCanonical = serializeDraft(title, content, selectedNode);
+    if (nextCanonical === lastPersistedDraftRef.current) return;
 
     const timer = setTimeout(() => {
-      if (title.trim().length === 0 && content.trim().length === 0) {
-        void AsyncStorage.removeItem(draftStorageKey).catch(() => {});
-        return;
-      }
-      const payload: StoredDraft = {
-        title,
-        content,
-        node: selectedNode ?? undefined,
-      };
-      void AsyncStorage.setItem(draftStorageKey, JSON.stringify(payload)).catch(() => {});
+      draftDebounceTimerRef.current = null;
+      if (skipDraftPersistRef.current) return;
+      lastPersistedDraftRef.current = nextCanonical;
+      void setScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey, nextCanonical);
     }, DRAFT_SAVE_DEBOUNCE_MS);
+    draftDebounceTimerRef.current = timer;
 
-    return () => clearTimeout(timer);
-  }, [content, draftStorageKey, hasWebSession, selectedNode, title]);
+    return () => {
+      clearTimeout(timer);
+      if (draftDebounceTimerRef.current === timer) {
+        draftDebounceTimerRef.current = null;
+      }
+    };
+  }, [accountKey, content, hasWebSession, selectedNode, title]);
 
   const saveDraftNow = useCallback(async () => {
-    const latest = latestStateRef.current;
-    if (latest.title.trim().length === 0 && latest.content.trim().length === 0) {
-      await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
-      return;
+    if (draftDebounceTimerRef.current) {
+      clearTimeout(draftDebounceTimerRef.current);
+      draftDebounceTimerRef.current = null;
     }
-    await AsyncStorage.setItem(
-      draftStorageKey,
-      JSON.stringify({
-        title: latest.title,
-        content: latest.content,
-        node: latest.selectedNode ?? undefined,
-      }),
-    ).catch(() => {});
-  }, [draftStorageKey]);
+    if (!hasWebSession || !draftHydratedRef.current || skipDraftPersistRef.current) return;
+    const latest = latestStateRef.current;
+    const nextCanonical = serializeDraft(latest.title, latest.content, latest.selectedNode);
+    if (nextCanonical === lastPersistedDraftRef.current) return;
+    lastPersistedDraftRef.current = nextCanonical;
+    await setScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey, nextCanonical);
+  }, [accountKey, hasWebSession]);
 
   const clearDraftNow = useCallback(async () => {
-    await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
-  }, [draftStorageKey]);
+    if (draftDebounceTimerRef.current) {
+      clearTimeout(draftDebounceTimerRef.current);
+      draftDebounceTimerRef.current = null;
+    }
+    if (lastPersistedDraftRef.current === '') return;
+    lastPersistedDraftRef.current = '';
+    await setScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey, '');
+  }, [accountKey]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        void saveDraftNow();
+      }
+    });
+    return () => {
+      sub.remove();
+      void saveDraftNow();
+    };
+  }, [saveDraftNow]);
 
   useEffect(() => {
     let active = true;
@@ -316,7 +429,7 @@ export default function CreateTopicScreen() {
     return () => {
       active = false;
     };
-  }, [accountKey, cloudRevision]);
+  }, [accountKey, nodesCloudRevision]);
 
   const recordRecentNode = useCallback(
     (node: NodeOption) => {
@@ -554,7 +667,7 @@ export default function CreateTopicScreen() {
     setContent('');
     setSelectedNode(null);
     setUploadedImages([]);
-    setDraftRestored(false);
+    setDraftBannerMode(null);
     resetHistory('');
     bodySelectionRef.current = { start: 0, end: 0 };
     void clearDraftNow();
@@ -584,6 +697,7 @@ export default function CreateTopicScreen() {
           text: '保留草稿并关闭',
           onPress: () => {
             void saveDraftNow().finally(() => {
+              skipDraftPersistRef.current = true;
               router.back();
             });
           },
@@ -592,6 +706,7 @@ export default function CreateTopicScreen() {
           text: '放弃草稿',
           style: 'destructive',
           onPress: () => {
+            skipDraftPersistRef.current = true;
             void clearDraftNow().finally(() => {
               router.back();
             });
@@ -618,6 +733,7 @@ export default function CreateTopicScreen() {
         syntax: 'markdown',
       });
       recordRecentNode(targetNode);
+      skipDraftPersistRef.current = true;
       await clearDraftNow();
       toastSuccess('主题已发布');
       if (result.topicId) {
@@ -970,8 +1086,8 @@ export default function CreateTopicScreen() {
         </View>
       </View>
 
-      {/* Restored Draft Banner */}
-      {draftRestored && mode === 'edit' ? (
+      {/* Restored / Synced Draft Banner */}
+      {draftBannerMode && mode === 'edit' ? (
         <View
           style={[
             styles.draftBanner,
@@ -982,7 +1098,7 @@ export default function CreateTopicScreen() {
           <Text
             style={[typography.metadata, styles.draftBannerText, { color: colors.textSecondary }]}
           >
-            已恢复上次草稿
+            {draftBannerMode === 'synced' ? '已从 iCloud 同步草稿' : '已恢复上次草稿'}
           </Text>
           <Pressable hitSlop={8} onPress={handleOpenClearMenu}>
             <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>

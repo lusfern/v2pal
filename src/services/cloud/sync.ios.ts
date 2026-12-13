@@ -48,6 +48,7 @@ const defaults = {
   tabs: true,
   history: false,
   nodes: false,
+  draft: false,
   imgur: false,
   token: false,
   search: false,
@@ -194,6 +195,7 @@ function fields(scope: string): Spec[] {
     { group: 'history', keys: [K.BROWSING_HISTORY], kind: 'history' },
     { group: 'tabs', keys: [scoped(K.HOME_TABS), scoped(K.HOME_DEFAULT_TAB)] },
     { group: 'nodes', keys: [scoped(K.RECENT_PUBLISH_NODES)], kind: 'nodes' },
+    { group: 'draft', keys: [scoped(K.CREATE_TOPIC_DRAFT)] },
     { group: 'search', keys: [scoped(K.SEARCH_HISTORY)], kind: 'search' },
   ];
 }
@@ -247,10 +249,31 @@ function writePreferences(pairs: Pair[], removedTopic?: number) {
     if (reset !== resetID) return;
     const prior = config.stamps[id];
     const selected = config.enabled && config.groups[spec.group];
+    // Clearing a never-synced local draft must not become an instruction to erase
+    // a remote draft when draft sync is later enabled.
+    if (spec.group === 'draft' && value === '' && !selected && !prior?.synced && !config.base[id]) {
+      if (prior) {
+        const stamps = { ...config.stamps };
+        delete stamps[id];
+        config = { ...config, stamps };
+        unsaved.set(id, pairs);
+        try {
+          await flushUnsaved();
+        } catch (error) {
+          if (reset === resetID) publish({ error: '本机数据未保存，将在下次同步时重试。' });
+          throw error;
+        }
+      } else {
+        await AsyncStorage.multiSet(pairs);
+      }
+      return;
+    }
     // Track ordering even before a list is first selected. Clearing a never-synced
     // local list must not become an instruction to delete a remote list.
     const known = !!prior || !!config.base[id];
-    const needsDates = spec.kind && spec.kind !== 'history' && value !== '[]';
+    const needsDates =
+      (spec.kind && spec.kind !== 'history' && value !== '[]') ||
+      (spec.group === 'draft' && value !== '');
     if (!selected && !known && !status.busy && !needsDates) {
       await AsyncStorage.multiSet(pairs);
       return;
@@ -673,6 +696,17 @@ export async function synchronize(action: Action = 'sync') {
               undefined,
               kind === 'history' ? now : nextTime(remote, now) + 12,
             );
+          } else if (
+            !stamp &&
+            !base[id] &&
+            group === 'draft' &&
+            values[0] &&
+            remote &&
+            !remote.values[0] &&
+            mode === 'merge'
+          ) {
+            // A pre-existing local draft with no timestamp must not be wiped by an empty cloud draft.
+            stamp = { at: nextTime(remote, now) };
           }
           const { synced: _localOnly, ...metadata } = stamp ?? { at: 1 };
           // Missing stored tabs mean the built-in list, not deletion of every tab.

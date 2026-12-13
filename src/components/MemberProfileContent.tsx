@@ -30,6 +30,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { MemberReplyRow } from '@/components/MemberReplyRow';
 import { ProBadge } from '@/components/ProBadge';
 import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -301,6 +302,7 @@ export function MemberProfileContent({
   const {
     data: topicsData,
     isLoading: isLoadingTopics,
+    isRefetching: isRefetchingTopics,
     isFetchingNextPage: isFetchingMoreTopics,
     hasNextPage: hasMoreTopics,
     error: topicsError,
@@ -341,6 +343,7 @@ export function MemberProfileContent({
   const {
     data: favTopicsData,
     isLoading: isLoadingFavTopics,
+    isRefetching: isRefetchingFavTopics,
     isFetchingNextPage: isFetchingMoreFavTopics,
     hasNextPage: hasMoreFavTopics,
     error: favTopicsError,
@@ -668,8 +671,8 @@ export function MemberProfileContent({
                   toastSuccess(`已取消屏蔽 @${targetUsername}`);
                 }}
               />
-            ) : isLoadingMember || isLoadingTopics ? (
-              <EmptyState loading title="正在加载主题..." />
+            ) : isLoadingMember || isLoadingTopics || isRefetchingTopics ? (
+              <TopicListSkeleton count={6} showPreview={false} />
             ) : topicsError ? (
               <EmptyState
                 icon="cloud-offline-outline"
@@ -866,8 +869,8 @@ export function MemberProfileContent({
                   actionLabel="前往网页登录"
                   onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
                 />
-              ) : isLoadingFavTopics ? (
-                <EmptyState loading title="正在加载收藏的主题..." />
+              ) : isLoadingFavTopics || isRefetchingFavTopics ? (
+                <TopicListSkeleton count={6} showPreview={false} />
               ) : favTopicsError ? (
                 <EmptyState
                   icon="cloud-offline-outline"
@@ -1003,7 +1006,7 @@ export function MemberProfileContent({
             )}
             ListEmptyComponent={
               !isHistoryLoaded ? (
-                <EmptyState loading title="正在加载浏览历史..." />
+                <TopicListSkeleton count={6} showPreview={false} />
               ) : (
                 <EmptyState
                   icon="time-outline"

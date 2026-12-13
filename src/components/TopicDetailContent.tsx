@@ -17,8 +17,18 @@ import {
   Text,
   TextInput,
   View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
-import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedKeyboard,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -48,6 +58,8 @@ import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
 import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
+import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
+import { createHeaderTitleModeStore, TopicHeaderTitle } from '@/components/TopicHeaderTitle';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -83,6 +95,18 @@ import {
   findAncestorsToUnfold,
   type ReplyTreeRow,
 } from '@/utils/replyTreeLayout';
+
+const HEADER_HIDE_OFFSET = 36;
+const HEADER_SHOW_TOP_OFFSET = 24;
+const HEADER_HIDE_DELTA = 12;
+const HEADER_SHOW_DELTA = 16;
+const HEADER_FADE_DURATION_MS = 200;
+const IOS_NAV_BAR_ESTIMATED_HEIGHT = 44;
+const DEFAULT_TOPIC_TITLE_BOTTOM_OFFSET = 96;
+const HEADER_TITLE_SWITCH_HYSTERESIS = 16;
+const HEADER_BACKDROP_SHOW_OFFSET = 16;
+const HEADER_BACKDROP_HIDE_OFFSET = 8;
+const HEADER_BACKDROP_FEATHER_TAIL = 36;
 
 function countReplyMentions(text: string): number {
   return new Set((text.match(/@[\w-]+/g) || []).map((at) => at.toLowerCase())).size;
@@ -135,7 +159,19 @@ export function TopicDetailContent({
     }
   }, [embedded, onEmbeddedBack]);
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+  const useFrostedIosHeader = !embedded && Platform.OS === 'ios';
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
+  const headerTitleVisibility = useSharedValue(1);
+  const headerBackdropVisibility = useSharedValue(0);
+  const [headerTitleModeStore] = useState(createHeaderTitleModeStore);
+  const isHeaderTitleHiddenRef = useRef(false);
+  const isScrolledPastTopRef = useRef(false);
+  const isHeaderBackdropVisibleRef = useRef(false);
+  const topicTitleBottomYRef = useRef<number | null>(null);
+  const hasTopicTitleRef = useRef(false);
+  const restScrollOffsetYRef = useRef<number | null>(null);
+  const lastScrollYRef = useRef<number | null>(null);
+  const scrollDeltaRef = useRef(0);
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [replyText, setReplyText] = useState('');
@@ -369,6 +405,215 @@ export function TopicDetailContent({
   const isWebThreaded = pageThreadStyle !== undefined;
   const activeWebThreadStyle: ReplyThreadStyle =
     pageThreadStyle ?? webThreadStylePref ?? 'off';
+
+  const syncHeaderBackdropVisibility = useCallback(() => {
+    const shouldShow =
+      useFrostedIosHeader && !isHeaderTitleHiddenRef.current && isScrolledPastTopRef.current;
+    if (isHeaderBackdropVisibleRef.current === shouldShow) return;
+    isHeaderBackdropVisibleRef.current = shouldShow;
+    headerBackdropVisibility.value = withTiming(shouldShow ? 1 : 0, {
+      duration: HEADER_FADE_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [headerBackdropVisibility, useFrostedIosHeader]);
+
+  const setHeaderTitleHidden = useCallback(
+    (hidden: boolean) => {
+      if (isHeaderTitleHiddenRef.current !== hidden) {
+        isHeaderTitleHiddenRef.current = hidden;
+        headerTitleVisibility.value = withTiming(hidden ? 0 : 1, {
+          duration: HEADER_FADE_DURATION_MS,
+          easing: Easing.out(Easing.cubic),
+        });
+      }
+      syncHeaderBackdropVisibility();
+    },
+    [headerTitleVisibility, syncHeaderBackdropVisibility],
+  );
+
+  useEffect(() => {
+    hasTopicTitleRef.current = Boolean(topic?.title?.trim());
+    if (!hasTopicTitleRef.current) {
+      headerTitleModeStore.setShowTopicTitle(false);
+    }
+  }, [topic?.title, headerTitleModeStore]);
+
+  useEffect(() => {
+    isHeaderTitleHiddenRef.current = false;
+    isScrolledPastTopRef.current = false;
+    isHeaderBackdropVisibleRef.current = false;
+    topicTitleBottomYRef.current = null;
+    restScrollOffsetYRef.current = null;
+    lastScrollYRef.current = null;
+    scrollDeltaRef.current = 0;
+    headerTitleModeStore.setShowTopicTitle(false);
+    cancelAnimation(headerTitleVisibility);
+    cancelAnimation(headerBackdropVisibility);
+    headerTitleVisibility.value = 1;
+    headerBackdropVisibility.value = 0;
+    return () => {
+      cancelAnimation(headerTitleVisibility);
+      cancelAnimation(headerBackdropVisibility);
+    };
+  }, [
+    topicId,
+    pageThreadStyle,
+    embedded,
+    headerTitleVisibility,
+    headerBackdropVisibility,
+    headerTitleModeStore,
+  ]);
+
+  const handleTopicTitleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      if (embedded) return;
+      const { y, height } = event.nativeEvent.layout;
+      if (height > 0) {
+        topicTitleBottomYRef.current = y + height;
+      }
+    },
+    [embedded],
+  );
+
+  const handleTopicScrollBeginDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (embedded) return;
+      const y = event.nativeEvent.contentOffset.y;
+      const expectedRestY = useFrostedIosHeader
+        ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT)
+        : 0;
+      if (restScrollOffsetYRef.current === null && Math.abs(y - expectedRestY) <= 28) {
+        restScrollOffsetYRef.current = y;
+      }
+      lastScrollYRef.current = y;
+      scrollDeltaRef.current = 0;
+    },
+    [embedded, insets.top, useFrostedIosHeader],
+  );
+
+  const handleTopicScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (embedded) return;
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const y = contentOffset.y;
+      const expectedRestY = useFrostedIosHeader
+        ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT)
+        : 0;
+      const restY = restScrollOffsetYRef.current ?? expectedRestY;
+      const topInset = Math.max(0, -restY);
+      const scrolledY = y - restY;
+
+      // Short topic that doesn't meaningfully scroll: never hide header title.
+      if (contentSize.height + topInset <= layoutMeasurement.height + 24) {
+        isScrolledPastTopRef.current = false;
+        headerTitleModeStore.setShowTopicTitle(false);
+        setHeaderTitleHidden(false);
+        syncHeaderBackdropVisibility();
+        lastScrollYRef.current = y;
+        scrollDeltaRef.current = 0;
+        return;
+      }
+
+      if (scrolledY <= HEADER_BACKDROP_HIDE_OFFSET) {
+        isScrolledPastTopRef.current = false;
+      } else if (scrolledY >= HEADER_BACKDROP_SHOW_OFFSET) {
+        isScrolledPastTopRef.current = true;
+      }
+      syncHeaderBackdropVisibility();
+
+      const titleSwitchOffset = Math.max(
+        HEADER_HIDE_OFFSET,
+        topicTitleBottomYRef.current ?? DEFAULT_TOPIC_TITLE_BOTTOM_OFFSET,
+      );
+      if (
+        !hasTopicTitleRef.current ||
+        scrolledY <= titleSwitchOffset - HEADER_TITLE_SWITCH_HYSTERESIS
+      ) {
+        headerTitleModeStore.setShowTopicTitle(false);
+      } else if (scrolledY >= titleSwitchOffset) {
+        headerTitleModeStore.setShowTopicTitle(true);
+      }
+
+      // Near top or pulling to refresh: always show header title.
+      if (scrolledY <= HEADER_SHOW_TOP_OFFSET) {
+        headerTitleModeStore.setShowTopicTitle(false);
+        setHeaderTitleHidden(false);
+        syncHeaderBackdropVisibility();
+        lastScrollYRef.current = y;
+        scrollDeltaRef.current = 0;
+        return;
+      }
+
+      const prevY = lastScrollYRef.current;
+      lastScrollYRef.current = y;
+      if (prevY === null) return;
+
+      const dy = y - prevY;
+      if (Math.abs(dy) < 0.5) return;
+
+      // Ignore upward bounce while overscrolled past the bottom edge.
+      const maxRestingOffsetY = Math.max(
+        restY,
+        contentSize.height - layoutMeasurement.height + insets.bottom,
+      );
+      if (dy < 0 && y > maxRestingOffsetY) {
+        scrollDeltaRef.current = 0;
+        return;
+      }
+
+      // Accumulate contiguous movement in the current direction.
+      if ((dy > 0 && scrollDeltaRef.current < 0) || (dy < 0 && scrollDeltaRef.current > 0)) {
+        scrollDeltaRef.current = dy;
+      } else {
+        scrollDeltaRef.current += dy;
+      }
+
+      if (
+        !isHeaderTitleHiddenRef.current &&
+        scrolledY > HEADER_HIDE_OFFSET &&
+        scrollDeltaRef.current > HEADER_HIDE_DELTA
+      ) {
+        setHeaderTitleHidden(true);
+        scrollDeltaRef.current = 0;
+      } else if (isHeaderTitleHiddenRef.current && scrollDeltaRef.current < -HEADER_SHOW_DELTA) {
+        setHeaderTitleHidden(false);
+        scrollDeltaRef.current = 0;
+      }
+    },
+    [
+      embedded,
+      headerTitleModeStore,
+      insets.bottom,
+      insets.top,
+      setHeaderTitleHidden,
+      syncHeaderBackdropVisibility,
+      useFrostedIosHeader,
+    ],
+  );
+
+  const handleTopicScrollToTop = useCallback(() => {
+    if (embedded) return;
+    scrollDeltaRef.current = 0;
+    isScrolledPastTopRef.current = false;
+    headerTitleModeStore.setShowTopicTitle(false);
+    setHeaderTitleHidden(false);
+    syncHeaderBackdropVisibility();
+  }, [embedded, headerTitleModeStore, setHeaderTitleHidden, syncHeaderBackdropVisibility]);
+
+  const headerTitleText = topic?.node?.title || '主题详情';
+  const topicTitleText = topic?.title;
+  const renderHeaderTitle = useCallback(
+    () => (
+      <TopicHeaderTitle
+        nodeTitle={headerTitleText}
+        topicTitle={topicTitleText}
+        color={colors.textPrimary}
+        visibility={headerTitleVisibility}
+        modeStore={headerTitleModeStore}
+      />
+    ),
+    [colors.textPrimary, headerTitleModeStore, headerTitleText, headerTitleVisibility, topicTitleText],
+  );
 
   const isCompactPane = embedded || isDuo;
   const maxTreeDepth = isCompactPane ? 4 : 5;
@@ -1118,6 +1363,12 @@ export function TopicDetailContent({
 
   const headerComponent = topic ? (
     <View>
+      {useFrostedIosHeader ? (
+        <View
+          pointerEvents="none"
+          style={[styles.liquidHeaderTopCap, { backgroundColor: colors.card }]}
+        />
+      ) : null}
       <View
         style={[
           styles.topicHeader,
@@ -1180,6 +1431,7 @@ export function TopicDetailContent({
         </View>
 
         <Text
+          onLayout={embedded ? undefined : handleTopicTitleLayout}
           style={[typography.largeTitle, styles.title, { color: colors.textPrimary }]}
           selectable
         >
@@ -1572,6 +1824,10 @@ export function TopicDetailContent({
           contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
+          onScroll={embedded ? undefined : handleTopicScroll}
+          onScrollBeginDrag={embedded ? undefined : handleTopicScrollBeginDrag}
+          onScrollToTop={embedded ? undefined : handleTopicScrollToTop}
+          scrollEventThrottle={embedded ? undefined : 16}
           ListHeaderComponent={headerComponent}
           contentContainerStyle={[
             styles.listContent,
@@ -1950,7 +2206,16 @@ export function TopicDetailContent({
     <SafeScreen>
       <Stack.Screen
         options={{
-          title: topic?.node?.title || '主题详情',
+          title: headerTitleText,
+          headerTitle: renderHeaderTitle,
+          ...(useFrostedIosHeader
+            ? {
+                headerTransparent: true,
+                headerStyle: { backgroundColor: 'transparent' },
+                headerShadowVisible: false,
+                scrollEdgeEffects: { top: 'hidden' },
+              }
+            : {}),
         }}
       />
       {!isTopicModerated ? (
@@ -2015,6 +2280,14 @@ export function TopicDetailContent({
         </Stack.Toolbar>
       ) : null}
       {mainBody}
+      {useFrostedIosHeader ? (
+        <TopicHeaderBackdrop
+          visibility={headerBackdropVisibility}
+          isDark={colors.isDark}
+          surfaceColor={colors.card}
+          height={insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + HEADER_BACKDROP_FEATHER_TAIL}
+        />
+      ) : null}
     </SafeScreen>
   );
 }
@@ -2025,6 +2298,13 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: spacing.xl,
+  },
+  liquidHeaderTopCap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: '100%',
+    height: 300,
   },
   topicHeader: {
     padding: spacing.lg,

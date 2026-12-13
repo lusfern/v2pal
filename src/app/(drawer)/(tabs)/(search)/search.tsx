@@ -30,6 +30,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
+import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -603,8 +604,8 @@ export default function SearchScreen() {
           }}
           onEndReachedThreshold={0.8}
           ListEmptyComponent={
-            isLoadingTopics ? (
-              <EmptyState loading align="top" title={`正在搜索「${activeQuery}」...`} />
+            isLoadingTopics || isRefetchingTopics ? (
+              <TopicListSkeleton count={6} />
             ) : topicsError ? (
               <EmptyState
                 align="top"

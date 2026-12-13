@@ -1,8 +1,10 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -13,16 +15,29 @@ import { radius, spacing } from '@/theme/tokens';
 
 interface TopicListSkeletonProps {
   count?: number;
+  showPreview?: boolean;
+  style?: StyleProp<ViewStyle>;
 }
 
 const TITLE_SECOND_LINE_WIDTHS = ['68%', '46%', '78%', '55%', '62%', '42%'] as const;
 
-export function TopicListSkeleton({ count = 6 }: TopicListSkeletonProps) {
+export function TopicListSkeleton({
+  count = 6,
+  showPreview = true,
+  style,
+}: TopicListSkeletonProps) {
   const { colors, viewMode } = useAppTheme();
   const isCard = viewMode === 'card';
-  const pulse = useSharedValue(1);
+  const reducedMotion = useReducedMotion();
+  const pulse = useSharedValue(reducedMotion ? 0.72 : 1);
 
   useEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(pulse);
+      pulse.value = 0.72;
+      return;
+    }
+    pulse.value = 1;
     pulse.value = withRepeat(
       withTiming(0.45, {
         duration: 850,
@@ -31,7 +46,10 @@ export function TopicListSkeleton({ count = 6 }: TopicListSkeletonProps) {
       -1,
       true,
     );
-  }, [pulse]);
+    return () => {
+      cancelAnimation(pulse);
+    };
+  }, [pulse, reducedMotion]);
 
   const animatedPulseStyle = useAnimatedStyle(() => ({
     opacity: pulse.value,
@@ -40,12 +58,18 @@ export function TopicListSkeleton({ count = 6 }: TopicListSkeletonProps) {
   const items = Array.from({ length: count }, (_, idx) => idx);
 
   return (
-    <View style={styles.list}>
+    <View
+      style={[styles.list, style]}
+      accessibilityRole="progressbar"
+      accessibilityLabel="正在加载主题列表"
+    >
       {items.map((idx) => {
         const secondLineWidth = TITLE_SECOND_LINE_WIDTHS[idx % TITLE_SECOND_LINE_WIDTHS.length];
         return (
           <View
             key={idx}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
             style={[
               styles.base,
               isCard ? styles.cardContainer : styles.classicContainer,
@@ -77,7 +101,7 @@ export function TopicListSkeleton({ count = 6 }: TopicListSkeletonProps) {
               </View>
 
               {/* Preview line (card mode) */}
-              {isCard ? (
+              {isCard && showPreview ? (
                 <View style={[styles.previewLine, { backgroundColor: colors.surface2 }]} />
               ) : null}
 
