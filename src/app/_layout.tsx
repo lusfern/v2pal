@@ -22,6 +22,7 @@ import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { useDuo } from '@/hooks/useDuo';
 import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
+import { useSilentOtaUpdates } from '@/hooks/useSilentOtaUpdates';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
 import {
@@ -76,6 +77,7 @@ function RootNavigator() {
   useNodeTopicsWidgetSync();
   useForegroundNotificationSync();
   useNotificationResponseHandler();
+  useSilentOtaUpdates();
 
   useEffect(() => {
     if (startupHandledRef.current) return;
