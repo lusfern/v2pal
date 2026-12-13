@@ -4,15 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -39,6 +31,7 @@ import { MemberReplyRow } from '@/components/MemberReplyRow';
 import { ProBadge } from '@/components/ProBadge';
 import { TopicCard } from '@/components/TopicCard';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -125,7 +118,7 @@ interface MemberProfileContentProps {
   username?: string;
   member?: Member;
   isLoadingMember: boolean;
-  onRefreshMember: () => void;
+  onRefreshMember: () => void | Promise<unknown>;
   isSelf?: boolean;
 }
 
@@ -308,7 +301,6 @@ export function MemberProfileContent({
   const {
     data: topicsData,
     isLoading: isLoadingTopics,
-    isRefetching: isRefetchingTopics,
     isFetchingNextPage: isFetchingMoreTopics,
     hasNextPage: hasMoreTopics,
     error: topicsError,
@@ -332,7 +324,6 @@ export function MemberProfileContent({
   const {
     data: repliesData,
     isLoading: isLoadingReplies,
-    isRefetching: isRefetchingReplies,
     isFetchingNextPage: isFetchingMoreReplies,
     hasNextPage: hasMoreReplies,
     error: repliesError,
@@ -350,7 +341,6 @@ export function MemberProfileContent({
   const {
     data: favTopicsData,
     isLoading: isLoadingFavTopics,
-    isRefetching: isRefetchingFavTopics,
     isFetchingNextPage: isFetchingMoreFavTopics,
     hasNextPage: hasMoreFavTopics,
     error: favTopicsError,
@@ -373,10 +363,24 @@ export function MemberProfileContent({
   const {
     data: favNodes = [],
     isLoading: isLoadingFavNodes,
-    isRefetching: isRefetchingFavNodes,
     error: favNodesError,
     refetch: refetchFavNodes,
   } = useFavoriteNodes(isSelf);
+
+  const topicsPullRefresh = usePullToRefresh({
+    onRefresh: () => Promise.allSettled([onRefreshMember(), refetchTopics()]),
+  });
+  const repliesPullRefresh = usePullToRefresh({
+    onRefresh: () => Promise.allSettled([onRefreshMember(), refetchReplies()]),
+  });
+  const favTopicsPullRefresh = usePullToRefresh({
+    enabled: hasWebSession,
+    onRefresh: () => refetchFavTopics(),
+  });
+  const favNodesPullRefresh = usePullToRefresh({
+    enabled: hasWebSession,
+    onRefresh: () => refetchFavNodes(),
+  });
 
   const historyItems = useMemo<BrowsingHistoryItem[]>(() => {
     if (!isSelf) return [];
@@ -637,16 +641,7 @@ export function MemberProfileContent({
             viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
             { paddingBottom: insets.bottom + spacing.xl },
           ]}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetchingTopics && !isFetchingMoreTopics}
-              onRefresh={() => {
-                onRefreshMember();
-                void refetchTopics();
-              }}
-              tintColor={colors.brand}
-            />
-          }
+          refreshControl={topicsPullRefresh.refreshControl}
           renderItem={({ item }) => (
             <TopicCard
               topic={item}
@@ -774,16 +769,7 @@ export function MemberProfileContent({
             viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
             { paddingBottom: insets.bottom + spacing.xl },
           ]}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetchingReplies && !isFetchingMoreReplies}
-              onRefresh={() => {
-                onRefreshMember();
-                void refetchReplies();
-              }}
-              tintColor={colors.brand}
-            />
-          }
+          refreshControl={repliesPullRefresh.refreshControl}
           renderItem={({ item }) => <MemberReplyRow item={item} onPress={handleOpenReplyTopic} />}
           onEndReached={() => {
             if (hasMoreReplies && !isFetchingMoreReplies) {
@@ -856,17 +842,7 @@ export function MemberProfileContent({
               viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
               { paddingBottom: insets.bottom + spacing.xl },
             ]}
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefetchingFavTopics && !isFetchingMoreFavTopics}
-                onRefresh={() => {
-                  if (hasWebSession) {
-                    void refetchFavTopics();
-                  }
-                }}
-                tintColor={colors.brand}
-              />
-            }
+            refreshControl={favTopicsPullRefresh.refreshControl}
             renderItem={({ item }) => (
               <TopicCard
                 topic={item}
@@ -936,17 +912,7 @@ export function MemberProfileContent({
               styles.favNodesContent,
               { paddingBottom: insets.bottom + spacing.xl },
             ]}
-            refreshControl={
-              <RefreshControl
-                refreshing={isRefetchingFavNodes}
-                onRefresh={() => {
-                  if (hasWebSession) {
-                    void refetchFavNodes();
-                  }
-                }}
-                tintColor={colors.brand}
-              />
-            }
+            refreshControl={favNodesPullRefresh.refreshControl}
             renderItem={({ item }: { item: NodeSummary }) => (
               <FavoriteNodeRow node={item} onPress={handleOpenNode} />
             )}

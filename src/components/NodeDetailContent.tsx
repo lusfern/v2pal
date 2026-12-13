@@ -4,15 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   useFavoriteNodes,
@@ -28,6 +20,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { useDuo } from '@/hooks/useDuo';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -160,6 +153,16 @@ export function NodeDetailContent({
     toggleFavoriteMutation,
   ]);
 
+  const { refreshControl } = usePullToRefresh({
+    onRefresh: async () => {
+      const tasks: Promise<unknown>[] = [refetchNode(), refetch()];
+      if (hasWebSession) {
+        tasks.push(refetchActionState());
+      }
+      await Promise.allSettled(tasks);
+    },
+  });
+
   const handleOpenTopic = useOpenTopic(
     onOpenTopic
       ? (topic) => {
@@ -234,19 +237,7 @@ export function NodeDetailContent({
       contentContainerStyle={
         viewMode === 'card' ? styles.cardListContent : styles.classicListContent
       }
-      refreshControl={
-        <RefreshControl
-          refreshing={isRefetching && !isFetchingNextPage}
-          onRefresh={() => {
-            void refetchNode();
-            void refetch();
-            if (hasWebSession) {
-              void refetchActionState();
-            }
-          }}
-          tintColor={colors.brand}
-        />
-      }
+      refreshControl={refreshControl}
       renderItem={({ item }) => (
         <TopicCard
           topic={item}

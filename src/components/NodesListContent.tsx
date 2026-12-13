@@ -4,15 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAllNodes, useFavoriteNodes, type NodeSummary } from '@/api';
@@ -21,6 +13,7 @@ import { FilterPills, type FilterPillOption } from '@/components/FilterPills';
 import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { SafeScreen } from '@/components/SafeScreen';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -240,11 +233,10 @@ export function NodesListContent({
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(NODES_PAGE_SIZE);
 
-  const { data: allNodes = [], isLoading, isRefetching, error, refetch } = useAllNodes();
+  const { data: allNodes = [], isLoading, error, refetch } = useAllNodes();
   const {
     data: favoriteNodes = [],
     isLoading: isLoadingFavorites,
-    isRefetching: isRefetchingFavorites,
     error: favoritesError,
     refetch: refetchFavorites,
   } = useFavoriteNodes(hasWebSession);
@@ -352,15 +344,21 @@ export function NodesListContent({
     }
   }, [hasMoreNodes]);
 
-  const handleRefresh = useCallback(() => {
+  const handleRefresh = useCallback(async () => {
     setVisibleCount(NODES_PAGE_SIZE);
+    const tasks: Promise<unknown>[] = [];
     if (category !== 'favorites' || allNodes.length === 0) {
-      void refetch();
+      tasks.push(refetch());
     }
     if (hasWebSession) {
-      void refetchFavorites();
+      tasks.push(refetchFavorites());
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
     }
   }, [allNodes.length, category, hasWebSession, refetch, refetchFavorites]);
+
+  const { refreshControl } = usePullToRefresh({ onRefresh: handleRefresh });
 
   const handleOpenNode = useCallback(
     (node: NodeSummary) => {
@@ -559,13 +557,7 @@ export function NodesListContent({
             styles.listContent,
             { paddingBottom: insets.bottom + spacing.xl },
           ]}
-          refreshControl={
-            <RefreshControl
-              refreshing={isFavoritesCategory ? isRefetchingFavorites : isRefetching}
-              onRefresh={handleRefresh}
-              tintColor={colors.brand}
-            />
-          }
+          refreshControl={refreshControl}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.4}
           ListFooterComponent={

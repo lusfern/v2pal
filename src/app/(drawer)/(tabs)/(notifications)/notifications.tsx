@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
-import { Alert, Platform, RefreshControl, StyleSheet } from 'react-native';
+import { Alert, Platform, StyleSheet } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +22,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { clearTokenUnreadCount, syncAppBadgeCount } from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -51,16 +52,12 @@ export default function NotificationsScreen() {
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
 
-  const {
-    data,
-    isLoading,
-    isRefetching,
-    isFetchingNextPage,
-    hasNextPage,
-    error,
-    refetch,
-    fetchNextPage,
-  } = useNotifications();
+  const { data, isLoading, isFetchingNextPage, hasNextPage, error, refetch, fetchNextPage } =
+    useNotifications();
+
+  const { refreshControl } = usePullToRefresh({
+    onRefresh: () => refetch(),
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -243,13 +240,7 @@ export default function NotificationsScreen() {
                   viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
                   { paddingBottom: insets.bottom + spacing.lg },
                 ]}
-                refreshControl={
-                  <RefreshControl
-                    refreshing={isRefetching && !isFetchingNextPage}
-                    onRefresh={() => void refetch()}
-                    tintColor={colors.brand}
-                  />
-                }
+                refreshControl={refreshControl}
                 renderItem={({ item }) => (
                   <NotificationRow
                     item={item}

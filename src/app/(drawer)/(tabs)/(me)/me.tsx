@@ -241,7 +241,7 @@ export default function MeScreen() {
         username={member?.username}
         member={member}
         isLoadingMember={isLoadingMe}
-        onRefreshMember={() => void refetchMe()}
+        onRefreshMember={() => refetchMe()}
         isSelf
       />
     </SafeScreen>

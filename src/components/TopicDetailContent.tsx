@@ -12,7 +12,6 @@ import {
   Keyboard,
   Platform,
   Pressable,
-  RefreshControl,
   Share,
   StyleSheet,
   Text,
@@ -44,6 +43,7 @@ import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useDuo } from '@/hooks/useDuo';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import {
   formatUploadedImageSnippet,
   insertImageAtSelection,
@@ -246,6 +246,16 @@ export function TopicDetailContent({
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
   const thankReplyMutation = useThankReply(topicId);
+
+  const { refreshControl } = usePullToRefresh({
+    onRefresh: async () => {
+      const tasks: Promise<unknown>[] = [refetchTopic(), refetchReplies()];
+      if (hasWebSession) {
+        tasks.push(refetchActionState());
+      }
+      await Promise.allSettled(tasks);
+    },
+  });
 
   const isHiddenTopic = topicId > 0 && isTopicHidden(topicId);
   const isAuthorBlocked = Boolean(
@@ -1197,19 +1207,7 @@ export function TopicDetailContent({
               ? { paddingBottom: Math.max(insets.bottom, spacing.md) + (composerOpen ? 120 : 76) }
               : null,
           ]}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetchingReplies && !isFetchingNextPage}
-              onRefresh={() => {
-                void refetchTopic();
-                void refetchReplies();
-                if (hasWebSession) {
-                  void refetchActionState();
-                }
-              }}
-              tintColor={colors.brand}
-            />
-          }
+          refreshControl={refreshControl}
           renderItem={({ item, index }) => (
             <ReplyItem
               reply={item}

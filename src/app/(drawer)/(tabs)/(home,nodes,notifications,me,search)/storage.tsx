@@ -7,7 +7,6 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +14,7 @@ import {
 } from 'react-native';
 
 import { SafeScreen } from '@/components/SafeScreen';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
@@ -49,7 +49,6 @@ export default function StorageScreen() {
   const [breakdown, setBreakdown] = useState<StorageBreakdown>(
     () => getLastStorageBreakdown() ?? EMPTY_STORAGE_BREAKDOWN,
   );
-  const [refreshing, setRefreshing] = useState(false);
   const [cleaning, setCleaning] = useState<CleaningTarget>(null);
   const [resettingApp, setResettingApp] = useState(false);
 
@@ -60,6 +59,10 @@ export default function StorageScreen() {
       setBreakdown(stats);
     }
   }, [queryClient]);
+
+  const { refreshControl } = usePullToRefresh({
+    onRefresh: reloadStats,
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -84,15 +87,6 @@ export default function StorageScreen() {
       };
     }, [reloadStats]),
   );
-
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await reloadStats();
-    } finally {
-      setRefreshing(false);
-    }
-  };
 
   const segments = useMemo(() => {
     const total = breakdown.imageCacheBytes + breakdown.otherCacheBytes + breakdown.queryCacheBytes;
@@ -221,13 +215,7 @@ export default function StorageScreen() {
         style={[styles.container, { backgroundColor: colors.canvas }]}
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={colors.brand}
-          />
-        }
+        refreshControl={refreshControl}
       >
         {/* Overview Visualization Card */}
         <View

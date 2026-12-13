@@ -22,7 +22,7 @@ export default function MemberDetailScreen() {
         username={memberUsername}
         member={member}
         isLoadingMember={isLoadingMember}
-        onRefreshMember={() => void refetchMember()}
+        onRefreshMember={() => refetchMember()}
       />
     </SafeScreen>
   );

@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { RefreshControl, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
+import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -52,9 +53,8 @@ export function FeedTabPanel({
 
   const ready = Boolean(data) && !error && !isRefetching && !isFetchingNextPage;
 
-  const handleRefresh = useCallback(() => {
-    if (isRefetching && !isFetchingNextPage) return;
-    void refetch();
+  const handleRefresh = useCallback(async () => {
+    const tasks: Promise<unknown>[] = [refetch()];
 
     if (feedKey !== 'hot' && feedKey !== 'tab:hot') {
       const hotKey = v2exKeys.hotApi();
@@ -65,13 +65,21 @@ export function FeedTabPanel({
         Date.now() - hotState.dataUpdatedAt < HOT_PULL_REFRESH_COOLDOWN_MS;
 
       if (!isFetching && !isCoolingDown) {
-        void queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
+        tasks.push(queryClient.refetchQueries({ queryKey: hotKey, type: 'active' }));
       }
     }
-  }, [feedKey, isFetchingNextPage, isRefetching, queryClient, refetch]);
 
-  const latestRefreshRef = useRef(handleRefresh);
-  latestRefreshRef.current = handleRefresh;
+    await Promise.allSettled(tasks);
+  }, [feedKey, queryClient, refetch]);
+
+  const { refreshControl, triggerRefresh } = usePullToRefresh({
+    onRefresh: handleRefresh,
+  });
+
+  const latestRefreshRef = useRef(triggerRefresh);
+  useEffect(() => {
+    latestRefreshRef.current = triggerRefresh;
+  }, [triggerRefresh]);
 
   useEffect(() => {
     if (!onRegisterRefresh) return;
@@ -118,13 +126,7 @@ export function FeedTabPanel({
         viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
         { paddingBottom: insets.bottom + spacing.lg },
       ]}
-      refreshControl={
-        <RefreshControl
-          refreshing={isRefetching && !isFetchingNextPage}
-          onRefresh={handleRefresh}
-          tintColor={colors.brand}
-        />
-      }
+      refreshControl={refreshControl}
       renderItem={({ item }) => (
         <TopicCard
           topic={item}
@@ -170,7 +172,9 @@ export function FeedTabPanel({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
-          actionLabel={error ? '加载失败，点击刷新' : onPressMoreLatest ? '查看更多新主题' : undefined}
+          actionLabel={
+            error ? '加载失败，点击刷新' : onPressMoreLatest ? '查看更多新主题' : undefined
+          }
           onAction={error ? () => void refetch() : onPressMoreLatest}
         />
       }
