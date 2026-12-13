@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import { useState } from 'react';
+import { useRef } from 'react';
 import {
   Alert,
   Linking,
@@ -15,16 +15,21 @@ import {
 } from 'react-native';
 
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { QuietHoursTimePicker } from '@/components/QuietHoursTimePicker';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAutoCheckinPreference } from '@/services/autoCheckin';
 import {
   hasAnyNotificationEnabled,
+  sendTestHotTopicNotification,
   sendTestLocalNotification,
   setAllNotificationPreferences,
   setNotificationPreference,
+  setQuietHoursSettings,
   useNotificationPreferences,
+  useQuietHoursSettings,
   type NotificationPreferenceKey,
 } from '@/services/backgroundNotifications';
+import { formatQuietRange } from '@/services/quietHours';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -35,7 +40,8 @@ export default function NotificationSettingsScreen() {
   const { isAuthenticated, hasToken, hasWebSession } = useAuth();
   const { enabled: autoCheckinEnabled } = useAutoCheckinPreference();
   const { preferences: notifyPrefs } = useNotificationPreferences();
-  const [isUpdating, setIsUpdating] = useState(false);
+  const { settings: quietHours } = useQuietHoursSettings();
+  const masterUpdatingRef = useRef(false);
 
   const anyNotifyEnabled = hasAnyNotificationEnabled(notifyPrefs);
 
@@ -50,30 +56,24 @@ export default function NotificationSettingsScreen() {
   };
 
   const handleToggleMaster = async (nextValue: boolean) => {
-    if (isUpdating) return;
+    if (masterUpdatingRef.current) return;
     void Haptics.selectionAsync();
-    setIsUpdating(true);
+    masterUpdatingRef.current = true;
     try {
       const result = await setAllNotificationPreferences(nextValue);
       if (nextValue && !result.granted) {
         showPermissionAlert();
       }
     } finally {
-      setIsUpdating(false);
+      masterUpdatingRef.current = false;
     }
   };
 
   const handleToggleType = async (key: NotificationPreferenceKey, nextValue: boolean) => {
-    if (isUpdating) return;
     void Haptics.selectionAsync();
-    setIsUpdating(true);
-    try {
-      const result = await setNotificationPreference(key, nextValue);
-      if (nextValue && !result.granted) {
-        showPermissionAlert();
-      }
-    } finally {
-      setIsUpdating(false);
+    const result = await setNotificationPreference(key, nextValue);
+    if (nextValue && !result.granted) {
+      showPermissionAlert();
     }
   };
 
@@ -85,6 +85,21 @@ export default function NotificationSettingsScreen() {
     } catch (err) {
       toastError(err instanceof Error ? err.message : '发送示例通知失败');
     }
+  };
+
+  const handleSendTestHotTopic = async () => {
+    void Haptics.selectionAsync();
+    try {
+      await sendTestHotTopicNotification();
+      toastSuccess('已发送热帖示例通知');
+    } catch (err) {
+      toastError(err instanceof Error ? err.message : '发送热帖示例通知失败');
+    }
+  };
+
+  const handleToggleQuietHours = (enabled: boolean) => {
+    void Haptics.selectionAsync();
+    void setQuietHoursSettings({ enabled });
   };
 
   return (
@@ -119,12 +134,11 @@ export default function NotificationSettingsScreen() {
                 开启消息通知
               </Text>
               <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                允许在后台接收签到与社区消息提醒
+                允许在后台接收签到、社区消息与新热帖提醒
               </Text>
             </View>
             <Switch
               value={anyNotifyEnabled}
-              disabled={isUpdating}
               onValueChange={(val) => void handleToggleMaster(val)}
               trackColor={{ false: colors.surface2, true: colors.brand }}
               ios_backgroundColor={colors.surface2}
@@ -164,7 +178,6 @@ export default function NotificationSettingsScreen() {
                 </View>
                 <Switch
                   value={notifyPrefs.checkin}
-                  disabled={isUpdating}
                   onValueChange={(val) => void handleToggleType('checkin', val)}
                   trackColor={{ false: colors.surface2, true: colors.brand }}
                   ios_backgroundColor={colors.surface2}
@@ -187,7 +200,6 @@ export default function NotificationSettingsScreen() {
                 </View>
                 <Switch
                   value={notifyPrefs.reply}
-                  disabled={isUpdating}
                   onValueChange={(val) => void handleToggleType('reply', val)}
                   trackColor={{ false: colors.surface2, true: colors.brand }}
                   ios_backgroundColor={colors.surface2}
@@ -210,19 +222,85 @@ export default function NotificationSettingsScreen() {
                 </View>
                 <Switch
                   value={notifyPrefs.collect}
-                  disabled={isUpdating}
                   onValueChange={(val) => void handleToggleType('collect', val)}
                   trackColor={{ false: colors.surface2, true: colors.brand }}
                   ios_backgroundColor={colors.surface2}
                 />
               </View>
+
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <View style={styles.switchRow}>
+                <View style={[styles.iconBadge, { backgroundColor: colors.surface2 }]}>
+                  <Ionicons name="flame-outline" size={18} color={colors.textSecondary} />
+                </View>
+                <View style={styles.switchMeta}>
+                  <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '500' }]}>
+                    新热帖通知
+                  </Text>
+                  <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                    有新主题登上今日热议榜时在后台提醒，免登录可用
+                  </Text>
+                </View>
+                <Switch
+                  value={notifyPrefs.hotTopics}
+                  onValueChange={(val) => void handleToggleType('hotTopics', val)}
+                  trackColor={{ false: colors.surface2, true: colors.brand }}
+                  ios_backgroundColor={colors.surface2}
+                />
+              </View>
+            </View>
+
+            <Text
+              style={[
+                typography.sectionHeader,
+                styles.sectionTitle,
+                { color: colors.textSecondary },
+              ]}
+            >
+              免打扰
+            </Text>
+            <View style={[styles.card, { backgroundColor: colors.card }]}>
+              <View style={styles.switchRow}>
+                <View style={[styles.iconBadge, { backgroundColor: colors.surface2 }]}>
+                  <Ionicons name="moon-outline" size={18} color={colors.textSecondary} />
+                </View>
+                <View style={styles.switchMeta}>
+                  <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '500' }]}>
+                    免打扰时段
+                  </Text>
+                  <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                    {!quietHours.enabled
+                      ? '开启后在指定时段内静音，所有通知均不弹窗'
+                      : quietHours.startMinutes === quietHours.endMinutes
+                        ? '开始与结束时间相同，当前免打扰暂不生效'
+                        : `${formatQuietRange(quietHours.startMinutes, quietHours.endMinutes)} 所有通知均不弹窗（仍保留未读角标）`}
+                  </Text>
+                </View>
+                <Switch
+                  value={quietHours.enabled}
+                  onValueChange={handleToggleQuietHours}
+                  trackColor={{ false: colors.surface2, true: colors.brand }}
+                  ios_backgroundColor={colors.surface2}
+                />
+              </View>
+
+              {quietHours.enabled ? (
+                <QuietHoursTimePicker
+                  startMinutes={quietHours.startMinutes}
+                  endMinutes={quietHours.endMinutes}
+                  onChangeStart={(startMinutes) => void setQuietHoursSettings({ startMinutes })}
+                  onChangeEnd={(endMinutes) => void setQuietHoursSettings({ endMinutes })}
+                />
+              ) : null}
             </View>
           </>
         ) : null}
 
         <Text style={[typography.metadata, styles.hintText, { color: colors.textTertiary }]}>
-          前台每 2 分钟及切回应用时自动检查，后台由系统定时检查（最短间隔约 15
-          分钟，实际频率由系统调度）；新回复与新收藏会同步更新桌面角标，账号凭证仅保存在本机。
+          账号消息在前台每 2 分钟及切回应用时检查，后台由系统定时检查（最短约 15
+          分钟，实际频率由系统调度）；新热帖仅在后台检查推送（每 2 小时最多合并提醒 1
+          次）、免登录可用且不计入桌面未读角标，账号凭证仅保存在本机。
         </Text>
 
         {hasWebSession && !hasToken ? (
@@ -257,7 +335,7 @@ export default function NotificationSettingsScreen() {
             <Text
               style={[typography.metadata, styles.infoBannerText, { color: colors.textSecondary }]}
             >
-              登录 V2EX 账号后即可接收后台消息与签到成功通知。
+              未登录时仍可接收「新热帖通知」；登录 V2EX 账号后可同时接收签到、新回复与新收藏通知。
             </Text>
           </View>
         ) : null}
@@ -281,6 +359,19 @@ export default function NotificationSettingsScreen() {
                 <Ionicons name="paper-plane-outline" size={18} color={colors.brand} />
                 <Text style={[typography.body, { color: colors.brand, flex: 1 }]}>
                   发送示例通知
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <Pressable
+                onPress={() => void handleSendTestHotTopic()}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="flame-outline" size={18} color={colors.brand} />
+                <Text style={[typography.body, { color: colors.brand, flex: 1 }]}>
+                  发送热帖示例通知
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
               </Pressable>

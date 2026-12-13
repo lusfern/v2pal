@@ -219,10 +219,11 @@ export default function SettingsScreen() {
     if (notifyPrefs.checkin) active.push('签到');
     if (notifyPrefs.reply) active.push('回复');
     if (notifyPrefs.collect) active.push('收藏');
+    if (notifyPrefs.hotTopics) active.push('热帖');
     if (active.length === 0) return '已关闭';
-    if (active.length === 3) return '已全部开启';
+    if (active.length === 4) return '已全部开启';
     return active.join(' · ');
-  }, [notifyPrefs.checkin, notifyPrefs.collect, notifyPrefs.reply]);
+  }, [notifyPrefs.checkin, notifyPrefs.collect, notifyPrefs.hotTopics, notifyPrefs.reply]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [androidWidgetNodeTitle, setAndroidWidgetNodeTitle] = useState('程序员');
   const currentUpdateLabel = getCurrentUpdateLabel();

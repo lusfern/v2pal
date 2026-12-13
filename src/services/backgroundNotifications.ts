@@ -2,18 +2,32 @@ import * as BackgroundTask from 'expo-background-task';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import * as TaskManager from 'expo-task-manager';
-import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Platform } from 'react-native';
 
+import { configureApiClient } from '@/api/client';
+import { DEFAULT_API_HOST } from '@/api/config';
+import type { NotificationItem, NotificationKind, TopicSummary, WebSession } from '@/api/types';
+import { v1 } from '@/api/v1';
+import { v2 } from '@/api/v2';
+import { web } from '@/api/web';
 import {
-  configureApiClient,
-  DEFAULT_API_HOST,
-  v2,
-  web,
-  type NotificationItem,
-  type NotificationKind,
-  type WebSession,
-} from '@/api';
+  evaluateHotTopicNotification,
+  formatHotTopicNotification,
+  hasNewIds,
+  isWithinCooldown,
+  mergeSeenHotTopicIds,
+  parseSeenHotTopicIds,
+} from '@/services/hotTopicNotifications';
+import {
+  DEFAULT_QUIET_END_MINUTES,
+  DEFAULT_QUIET_HOURS_SETTINGS,
+  DEFAULT_QUIET_START_MINUTES,
+  isInQuietHours,
+  normalizeMinutesOfDay,
+  parseQuietMinutes,
+  type QuietHoursSettings,
+} from '@/services/quietHours';
 import { loadModerationSnapshot } from '@/store/ModerationProvider';
 import {
   deletePrefItem,
@@ -22,15 +36,18 @@ import {
   setPrefItem,
   STORAGE_KEYS,
 } from '@/store/storage';
+import { emitHomeTabSelect } from '@/utils/homeRefreshEvent';
+import { syncHotTopicsFromBackground } from '@/widgets/syncHotTopicsWidget';
 
 export const V2EX_NOTIFICATION_TASK = 'V2EX_BACKGROUND_NOTIFICATIONS_TASK';
 
-export type NotificationPreferenceKey = 'checkin' | 'reply' | 'collect';
+export type NotificationPreferenceKey = 'checkin' | 'reply' | 'collect' | 'hotTopics';
 
 export interface NotificationPreferences {
   checkin: boolean;
   reply: boolean;
   collect: boolean;
+  hotTopics: boolean;
 }
 
 export interface CheckV2NotificationsOptions {
@@ -48,25 +65,49 @@ const DEFAULT_PREFERENCES: NotificationPreferences = {
   checkin: false,
   reply: false,
   collect: false,
+  hotTopics: false,
 };
 
-const ANDROID_CHANNELS = {
+const ANDROID_CHANNELS: Record<
+  'messages' | 'checkin' | 'reply' | 'collect' | 'hotTopics',
+  { id: string; name: string; showBadge?: boolean }
+> = {
   messages: { id: 'v2ex-messages', name: '消息提醒' },
   checkin: { id: 'v2ex-checkin', name: '签到成功通知' },
   reply: { id: 'v2ex-replies', name: '新回复通知' },
   collect: { id: 'v2ex-collects', name: '新收藏通知' },
-} as const;
+  hotTopics: { id: 'v2ex-hot-topics', name: '新热帖通知', showBadge: false },
+};
 
 type PreferencesListener = (prefs: NotificationPreferences) => void;
+type QuietHoursListener = (settings: QuietHoursSettings) => void;
 type TokenUnreadListener = (count: number) => void;
 
 const preferenceListeners = new Set<PreferencesListener>();
 let cachedPreferences: NotificationPreferences | null = null;
 
+const quietHoursListeners = new Set<QuietHoursListener>();
+let cachedQuietHours: QuietHoursSettings | null = null;
+
+const LEGACY_QUIET_HOURS_ENABLED_KEY = 'v2ex_notify_hot_topics_quiet_hours_enabled';
+const LEGACY_QUIET_HOURS_START_KEY = 'v2ex_notify_hot_topics_quiet_start_minutes';
+const LEGACY_QUIET_HOURS_END_KEY = 'v2ex_notify_hot_topics_quiet_end_minutes';
+
 const tokenUnreadListeners = new Set<TokenUnreadListener>();
 const unseenTokenNotificationIds = new Set<number>();
 
 let inFlightV2Check: Promise<CheckV2NotificationsResult> | null = null;
+let inFlightHotTopicsCheck: Promise<CheckV2NotificationsResult> | null = null;
+let preferenceMutationQueue: Promise<void> = Promise.resolve();
+
+function enqueuePreferenceMutation<T>(task: () => Promise<T>): Promise<T> {
+  const next = preferenceMutationQueue.then(task, task);
+  preferenceMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 function notifyPreferenceListeners(prefs: NotificationPreferences): void {
   cachedPreferences = prefs;
@@ -106,11 +147,15 @@ export function useTokenUnreadCount(): number {
 }
 
 export function hasAnyNotificationEnabled(prefs: NotificationPreferences): boolean {
-  return prefs.checkin || prefs.reply || prefs.collect;
+  return prefs.checkin || prefs.reply || prefs.collect || prefs.hotTopics;
 }
 
 export function hasMessageNotificationsEnabled(prefs: NotificationPreferences): boolean {
   return prefs.reply || prefs.collect;
+}
+
+export function hasBackgroundPollingEnabled(prefs: NotificationPreferences): boolean {
+  return prefs.reply || prefs.collect || prefs.hotTopics;
 }
 
 if (Platform.OS !== 'web') {
@@ -133,6 +178,7 @@ async function ensureAndroidChannels(): Promise<void> {
           name: channel.name,
           importance: Notifications.AndroidImportance.DEFAULT,
           vibrationPattern: [0, 200, 150, 200],
+          ...(channel.showBadge !== undefined ? { showBadge: channel.showBadge } : {}),
         });
       } catch {
         // Ignore channel setup failures
@@ -155,6 +201,7 @@ async function persistNotificationPreferences(prefs: NotificationPreferences): P
     setPrefItem(STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED, prefs.checkin ? '1' : '0'),
     setPrefItem(STORAGE_KEYS.NOTIFY_REPLY_ENABLED, prefs.reply ? '1' : '0'),
     setPrefItem(STORAGE_KEYS.NOTIFY_COLLECT_ENABLED, prefs.collect ? '1' : '0'),
+    setPrefItem(STORAGE_KEYS.NOTIFY_HOT_TOPICS_ENABLED, prefs.hotTopics ? '1' : '0'),
     setPrefItem(
       STORAGE_KEYS.BG_NOTIFICATIONS_ENABLED,
       hasAnyNotificationEnabled(prefs) ? '1' : '0',
@@ -163,14 +210,16 @@ async function persistNotificationPreferences(prefs: NotificationPreferences): P
 }
 
 export async function getNotificationPreferences(): Promise<NotificationPreferences> {
-  const [checkinRaw, replyRaw, collectRaw, legacyRaw] = await Promise.all([
+  const [checkinRaw, replyRaw, collectRaw, hotTopicsRaw, legacyRaw] = await Promise.all([
     getPrefItem(STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED),
     getPrefItem(STORAGE_KEYS.NOTIFY_REPLY_ENABLED),
     getPrefItem(STORAGE_KEYS.NOTIFY_COLLECT_ENABLED),
+    getPrefItem(STORAGE_KEYS.NOTIFY_HOT_TOPICS_ENABLED),
     getPrefItem(STORAGE_KEYS.BG_NOTIFICATIONS_ENABLED),
   ]);
 
-  const hasGranularConfig = checkinRaw !== null || replyRaw !== null || collectRaw !== null;
+  const hasGranularConfig =
+    checkinRaw !== null || replyRaw !== null || collectRaw !== null || hotTopicsRaw !== null;
   const legacyEnabled = legacyRaw === '1';
 
   const prefs: NotificationPreferences = hasGranularConfig
@@ -178,15 +227,114 @@ export async function getNotificationPreferences(): Promise<NotificationPreferen
         checkin: checkinRaw === '1',
         reply: replyRaw === '1',
         collect: collectRaw === '1',
+        hotTopics: hotTopicsRaw === '1',
       }
     : {
         checkin: legacyEnabled,
         reply: legacyEnabled,
         collect: legacyEnabled,
+        hotTopics: false,
       };
 
   cachedPreferences = prefs;
   return prefs;
+}
+
+function notifyQuietHoursListeners(settings: QuietHoursSettings): void {
+  cachedQuietHours = settings;
+  for (const listener of quietHoursListeners) {
+    listener(settings);
+  }
+}
+
+export async function getQuietHoursSettings(): Promise<QuietHoursSettings> {
+  const [quietRaw, startRaw, endRaw, legacyQuietRaw, legacyStartRaw, legacyEndRaw] =
+    await Promise.all([
+      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_ENABLED),
+      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_START_MINUTES),
+      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_END_MINUTES),
+      getPrefItem(LEGACY_QUIET_HOURS_ENABLED_KEY),
+      getPrefItem(LEGACY_QUIET_HOURS_START_KEY),
+      getPrefItem(LEGACY_QUIET_HOURS_END_KEY),
+    ]);
+
+  const effectiveQuietRaw = quietRaw ?? legacyQuietRaw;
+  const effectiveStartRaw = startRaw ?? legacyStartRaw;
+  const effectiveEndRaw = endRaw ?? legacyEndRaw;
+
+  const settings: QuietHoursSettings = {
+    enabled:
+      effectiveQuietRaw === null ? DEFAULT_QUIET_HOURS_SETTINGS.enabled : effectiveQuietRaw !== '0',
+    startMinutes: parseQuietMinutes(effectiveStartRaw, DEFAULT_QUIET_START_MINUTES),
+    endMinutes: parseQuietMinutes(effectiveEndRaw, DEFAULT_QUIET_END_MINUTES),
+  };
+
+  cachedQuietHours = settings;
+  return settings;
+}
+
+export async function setQuietHoursSettings(
+  partial: Partial<QuietHoursSettings>,
+): Promise<QuietHoursSettings> {
+  const prev = cachedQuietHours ?? (await getQuietHoursSettings());
+  const next: QuietHoursSettings = {
+    enabled: partial.enabled ?? prev.enabled,
+    startMinutes:
+      partial.startMinutes !== undefined
+        ? normalizeMinutesOfDay(partial.startMinutes, prev.startMinutes)
+        : prev.startMinutes,
+    endMinutes:
+      partial.endMinutes !== undefined
+        ? normalizeMinutesOfDay(partial.endMinutes, prev.endMinutes)
+        : prev.endMinutes,
+  };
+
+  notifyQuietHoursListeners(next);
+
+  await Promise.all([
+    setPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_ENABLED, next.enabled ? '1' : '0'),
+    setPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_START_MINUTES, String(next.startMinutes)),
+    setPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_END_MINUTES, String(next.endMinutes)),
+  ]);
+
+  return next;
+}
+
+export function useQuietHoursSettings(): {
+  settings: QuietHoursSettings;
+  isLoaded: boolean;
+} {
+  const [settings, setSettings] = useState<QuietHoursSettings>(
+    () => cachedQuietHours ?? DEFAULT_QUIET_HOURS_SETTINGS,
+  );
+  const [isLoaded, setIsLoaded] = useState<boolean>(() => cachedQuietHours !== null);
+
+  useEffect(() => {
+    let active = true;
+    const listener: QuietHoursListener = (next) => {
+      setSettings(next);
+      setIsLoaded(true);
+    };
+    quietHoursListeners.add(listener);
+
+    void getQuietHoursSettings().then((loaded) => {
+      if (!active) return;
+      setSettings(loaded);
+      setIsLoaded(true);
+    });
+
+    return () => {
+      active = false;
+      quietHoursListeners.delete(listener);
+    };
+  }, []);
+
+  return { settings, isLoaded };
+}
+
+async function isCurrentlyInQuietHours(now = new Date()): Promise<boolean> {
+  const settings = await getQuietHoursSettings();
+  return isInQuietHours(now, settings);
 }
 
 export function useNotificationPreferences(): {
@@ -356,6 +504,10 @@ export async function handleWebUnreadCount(
     return false;
   }
 
+  if (await isCurrentlyInQuietHours()) {
+    return false;
+  }
+
   const perm = await Notifications.getPermissionsAsync();
   if (perm.status !== 'granted') return false;
 
@@ -461,6 +613,15 @@ export async function checkV2Notifications(
       return { hasNewItems: true, notified: false };
     }
 
+    const badgeCount = options.trackTokenUnread
+      ? unseenTokenNotificationIds.size
+      : matchedItems.length;
+
+    if (await isCurrentlyInQuietHours()) {
+      await syncAppBadgeCount(badgeCount);
+      return { hasNewItems: true, notified: false };
+    }
+
     const perm = await Notifications.getPermissionsAsync();
     if (perm.status !== 'granted') {
       return { hasNewItems: true, notified: false };
@@ -469,9 +630,6 @@ export async function checkV2Notifications(
     await ensureAndroidChannels();
 
     const { title, body, route, channelId } = formatMessageNotification(matchedItems);
-    const badgeCount = options.trackTokenUnread
-      ? unseenTokenNotificationIds.size
-      : matchedItems.length;
 
     await Notifications.scheduleNotificationAsync({
       content: {
@@ -537,6 +695,10 @@ export async function sendCheckinSuccessNotification(result: {
   const prefs = await getNotificationPreferences();
   if (!prefs.checkin) return false;
 
+  if (await isCurrentlyInQuietHours()) {
+    return false;
+  }
+
   const perm = await Notifications.getPermissionsAsync();
   if (perm.status !== 'granted') return false;
 
@@ -564,17 +726,168 @@ export async function sendCheckinSuccessNotification(result: {
   return true;
 }
 
+/**
+ * 前台刷新热帖时静默记录已见热帖 ID，避免切后台后重复推送已浏览的热帖。
+ */
+export async function recordSeenHotTopics(items: TopicSummary[]): Promise<void> {
+  if (Platform.OS === 'web' || items.length === 0) return;
+
+  const prefs = cachedPreferences ?? (await getNotificationPreferences());
+  if (!prefs.hotTopics) return;
+
+  const incomingIds = items
+    .map((item) => item.id)
+    .filter((id) => typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
+  if (incomingIds.length === 0) return;
+
+  const seenRaw = await getPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS);
+  const existing = parseSeenHotTopicIds(seenRaw);
+  if (!hasNewIds(existing, incomingIds)) return;
+
+  const merged = mergeSeenHotTopicIds(existing, incomingIds);
+  await setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(merged));
+}
+
+/**
+ * 检查今日新热帖并在后台发送本地通知（免登录可用，内置冷却合并、夜间免打扰与小组件同步）
+ */
+export async function checkAndNotifyNewHotTopics(options?: {
+  force?: boolean;
+  ignoreAppState?: boolean;
+  ignoreRateLimits?: boolean;
+}): Promise<CheckV2NotificationsResult> {
+  if (Platform.OS === 'web') {
+    return { hasNewItems: false, notified: false };
+  }
+
+  if (inFlightHotTopicsCheck) {
+    return inFlightHotTopicsCheck;
+  }
+
+  const task = (async (): Promise<CheckV2NotificationsResult> => {
+    const prefs = await getNotificationPreferences();
+    if (!prefs.hotTopics) {
+      return { hasNewItems: false, notified: false };
+    }
+
+    const isForeground = AppState.currentState === 'active';
+    if (isForeground && !options?.ignoreAppState) {
+      return { hasNewItems: false, notified: false };
+    }
+
+    const [seenRaw, lastNotifiedRaw, quietHours] = await Promise.all([
+      getPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS),
+      getPrefItem(STORAGE_KEYS.HOT_TOPICS_LAST_NOTIFIED_AT),
+      getQuietHoursSettings(),
+    ]);
+
+    const seenIds = parseSeenHotTopicIds(seenRaw);
+    const parsedLastAt = lastNotifiedRaw ? Number(lastNotifiedRaw) : null;
+    const lastNotifiedAt =
+      parsedLastAt !== null && Number.isFinite(parsedLastAt) && parsedLastAt > 0
+        ? parsedLastAt
+        : null;
+
+    const now = new Date();
+    const inQuietHoursNow = isInQuietHours(now, quietHours);
+    if (
+      seenIds !== null &&
+      !options?.force &&
+      !options?.ignoreRateLimits &&
+      (inQuietHoursNow || isWithinCooldown(now.getTime(), lastNotifiedAt))
+    ) {
+      return { hasNewItems: false, notified: false };
+    }
+
+    const [items, moderation] = await Promise.all([
+      v1.topics.hot({ force: Boolean(options?.force) }),
+      loadModerationSnapshot(),
+    ]);
+
+    if (items.length > 0) {
+      void syncHotTopicsFromBackground(items).catch(() => {});
+    }
+
+    const evaluateNow = new Date();
+    const decision = evaluateHotTopicNotification({
+      topics: items,
+      seenIds,
+      moderation,
+      now: evaluateNow,
+      lastNotifiedAt,
+      inQuietHours: isInQuietHours(evaluateNow, quietHours),
+      isForeground,
+      ignoreRateLimits: options?.ignoreRateLimits,
+    });
+
+    if (decision.action === 'seed_baseline') {
+      await setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(decision.nextSeenIds));
+      return { hasNewItems: false, notified: false };
+    }
+
+    if (decision.action === 'absorb_foreground' || decision.action === 'no_new_topics') {
+      if (decision.changed) {
+        await setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(decision.nextSeenIds));
+      }
+      return { hasNewItems: false, notified: false };
+    }
+
+    if (decision.action !== 'notify') {
+      return { hasNewItems: false, notified: false };
+    }
+
+    const perm = await Notifications.getPermissionsAsync();
+    if (perm.status !== 'granted') {
+      return { hasNewItems: true, notified: false };
+    }
+
+    await ensureAndroidChannels();
+
+    const { title, body, route, homeTab } = decision.notification;
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound: true,
+        data: homeTab ? { route, homeTab } : { route },
+      },
+      trigger: { channelId: ANDROID_CHANNELS.hotTopics.id },
+    });
+
+    await Promise.all([
+      setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(decision.nextSeenIds)),
+      setPrefItem(STORAGE_KEYS.HOT_TOPICS_LAST_NOTIFIED_AT, String(Date.now())),
+    ]);
+
+    return { hasNewItems: true, notified: true };
+  })();
+
+  inFlightHotTopicsCheck = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightHotTopicsCheck === task) {
+      inFlightHotTopicsCheck = null;
+    }
+  }
+}
+
 if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(V2EX_NOTIFICATION_TASK)) {
   TaskManager.defineTask(V2EX_NOTIFICATION_TASK, async () => {
-    try {
-      await checkAndNotifyNewMessages();
-      return BackgroundTask.BackgroundTaskResult.Success;
-    } catch (err) {
+    const results = await Promise.allSettled([
+      checkAndNotifyNewMessages(),
+      checkAndNotifyNewHotTopics(),
+    ]);
+
+    const allRejected = results.every((result) => result.status === 'rejected');
+    if (allRejected) {
       if (__DEV__) {
-        console.warn('[BackgroundNotifications] task failed:', err);
+        console.warn('[BackgroundNotifications] task failed:', results);
       }
       return BackgroundTask.BackgroundTaskResult.Failed;
     }
+
+    return BackgroundTask.BackgroundTaskResult.Success;
   });
 }
 
@@ -597,16 +910,43 @@ async function seedMessageNotificationBaseline(): Promise<void> {
   }
 }
 
-async function syncMessageBackgroundTask(shouldEnable: boolean): Promise<boolean> {
+export async function seedHotTopicsNotificationBaseline(): Promise<void> {
+  try {
+    const [items, seenRaw] = await Promise.all([
+      v1.topics.hot(),
+      getPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS),
+    ]);
+    const incomingIds = items
+      .map((item) => item.id)
+      .filter((id) => typeof id === 'number' && Number.isSafeInteger(id) && id > 0);
+    if (incomingIds.length === 0) return;
+
+    const existing = parseSeenHotTopicIds(seenRaw);
+    const merged = mergeSeenHotTopicIds(existing, incomingIds);
+    await setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(merged));
+  } catch {
+    // Best-effort hot-topic baseline seeding
+  }
+}
+
+export async function syncBackgroundNotificationTasks(
+  prefsOverride?: NotificationPreferences,
+): Promise<boolean> {
   if (Platform.OS === 'web') return false;
 
   try {
+    const prefs = prefsOverride ?? (await getNotificationPreferences());
+    const shouldPoll = hasBackgroundPollingEnabled(prefs);
     const isRegistered = await TaskManager.isTaskRegisteredAsync(V2EX_NOTIFICATION_TASK);
-    if (!shouldEnable) {
+
+    if (!hasMessageNotificationsEnabled(prefs)) {
+      await syncAppBadgeCount(0);
+    }
+
+    if (!shouldPoll) {
       if (isRegistered) {
         await BackgroundTask.unregisterTaskAsync(V2EX_NOTIFICATION_TASK);
       }
-      await syncAppBadgeCount(0);
       return false;
     }
 
@@ -642,63 +982,73 @@ export async function setNotificationPreference(
     };
   }
 
-  const prevPrefs = await getNotificationPreferences();
-
-  if (enabled) {
-    const currentPerm = await Notifications.getPermissionsAsync();
-    let status = currentPerm.status;
-    if (status !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
-      status = requested.status;
-    }
-
-    if (status !== 'granted') {
-      const deniedPrefs: NotificationPreferences = { ...prevPrefs, [key]: false };
-      await persistNotificationPreferences(deniedPrefs);
-      notifyPreferenceListeners(deniedPrefs);
-      return {
-        granted: false,
-        backgroundAvailable: false,
-        preferences: deniedPrefs,
-      };
-    }
-
-    await ensureAndroidChannels();
-  }
-
+  const prevPrefs = cachedPreferences ?? (await getNotificationPreferences());
   const nextPrefs: NotificationPreferences = {
     ...prevPrefs,
     [key]: enabled,
   };
 
-  await persistNotificationPreferences(nextPrefs);
+  // Update listeners immediately so the toggled Switch does not snap back or wait on storage/network.
   notifyPreferenceListeners(nextPrefs);
 
-  const wasMessageEnabled = hasMessageNotificationsEnabled(prevPrefs);
-  const isMessageEnabled = hasMessageNotificationsEnabled(nextPrefs);
+  return enqueuePreferenceMutation(async () => {
+    if (enabled) {
+      const currentPerm = await Notifications.getPermissionsAsync();
+      let status = currentPerm.status;
+      if (status !== 'granted') {
+        const requested = await Notifications.requestPermissionsAsync();
+        status = requested.status;
+      }
 
-  if (isMessageEnabled && !wasMessageEnabled) {
-    // 首次开启消息类通知时初始化基线，避免把历史消息全部弹出来
-    await seedMessageNotificationBaseline();
-  }
+      if (status !== 'granted') {
+        const basePrefs = cachedPreferences ?? nextPrefs;
+        const deniedPrefs: NotificationPreferences = { ...basePrefs, [key]: false };
+        notifyPreferenceListeners(deniedPrefs);
+        await persistNotificationPreferences(deniedPrefs);
+        return {
+          granted: false,
+          backgroundAvailable: false,
+          preferences: deniedPrefs,
+        };
+      }
 
-  const messageBgAvailable = await syncMessageBackgroundTask(isMessageEnabled);
-
-  let backgroundAvailable = messageBgAvailable;
-  if (key === 'checkin' && enabled) {
-    try {
-      const bgStatus = await BackgroundTask.getStatusAsync();
-      backgroundAvailable = bgStatus === BackgroundTask.BackgroundTaskStatus.Available;
-    } catch {
-      backgroundAvailable = false;
+      await ensureAndroidChannels();
     }
-  }
 
-  return {
-    granted: true,
-    backgroundAvailable,
-    preferences: nextPrefs,
-  };
+    const latestPrefs = cachedPreferences ?? nextPrefs;
+    await persistNotificationPreferences(latestPrefs);
+
+    const wasMessageEnabled = hasMessageNotificationsEnabled(prevPrefs);
+    const isMessageEnabled = hasMessageNotificationsEnabled(latestPrefs);
+
+    if (isMessageEnabled && !wasMessageEnabled) {
+      // 首次开启消息类通知时后台异步初始化基线，避免把历史消息全部弹出来或阻塞 UI
+      void seedMessageNotificationBaseline();
+    }
+
+    if (key === 'hotTopics' && enabled && !prevPrefs.hotTopics) {
+      // 首次开启热帖通知时后台异步记录当前榜单基线，避免历史热帖立即刷屏或阻塞 UI
+      void seedHotTopicsNotificationBaseline();
+    }
+
+    const pollingBgAvailable = await syncBackgroundNotificationTasks(latestPrefs);
+
+    let backgroundAvailable = pollingBgAvailable;
+    if (key === 'checkin' && enabled) {
+      try {
+        const bgStatus = await BackgroundTask.getStatusAsync();
+        backgroundAvailable = bgStatus === BackgroundTask.BackgroundTaskStatus.Available;
+      } catch {
+        backgroundAvailable = false;
+      }
+    }
+
+    return {
+      granted: true,
+      backgroundAvailable,
+      preferences: latestPrefs,
+    };
+  });
 }
 
 export async function setAllNotificationPreferences(enabled: boolean): Promise<{
@@ -715,52 +1065,61 @@ export async function setAllNotificationPreferences(enabled: boolean): Promise<{
   }
 
   if (!enabled) {
-    await disableBackgroundNotifications();
+    notifyPreferenceListeners(DEFAULT_PREFERENCES);
+    return enqueuePreferenceMutation(async () => {
+      await disableBackgroundNotifications();
+      return {
+        granted: true,
+        backgroundAvailable: false,
+        preferences: DEFAULT_PREFERENCES,
+      };
+    });
+  }
+
+  return enqueuePreferenceMutation(async () => {
+    const prevPrefs = cachedPreferences ?? (await getNotificationPreferences());
+    const currentPerm = await Notifications.getPermissionsAsync();
+    let status = currentPerm.status;
+    if (status !== 'granted') {
+      const requested = await Notifications.requestPermissionsAsync();
+      status = requested.status;
+    }
+
+    if (status !== 'granted') {
+      notifyPreferenceListeners(DEFAULT_PREFERENCES);
+      await persistNotificationPreferences(DEFAULT_PREFERENCES);
+      return {
+        granted: false,
+        backgroundAvailable: false,
+        preferences: DEFAULT_PREFERENCES,
+      };
+    }
+
+    await ensureAndroidChannels();
+
+    const nextPrefs: NotificationPreferences = {
+      checkin: true,
+      reply: true,
+      collect: true,
+      hotTopics: true,
+    };
+    notifyPreferenceListeners(nextPrefs);
+    await persistNotificationPreferences(nextPrefs);
+
+    if (!hasMessageNotificationsEnabled(prevPrefs)) {
+      void seedMessageNotificationBaseline();
+    }
+    if (!prevPrefs.hotTopics) {
+      void seedHotTopicsNotificationBaseline();
+    }
+
+    const backgroundAvailable = await syncBackgroundNotificationTasks(nextPrefs);
     return {
       granted: true,
-      backgroundAvailable: false,
-      preferences: DEFAULT_PREFERENCES,
+      backgroundAvailable,
+      preferences: nextPrefs,
     };
-  }
-
-  const prevPrefs = await getNotificationPreferences();
-  const currentPerm = await Notifications.getPermissionsAsync();
-  let status = currentPerm.status;
-  if (status !== 'granted') {
-    const requested = await Notifications.requestPermissionsAsync();
-    status = requested.status;
-  }
-
-  if (status !== 'granted') {
-    await persistNotificationPreferences(DEFAULT_PREFERENCES);
-    notifyPreferenceListeners(DEFAULT_PREFERENCES);
-    return {
-      granted: false,
-      backgroundAvailable: false,
-      preferences: DEFAULT_PREFERENCES,
-    };
-  }
-
-  await ensureAndroidChannels();
-
-  const nextPrefs: NotificationPreferences = {
-    checkin: true,
-    reply: true,
-    collect: true,
-  };
-  await persistNotificationPreferences(nextPrefs);
-  notifyPreferenceListeners(nextPrefs);
-
-  if (!hasMessageNotificationsEnabled(prevPrefs)) {
-    await seedMessageNotificationBaseline();
-  }
-
-  const backgroundAvailable = await syncMessageBackgroundTask(true);
-  return {
-    granted: true,
-    backgroundAvailable,
-    preferences: nextPrefs,
-  };
+  });
 }
 
 export async function disableBackgroundNotifications(): Promise<void> {
@@ -769,7 +1128,7 @@ export async function disableBackgroundNotifications(): Promise<void> {
   clearTokenUnreadCount();
   if (Platform.OS === 'web') return;
 
-  await syncMessageBackgroundTask(false);
+  await syncBackgroundNotificationTasks(DEFAULT_PREFERENCES);
 }
 
 export async function clearNotificationTrackingState(): Promise<void> {
@@ -789,6 +1148,7 @@ export async function sendTestLocalNotification(): Promise<void> {
   if (prefs.checkin) enabledNames.push('签到成功');
   if (prefs.reply) enabledNames.push('新回复');
   if (prefs.collect) enabledNames.push('新收藏');
+  if (prefs.hotTopics) enabledNames.push('新热帖');
 
   const body =
     enabledNames.length > 0
@@ -806,18 +1166,64 @@ export async function sendTestLocalNotification(): Promise<void> {
   });
 }
 
+export async function sendTestHotTopicNotification(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  await ensureAndroidChannels();
+
+  let previewTopic: TopicSummary = {
+    id: 1,
+    title: 'V2EX 创意工作者们的社区',
+    replies: 42,
+    created: Math.floor(Date.now() / 1000),
+    node: { name: 'v2ex', title: 'V2EX' },
+  };
+
+  try {
+    const items = await v1.topics.hot();
+    if (items[0]) {
+      previewTopic = items[0];
+    }
+  } catch {
+    // Use fallback sample topic when offline
+  }
+
+  const { title, body, route, homeTab } = formatHotTopicNotification([previewTopic]);
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title,
+      body,
+      sound: true,
+      data: homeTab ? { route, homeTab } : { route },
+    },
+    trigger: { channelId: ANDROID_CHANNELS.hotTopics.id },
+  });
+}
+
 /**
- * 监听系统通知点击事件，跳转到对应主题或消息页
+ * 监听系统通知点击事件，跳转到对应主题、消息页或首页热议标签（含冷启动）
  */
-export function useNotificationResponseHandler(): void {
+export function useNotificationResponseHandler(rootReady = true): void {
+  const handledIdsRef = useRef(new Set<string>());
+
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
     const handleResponse = (response: Notifications.NotificationResponse | null) => {
-      const data = response?.notification.request.content.data as { route?: string } | undefined;
+      if (!response) return;
+      const identifier = response.notification.request.identifier;
+      if (identifier) {
+        if (handledIdsRef.current.has(identifier)) return;
+        handledIdsRef.current.add(identifier);
+      }
+
+      const data = response.notification.request.content.data as
+        { route?: string; homeTab?: string } | undefined;
       const route = data?.route;
       if (typeof route === 'string' && route.startsWith('/')) {
-        if (route === '/notifications' || route === '/') {
+        if (route === '/' && typeof data?.homeTab === 'string' && data.homeTab) {
+          emitHomeTabSelect(data.homeTab);
+          router.navigate('/');
+        } else if (route === '/notifications' || route === '/') {
           router.navigate(route);
         } else {
           router.push(route as `/topic/${string}`);
@@ -826,8 +1232,17 @@ export function useNotificationResponseHandler(): void {
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+
+    if (rootReady) {
+      const lastResponse = Notifications.getLastNotificationResponse();
+      if (lastResponse) {
+        handleResponse(lastResponse);
+        Notifications.clearLastNotificationResponse();
+      }
+    }
+
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [rootReady]);
 }

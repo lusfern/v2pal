@@ -24,7 +24,10 @@ import { useForegroundNotificationSync } from '@/hooks/useForegroundNotification
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useSilentOtaUpdates } from '@/hooks/useSilentOtaUpdates';
 import { useAutoCheckin } from '@/services/autoCheckin';
-import { useNotificationResponseHandler } from '@/services/backgroundNotifications';
+import {
+  syncBackgroundNotificationTasks,
+  useNotificationResponseHandler,
+} from '@/services/backgroundNotifications';
 import {
   captureStartupStorageSnapshot,
   shouldShowStartupOnboarding,
@@ -76,8 +79,13 @@ function RootNavigator() {
   useHotTopicsWidgetSync();
   useNodeTopicsWidgetSync();
   useForegroundNotificationSync();
-  useNotificationResponseHandler();
+  useNotificationResponseHandler(rootReady);
   useSilentOtaUpdates();
+
+  useEffect(() => {
+    if (!isAuthHydrated) return;
+    void syncBackgroundNotificationTasks();
+  }, [isAuthHydrated]);
 
   useEffect(() => {
     if (startupHandledRef.current) return;

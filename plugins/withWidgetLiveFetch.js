@@ -359,6 +359,8 @@ private enum V2PalHotTopicsFetcher {
   static let retryInterval: TimeInterval = 15 * 60
   static let liveCacheKey = "__v2pal_live_hot_topics"
   static let lastRenderedTabKey = "__v2pal_hot_topics_last_tab"
+  static let sharedHotTopicsCacheKey = "__v2pal_shared_hot_topics_v1"
+  static let sharedHotTopicsFreshWindowMs: Double = 5 * 60 * 1000
 
   static func appGroupDefaults() -> UserDefaults? {
     guard let suite = WidgetsStorage.appGroupIdentifier, !suite.isEmpty else {
@@ -428,6 +430,44 @@ private enum V2PalHotTopicsFetcher {
     appGroupDefaults()?.set([entry], forKey: "__expo_widgets_\\(widgetName)_timeline")
   }
 
+  static func loadSharedHotTopics(now: Date) -> [[String: Any]]? {
+    guard let dict = appGroupDefaults()?.dictionary(forKey: sharedHotTopicsCacheKey),
+          let ts = (dict["timestampMs"] as? NSNumber)?.doubleValue,
+          ts > 0,
+          (now.timeIntervalSince1970 * 1000) - ts < sharedHotTopicsFreshWindowMs,
+          let topics = dict["topics"] as? [[String: Any]],
+          !topics.isEmpty else {
+      return nil
+    }
+    return Array(topics.prefix(maxTopics))
+  }
+
+  static func saveSharedHotTopics(_ topics: [[String: Any]], now: Date) {
+    guard !topics.isEmpty else { return }
+    let payload: [String: Any] = [
+      "timestampMs": Int(now.timeIntervalSince1970 * 1000),
+      "topics": Array(topics.prefix(maxTopics)),
+    ]
+    appGroupDefaults()?.set(payload, forKey: sharedHotTopicsCacheKey)
+  }
+
+  static func fetchHotTopicsWithSharedCache(
+    now: Date,
+    timeout: TimeInterval
+  ) async -> [[String: Any]]? {
+    if let cached = loadSharedHotTopics(now: now) {
+      return cached
+    }
+    let fetched = await fetchTopicList(
+      urlString: "https://www.v2ex.com/api/topics/hot.json",
+      timeout: timeout
+    )
+    if let fetched, !fetched.isEmpty {
+      saveSharedHotTopics(fetched, now: now)
+    }
+    return fetched
+  }
+
   static func fetchTopicList(urlString: String, timeout: TimeInterval) async -> [[String: Any]]? {
     guard let url = URL(string: urlString) else {
       return nil
@@ -491,10 +531,7 @@ private enum V2PalHotTopicsFetcher {
     now: Date,
     timeout: TimeInterval
   ) async -> [String: Any]? {
-    async let fetchedHot = fetchTopicList(
-      urlString: "https://www.v2ex.com/api/topics/hot.json",
-      timeout: timeout
-    )
+    async let fetchedHot = fetchHotTopicsWithSharedCache(now: now, timeout: timeout)
     async let fetchedLatest = fetchTopicList(
       urlString: "https://www.v2ex.com/api/topics/latest.json",
       timeout: timeout
@@ -813,6 +850,9 @@ private enum V2PalHotTopicPosterFetcher {
   static let imageConfigCacheKey = "__v2pal_hot_topic_poster_img_cfg"
   static let lastStateCacheKey = "__v2pal_hot_topic_poster_last_state"
   static let lastFetchMsCacheKey = "__v2pal_hot_topic_poster_last_fetch_ms"
+  static let sharedHotTopicsCacheKey = "__v2pal_shared_hot_topics_v1"
+  static let sharedHotTopicsFreshWindowMs: Double = 5 * 60 * 1000
+  static let sharedHotTopicsMaxCount = 10
   static let defaultImageServiceTemplate = ${defaultTemplateLiteral}
 
   static func appGroupDefaults() -> UserDefaults? {
@@ -1162,34 +1202,54 @@ private enum V2PalHotTopicPosterFetcher {
     return entries
   }
 
+  static func loadSharedHotTopics(now: Date) -> [[String: Any]]? {
+    let nowMs = now.timeIntervalSince1970 * 1000
+    var bestTs: Double = 0
+    var bestTopics: [[String: Any]]?
+
+    if let dict = appGroupDefaults()?.dictionary(forKey: sharedHotTopicsCacheKey),
+       let ts = (dict["timestampMs"] as? NSNumber)?.doubleValue,
+       ts > 0,
+       nowMs - ts < sharedHotTopicsFreshWindowMs,
+       let topics = dict["topics"] as? [[String: Any]],
+       !topics.isEmpty {
+      bestTs = ts
+      bestTopics = topics
+    }
+
+    if let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_HotTopicsWidget_timeline"),
+       let first = timeline.first as? [String: Any],
+       let ts = (first["timestamp"] as? NSNumber)?.doubleValue,
+       ts > bestTs,
+       nowMs - ts < sharedHotTopicsFreshWindowMs,
+       let props = first["props"] as? [String: Any],
+       let topics = props["topics"] as? [[String: Any]],
+       !topics.isEmpty {
+      bestTopics = topics
+    }
+
+    return bestTopics
+  }
+
+  static func saveSharedHotTopics(_ topics: [[String: Any]], now: Date) {
+    guard !topics.isEmpty else { return }
+    let payload: [String: Any] = [
+      "timestampMs": Int(now.timeIntervalSince1970 * 1000),
+      "topics": Array(topics.prefix(sharedHotTopicsMaxCount)),
+    ]
+    appGroupDefaults()?.set(payload, forKey: sharedHotTopicsCacheKey)
+  }
+
   static func fetchHotPosterTopics(
     storedProps: [String: Any]?,
     timeout: TimeInterval
   ) async -> [[String: Any]]? {
-    guard let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") else {
-      return nil
-    }
+    var baseTopics: [[String: Any]] = []
+    var keepIds = Set<Int>()
 
-    var request = URLRequest(url: url)
-    request.httpMethod = "GET"
-    request.cachePolicy = .reloadIgnoringLocalCacheData
-    request.timeoutInterval = timeout
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
-
-    do {
-      let (data, response) = try await URLSession.shared.data(for: request)
-      guard let httpResponse = response as? HTTPURLResponse,
-            httpResponse.statusCode == 200,
-            let rawItems = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-        return nil
-      }
-
-      var baseTopics: [[String: Any]] = []
-      baseTopics.reserveCapacity(min(rawItems.count, maxTopics))
-      var keepIds = Set<Int>()
-
-      for item in rawItems {
+    if let shared = loadSharedHotTopics(now: Date()) {
+      baseTopics.reserveCapacity(min(shared.count, maxTopics))
+      for item in shared {
         guard baseTopics.count < maxTopics else { break }
         guard let id = (item["id"] as? NSNumber)?.intValue,
               let rawTitle = item["title"] as? String else {
@@ -1197,16 +1257,10 @@ private enum V2PalHotTopicPosterFetcher {
         }
         let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { continue }
-
-        let nodeDict = item["node"] as? [String: Any]
-        let nodeName =
-          (nodeDict?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let nodeTitle =
-          (nodeDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ??
-          nodeName.nilIfEmpty ??
-          "V2EX"
+        let nodeName = (item["nodeName"] as? String) ?? ""
+        let nodeTitle = (item["nodeTitle"] as? String)?.nilIfEmpty ?? nodeName.nilIfEmpty ?? "V2EX"
         let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
-        let username = ((item["member"] as? [String: Any])?["username"] as? String) ?? ""
+        let username = (item["username"] as? String) ?? ""
         let rank = baseTopics.count + 1
 
         keepIds.insert(id)
@@ -1220,50 +1274,122 @@ private enum V2PalHotTopicPosterFetcher {
           "username": username,
         ])
       }
-
-      guard !baseTopics.isEmpty else {
+    } else {
+      guard let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") else {
         return nil
       }
 
-      let imageConfig = resolveImageConfig(from: storedProps)
-      var localImageMap: [Int: String] = [:]
+      var request = URLRequest(url: url)
+      request.httpMethod = "GET"
+      request.cachePolicy = .reloadIgnoringLocalCacheData
+      request.timeoutInterval = timeout
+      request.setValue("application/json", forHTTPHeaderField: "Accept")
+      request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
 
-      if imageConfig.enabled,
-         !imageConfig.template.isEmpty,
-         let dir = widgetsDirectoryURL() {
-        pruneStalePosters(keepIds: keepIds, in: dir)
-        let template = imageConfig.template
-        let imageTimeout = min(timeout, 5)
-        await withTaskGroup(of: (Int, String?).self) { group in
-          for topic in baseTopics {
-            guard let topicId = topic["id"] as? Int,
-                  let remoteURL = buildTopicImageURL(template: template, topicId: topicId) else {
-              continue
-            }
-            group.addTask {
-              let uri = await downloadPosterImage(topicId: topicId, remoteURL: remoteURL, dir: dir, timeout: imageTimeout)
-              return (topicId, uri)
-            }
+      do {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse,
+              httpResponse.statusCode == 200,
+              let rawItems = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+          return nil
+        }
+
+        var normalizedAll: [[String: Any]] = []
+        normalizedAll.reserveCapacity(min(rawItems.count, sharedHotTopicsMaxCount))
+        baseTopics.reserveCapacity(min(rawItems.count, maxTopics))
+
+        for item in rawItems {
+          guard normalizedAll.count < sharedHotTopicsMaxCount else { break }
+          guard let id = (item["id"] as? NSNumber)?.intValue,
+                let rawTitle = item["title"] as? String else {
+            continue
           }
-          for await (topicId, uri) in group {
-            if let uri {
-              localImageMap[topicId] = uri
-            }
+          let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !title.isEmpty else { continue }
+
+          let nodeDict = item["node"] as? [String: Any]
+          let nodeName =
+            (nodeDict?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+          let nodeTitle =
+            (nodeDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ??
+            nodeName.nilIfEmpty ??
+            "V2EX"
+          let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
+          let username = ((item["member"] as? [String: Any])?["username"] as? String) ?? ""
+
+          let normalizedItem: [String: Any] = [
+            "id": id,
+            "title": title,
+            "nodeName": nodeName,
+            "nodeTitle": nodeTitle,
+            "replies": replies,
+            "username": username,
+          ]
+          normalizedAll.append(normalizedItem)
+
+          if baseTopics.count < maxTopics {
+            let rank = baseTopics.count + 1
+            keepIds.insert(id)
+            baseTopics.append([
+              "id": id,
+              "rank": rank,
+              "title": title,
+              "nodeName": nodeName,
+              "nodeTitle": nodeTitle,
+              "replies": replies,
+              "username": username,
+            ])
           }
         }
-      }
 
-      let enriched = baseTopics.map { topic -> [String: Any] in
-        var copy = topic
-        if let topicId = topic["id"] as? Int, let uri = localImageMap[topicId] {
-          copy["imageUri"] = uri
+        if !normalizedAll.isEmpty {
+          saveSharedHotTopics(normalizedAll, now: Date())
         }
-        return copy
+      } catch {
+        return nil
       }
-      return orderTopicsForDisplay(enriched)
-    } catch {
+    }
+
+    guard !baseTopics.isEmpty else {
       return nil
     }
+
+    let imageConfig = resolveImageConfig(from: storedProps)
+    var localImageMap: [Int: String] = [:]
+
+    if imageConfig.enabled,
+       !imageConfig.template.isEmpty,
+       let dir = widgetsDirectoryURL() {
+      pruneStalePosters(keepIds: keepIds, in: dir)
+      let template = imageConfig.template
+      let imageTimeout = min(timeout, 5)
+      await withTaskGroup(of: (Int, String?).self) { group in
+        for topic in baseTopics {
+          guard let topicId = topic["id"] as? Int,
+                let remoteURL = buildTopicImageURL(template: template, topicId: topicId) else {
+            continue
+          }
+          group.addTask {
+            let uri = await downloadPosterImage(topicId: topicId, remoteURL: remoteURL, dir: dir, timeout: imageTimeout)
+            return (topicId, uri)
+          }
+        }
+        for await (topicId, uri) in group {
+          if let uri {
+            localImageMap[topicId] = uri
+          }
+        }
+      }
+    }
+
+    let enriched = baseTopics.map { topic -> [String: Any] in
+      var copy = topic
+      if let topicId = topic["id"] as? Int, let uri = localImageMap[topicId] {
+        copy["imageUri"] = uri
+      }
+      return copy
+    }
+    return orderTopicsForDisplay(enriched)
   }
 }
 

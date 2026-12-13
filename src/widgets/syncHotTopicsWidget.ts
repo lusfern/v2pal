@@ -61,25 +61,41 @@ export function setHotTopicsWidgetActiveTab(tab: HotTopicsWidgetTab): void {
   cachedActiveTab = tab;
 }
 
-async function resolveCurrentActiveTab(): Promise<HotTopicsWidgetTab> {
+interface StoredWidgetState {
+  activeTab: HotTopicsWidgetTab;
+  topics?: WidgetHotTopic[];
+  latestTopics?: WidgetHotTopic[];
+  historyTopics?: WidgetHotTopic[];
+}
+
+async function resolveStoredWidgetState(): Promise<StoredWidgetState> {
   if (Platform.OS === 'ios') {
     try {
       const timeline = await HotTopicsWidget.getTimeline();
-      const storedTab = timeline?.[0]?.props?.activeTab;
+      const storedProps = timeline?.[0]?.props;
+      const storedTab = storedProps?.activeTab;
+      const activeTab = isValidTab(storedTab) ? storedTab : cachedActiveTab;
       if (isValidTab(storedTab)) {
         cachedActiveTab = storedTab;
-        return storedTab;
       }
+      const topics = Array.isArray(storedProps?.topics) ? storedProps.topics : undefined;
+      const latestTopics = Array.isArray(storedProps?.latestTopics)
+        ? storedProps.latestTopics
+        : undefined;
+      const historyTopics = Array.isArray(storedProps?.historyTopics)
+        ? storedProps.historyTopics
+        : undefined;
+      return { activeTab, topics, latestTopics, historyTopics };
     } catch {
-      // Fall back to in-memory cachedActiveTab if timeline lookup fails
+      // Fall back to in-memory state if timeline lookup fails
     }
   }
-  return cachedActiveTab;
+  return { activeTab: cachedActiveTab };
 }
 
-function pushMergedHotTopicsWidget(): void {
+function pushMergedHotTopicsWidget(): Promise<void> {
   if (!isWidgetPlatform()) {
-    return;
+    return Promise.resolve();
   }
 
   const seq = ++latestPushSeq;
@@ -87,18 +103,22 @@ function pushMergedHotTopicsWidget(): void {
   const historySnapshot = cachedHistoryTopics;
   const latestSnapshot = cachedLatestTopics;
 
-  void resolveCurrentActiveTab()
-    .then((activeTab) => {
+  return resolveStoredWidgetState()
+    .then((stored) => {
       if (seq !== latestPushSeq) {
         return;
       }
       const now = new Date();
+      const mergedTopics = hotSnapshot.length > 0 ? hotSnapshot : (stored.topics ?? []);
+      const mergedHistory =
+        historySnapshot.length > 0 ? historySnapshot : (stored.historyTopics ?? []);
+      const mergedLatest = latestSnapshot.length > 0 ? latestSnapshot : (stored.latestTopics ?? []);
       try {
         HotTopicsWidget.updateSnapshot({
-          topics: hotSnapshot,
-          historyTopics: historySnapshot,
-          latestTopics: latestSnapshot,
-          activeTab,
+          topics: mergedTopics,
+          historyTopics: mergedHistory,
+          latestTopics: mergedLatest,
+          activeTab: stored.activeTab,
           updatedAt: formatUpdatedAt(now),
         });
       } catch (error) {
@@ -124,9 +144,35 @@ export function syncHotTopicsToWidget(topics: TopicSummary[]): void {
 
   cachedHotTopics = toWidgetTopicList(topics);
   lastSyncedAt = Date.now();
-  pushMergedHotTopicsWidget();
+  void pushMergedHotTopicsWidget();
 
   void syncHotTopicPosterWidget(topics);
+}
+
+/**
+ * 后台热帖检查后轻量同步「今日热帖」小组件（保留已存的最新/历史标签，不触发画报图片下载）。
+ */
+export async function syncHotTopicsFromBackground(topics: TopicSummary[]): Promise<void> {
+  if (!isWidgetPlatform()) {
+    return;
+  }
+
+  const filtered = toWidgetTopicList(topics);
+  if (filtered.length === 0) {
+    return;
+  }
+
+  if (
+    Platform.OS === 'android' &&
+    cachedLatestTopics.length === 0 &&
+    cachedHistoryTopics.length === 0
+  ) {
+    return;
+  }
+
+  cachedHotTopics = filtered;
+  lastSyncedAt = Date.now();
+  await pushMergedHotTopicsWidget();
 }
 
 /**

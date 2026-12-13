@@ -55,6 +55,7 @@ const NOTIFICATION_SUB_ITEMS: { key: NotificationPreferenceKey; label: string }[
   { key: 'checkin', label: '签到成功通知' },
   { key: 'reply', label: '新回复通知' },
   { key: 'collect', label: '新收藏通知' },
+  { key: 'hotTopics', label: '新热帖通知' },
 ];
 
 const PREVIEW_TOPICS = [
@@ -97,8 +98,8 @@ export default function OnboardingScreen() {
   const [step, setStep] = useState<0 | 1>(0);
   const [bellRingCount, setBellRingCount] = useState(0);
   const [hexInput, setHexInput] = useState(colors.brand.toUpperCase());
-  const [isUpdatingNotify, setIsUpdatingNotify] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
+  const masterNotifyUpdatingRef = useRef(false);
   const readyNotifiedRef = useRef(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
@@ -212,9 +213,9 @@ export default function OnboardingScreen() {
   };
 
   const handleToggleMasterNotify = async (nextValue: boolean) => {
-    if (isUpdatingNotify) return;
+    if (masterNotifyUpdatingRef.current) return;
     void Haptics.selectionAsync();
-    setIsUpdatingNotify(true);
+    masterNotifyUpdatingRef.current = true;
     try {
       const result = await setAllNotificationPreferences(nextValue);
       if (nextValue) {
@@ -225,25 +226,19 @@ export default function OnboardingScreen() {
         }
       }
     } finally {
-      setIsUpdatingNotify(false);
+      masterNotifyUpdatingRef.current = false;
     }
   };
 
   const handleToggleNotifyType = async (key: NotificationPreferenceKey, nextValue: boolean) => {
-    if (isUpdatingNotify) return;
     void Haptics.selectionAsync();
-    setIsUpdatingNotify(true);
-    try {
-      const result = await setNotificationPreference(key, nextValue);
-      if (nextValue) {
-        if (result.granted) {
-          setBellRingCount((c) => c + 1);
-        } else {
-          showPermissionAlert();
-        }
+    const result = await setNotificationPreference(key, nextValue);
+    if (nextValue) {
+      if (result.granted) {
+        setBellRingCount((c) => c + 1);
+      } else {
+        showPermissionAlert();
       }
-    } finally {
-      setIsUpdatingNotify(false);
     }
   };
 
@@ -305,10 +300,7 @@ export default function OnboardingScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="上一步"
                   hitSlop={8}
-                  style={({ pressed }) => [
-                    styles.androidHeaderBtn,
-                    { opacity: pressed ? 0.6 : 1 },
-                  ]}
+                  style={({ pressed }) => [styles.androidHeaderBtn, { opacity: pressed ? 0.6 : 1 }]}
                 >
                   <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
                 </Pressable>
@@ -320,10 +312,7 @@ export default function OnboardingScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="关闭"
                 hitSlop={8}
-                style={({ pressed }) => [
-                  styles.androidHeaderBtn,
-                  { opacity: pressed ? 0.6 : 1 },
-                ]}
+                style={({ pressed }) => [styles.androidHeaderBtn, { opacity: pressed ? 0.6 : 1 }]}
               >
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </Pressable>
@@ -658,12 +647,11 @@ export default function OnboardingScreen() {
                           消息通知
                         </Text>
                         <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                          开启后申请系统权限，接收签到与社区提醒
+                          开启后申请系统权限，接收签到、社区与热帖提醒
                         </Text>
                       </View>
                       <Switch
                         value={anyNotifyEnabled}
-                        disabled={isUpdatingNotify}
                         onValueChange={(val) => void handleToggleMasterNotify(val)}
                         trackColor={{ false: colors.surface2, true: colors.brand }}
                         ios_backgroundColor={colors.surface2}
@@ -679,7 +667,6 @@ export default function OnboardingScreen() {
                             </Text>
                             <Switch
                               value={notifyPrefs[item.key]}
-                              disabled={isUpdatingNotify}
                               onValueChange={(val) => void handleToggleNotifyType(item.key, val)}
                               trackColor={{ false: colors.surface2, true: colors.brand }}
                               ios_backgroundColor={colors.surface2}

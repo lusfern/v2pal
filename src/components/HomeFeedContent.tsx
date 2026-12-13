@@ -22,7 +22,7 @@ import { useDuo } from '@/hooks/useDuo';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { subscribeHomeTabRefresh } from '@/utils/homeRefreshEvent';
+import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
@@ -83,6 +83,20 @@ export function HomeFeedContent({
       }
     });
   }, [defaultTabKey, onReselectHome, tabs]);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    return subscribeHomeTabSelect((tabKey) => {
+      if (onReselectHome) {
+        onReselectHome();
+      }
+      if (tabs.some((tab) => tab.key === tabKey)) {
+        tabsRef.current?.jumpToTab(tabKey, true);
+      } else {
+        tabsRef.current?.scrollToTop(true);
+      }
+    });
+  }, [isLoaded, onReselectHome, tabs]);
 
   const handleOpenDrawer = useCallback(() => {
     void Haptics.selectionAsync();

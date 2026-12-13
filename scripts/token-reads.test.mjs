@@ -15,6 +15,7 @@ import { ReadGuard, rateLimitDeadline } from '../src/api/readPolicy.ts';
 const stubs = {
   'react-native': 'export const NativeModules={}, Platform={OS:"ios"}, TurboModuleRegistry={};',
   '@/utils/format': 'export const normalizeAvatarUrl = x => x;',
+  '@/services/backgroundNotifications': 'export const recordSeenHotTopics=()=>{};',
   '@/widgets/syncHotTopicsWidget':
     'export const syncHotTopicsToWidget=()=>{}, syncLatestTopicsToWidget=()=>{};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',

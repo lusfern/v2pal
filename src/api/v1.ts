@@ -12,16 +12,47 @@ import {
 } from '@/api/normalizers';
 import type { Member, NodeSummary, Reply, TopicDetail, TopicSummary } from '@/api/types';
 
+const HOT_TOPICS_MEMORY_TTL_MS = 30 * 1000;
+
+let hotInFlight: Promise<TopicSummary[]> | null = null;
+let hotCache: { items: TopicSummary[]; fetchedAt: number } | null = null;
+
 /**
  * V2EX 官方 API v1（公开接口，无需 Token）
  * 参考 isaced/V2exAPI 的 V1 端点划分，跨平台纯 TypeScript 实现。
  */
 export const v1 = {
   topics: {
-    /** GET /api/topics/hot.json */
-    async hot(): Promise<TopicSummary[]> {
-      const rawList = await requestV1<RawTopic[]>('/topics/hot.json');
-      return (rawList ?? []).map(normalizeTopic);
+    /** GET /api/topics/hot.json（内置在途请求合并与 30s 短时缓存） */
+    async hot(options?: { force?: boolean }): Promise<TopicSummary[]> {
+      if (
+        !options?.force &&
+        hotCache &&
+        Date.now() - hotCache.fetchedAt < HOT_TOPICS_MEMORY_TTL_MS
+      ) {
+        return hotCache.items;
+      }
+
+      if (hotInFlight) {
+        return hotInFlight;
+      }
+
+      const task = requestV1<RawTopic[]>('/topics/hot.json')
+        .then((rawList) => {
+          const items = (rawList ?? []).map(normalizeTopic);
+          if (items.length > 0) {
+            hotCache = { items, fetchedAt: Date.now() };
+          }
+          return items;
+        })
+        .finally(() => {
+          if (hotInFlight === task) {
+            hotInFlight = null;
+          }
+        });
+
+      hotInFlight = task;
+      return task;
     },
 
     /** GET /api/topics/latest.json */
