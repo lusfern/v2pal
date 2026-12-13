@@ -1,15 +1,28 @@
 import * as Updates from 'expo-updates';
 import { Platform } from 'react-native';
 
+/**
+ * 当前原生版本的 JS 热更新修订号（如 '1' -> 设置页显示 `v1.5.0 (1)`）。
+ * 请勿为热更新修改 `app.json` 中的 `version`（`runtimeVersion.policy` 为 `appVersion`）；
+ * 每次在同一原生版本下发 EAS Update 时递增此处数字，发新原生大版本时可重置为空字符串 `''`。
+ */
+export const OTA_REVISION = '1';
+
 export type UpdateCheckOutcome =
   { status: 'downloaded' } | { status: 'up_to_date' } | { status: 'unsupported'; reason: string };
 
 export function getCurrentUpdateLabel(): string | null {
-  if (Platform.OS !== 'android' || __DEV__ || !Updates.isEnabled) {
+  const revision = OTA_REVISION.trim();
+  if (revision) {
+    return revision;
+  }
+  if (__DEV__ || !Updates.isEnabled) {
     return null;
   }
   if (!Updates.isEmbeddedLaunch && Updates.updateId) {
-    return `补丁 ${Updates.updateId.slice(0, 7)}`;
+    return Platform.OS === 'android'
+      ? `补丁 ${Updates.updateId.slice(0, 7)}`
+      : Updates.updateId.slice(0, 7);
   }
   return null;
 }
