@@ -1,5 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import * as Clipboard from 'expo-clipboard';
 import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -517,6 +518,21 @@ export function TopicDetailContent({
             );
           } catch {
             toastError('分享失败', '请稍后重试');
+          }
+        },
+      },
+      {
+        label: '复制链接',
+        onPress: async () => {
+          try {
+            await Clipboard.setStringAsync(topicUrl);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            toastSuccess('已复制链接', {
+              iosIcon: 'doc.on.doc.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch {
+            toastError('复制失败', '请稍后重试');
           }
         },
       },
