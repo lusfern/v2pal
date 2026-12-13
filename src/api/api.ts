@@ -33,6 +33,7 @@ import {
   type AppendTopicParams,
   type AppendTopicResult,
   type CreateTopicParams,
+  type CreateTopicResult,
   type MemberActionState,
   type NodeActionState,
   type SearchSortMode,
@@ -351,11 +352,35 @@ export const topics = {
     return nodes.topics(nodeName, page, hadTopics);
   },
 
-  /** 获取主题详情（API v2 -> API v1） */
+  /** 获取主题详情（API v2 -> API v1 -> Web HTML 兜底） */
   get(topicId: number): Promise<TopicDetail> {
+    const tokenMode = hasApiToken();
     return publicRead(
-      () => v2.topics.get(topicId),
-      () => v1.topics.get(topicId, hasApiToken() ? v1Fallback : undefined),
+      async () => {
+        try {
+          return await v2.topics.get(topicId);
+        } catch (error) {
+          if (error instanceof V2exApiError && error.code === 'API_ERROR' && error.status === 200) {
+            throw new V2exApiError(error.message, 404, 'API_ERROR');
+          }
+          throw error;
+        }
+      },
+      async () => {
+        try {
+          return await v1.topics.get(topicId, tokenMode ? v1Fallback : undefined);
+        } catch (error) {
+          const canTryWeb =
+            error instanceof SyntaxError ||
+            canFallbackRead(error) ||
+            (error instanceof V2exApiError && error.status === 404);
+          if (!canTryWeb) {
+            throw error;
+          }
+          return web.topics.get(topicId, tokenMode ? webFallback : undefined);
+        }
+      },
+      true,
     );
   },
 
@@ -423,7 +448,7 @@ export const topics = {
   },
 
   /** 发布新主题（仅支持 Web 会话，官方 API 暂未开放） */
-  create(params: CreateTopicParams): Promise<{ topicId?: number }> {
+  create(params: CreateTopicParams): Promise<CreateTopicResult> {
     if (hasWebSession()) {
       return web.topics.create(params);
     }

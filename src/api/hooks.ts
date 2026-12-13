@@ -620,10 +620,58 @@ export function useCreateReply(topicId: number) {
 
 export function useCreateTopic() {
   const queryClient = useQueryClient();
+  const { hasToken, accountKey, webSession } = useAuth();
 
   return useMutation({
     mutationFn: (params: CreateTopicParams) => topics.create(params),
-    onSuccess: (_data, variables) => {
+    onSuccess: (result, variables) => {
+      const topicId = result.topicId;
+      if (topicId && topicId > 0) {
+        const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
+        const cachedNodes = queryClient.getQueryData<NodeSummary[]>(v2exKeys.allNodes());
+        const matchedNode = cachedNodes?.find((n) => n.name === variables.nodeName);
+        const parsed = result.topic;
+        const nowSec = Math.floor(Date.now() / 1000);
+
+        const seededTopic: TopicDetail = {
+          id: topicId,
+          title: parsed?.title || variables.title.trim(),
+          content: variables.content.trim() || parsed?.content || '',
+          contentRendered: parsed?.contentRendered,
+          url: parsed?.url ?? `https://www.v2ex.com/t/${topicId}`,
+          replies: parsed?.replies ?? 0,
+          created: parsed?.created && parsed.created > 0 ? parsed.created : nowSec,
+          member: parsed?.member ?? {
+            id: cachedMe?.id,
+            username: cachedMe?.username || webSession?.username || '我',
+            avatar: webSession?.avatar ?? cachedMe?.avatar,
+            isPro: cachedMe?.isPro,
+          },
+          node: parsed?.node ?? {
+            name: variables.nodeName,
+            title: matchedNode?.title ?? variables.nodeName,
+            avatar: matchedNode?.avatar,
+          },
+          supplements: parsed?.supplements,
+        };
+
+        queryClient.setQueryData<TopicDetail>(
+          v2exKeys.topic(topicId, hasToken, accountKey),
+          seededTopic,
+        );
+        queryClient.setQueryData<TopicSummary>(
+          v2exKeys.topicPreview(topicId, hasToken, accountKey),
+          seededTopic,
+        );
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(
+          v2exKeys.topicReplies(topicId, hasToken, accountKey),
+          {
+            pages: [{ items: [], page: 1, hasMore: false, source: 'web' }],
+            pageParams: [1],
+          },
+        );
+      }
+
       void queryClient.invalidateQueries({ queryKey: v2exKeys.feeds() });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
     },

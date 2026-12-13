@@ -23,6 +23,7 @@ import {
   parseOnceFromHtml,
   parseProblemFromHtml,
   parseSigninFormHtml,
+  parseTopicDetailHtml,
   parseTopicRepliesHtml,
   parseTopicSupplementsHtml,
   parseTwoFactorOnceFromHtml,
@@ -41,6 +42,7 @@ import type {
   NotificationItem,
   PaginatedResult,
   Reply,
+  TopicDetail,
   TopicSummary,
   TopicSupplement,
 } from '@/api/types';
@@ -125,6 +127,11 @@ export interface CreateTopicParams {
   syntax?: 'default' | 'markdown';
 }
 
+export interface CreateTopicResult {
+  topicId?: number;
+  topic?: TopicDetail;
+}
+
 export interface AppendTopicParams {
   content: string;
   syntax?: 'default' | 'markdown';
@@ -156,6 +163,34 @@ interface Sov2exResponse {
 
 const SEARCH_PAGE_SIZE = 20;
 const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
+
+function extractCreatedTopicId(finalUrl: string, html: string): number | undefined {
+  const candidates: (string | undefined)[] = [
+    finalUrl.match(/\/t\/(\d+)(?:[/?#]|$)/i)?.[1],
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])/i)?.[1],
+    html.match(/<link[^>]+href=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])[^>]+rel=["']canonical["']/i)?.[1],
+    html.match(
+      /<meta[^>]+property=["']og:url["'][^>]+content=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])/i,
+    )?.[1],
+    html.match(
+      /<meta[^>]+content=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])[^>]+property=["']og:url["']/i,
+    )?.[1],
+    html.match(/action=["'](?:https?:\/\/[^"']+)?\/t\/(\d+)(?:[/?#][^"']*)?["']/i)?.[1],
+    html.match(/id=["']topic_(\d+)_votes["']/i)?.[1],
+    html.match(
+      /href=["'](?:https?:\/\/[^"']+)?\/(?:(?:un)?favorite|append)\/topic\/(\d+)(?:[/?#]|["'])/i,
+    )?.[1],
+  ];
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const id = Number(raw);
+    if (Number.isSafeInteger(id) && id > 0) {
+      return id;
+    }
+  }
+  return undefined;
+}
 
 function normalizeReplyCompareText(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -804,13 +839,49 @@ export const web = {
       return parseWebTopicsHtml(html, page);
     },
 
+    /** GET /t/:topicId 网页 HTML 解析主题详情 */
+    async get(topicId: number, options?: { timeoutMs?: number }): Promise<TopicDetail> {
+      let html: string;
+      try {
+        html = await requestWeb(`/t/${topicId}`, options);
+      } catch (err) {
+        if (err instanceof V2exApiError && err.status === 404) {
+          throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
+        }
+        throw err;
+      }
+
+      assertNotCloudflare(html, '网页请求触发了 Cloudflare 验证，请稍后重试或配置 API Token');
+      if (isTwoFactorPage(html)) {
+        if (hasWebSession()) {
+          throwWebExpired('当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证');
+        }
+        throw new V2exApiError('查看该主题需要完成两步验证', 401, 'UNAUTHORIZED');
+      }
+      if (isSigninPageHtml(html)) {
+        if (hasWebSession()) {
+          throwWebExpired('网页登录态已过期，请重新登录');
+        }
+        throw new V2exApiError('查看该主题需要登录 V2EX', 401, 'UNAUTHORIZED');
+      }
+
+      syncWebSessionHealthFromHtml(html);
+      emitWebBlacklistIfPresent(html);
+
+      const detail = parseTopicDetailHtml(html, topicId);
+      if (!detail) {
+        throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
+      }
+      return detail;
+    },
+
     /** POST /new/:nodeName 发布新主题 */
     async create({
       title,
       content,
       nodeName,
       syntax = 'markdown',
-    }: CreateTopicParams): Promise<{ topicId?: number }> {
+    }: CreateTopicParams): Promise<CreateTopicResult> {
       const writeHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`);
       assertNotCloudflare(writeHtml);
       assertWebLoggedIn(writeHtml);
@@ -818,16 +889,19 @@ export const web = {
       const once = parseOnceFromHtml(writeHtml);
       assertActionOnce(writeHtml, once, '当前节点暂无法发帖或未能获取发帖凭证');
 
-      const resHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`, {
-        method: 'POST',
-        formBody: {
-          title: title.trim(),
-          content: content.trim(),
-          syntax: syntax === 'markdown' ? '1' : '0',
-          once,
+      const { html: resHtml, finalUrl } = await requestWebWithMeta(
+        `/new/${encodeURIComponent(nodeName)}`,
+        {
+          method: 'POST',
+          formBody: {
+            title: title.trim(),
+            content: content.trim(),
+            syntax: syntax === 'markdown' ? '1' : '0',
+            once,
+          },
+          refererPath: `/new/${encodeURIComponent(nodeName)}`,
         },
-        refererPath: `/new/${encodeURIComponent(nodeName)}`,
-      });
+      );
 
       assertNotCloudflare(resHtml);
       assertWebLoggedIn(resHtml);
@@ -837,12 +911,10 @@ export const web = {
         throw new V2exApiError(problem, 400, 'API_ERROR');
       }
 
-      const topicMatch =
-        resHtml.match(/<link[^>]+rel="canonical"[^>]+href="[^"]*\/t\/(\d+)"/i) ||
-        resHtml.match(/action="\/t\/(\d+)"/i);
-      const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
+      const topicId = extractCreatedTopicId(finalUrl, resHtml);
+      const topic = topicId ? (parseTopicDetailHtml(resHtml, topicId) ?? undefined) : undefined;
 
-      return { topicId };
+      return { topicId, topic };
     },
 
     /** GET + POST /append/topic/:topicId 为自己的主题添加附言 */

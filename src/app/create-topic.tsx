@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -139,9 +141,12 @@ export default function CreateTopicScreen() {
   const [nodeSearch, setNodeSearch] = useState('');
   const [draftRestored, setDraftRestored] = useState(false);
   const [historyFlags, setHistoryFlags] = useState({ canUndo: false, canRedo: false });
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { data: allNodes = [] } = useAllNodes();
   const createTopicMutation = useCreateTopic();
+  const isPublishing = isSubmitting || createTopicMutation.isPending;
+  const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
 
   const submittingRef = useRef(false);
   const bodyInputRef = useRef<TextInputInstance | null>(null);
@@ -533,10 +538,7 @@ export default function CreateTopicScreen() {
     title.trim().length > 0 || content.trim().length > 0 || uploadedImages.length > 0;
 
   const canSubmit =
-    hasWebSession &&
-    title.trim().length > 0 &&
-    Boolean(selectedNode?.name) &&
-    !createTopicMutation.isPending;
+    hasWebSession && title.trim().length > 0 && Boolean(selectedNode?.name) && !isPublishing;
 
   const handleClearContent = useCallback(() => {
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -574,7 +576,7 @@ export default function CreateTopicScreen() {
   }, [handleClearAll, handleClearContent]);
 
   const handleClose = () => {
-    if (submittingRef.current || createTopicMutation.isPending) return;
+    if (submittingRef.current || isPublishing) return;
     if (hasUnsavedDraft) {
       Alert.alert('草稿尚未发布', '是否保留当前草稿，以便下次继续编辑？', [
         { text: '继续编辑', style: 'cancel' },
@@ -602,10 +604,12 @@ export default function CreateTopicScreen() {
   };
 
   const submitTopicNow = async (trimmedTitle: string) => {
-    if (submittingRef.current || createTopicMutation.isPending) return;
+    if (submittingRef.current || isPublishing) return;
     const targetNode = selectedNode;
     if (!targetNode?.name) return;
+    Keyboard.dismiss();
     submittingRef.current = true;
+    setIsSubmitting(true);
     try {
       const result = await createTopicMutation.mutateAsync({
         title: trimmedTitle,
@@ -617,25 +621,30 @@ export default function CreateTopicScreen() {
       await clearDraftNow();
       toastSuccess('主题已发布');
       if (result.topicId) {
+        const targetId = String(result.topicId);
         if (router.canDismiss()) {
           router.dismiss();
-          requestAnimationFrame(() => {
-            router.push({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
-          });
+          setTimeout(
+            () => {
+              router.push({ pathname: '/topic/[id]', params: { id: targetId } });
+            },
+            Platform.OS === 'ios' ? 360 : 140,
+          );
         } else {
-          router.replace({ pathname: '/topic/[id]', params: { id: String(result.topicId) } });
+          router.replace({ pathname: '/topic/[id]', params: { id: targetId } });
         }
       } else {
         router.back();
       }
     } catch (err) {
       submittingRef.current = false;
+      setIsSubmitting(false);
       toastError('发布失败', err instanceof Error ? err.message : '请稍后重试');
     }
   };
 
   const handleSubmit = async () => {
-    if (submittingRef.current || createTopicMutation.isPending) return;
+    if (submittingRef.current || isPublishing) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       Alert.alert('提示', '请输入主题标题');
@@ -797,7 +806,9 @@ export default function CreateTopicScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '发布新主题', gestureEnabled: !hasUnsavedDraft }} />
+      <Stack.Screen
+        options={{ title: '发布新主题', gestureEnabled: !hasUnsavedDraft && !isPublishing }}
+      />
       {Platform.OS === 'ios' ? (
         <HeaderToolbar
           placement="left"
@@ -807,6 +818,7 @@ export default function CreateTopicScreen() {
               label: '取消',
               sfIcon: 'xmark',
               accessibilityLabel: '关闭',
+              disabled: isPublishing,
               onPress: handleClose,
             },
           ]}
@@ -817,9 +829,10 @@ export default function CreateTopicScreen() {
         items={[
           {
             key: 'submit',
-            label: createTopicMutation.isPending ? '发布中' : '发布',
+            label: isPublishing ? '发布中' : '发布',
             sfIcon: 'paperplane.fill',
             androidIcon: 'send',
+            loading: isPublishing,
             disabled: !canSubmit,
             onPress: () => void handleSubmit(),
           },
@@ -1246,6 +1259,47 @@ export default function CreateTopicScreen() {
           </ScrollView>
         </View>
       </Modal>
+
+      {isPublishing ? (
+        <View
+          accessibilityViewIsModal
+          accessibilityLabel="正在发布主题"
+          style={[
+            StyleSheet.absoluteFill,
+            styles.submittingOverlay,
+            { backgroundColor: colors.isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.16)' },
+          ]}
+        >
+          {useLiquidGlass ? (
+            <GlassView
+              glassEffectStyle="regular"
+              colorScheme={colors.isDark ? 'dark' : 'light'}
+              style={styles.submittingHudGlass}
+            >
+              <ActivityIndicator size="small" color={colors.textPrimary} />
+              <Text
+                style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
+              >
+                正在发布主题...
+              </Text>
+            </GlassView>
+          ) : (
+            <View
+              style={[
+                styles.submittingHudCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              <ActivityIndicator size="small" color={colors.brand} />
+              <Text
+                style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
+              >
+                正在发布主题...
+              </Text>
+            </View>
+          )}
+        </View>
+      ) : null}
     </SafeScreen>
   );
 }
@@ -1438,5 +1492,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.xs,
+  },
+  submittingOverlay: {
+    zIndex: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  submittingHudGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  submittingHudCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  submittingLabel: {
+    fontWeight: '600',
   },
 });

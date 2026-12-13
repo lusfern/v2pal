@@ -1,0 +1,207 @@
+--- a/ios/BurntModule.swift
++++ b/ios/BurntModule.swift
+@@ -206,6 +206,193 @@
+   }
+ }
+ 
++@available(iOSApplicationExtension, unavailable)
++private final class MultilineSPIndicatorView: SPIndicatorView {
++  private enum Metrics {
++    static let minPillHeight: CGFloat = 50
++    static let maxPillHeight: CGFloat = 70
++    static let iconTextSpacing: CGFloat = 12
++    static let verticalPadding: CGFloat = 9
++    static let labelSpacing: CGFloat = 2
++  }
++
++  private var containerWidth: CGFloat {
++    if let windowWidth = presentWindow?.bounds.width, windowWidth > 0 {
++      return windowWidth
++    }
++    if let superviewWidth = superview?.bounds.width, superviewWidth > 0 {
++      return superviewWidth
++    }
++    if let sceneWidth = UIApplication.shared.connectedScenes
++      .compactMap({ ($0 as? UIWindowScene)?.screen.bounds.width })
++      .first(where: { $0 > 0 }) {
++      return sceneWidth
++    }
++    return 390
++  }
++
++  private var maxPillWidth: CGFloat {
++    return min(336, max(260, containerWidth - 32))
++  }
++
++  private var minPillWidth: CGFloat {
++    return iconView != nil ? 196 : 120
++  }
++
++  private var horizontalLeftMargin: CGFloat {
++    return iconView != nil ? layout.margins.left : max(layout.margins.left, 20)
++  }
++
++  private var horizontalRightMargin: CGFloat {
++    return max(layout.margins.right, 20)
++  }
++
++  private var textLeadingOffset: CGFloat {
++    guard iconView != nil else { return horizontalLeftMargin }
++    return horizontalLeftMargin + layout.iconSize.width + Metrics.iconTextSpacing
++  }
++
++  private func applyParagraphWrapping(to label: UILabel?, maxLines: Int, alignment: NSTextAlignment?) {
++    guard let label = label else { return }
++    label.numberOfLines = maxLines
++    if let attributed = label.attributedText, attributed.length > 0 {
++      let mutable = NSMutableAttributedString(attributedString: attributed)
++      let fullRange = NSRange(location: 0, length: mutable.length)
++      var foundParagraphStyle = false
++      mutable.enumerateAttribute(.paragraphStyle, in: fullRange, options: []) { value, range, _ in
++        foundParagraphStyle = true
++        let baseStyle = (value as? NSParagraphStyle) ?? NSParagraphStyle.default
++        let style = (baseStyle.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
++        style.lineBreakMode = .byWordWrapping
++        if let alignment = alignment {
++          style.alignment = alignment
++        }
++        mutable.addAttribute(.paragraphStyle, value: style, range: range)
++      }
++      if !foundParagraphStyle {
++        let style = NSMutableParagraphStyle()
++        style.lineBreakMode = .byWordWrapping
++        if let alignment = alignment {
++          style.alignment = alignment
++        }
++        mutable.addAttribute(.paragraphStyle, value: style, range: fullRange)
++      }
++      label.attributedText = mutable
++    } else if let alignment = alignment {
++      label.textAlignment = alignment
++    }
++    label.lineBreakMode = .byTruncatingTail
++  }
++
++  private func measureLabelSize(_ label: UILabel?, maxLines: Int, maxWidth: CGFloat) -> CGSize {
++    guard let label = label else { return .zero }
++    applyParagraphWrapping(to: label, maxLines: maxLines, alignment: nil)
++    let target = CGSize(width: max(1, maxWidth), height: .greatestFiniteMagnitude)
++    let fitted = label.sizeThatFits(target)
++    return CGSize(width: ceil(fitted.width), height: ceil(fitted.height))
++  }
++
++  override func sizeThatFits(_ size: CGSize) -> CGSize {
++    let singleTitleWidth = measureLabelSize(titleLabel, maxLines: 1, maxWidth: .greatestFiniteMagnitude).width
++    let singleSubtitleWidth = measureLabelSize(subtitleLabel, maxLines: 1, maxWidth: .greatestFiniteMagnitude).width
++    let maxSingleTextWidth = max(singleTitleWidth, singleSubtitleWidth)
++
++    let maxWidth = maxPillWidth
++    let minWidth = minPillWidth
++    let pillWidth: CGFloat
++    let availableTextWidth: CGFloat
++
++    if iconView != nil {
++      let symmetricPadding = textLeadingOffset * 2
++      if ceil(maxSingleTextWidth + symmetricPadding) <= maxWidth {
++        pillWidth = max(minWidth, ceil(maxSingleTextWidth + symmetricPadding))
++        availableTextWidth = max(1, pillWidth - symmetricPadding)
++      } else {
++        pillWidth = max(minWidth, min(maxWidth, ceil(textLeadingOffset + maxSingleTextWidth + horizontalRightMargin)))
++        availableTextWidth = max(1, pillWidth - textLeadingOffset - horizontalRightMargin)
++      }
++    } else {
++      pillWidth = max(minWidth, min(maxWidth, ceil(maxSingleTextWidth + horizontalLeftMargin + horizontalRightMargin)))
++      availableTextWidth = max(1, pillWidth - horizontalLeftMargin - horizontalRightMargin)
++    }
++
++    let hasSubtitle = subtitleLabel != nil
++    let titleSize = measureLabelSize(titleLabel, maxLines: hasSubtitle ? 1 : 2, maxWidth: availableTextWidth)
++    let subtitleSize = measureLabelSize(subtitleLabel, maxLines: 2, maxWidth: availableTextWidth)
++    let textBlockHeight = titleSize.height + (hasSubtitle ? (Metrics.labelSpacing + subtitleSize.height) : 0)
++    let pillHeight = min(Metrics.maxPillHeight, max(Metrics.minPillHeight, ceil(textBlockHeight + Metrics.verticalPadding * 2)))
++
++    return CGSize(width: pillWidth, height: pillHeight)
++  }
++
++  override func layoutSubviews() {
++    super.layoutSubviews()
++
++    let leftMargin = horizontalLeftMargin
++    let rightMargin = horizontalRightMargin
++    let leadingOffset = textLeadingOffset
++
++    if let iconView = self.iconView {
++      iconView.frame = CGRect(
++        x: leftMargin,
++        y: (bounds.height - layout.iconSize.height) / 2,
++        width: layout.iconSize.width,
++        height: layout.iconSize.height
++      )
++    }
++
++    let hasIcon = iconView != nil
++    let singleTitleWidth = measureLabelSize(titleLabel, maxLines: 1, maxWidth: .greatestFiniteMagnitude).width
++    let singleSubtitleWidth = measureLabelSize(subtitleLabel, maxLines: 1, maxWidth: .greatestFiniteMagnitude).width
++    let maxSingleTextWidth = max(singleTitleWidth, singleSubtitleWidth)
++
++    let compactWidth = max(1, bounds.width - leadingOffset * 2)
++    let useCentered = !hasIcon || maxSingleTextWidth <= compactWidth + 0.5
++    let textX = leadingOffset
++    let textWidth = useCentered
++      ? (hasIcon ? compactWidth : max(1, bounds.width - leftMargin - rightMargin))
++      : max(1, bounds.width - leadingOffset - rightMargin)
++
++    let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
++    let alignment: NSTextAlignment = useCentered ? .center : (rtl ? .right : .left)
++    let hasSubtitle = subtitleLabel != nil
++    let titleMaxLines = hasSubtitle ? 1 : 2
++
++    applyParagraphWrapping(to: titleLabel, maxLines: titleMaxLines, alignment: alignment)
++    let maxTextBlockHeight = max(1, bounds.height - Metrics.verticalPadding * 2)
++    let titleHeight: CGFloat
++    if let titleLabel = titleLabel {
++      titleHeight = min(
++        maxTextBlockHeight,
++        ceil(titleLabel.sizeThatFits(CGSize(width: textWidth, height: maxTextBlockHeight)).height)
++      )
++    } else {
++      titleHeight = 0
++    }
++
++    if let subtitleLabel = subtitleLabel {
++      applyParagraphWrapping(to: subtitleLabel, maxLines: 2, alignment: alignment)
++      let remainingHeight = max(1, maxTextBlockHeight - titleHeight - Metrics.labelSpacing)
++      let subtitleHeight = min(
++        remainingHeight,
++        ceil(subtitleLabel.sizeThatFits(CGSize(width: textWidth, height: remainingHeight)).height)
++      )
++      let totalHeight = titleHeight + Metrics.labelSpacing + subtitleHeight
++      let startY = (bounds.height - totalHeight) / 2
++      titleLabel?.frame = CGRect(x: textX, y: startY, width: textWidth, height: titleHeight)
++      subtitleLabel.frame = CGRect(
++        x: textX,
++        y: startY + titleHeight + Metrics.labelSpacing,
++        width: textWidth,
++        height: subtitleHeight
++      )
++    } else if let titleLabel = titleLabel {
++      let startY = (bounds.height - titleHeight) / 2
++      titleLabel.frame = CGRect(x: textX, y: startY, width: textWidth, height: titleHeight)
++    }
++  }
++}
++
+ public class BurntModule: Module {
+   public func definition() -> ModuleDefinition {
+     Name("Burnt")
+@@ -217,7 +404,9 @@
+       } catch {
+         log.error("Burnt Toast error: \(error)")
+       }
+-      let view = (preset != nil) ? SPIndicatorView(title: options.title, message: options.message, preset: preset ?? .done):  SPIndicatorView(title: options.title, message: options.message)
++      let trimmedMessage = options.message?.trimmingCharacters(in: .whitespacesAndNewlines)
++      let resolvedMessage = (trimmedMessage?.isEmpty == false) ? trimmedMessage : nil
++      let view = (preset != nil) ? MultilineSPIndicatorView(title: options.title, message: resolvedMessage, preset: preset ?? .done) : MultilineSPIndicatorView(title: options.title, message: resolvedMessage)
+       
+       if let duration = options.duration {
+         view.duration = duration

@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { Stack } from 'expo-router';
 import React from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -68,14 +68,27 @@ function renderAndroidToolbarItem(
   );
 }
 
-function renderIosToolbarItem(item: ToolbarActionItem) {
+function renderIosToolbarItem(
+  item: ToolbarActionItem,
+  colors: ReturnType<typeof useAppTheme>['colors'],
+) {
+  if (item.loading) {
+    return (
+      <Stack.Toolbar.View key={item.key ?? item.label}>
+        <View style={styles.iconButton} accessibilityLabel={item.accessibilityLabel ?? item.label}>
+          <ActivityIndicator size="small" color={item.tintColor ?? colors.textPrimary} />
+        </View>
+      </Stack.Toolbar.View>
+    );
+  }
+
   return (
     <Stack.Toolbar.Button
       key={item.key ?? item.label}
       icon={item.sfIcon}
       variant={item.variant}
       tintColor={item.tintColor}
-      disabled={item.disabled || item.loading}
+      disabled={item.disabled}
       accessibilityLabel={item.accessibilityLabel ?? item.label}
       onPress={item.onPress}
     >
@@ -102,7 +115,7 @@ export function HeaderToolbar({
       {items.map((item) =>
         Platform.OS === 'android'
           ? renderAndroidToolbarItem(item, colors)
-          : renderIosToolbarItem(item),
+          : renderIosToolbarItem(item, colors),
       )}
     </Stack.Toolbar>
   );
@@ -115,7 +128,7 @@ export function ToolbarActionButton(item: ToolbarActionItem) {
   const { colors } = useAppTheme();
   return Platform.OS === 'android'
     ? renderAndroidToolbarItem(item, colors)
-    : renderIosToolbarItem(item);
+    : renderIosToolbarItem(item, colors);
 }
 
 const styles = StyleSheet.create({

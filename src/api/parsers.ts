@@ -7,6 +7,7 @@ import type {
   PaginatedResult,
   RawNotification,
   Reply,
+  TopicDetail,
   TopicSummary,
   TopicSupplement,
 } from '@/api/types';
@@ -1127,5 +1128,160 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
     page,
     hasMore,
     source: 'web',
+  };
+}
+
+/**
+ * 解析 V2EX 主题详情页 HTML（`/t/:topicId`）中的主题标题、正文、节点、作者、发布时间、回复数与附言。
+ * 若页面并非对应主题页（如首页、404 或未匹配到主题标题）则返回 `null`。
+ */
+export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail | null {
+  if (!Number.isInteger(topicId) || topicId <= 0 || !html) {
+    return null;
+  }
+
+  const canonicalMatch =
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i) ||
+    html.match(/<link[^>]+href=["']([^"']+)["'][^>]+rel=["']canonical["']/i);
+  if (canonicalMatch?.[1]) {
+    const canonicalTopicMatch = canonicalMatch[1].match(/\/t\/(\d+)(?:[/?#]|$)/i);
+    if (!canonicalTopicMatch || Number(canonicalTopicMatch[1]) !== topicId) {
+      return null;
+    }
+  }
+
+  const divTags = /<\/?div\b[^>]*>/gi;
+  let headerDepth = 0;
+  let headerStart = 0;
+  let headerHtml = '';
+  let headerEndIdx = -1;
+  let title = '';
+
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = divTags.exec(html)) !== null) {
+    const tag = tagMatch[0];
+    if (tag.startsWith('</')) {
+      if (headerDepth === 0) continue;
+      headerDepth -= 1;
+      if (headerDepth === 0) {
+        const candidate = html.slice(headerStart, tagMatch.index);
+        const h1Match = candidate.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+        if (h1Match) {
+          const parsedTitle = stripHtml(h1Match[1]).trim();
+          if (parsedTitle) {
+            headerHtml = candidate;
+            headerEndIdx = divTags.lastIndex;
+            title = parsedTitle;
+            break;
+          }
+        }
+      }
+      continue;
+    }
+
+    if (headerDepth > 0) {
+      headerDepth += 1;
+      continue;
+    }
+
+    const classes = tag.match(/\sclass\s*=\s*["']([^"']*)["']/i)?.[1]?.split(/\s+/);
+    if (classes?.includes('header')) {
+      headerDepth = 1;
+      headerStart = divTags.lastIndex;
+    }
+  }
+
+  if (!title || headerEndIdx < 0) {
+    return null;
+  }
+
+  const nodeMatch = headerHtml.match(/<a[^>]+href=["']\/go\/([^"'#?]+)["'][^>]*>([\s\S]*?)<\/a>/i);
+  let nodeName = nodeMatch?.[1];
+  if (nodeName) {
+    try {
+      nodeName = decodeURIComponent(nodeName);
+    } catch {
+      // keep raw node name
+    }
+  }
+  const nodeTitle = nodeMatch ? stripHtml(nodeMatch[2]).trim() || nodeName : undefined;
+
+  const memberMatch =
+    headerHtml.match(
+      /<small[^>]*class=["'][^"']*\bgray\b[^"']*["'][^>]*>[\s\S]*?<a[^>]+href=["']\/member\/([^"'#?]+)["']/i,
+    ) || headerHtml.match(/<a[^>]+href=["']\/member\/([^"'#?]+)["']/i);
+  const username = memberMatch?.[1];
+
+  const avatarTagMatch = headerHtml.match(
+    /<img\b[^>]*\bclass=["'][^"']*\bavatar\b[^"']*["'][^>]*>/i,
+  );
+  const avatarSrcMatch = avatarTagMatch?.[0].match(/\b(?:data-src|src)=["']([^"']+)["']/i);
+  const avatar = normalizeAvatarUrl(avatarSrcMatch?.[1]);
+
+  const isPro =
+    /class=["'][^"']*(?:\bbadge[-_]?pro\b|\bbadge\b[^"']*\bpro\b)[^"']*["']/i.test(headerHtml) ||
+    />PRO<\/span>/i.test(headerHtml);
+
+  const timeTitleMatch = headerHtml.match(
+    /<span[^>]+title=["'](\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*(?:[+-]\d{2}:?\d{2}|Z)?)["']/i,
+  );
+  const created = parseV2exTimestamp(timeTitleMatch?.[1]);
+
+  const bodyTags = /<\/?div\b[^>]*>/gi;
+  bodyTags.lastIndex = headerEndIdx;
+  let bodyDepth = 0;
+  let bodyStart = 0;
+  let contentRendered = '';
+
+  while ((tagMatch = bodyTags.exec(html)) !== null) {
+    const tag = tagMatch[0];
+    if (tag.startsWith('</')) {
+      if (bodyDepth === 0) continue;
+      bodyDepth -= 1;
+      if (bodyDepth === 0) {
+        contentRendered = html.slice(bodyStart, tagMatch.index).trim();
+        break;
+      }
+      continue;
+    }
+
+    if (bodyDepth > 0) {
+      bodyDepth += 1;
+      continue;
+    }
+
+    if (/\sid=["']r_\d+["']/i.test(tag)) {
+      break;
+    }
+    const classes = tag.match(/\sclass\s*=\s*["']([^"']*)["']/i)?.[1]?.split(/\s+/);
+    if (classes?.includes('subtle') || classes?.includes('topic_buttons')) {
+      break;
+    }
+    if (classes?.includes('topic_content')) {
+      bodyDepth = 1;
+      bodyStart = bodyTags.lastIndex;
+    }
+  }
+
+  const content = stripHtml(contentRendered);
+  const supplements = parseTopicSupplementsHtml(html);
+
+  const postHeaderHtml = html.slice(headerEndIdx);
+  const repliesGrayMatch = postHeaderHtml.match(
+    /<span\b[^>]*class=["'][^"']*\bgray\b[^"']*["'][^>]*>[^<]*?(\d+)\s*(?:条回复|repl(?:y|ies))/i,
+  );
+  const replies = repliesGrayMatch ? Number(repliesGrayMatch[1]) : 0;
+
+  return {
+    id: topicId,
+    title,
+    content,
+    contentRendered: contentRendered || undefined,
+    url: `https://www.v2ex.com/t/${topicId}`,
+    replies,
+    created,
+    member: username ? { username, avatar, isPro: isPro || undefined } : undefined,
+    node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
+    supplements: supplements.length > 0 ? supplements : undefined,
   };
 }

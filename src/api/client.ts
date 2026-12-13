@@ -208,6 +208,10 @@ function captureRateLimit(headers: Headers) {
 }
 
 const DEFAULT_TIMEOUT_MS = 12_000;
+const NO_STORE_HEADERS = {
+  'Cache-Control': 'no-cache, no-store, max-age=0',
+  Pragma: 'no-cache',
+} as const;
 
 async function fetchWithTimeout(
   url: string,
@@ -257,6 +261,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
+    ...NO_STORE_HEADERS,
   };
 
   let bodyString: string | undefined;
@@ -373,7 +378,10 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
       url,
       {
         method: 'GET',
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          ...NO_STORE_HEADERS,
+        },
       },
       options?.timeoutMs,
     );
@@ -416,6 +424,7 @@ export interface WebRequestOptions {
 export interface WebRequestResult {
   html: string;
   finalOrigin: string;
+  finalUrl: string;
 }
 
 function resolveTrustedV2exOrigin(candidate?: string): string {
@@ -628,6 +637,7 @@ export async function requestWebWithMeta(
   return {
     html: responseText,
     finalOrigin,
+    finalUrl: finalUrl || url,
   };
 }
 
