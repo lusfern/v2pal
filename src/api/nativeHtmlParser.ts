@@ -1,0 +1,191 @@
+import {
+  parseCanAppendFromTopicHtml,
+  parseOnceFromHtml,
+  parseTopicDetailHtml,
+  parseTopicRepliesHtml,
+  parseTopicSupplementsHtml,
+  parseWebBlacklistFromHtml,
+  parseWebTopicsHtml,
+  type WebBlacklistSnapshot,
+} from '@/api/parsers';
+import type { PaginatedResult, Reply, TopicDetail, TopicSummary, TopicSupplement } from '@/api/types';
+import {
+  parseTopicPageNative,
+  parseWebTopicsNative,
+  type NativeTopicActionStatePayload,
+  type NativeTopicPagePayload,
+} from '../../modules/v2pal-html-parser';
+
+export type ParsedTopicPageBundle = NativeTopicPagePayload;
+
+interface TopicPageBundleCacheEntry {
+  html: string;
+  topicId: number;
+  page: number;
+  promise: Promise<ParsedTopicPageBundle>;
+}
+
+const MAX_BUNDLE_CACHE_SIZE = 2;
+const topicPageBundleCache: TopicPageBundleCacheEntry[] = [];
+
+function cloneBundle(bundle: ParsedTopicPageBundle): ParsedTopicPageBundle {
+  return {
+    detail: bundle.detail
+      ? {
+          ...bundle.detail,
+          supplements: bundle.detail.supplements ? [...bundle.detail.supplements] : undefined,
+        }
+      : null,
+    replies: {
+      ...bundle.replies,
+      items: [...bundle.replies.items],
+    },
+    actionState: {
+      ...bundle.actionState,
+      thankedReplyIds: [...bundle.actionState.thankedReplyIds],
+      replyThanksMap: { ...bundle.actionState.replyThanksMap },
+      supplements: [...bundle.actionState.supplements],
+    },
+    blacklist: {
+      ...bundle.blacklist,
+      blockedMemberIds: [...bundle.blacklist.blockedMemberIds],
+      ignoredTopicIds: [...bundle.blacklist.ignoredTopicIds],
+    },
+  };
+}
+
+function buildActionStateFromJs(
+  html: string,
+  topicId: number,
+  parsedReplies: PaginatedResult<Reply>,
+  supplements: TopicSupplement[],
+): NativeTopicActionStatePayload {
+  const once = parseOnceFromHtml(html);
+  const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
+  const topicThankBlock =
+    html.match(/<div[^>]+id=["']topic_thank["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '';
+  const isThanked =
+    /class=["'][^"']*\btopic_thanked\b[^"']*["']/i.test(html) ||
+    /(?:感谢已发送|thanked)/i.test(topicThankBlock);
+
+  const thankedReplyIds: number[] = [];
+  const replyThanksMap: Record<number, number> = {};
+  for (const reply of parsedReplies.items) {
+    if (reply.thanked) {
+      thankedReplyIds.push(reply.id);
+    }
+    if (typeof reply.thanks === 'number' && reply.thanks > 0) {
+      replyThanksMap[reply.id] = reply.thanks;
+    }
+  }
+
+  return {
+    once,
+    isCollected,
+    isThanked,
+    thankedReplyIds,
+    replyThanksMap,
+    supplements,
+    canAppend: parseCanAppendFromTopicHtml(html, topicId),
+  };
+}
+
+function parseTopicPageJs(html: string, topicId: number, page: number): ParsedTopicPageBundle {
+  const blacklist: WebBlacklistSnapshot = parseWebBlacklistFromHtml(html);
+  const detail: TopicDetail | null = parseTopicDetailHtml(html, topicId);
+  const replies = parseTopicRepliesHtml(html, page);
+  const supplements = detail?.supplements ?? parseTopicSupplementsHtml(html);
+  const actionState = buildActionStateFromJs(html, topicId, replies, supplements);
+
+  return {
+    detail,
+    replies,
+    actionState,
+    blacklist,
+  };
+}
+
+function scheduleShadowVerifyTopicPage(
+  html: string,
+  topicId: number,
+  page: number,
+  nativeBundle: ParsedTopicPageBundle,
+): void {
+  if (!__DEV__ || process.env.EXPO_PUBLIC_VERIFY_NATIVE_PARSER !== '1') return;
+  setTimeout(() => {
+    const jsBundle = parseTopicPageJs(html, topicId, page);
+    const diffs: string[] = [];
+    if ((nativeBundle.detail?.title ?? null) !== (jsBundle.detail?.title ?? null)) {
+      diffs.push(`detail.title: "${nativeBundle.detail?.title}" !== "${jsBundle.detail?.title}"`);
+    }
+    if (nativeBundle.replies.items.length !== jsBundle.replies.items.length) {
+      diffs.push(
+        `replies.length: ${nativeBundle.replies.items.length} !== ${jsBundle.replies.items.length}`,
+      );
+    }
+    if (nativeBundle.replies.replyThreadStyle !== jsBundle.replies.replyThreadStyle) {
+      diffs.push(
+        `replyThreadStyle: ${nativeBundle.replies.replyThreadStyle} !== ${jsBundle.replies.replyThreadStyle}`,
+      );
+    }
+    if (nativeBundle.actionState.once !== jsBundle.actionState.once) {
+      diffs.push(`actionState.once mismatch`);
+    }
+    if (diffs.length > 0) {
+      console.warn(`[V2PalHtmlParser] Shadow diff for topic ${topicId}:`, diffs);
+    }
+  }, 0);
+}
+
+/**
+ * 解析 V2EX 主题页 HTML（iOS 优先使用原生 libxml2 后台线程单次建树，其他平台或异常时自动回退 JS）。
+ * 同一份 HTML 的 detail / replies / actionState / blacklist 共享同一次后台解析 Promise。
+ */
+export async function parseTopicPageAsync(
+  html: string,
+  topicId: number,
+  page = 1,
+): Promise<ParsedTopicPageBundle> {
+  for (let i = 0; i < topicPageBundleCache.length; i += 1) {
+    const entry = topicPageBundleCache[i];
+    if (entry.html === html && entry.topicId === topicId && entry.page === page) {
+      return cloneBundle(await entry.promise);
+    }
+  }
+
+  const task = (async (): Promise<ParsedTopicPageBundle> => {
+    const nativeResult = await parseTopicPageNative(html, topicId, page);
+    if (nativeResult) {
+      scheduleShadowVerifyTopicPage(html, topicId, page, nativeResult);
+      return nativeResult;
+    }
+    return parseTopicPageJs(html, topicId, page);
+  })();
+
+  if (topicPageBundleCache.length >= MAX_BUNDLE_CACHE_SIZE) {
+    topicPageBundleCache.shift();
+  }
+  topicPageBundleCache.push({ html, topicId, page, promise: task });
+
+  try {
+    return cloneBundle(await task);
+  } catch (err) {
+    const idx = topicPageBundleCache.findIndex((entry) => entry.promise === task);
+    if (idx >= 0) {
+      topicPageBundleCache.splice(idx, 1);
+    }
+    throw err;
+  }
+}
+
+export async function parseWebTopicsAsync(
+  html: string,
+  page: number,
+  defaultNode?: { name: string; title?: string },
+): Promise<PaginatedResult<TopicSummary>> {
+  const nativeResult = await parseWebTopicsNative(html, page, defaultNode);
+  if (nativeResult) {
+    return nativeResult;
+  }
+  return parseWebTopicsHtml(html, page, defaultNode);
+}

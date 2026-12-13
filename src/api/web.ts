@@ -11,6 +11,10 @@ import {
   V2exApiError,
 } from '@/api/client';
 import {
+  parseTopicPageAsync,
+  parseWebTopicsAsync,
+} from '@/api/nativeHtmlParser';
+import {
   parseAppendTopicFormHtml,
   parseBalanceFromHtml,
   parseCanAppendFromTopicHtml,
@@ -429,8 +433,11 @@ export function subscribeWebBlacklist(listener: WebBlacklistListener): () => voi
   };
 }
 
-function emitWebBlacklistIfPresent(html: string): WebBlacklistSnapshot {
-  const snapshot = parseWebBlacklistFromHtml(html);
+function emitWebBlacklistIfPresent(
+  html: string,
+  preParsed?: WebBlacklistSnapshot,
+): WebBlacklistSnapshot {
+  const snapshot = preParsed ?? parseWebBlacklistFromHtml(html);
   if (isSignedInHtml(html)) {
     syncWebSessionHealthFromHtml(html);
     if (snapshot.hasBlacklistMarker) {
@@ -864,7 +871,7 @@ export const web = {
         assertWebLoggedIn(html);
       }
       emitWebBlacklistIfPresent(html);
-      const parsed = parseWebTopicsHtml(html, 1);
+      const parsed = await parseWebTopicsAsync(html, 1);
       return {
         ...parsed,
         hasMore: false,
@@ -888,7 +895,7 @@ export const web = {
     ): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/recent?p=${page}`, options);
       emitWebBlacklistIfPresent(html);
-      return parseWebTopicsHtml(html, page);
+      return parseWebTopicsAsync(html, page);
     },
 
     /** GET /go/:nodeName?p=:page */
@@ -899,21 +906,21 @@ export const web = {
     ): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`, options);
       emitWebBlacklistIfPresent(html);
-      return parseWebTopicsHtml(html, page, { name: nodeName });
+      return parseWebTopicsAsync(html, page, { name: nodeName });
     },
 
     /** GET /member/:username/topics?p=:page */
     async byUsername(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
       const html = await requestWeb(`/member/${encodeURIComponent(username)}/topics?p=${page}`);
       emitWebBlacklistIfPresent(html);
-      return parseWebTopicsHtml(html, page);
+      return parseWebTopicsAsync(html, page);
     },
 
     /** GET /t/:topicId 网页 HTML 解析主题详情 */
     async get(topicId: number, options?: { timeoutMs?: number }): Promise<TopicDetail> {
       let html: string;
       try {
-        html = await requestWeb(`/t/${topicId}`, options);
+        html = await fetchTopicPage1Html(topicId, options);
       } catch (err) {
         if (err instanceof V2exApiError && err.status === 404) {
           throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
@@ -936,13 +943,13 @@ export const web = {
       }
 
       syncWebSessionHealthFromHtml(html);
-      emitWebBlacklistIfPresent(html);
+      const bundle = await parseTopicPageAsync(html, topicId, 1);
+      emitWebBlacklistIfPresent(html, bundle.blacklist);
 
-      const detail = parseTopicDetailHtml(html, topicId);
-      if (!detail) {
+      if (!bundle.detail) {
         throw new V2exApiError('未找到该主题', 404, 'API_ERROR');
       }
-      return detail;
+      return bundle.detail;
     },
 
     /** POST /new/:nodeName 发布新主题 */
@@ -1090,8 +1097,9 @@ export const web = {
         }
         throw new V2exApiError('查看该主题需要登录 V2EX', 401, 'UNAUTHORIZED');
       }
-      emitWebBlacklistIfPresent(html);
-      return parseTopicRepliesHtml(html, page);
+      const bundle = await parseTopicPageAsync(html, topicId, page);
+      emitWebBlacklistIfPresent(html, bundle.blacklist);
+      return bundle.replies;
     },
 
     /** POST /t/:topicId 发表主题回复（支持 parentReplyId 关联官方楼中楼） */
@@ -1174,37 +1182,9 @@ export const web = {
     /** GET /t/:topicId 解析主题附言、收藏和感谢状态 */
     async actionState(topicId: number): Promise<TopicActionState> {
       const html = await fetchTopicPage1Html(topicId);
-      emitWebBlacklistIfPresent(html);
-      const once = parseOnceFromHtml(html);
-      const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
-
-      const topicThankBlock =
-        html.match(/<div[^>]+id=["']topic_thank["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '';
-      const isThanked =
-        /class=["'][^"']*\btopic_thanked\b[^"']*["']/i.test(html) ||
-        /(?:感谢已发送|thanked)/i.test(topicThankBlock);
-
-      const parsedReplies = parseTopicRepliesHtml(html, 1);
-      const thankedReplyIds: number[] = [];
-      const replyThanksMap: Record<number, number> = {};
-      for (const reply of parsedReplies.items) {
-        if (reply.thanked) {
-          thankedReplyIds.push(reply.id);
-        }
-        if (typeof reply.thanks === 'number' && reply.thanks > 0) {
-          replyThanksMap[reply.id] = reply.thanks;
-        }
-      }
-
-      return {
-        once,
-        isCollected,
-        isThanked,
-        thankedReplyIds,
-        replyThanksMap,
-        supplements: parseTopicSupplementsHtml(html),
-        canAppend: parseCanAppendFromTopicHtml(html, topicId),
-      };
+      const bundle = await parseTopicPageAsync(html, topicId, 1);
+      emitWebBlacklistIfPresent(html, bundle.blacklist);
+      return bundle.actionState;
     },
 
     /** GET /favorite/topic/:id 或 /unfavorite/topic/:id 收藏/取消收藏主题 */
@@ -1320,7 +1300,7 @@ export const web = {
       const html = await requestWeb(`/my/topics?p=${page}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
-      return parseWebTopicsHtml(html, page);
+      return parseWebTopicsAsync(html, page);
     },
 
     /** GET /my/nodes 我收藏的节点 */
