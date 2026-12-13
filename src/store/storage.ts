@@ -28,6 +28,7 @@ export const STORAGE_KEYS = {
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   SEARCH_HISTORY: 'v2ex_search_history',
   RECENT_PUBLISH_NODES: 'v2ex_recent_publish_nodes_v1',
+  CREATE_TOPIC_DRAFT: 'v2ex_create_topic_draft_v1',
   BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',
   HOME_DEFAULT_TAB: 'v2ex_home_default_tab',

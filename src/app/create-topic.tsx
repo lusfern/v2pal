@@ -1,10 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,6 +15,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,23 +23,40 @@ import { ENABLE_IMAGE_UPLOAD, useAllNodes, useCreateTopic, type NodeSummary } fr
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { LinkInsertModal } from '@/components/LinkInsertModal';
+import {
+  MarkdownEditor,
+  MarkdownToolbar,
+  type MarkdownFormatAction,
+} from '@/components/MarkdownEditor';
+import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import {
   formatUploadedImageSnippet,
   insertImageAtSelection,
   removeUploadedImageFromContent,
-  type TextSelection,
   type UploadedImageItem,
   useImgurImageUpload,
 } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { getScopedPrefItem, scopedPrefKey, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
-import { promptEulaConsent } from '@/utils/moderationActions';
+import {
+  applyInlineWrap,
+  insertAtSelection,
+  insertCodeBlock,
+  insertLink,
+  toggleHeading,
+  toggleLinePrefix,
+  toggleOrderedList,
+  type EditorMutation,
+  type EditorSelection,
+} from '@/utils/markdownEditorActions';
+import { promptEulaConsent, showActionMenu } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 interface NodeOption {
@@ -45,7 +64,23 @@ interface NodeOption {
   title: string;
 }
 
+interface StoredDraft {
+  title?: string;
+  content?: string;
+  node?: Partial<NodeOption>;
+}
+
+interface EditorHistoryState {
+  entries: string[];
+  index: number;
+}
+
+type EditorMode = 'edit' | 'preview';
+
 const MAX_RECENT_NODES = 12;
+const MAX_HISTORY_ENTRIES = 50;
+const HISTORY_COALESCE_MS = 800;
+const DRAFT_SAVE_DEBOUNCE_MS = 500;
 
 const QUICK_NODES: NodeOption[] = [
   { name: 'qna', title: '问与答' },
@@ -91,25 +126,177 @@ export default function CreateTopicScreen() {
   const { eulaAccepted, acceptEula } = useModeration();
   const insets = useSafeAreaInsets();
 
+  const [mode, setMode] = useState<EditorMode>('edit');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
   const [recentNodes, setRecentNodes] = useState<NodeOption[]>([]);
-  const [selectedNode, setSelectedNode] = useState<NodeOption>(QUICK_NODES[0]);
+  const [selectedNode, setSelectedNode] = useState<NodeOption | null>(null);
   const [nodePickerVisible, setNodePickerVisible] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkInitialLabel, setLinkInitialLabel] = useState('');
   const [nodeSearch, setNodeSearch] = useState('');
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [historyFlags, setHistoryFlags] = useState({ canUndo: false, canRedo: false });
 
   const { data: allNodes = [] } = useAllNodes();
   const createTopicMutation = useCreateTopic();
+
   const submittingRef = useRef(false);
-  const bodySelectionRef = useRef<TextSelection | null>(null);
-  const userPickedNodeRef = useRef(false);
+  const bodyInputRef = useRef<TextInputInstance | null>(null);
+  const bodySelectionRef = useRef<EditorSelection | null>(null);
+  const draftHydratedRef = useRef(false);
+  const historyRef = useRef<EditorHistoryState>({ entries: [''], index: 0 });
+  const lastTypedAtRef = useRef(0);
+  const latestStateRef = useRef({ title, content, selectedNode });
+
+  useEffect(() => {
+    latestStateRef.current = { title, content, selectedNode };
+  }, [title, content, selectedNode]);
+
+  const draftStorageKey = useMemo(
+    () => scopedPrefKey(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey),
+    [accountKey],
+  );
+
+  const syncHistoryFlags = useCallback(() => {
+    const { entries, index } = historyRef.current;
+    setHistoryFlags({
+      canUndo: index > 0,
+      canRedo: index < entries.length - 1,
+    });
+  }, []);
+
+  const resetHistory = useCallback(
+    (initialText: string) => {
+      historyRef.current = { entries: [initialText], index: 0 };
+      lastTypedAtRef.current = 0;
+      syncHistoryFlags();
+    },
+    [syncHistoryFlags],
+  );
+
+  const pushHistorySnapshot = useCallback(
+    (nextText: string, coalesce: boolean) => {
+      const state = historyRef.current;
+      if (state.entries[state.index] === nextText) return;
+
+      const now = Date.now();
+      const canCoalesce =
+        coalesce &&
+        state.index > 0 &&
+        state.index === state.entries.length - 1 &&
+        now - lastTypedAtRef.current < HISTORY_COALESCE_MS;
+
+      if (canCoalesce) {
+        state.entries[state.index] = nextText;
+      } else {
+        const sliced = state.entries.slice(0, state.index + 1);
+        sliced.push(nextText);
+        if (sliced.length > MAX_HISTORY_ENTRIES) {
+          sliced.shift();
+        }
+        state.entries = sliced;
+        state.index = sliced.length - 1;
+      }
+
+      lastTypedAtRef.current = coalesce ? now : 0;
+      syncHistoryFlags();
+    },
+    [syncHistoryFlags],
+  );
 
   const cloudRevision = useCloudRevision('nodes');
+
+  // Load local draft once per account
   useEffect(() => {
-    userPickedNodeRef.current = false;
-  }, [accountKey]);
+    if (!hasWebSession) {
+      draftHydratedRef.current = false;
+      return;
+    }
+
+    let active = true;
+    draftHydratedRef.current = false;
+
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(draftStorageKey);
+        if (!active) return;
+        if (raw) {
+          const parsed = JSON.parse(raw) as StoredDraft;
+          const savedTitle = typeof parsed.title === 'string' ? parsed.title : '';
+          const savedContent = typeof parsed.content === 'string' ? parsed.content : '';
+          const savedNodeName =
+            typeof parsed.node?.name === 'string' ? parsed.node.name.trim() : '';
+          const savedNodeTitle =
+            typeof parsed.node?.title === 'string' && parsed.node.title.trim()
+              ? parsed.node.title.trim()
+              : savedNodeName;
+
+          if (savedTitle.length > 0 || savedContent.length > 0) {
+            setTitle(savedTitle);
+            setContent(savedContent);
+            resetHistory(savedContent);
+            setDraftRestored(true);
+            if (savedNodeName) {
+              setSelectedNode({ name: savedNodeName, title: savedNodeTitle });
+            }
+          }
+        }
+      } catch {
+        // Ignore malformed local draft
+      } finally {
+        if (active) {
+          draftHydratedRef.current = true;
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [draftStorageKey, hasWebSession, resetHistory]);
+
+  // Debounced local auto-save of draft
+  useEffect(() => {
+    if (!hasWebSession || !draftHydratedRef.current) return;
+
+    const timer = setTimeout(() => {
+      if (title.trim().length === 0 && content.trim().length === 0) {
+        void AsyncStorage.removeItem(draftStorageKey).catch(() => {});
+        return;
+      }
+      const payload: StoredDraft = {
+        title,
+        content,
+        node: selectedNode ?? undefined,
+      };
+      void AsyncStorage.setItem(draftStorageKey, JSON.stringify(payload)).catch(() => {});
+    }, DRAFT_SAVE_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
+  }, [content, draftStorageKey, hasWebSession, selectedNode, title]);
+
+  const saveDraftNow = useCallback(async () => {
+    const latest = latestStateRef.current;
+    if (latest.title.trim().length === 0 && latest.content.trim().length === 0) {
+      await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
+      return;
+    }
+    await AsyncStorage.setItem(
+      draftStorageKey,
+      JSON.stringify({
+        title: latest.title,
+        content: latest.content,
+        node: latest.selectedNode ?? undefined,
+      }),
+    ).catch(() => {});
+  }, [draftStorageKey]);
+
+  const clearDraftNow = useCallback(async () => {
+    await AsyncStorage.removeItem(draftStorageKey).catch(() => {});
+  }, [draftStorageKey]);
 
   useEffect(() => {
     let active = true;
@@ -119,9 +306,6 @@ export default function CreateTopicScreen() {
       if (!active) return;
       const loaded = parseRecentNodes(raw);
       setRecentNodes(loaded);
-      if (!userPickedNodeRef.current && loaded.length > 0) {
-        setSelectedNode(loaded[0]);
-      }
     })();
 
     return () => {
@@ -152,7 +336,6 @@ export default function CreateTopicScreen() {
 
   const handleSelectNode = useCallback(
     (node: NodeOption) => {
-      userPickedNodeRef.current = true;
       setSelectedNode(node);
       recordRecentNode(node);
     },
@@ -165,47 +348,166 @@ export default function CreateTopicScreen() {
     void setScopedPrefItem(STORAGE_KEYS.RECENT_PUBLISH_NODES, accountKey, JSON.stringify([]));
   }, [accountKey]);
 
-  const quickNodes = useMemo<(NodeOption & { isRecent: boolean })[]>(() => {
-    const merged: (NodeOption & { isRecent: boolean })[] = [];
-    const seen = new Set<string>();
-    for (const node of recentNodes) {
-      const lower = node.name.toLowerCase();
-      if (seen.has(lower)) continue;
-      seen.add(lower);
-      merged.push({ ...node, isRecent: true });
-    }
-    for (const node of QUICK_NODES) {
-      const lower = node.name.toLowerCase();
-      if (seen.has(lower)) continue;
-      seen.add(lower);
-      merged.push({ ...node, isRecent: false });
-    }
-    return merged;
-  }, [recentNodes]);
+  const applyEditorMutation = useCallback(
+    (mutation: EditorMutation) => {
+      pushHistorySnapshot(mutation.text, false);
+      bodySelectionRef.current = mutation.selection;
+      setContent(mutation.text);
+      requestAnimationFrame(() => {
+        bodyInputRef.current?.setSelection(mutation.selection.start, mutation.selection.end);
+      });
+    },
+    [pushHistorySnapshot],
+  );
 
-  const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    const snippet = formatUploadedImageSnippet(image.url, 'markdown');
-    setContent((prev) => {
+  const handleBodyChange = useCallback(
+    (nextText: string) => {
+      pushHistorySnapshot(nextText, true);
+      setContent(nextText);
+    },
+    [pushHistorySnapshot],
+  );
+
+  const handleBodySelectionChange = useCallback((selection: EditorSelection) => {
+    bodySelectionRef.current = selection;
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const state = historyRef.current;
+    if (state.index <= 0) return;
+    state.index -= 1;
+    const prevText = state.entries[state.index] ?? '';
+    lastTypedAtRef.current = 0;
+    syncHistoryFlags();
+    setContent(prevText);
+    const cursor = prevText.length;
+    bodySelectionRef.current = { start: cursor, end: cursor };
+    requestAnimationFrame(() => {
+      bodyInputRef.current?.setSelection(cursor, cursor);
+    });
+  }, [syncHistoryFlags]);
+
+  const handleRedo = useCallback(() => {
+    const state = historyRef.current;
+    if (state.index >= state.entries.length - 1) return;
+    state.index += 1;
+    const nextText = state.entries[state.index] ?? '';
+    lastTypedAtRef.current = 0;
+    syncHistoryFlags();
+    setContent(nextText);
+    const cursor = nextText.length;
+    bodySelectionRef.current = { start: cursor, end: cursor };
+    requestAnimationFrame(() => {
+      bodyInputRef.current?.setSelection(cursor, cursor);
+    });
+  }, [syncHistoryFlags]);
+
+  const handleFormatAction = useCallback(
+    (action: MarkdownFormatAction) => {
+      const currentText = latestStateRef.current.content;
+      const sel = bodySelectionRef.current;
+
+      if (action === 'link') {
+        const start = sel ? Math.min(sel.start, sel.end) : currentText.length;
+        const end = sel ? Math.max(sel.start, sel.end) : currentText.length;
+        const selected = currentText.slice(start, end);
+        setLinkInitialLabel(selected.includes('\n') ? '' : selected);
+        setLinkModalOpen(true);
+        return;
+      }
+
+      let mutation: EditorMutation;
+      switch (action) {
+        case 'heading-1':
+          mutation = toggleHeading(currentText, sel, 1);
+          break;
+        case 'heading-2':
+          mutation = toggleHeading(currentText, sel, 2);
+          break;
+        case 'heading-3':
+          mutation = toggleHeading(currentText, sel, 3);
+          break;
+        case 'bold':
+          mutation = applyInlineWrap(currentText, sel, '**', '**', '粗体');
+          break;
+        case 'italic':
+          mutation = applyInlineWrap(currentText, sel, '*', '*', '斜体');
+          break;
+        case 'strikethrough':
+          mutation = applyInlineWrap(currentText, sel, '~~', '~~', '删除线');
+          break;
+        case 'code':
+          mutation = applyInlineWrap(currentText, sel, '`', '`', 'code');
+          break;
+        case 'codeblock':
+          mutation = insertCodeBlock(currentText, sel);
+          break;
+        case 'quote':
+          mutation = toggleLinePrefix(currentText, sel, '> ');
+          break;
+        case 'unordered-list':
+          mutation = toggleLinePrefix(currentText, sel, '- ');
+          break;
+        case 'ordered-list':
+          mutation = toggleOrderedList(currentText, sel);
+          break;
+      }
+
+      bodyInputRef.current?.focus();
+      applyEditorMutation(mutation);
+    },
+    [applyEditorMutation],
+  );
+
+  const handleInsertLink = useCallback(
+    (label: string, url: string) => {
+      const currentText = latestStateRef.current.content;
+      const mutation = insertLink(currentText, bodySelectionRef.current, label, url);
+      bodyInputRef.current?.focus();
+      applyEditorMutation(mutation);
+    },
+    [applyEditorMutation],
+  );
+
+  const handleInsertBase64 = useCallback(
+    (encoded: string) => {
+      const currentText = latestStateRef.current.content;
+      const mutation = insertAtSelection(currentText, bodySelectionRef.current, encoded);
+      bodyInputRef.current?.focus();
+      applyEditorMutation(mutation);
+    },
+    [applyEditorMutation],
+  );
+
+  const handleImageUploaded = useCallback(
+    (image: UploadedImageItem) => {
+      const snippet = formatUploadedImageSnippet(image.url, 'markdown');
+      const currentText = latestStateRef.current.content;
       const { nextText, nextCursor } = insertImageAtSelection(
-        prev,
+        currentText,
         bodySelectionRef.current,
         snippet,
       );
-      bodySelectionRef.current = { start: nextCursor, end: nextCursor };
-      return nextText;
-    });
-    setUploadedImages((prev) => [...prev, image]);
-  }, []);
+      applyEditorMutation({
+        text: nextText,
+        selection: { start: nextCursor, end: nextCursor },
+      });
+      setUploadedImages((prev) => [...prev, image]);
+    },
+    [applyEditorMutation],
+  );
 
   const handleRemoveUploadedImage = useCallback(
     (id: string) => {
       const target = uploadedImages.find((item) => item.id === id);
       if (target) {
-        setContent((text) => removeUploadedImageFromContent(text, target.url));
+        const nextText = removeUploadedImageFromContent(latestStateRef.current.content, target.url);
+        pushHistorySnapshot(nextText, false);
+        setContent(nextText);
       }
       setUploadedImages((prev) => prev.filter((item) => item.id !== id));
     },
-    [uploadedImages],
+    [pushHistorySnapshot, uploadedImages],
   );
 
   const visibleUploadedImages = useMemo(
@@ -225,6 +527,8 @@ export default function CreateTopicScreen() {
       .slice(0, 60);
   }, [allNodes, nodeSearch]);
 
+  const hasAnyInput = title.length > 0 || content.length > 0 || uploadedImages.length > 0;
+
   const hasUnsavedDraft =
     title.trim().length > 0 || content.trim().length > 0 || uploadedImages.length > 0;
 
@@ -234,15 +538,62 @@ export default function CreateTopicScreen() {
     Boolean(selectedNode?.name) &&
     !createTopicMutation.isPending;
 
+  const handleClearContent = useCallback(() => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setContent('');
+    setUploadedImages([]);
+    resetHistory('');
+    bodySelectionRef.current = { start: 0, end: 0 };
+  }, [resetHistory]);
+
+  const handleClearAll = useCallback(() => {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setTitle('');
+    setContent('');
+    setSelectedNode(null);
+    setUploadedImages([]);
+    setDraftRestored(false);
+    resetHistory('');
+    bodySelectionRef.current = { start: 0, end: 0 };
+    void clearDraftNow();
+  }, [clearDraftNow, resetHistory]);
+
+  const handleOpenClearMenu = useCallback(() => {
+    void Haptics.selectionAsync();
+    showActionMenu('清空', '请选择要清空的范围', [
+      {
+        label: '清空内容',
+        onPress: handleClearContent,
+      },
+      {
+        label: '清空所有',
+        destructive: true,
+        onPress: handleClearAll,
+      },
+    ]);
+  }, [handleClearAll, handleClearContent]);
+
   const handleClose = () => {
     if (submittingRef.current || createTopicMutation.isPending) return;
     if (hasUnsavedDraft) {
-      Alert.alert('放弃草稿？', '当前编辑的主题内容尚未发布，确定要关闭吗？', [
+      Alert.alert('草稿尚未发布', '是否保留当前草稿，以便下次继续编辑？', [
         { text: '继续编辑', style: 'cancel' },
         {
-          text: '放弃',
+          text: '保留草稿并关闭',
+          onPress: () => {
+            void saveDraftNow().finally(() => {
+              router.back();
+            });
+          },
+        },
+        {
+          text: '放弃草稿',
           style: 'destructive',
-          onPress: () => router.back(),
+          onPress: () => {
+            void clearDraftNow().finally(() => {
+              router.back();
+            });
+          },
         },
       ]);
       return;
@@ -252,15 +603,18 @@ export default function CreateTopicScreen() {
 
   const submitTopicNow = async (trimmedTitle: string) => {
     if (submittingRef.current || createTopicMutation.isPending) return;
+    const targetNode = selectedNode;
+    if (!targetNode?.name) return;
     submittingRef.current = true;
     try {
       const result = await createTopicMutation.mutateAsync({
         title: trimmedTitle,
         content,
-        nodeName: selectedNode.name,
+        nodeName: targetNode.name,
         syntax: 'markdown',
       });
-      recordRecentNode(selectedNode);
+      recordRecentNode(targetNode);
+      await clearDraftNow();
       toastSuccess('主题已发布');
       if (result.topicId) {
         if (router.canDismiss()) {
@@ -288,7 +642,16 @@ export default function CreateTopicScreen() {
       return;
     }
     if (!selectedNode?.name) {
-      Alert.alert('提示', '请选择发布节点');
+      Alert.alert('提示', '请先选择发布节点', [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '去选择',
+          onPress: () => {
+            setNodeSearch('');
+            setNodePickerVisible(true);
+          },
+        },
+      ]);
       return;
     }
     if (!hasWebSession) {
@@ -317,6 +680,17 @@ export default function CreateTopicScreen() {
 
     await submitTopicNow(trimmedTitle);
   };
+
+  const handleSwitchMode = useCallback((nextMode: EditorMode) => {
+    setMode((prev) => {
+      if (prev === nextMode) return prev;
+      void Haptics.selectionAsync();
+      if (nextMode === 'preview') {
+        Keyboard.dismiss();
+      }
+      return nextMode;
+    });
+  }, []);
 
   if (!hasWebSession) {
     return (
@@ -347,6 +721,80 @@ export default function CreateTopicScreen() {
     );
   }
 
+  const editScrollBody = (
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={[
+        styles.editorScrollContent,
+        Platform.OS === 'ios' ? { paddingBottom: Math.max(insets.bottom, spacing.md) + 72 } : null,
+      ]}
+      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios' && !Platform.isPad}
+      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+      keyboardShouldPersistTaps="handled"
+    >
+      {/* Editorial Canvas */}
+      <View style={[styles.canvasCard, { backgroundColor: colors.card }]}>
+        <View style={styles.titleRow}>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="输入主题标题（必填）"
+            placeholderTextColor={colors.textTertiary}
+            maxLength={120}
+            multiline
+            style={[styles.titleInput, { color: colors.textPrimary }]}
+          />
+          {title.length >= 80 ? (
+            <Text
+              style={[
+                typography.metadata,
+                styles.titleCounter,
+                { color: title.length >= 115 ? colors.alert : colors.textTertiary },
+              ]}
+              allowFontScaling={false}
+            >
+              {title.length}/120
+            </Text>
+          ) : null}
+        </View>
+
+        <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
+
+        <MarkdownEditor
+          inputRef={bodyInputRef}
+          value={content}
+          onChangeText={handleBodyChange}
+          onSelectionChange={handleBodySelectionChange}
+          onSmartMutation={applyEditorMutation}
+        />
+
+        {visibleUploadedImages.length > 0 ? (
+          <View style={[styles.uploadedStripWrap, { borderTopColor: colors.divider }]}>
+            <UploadedImageStrip
+              images={visibleUploadedImages}
+              onRemove={handleRemoveUploadedImage}
+            />
+          </View>
+        ) : null}
+      </View>
+    </ScrollView>
+  );
+
+  const toolbarElement = (
+    <MarkdownToolbar
+      onAction={handleFormatAction}
+      onUploadImage={() => void pickAndUploadImage()}
+      isUploadingImage={isUploadingImage}
+      showUploadImage={ENABLE_IMAGE_UPLOAD}
+      onOpenBase64={() => setEncodeModalOpen(true)}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
+      canUndo={historyFlags.canUndo}
+      canRedo={historyFlags.canRedo}
+      onDismissKeyboard={() => Keyboard.dismiss()}
+    />
+  );
+
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '发布新主题', gestureEnabled: !hasUnsavedDraft }} />
@@ -369,7 +817,7 @@ export default function CreateTopicScreen() {
         items={[
           {
             key: 'submit',
-            label: '发布',
+            label: createTopicMutation.isPending ? '发布中' : '发布',
             sfIcon: 'paperplane.fill',
             androidIcon: 'send',
             disabled: !canSubmit,
@@ -378,242 +826,248 @@ export default function CreateTopicScreen() {
         ]}
       />
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 92 : 0}
+      {/* Fixed Compact Top Utility Bar */}
+      <View
+        style={[
+          styles.utilityBar,
+          { backgroundColor: colors.card, borderBottomColor: colors.divider },
+        ]}
       >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.lg },
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setNodeSearch('');
+            setNodePickerVisible(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedNode ? `选择节点，当前 ${selectedNode.title}` : '选择发布节点'
+          }
+          style={({ pressed }) => [
+            styles.nodeSelectorPill,
+            selectedNode
+              ? {
+                  backgroundColor: colors.surface2,
+                  borderColor: colors.divider,
+                  opacity: pressed ? 0.72 : 1,
+                }
+              : {
+                  backgroundColor: `${colors.brand}12`,
+                  borderColor: `${colors.brand}45`,
+                  opacity: pressed ? 0.72 : 1,
+                },
           ]}
-          keyboardShouldPersistTaps="handled"
         >
-          {/* Node Picker Card */}
-          <View style={[styles.card, { backgroundColor: colors.card }]}>
-            <View style={styles.rowBetween}>
-              <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                发布节点
-              </Text>
-              <Pressable
-                hitSlop={8}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setNodeSearch('');
-                  setNodePickerVisible(true);
-                }}
-                style={styles.moreNodeBtn}
-              >
-                <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
-                  全部节点
-                </Text>
-                <Ionicons name="chevron-forward" size={14} color={colors.brand} />
-              </Pressable>
-            </View>
-
-            <Pressable
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setNodeSearch('');
-                setNodePickerVisible(true);
-              }}
-              style={[
-                styles.selectedNodeBar,
-                { backgroundColor: colors.surface2, borderColor: colors.divider },
-              ]}
-            >
-              <Ionicons name="pricetag-outline" size={16} color={colors.brand} />
+          <Ionicons name="pricetag-outline" size={14} color={colors.brand} />
+          {selectedNode ? (
+            <>
               <Text
-                style={[typography.body, styles.selectedNodeTitle, { color: colors.textPrimary }]}
+                style={[
+                  typography.metadata,
+                  styles.nodeSelectorLabel,
+                  { color: colors.textPrimary },
+                ]}
+                numberOfLines={1}
               >
                 {selectedNode.title}
               </Text>
-              <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+              <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
                 /{selectedNode.name}
               </Text>
-              <View style={styles.flex} />
-              <Ionicons name="chevron-down" size={16} color={colors.textTertiary} />
-            </Pressable>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.quickNodeRow}
+            </>
+          ) : (
+            <Text
+              style={[typography.metadata, styles.nodeSelectorLabel, { color: colors.brand }]}
+              numberOfLines={1}
             >
-              {quickNodes.map((node) => {
-                const active = selectedNode.name === node.name;
-                return (
-                  <Pressable
-                    key={node.name}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      handleSelectNode({ name: node.name, title: node.title });
-                    }}
-                    style={[
-                      styles.quickNodePill,
-                      {
-                        backgroundColor: active ? colors.brand : colors.surface2,
-                      },
-                    ]}
-                  >
-                    {node.isRecent ? (
-                      <Ionicons
-                        name="time-outline"
-                        size={12}
-                        color={active ? '#FFFFFF' : colors.textTertiary}
-                      />
-                    ) : null}
+              选择节点
+            </Text>
+          )}
+          <Ionicons
+            name="chevron-down"
+            size={13}
+            color={selectedNode ? colors.textTertiary : colors.brand}
+          />
+        </Pressable>
+
+        <View style={styles.utilityRight}>
+          {hasAnyInput ? (
+            <Pressable
+              onPress={handleOpenClearMenu}
+              accessibilityRole="button"
+              accessibilityLabel="清空"
+              style={({ pressed }) => [
+                styles.clearBtn,
+                {
+                  backgroundColor: colors.surface2,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="trash-outline" size={13} color={colors.textSecondary} />
+              <Text
+                style={[styles.clearBtnLabel, { color: colors.textSecondary }]}
+                allowFontScaling={false}
+              >
+                清空
+              </Text>
+            </Pressable>
+          ) : null}
+
+          <View style={[styles.segmentedTrack, { backgroundColor: colors.surface2 }]}>
+            <Pressable
+              onPress={() => handleSwitchMode('edit')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: mode === 'edit' }}
+              style={[
+                styles.segmentedBtn,
+                mode === 'edit' && [styles.segmentedBtnActive, { backgroundColor: colors.card }],
+              ]}
+            >
+              <Text
+                style={[
+                  styles.segmentedLabel,
+                  { color: mode === 'edit' ? colors.textPrimary : colors.textSecondary },
+                ]}
+                allowFontScaling={false}
+              >
+                编辑
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => handleSwitchMode('preview')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: mode === 'preview' }}
+              style={[
+                styles.segmentedBtn,
+                mode === 'preview' && [styles.segmentedBtnActive, { backgroundColor: colors.card }],
+              ]}
+            >
+              <Text
+                style={[
+                  styles.segmentedLabel,
+                  { color: mode === 'preview' ? colors.textPrimary : colors.textSecondary },
+                ]}
+                allowFontScaling={false}
+              >
+                预览
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      {/* Restored Draft Banner */}
+      {draftRestored && mode === 'edit' ? (
+        <View
+          style={[
+            styles.draftBanner,
+            { backgroundColor: `${colors.brand}10`, borderBottomColor: colors.divider },
+          ]}
+        >
+          <Ionicons name="document-text-outline" size={14} color={colors.brand} />
+          <Text
+            style={[typography.metadata, styles.draftBannerText, { color: colors.textSecondary }]}
+          >
+            已恢复上次草稿
+          </Text>
+          <Pressable hitSlop={8} onPress={handleOpenClearMenu}>
+            <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
+              清空
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {mode === 'edit' ? (
+        Platform.OS === 'ios' && Platform.isPad ? (
+          <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={56}>
+            {editScrollBody}
+            {toolbarElement}
+          </KeyboardAvoidingView>
+        ) : (
+          <View style={styles.flex}>
+            {editScrollBody}
+            {toolbarElement}
+          </View>
+        )
+      ) : (
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={[
+            styles.previewScrollContent,
+            { paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.lg },
+          ]}
+        >
+          <View style={[styles.previewCard, { backgroundColor: colors.card }]}>
+            <View style={styles.previewMetaRow}>
+              {selectedNode ? (
+                <>
+                  <View style={[styles.previewNodeBadge, { backgroundColor: colors.surface2 }]}>
                     <Text
-                      style={[
-                        typography.nodePill,
-                        { color: active ? '#FFFFFF' : colors.textSecondary },
-                      ]}
+                      style={[typography.nodePill, { color: colors.textSecondary }]}
                       allowFontScaling={false}
                     >
-                      {node.title}
+                      {selectedNode.title}
                     </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* Title & Body Card */}
-          <View style={[styles.card, { backgroundColor: colors.card }]}>
-            <View style={styles.rowBetween}>
-              <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                主题内容
-              </Text>
-              <View style={styles.contentActions}>
-                {ENABLE_IMAGE_UPLOAD ? (
-                  <Pressable
-                    onPress={() => void pickAndUploadImage()}
-                    disabled={isUploadingImage}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel="上传图片"
-                    style={({ pressed }) => [
-                      styles.encodeIconBtn,
-                      {
-                        backgroundColor: `${colors.brand}16`,
-                        opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    {isUploadingImage ? (
-                      <ActivityIndicator size="small" color={colors.brand} />
-                    ) : (
-                      <Ionicons name="image-outline" size={15} color={colors.brand} />
-                    )}
-                  </Pressable>
-                ) : null}
+                  </View>
+                  <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                    /{selectedNode.name}
+                  </Text>
+                </>
+              ) : (
                 <Pressable
                   onPress={() => {
                     void Haptics.selectionAsync();
-                    setEncodeModalOpen(true);
+                    setNodeSearch('');
+                    setNodePickerVisible(true);
                   }}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel="Base64 编码插入"
-                  style={({ pressed }) => [
-                    styles.encodeIconBtn,
-                    {
-                      backgroundColor: `${colors.brand}16`,
-                      opacity: pressed ? 0.7 : 1,
-                    },
-                  ]}
+                  style={[styles.previewNodeBadge, { backgroundColor: `${colors.brand}12` }]}
                 >
-                  <Ionicons name="lock-closed-outline" size={15} color={colors.brand} />
+                  <Text
+                    style={[typography.nodePill, { color: colors.brand }]}
+                    allowFontScaling={false}
+                  >
+                    未选择节点 · 点击选择
+                  </Text>
                 </Pressable>
-              </View>
+              )}
             </View>
 
-            <TextInput
-              value={title}
-              onChangeText={setTitle}
-              placeholder="输入主题标题（必填）"
-              placeholderTextColor={colors.textTertiary}
-              maxLength={120}
-              multiline
+            <Text
               style={[
-                styles.titleInput,
-                {
-                  color: colors.textPrimary,
-                  borderBottomColor: colors.divider,
-                },
+                typography.largeTitle,
+                { color: title.trim() ? colors.textPrimary : colors.textTertiary },
               ]}
-            />
+            >
+              {title.trim() || '未填写标题'}
+            </Text>
 
-            <TextInput
-              value={content}
-              onChangeText={setContent}
-              onSelectionChange={(e) => {
-                bodySelectionRef.current = e.nativeEvent.selection;
-              }}
-              placeholder="输入正文内容（选填，支持 Markdown 语法）..."
-              placeholderTextColor={colors.textTertiary}
-              multiline
-              textAlignVertical="top"
-              style={[styles.bodyInput, { color: colors.textPrimary }]}
-            />
-            {visibleUploadedImages.length > 0 ? (
-              <View style={[styles.uploadedStripWrap, { borderTopColor: colors.divider }]}>
-                <UploadedImageStrip
-                  images={visibleUploadedImages}
-                  onRemove={handleRemoveUploadedImage}
-                />
-              </View>
-            ) : null}
-          </View>
+            <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
 
-          {/* Submit Button */}
-          <Pressable
-            onPress={() => void handleSubmit()}
-            disabled={!canSubmit}
-            style={({ pressed }) => [
-              styles.submitBtn,
-              {
-                backgroundColor: !canSubmit
-                  ? colors.surface2
-                  : pressed
-                    ? colors.brandPressed
-                    : colors.brand,
-              },
-            ]}
-          >
-            {createTopicMutation.isPending ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+            {content.trim().length > 0 ? (
+              <RichContent content={content} />
             ) : (
-              <>
-                <Ionicons
-                  name="paper-plane-outline"
-                  size={17}
-                  color={canSubmit ? '#FFFFFF' : colors.textTertiary}
-                />
-                <Text
-                  style={[
-                    typography.button,
-                    { color: canSubmit ? '#FFFFFF' : colors.textTertiary },
-                  ]}
-                >
-                  发布主题
-                </Text>
-              </>
+              <Text style={[typography.body, { color: colors.textTertiary }]}>
+                暂无正文内容，切换回「编辑」继续编写。
+              </Text>
             )}
-          </Pressable>
+          </View>
         </ScrollView>
-        <Base64EncodeModal
-          visible={encodeModalOpen}
-          onClose={() => setEncodeModalOpen(false)}
-          onConfirm={(encoded) => {
-            setContent((prev) =>
-              prev && !/\s$/.test(prev) ? `${prev} ${encoded}` : `${prev}${encoded}`,
-            );
-          }}
-        />
-      </KeyboardAvoidingView>
+      )}
+
+      <Base64EncodeModal
+        visible={encodeModalOpen}
+        onClose={() => setEncodeModalOpen(false)}
+        onConfirm={handleInsertBase64}
+      />
+
+      <LinkInsertModal
+        visible={linkModalOpen}
+        initialLabel={linkInitialLabel}
+        onClose={() => setLinkModalOpen(false)}
+        onConfirm={handleInsertLink}
+      />
 
       {/* Full Node Picker Modal */}
       <Modal
@@ -656,53 +1110,96 @@ export default function CreateTopicScreen() {
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled">
-            {!nodeSearch.trim() && recentNodes.length > 0 ? (
-              <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
-                <View style={styles.rowBetween}>
-                  <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                    最近使用
-                  </Text>
-                  <Pressable hitSlop={8} onPress={handleClearRecentNodes}>
-                    <Text style={[typography.metadata, { color: colors.textTertiary }]}>清空</Text>
-                  </Pressable>
-                </View>
-                <View style={styles.modalRecentPills}>
-                  {recentNodes.map((node) => {
-                    const active = selectedNode.name === node.name;
-                    return (
-                      <Pressable
-                        key={node.name}
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          handleSelectNode(node);
-                          setNodeSearch('');
-                          setNodePickerVisible(false);
-                        }}
-                        style={[
-                          styles.modalRecentPill,
-                          {
-                            backgroundColor: active ? colors.brand : colors.card,
-                            borderColor: active ? colors.brand : colors.divider,
-                          },
-                        ]}
-                      >
-                        <Text
+            {!nodeSearch.trim() ? (
+              recentNodes.length > 0 ? (
+                <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
+                  <View style={styles.rowBetween}>
+                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                      最近使用
+                    </Text>
+                    <Pressable hitSlop={8} onPress={handleClearRecentNodes}>
+                      <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                        清空
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.modalRecentPills}>
+                    {recentNodes.map((node) => {
+                      const active = selectedNode?.name === node.name;
+                      return (
+                        <Pressable
+                          key={node.name}
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            handleSelectNode(node);
+                            setNodeSearch('');
+                            setNodePickerVisible(false);
+                          }}
                           style={[
-                            typography.nodePill,
-                            { color: active ? '#FFFFFF' : colors.textPrimary },
+                            styles.modalRecentPill,
+                            {
+                              backgroundColor: active ? colors.brand : colors.card,
+                              borderColor: active ? colors.brand : colors.divider,
+                            },
                           ]}
-                          allowFontScaling={false}
                         >
-                          {node.title}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                          <Text
+                            style={[
+                              typography.nodePill,
+                              { color: active ? '#FFFFFF' : colors.textPrimary },
+                            ]}
+                            allowFontScaling={false}
+                          >
+                            {node.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
-              </View>
+              ) : (
+                <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
+                  <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                    常用节点
+                  </Text>
+                  <View style={styles.modalRecentPills}>
+                    {QUICK_NODES.map((node) => {
+                      const active = selectedNode?.name === node.name;
+                      return (
+                        <Pressable
+                          key={node.name}
+                          onPress={() => {
+                            void Haptics.selectionAsync();
+                            handleSelectNode(node);
+                            setNodeSearch('');
+                            setNodePickerVisible(false);
+                          }}
+                          style={[
+                            styles.modalRecentPill,
+                            {
+                              backgroundColor: active ? colors.brand : colors.card,
+                              borderColor: active ? colors.brand : colors.divider,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              typography.nodePill,
+                              { color: active ? '#FFFFFF' : colors.textPrimary },
+                            ]}
+                            allowFontScaling={false}
+                          >
+                            {node.title}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              )
             ) : null}
 
-            {!nodeSearch.trim() && recentNodes.length > 0 ? (
+            {!nodeSearch.trim() ? (
               <Text
                 style={[
                   typography.sectionHeader,
@@ -715,7 +1212,7 @@ export default function CreateTopicScreen() {
             ) : null}
 
             {filteredNodes.map((node) => {
-              const active = selectedNode.name === node.name;
+              const active = selectedNode?.name === node.name;
               return (
                 <Pressable
                   key={node.name}
@@ -757,84 +1254,132 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  scrollContent: {
-    padding: spacing.lg,
+  utilityBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  nodeSelectorPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  nodeSelectorLabel: {
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  utilityRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 0,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 30,
+    paddingHorizontal: 9,
+    borderRadius: radius.pill,
+  },
+  clearBtnLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  segmentedTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radius.pill,
+    padding: 3,
+  },
+  segmentedBtn: {
+    paddingHorizontal: 13,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+  },
+  segmentedBtnActive: {
+    shadowColor: '#000',
+    shadowOpacity: 0.06,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  segmentedLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  draftBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  draftBannerText: {
+    flex: 1,
+  },
+  editorScrollContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xl,
     gap: spacing.md,
   },
-  card: {
+  canvasCard: {
     borderRadius: radius.card,
     padding: spacing.lg,
     gap: spacing.md,
   },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  moreNodeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  selectedNodeBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  selectedNodeTitle: {
-    fontWeight: '600',
-  },
-  quickNodeRow: {
-    gap: spacing.sm,
-  },
-  quickNodePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  titleRow: {
     gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-  },
-  contentActions: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  encodeIconBtn: {
-    width: 28,
-    height: 24,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   titleInput: {
-    fontSize: 17,
-    fontWeight: '600',
-    lineHeight: 24,
-    paddingBottom: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    fontSize: 20,
+    fontWeight: '700',
+    lineHeight: 28,
+    paddingVertical: 0,
   },
-  bodyInput: {
-    fontSize: 15,
-    lineHeight: 22,
-    minHeight: 180,
-    paddingTop: spacing.xs,
+  titleCounter: {
+    alignSelf: 'flex-end',
+  },
+  hairlineDivider: {
+    height: StyleSheet.hairlineWidth,
   },
   uploadedStripWrap: {
     paddingTop: spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  submitBtn: {
+  previewScrollContent: {
+    padding: spacing.lg,
+  },
+  previewCard: {
+    borderRadius: radius.card,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  previewMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    height: 46,
+    gap: spacing.sm,
+  },
+  previewNodeBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: radius.pill,
-    marginTop: spacing.xs,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   modalRoot: {
     flex: 1,
