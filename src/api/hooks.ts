@@ -15,6 +15,7 @@ import {
   nodes,
   notifications,
   search,
+  settings,
   topics,
   type ReadPage,
 } from '@/api/api';
@@ -34,6 +35,7 @@ import type {
   NotificationItem,
   PaginatedResult,
   Reply,
+  ReplyThreadStyle,
   TopicDetail,
   TopicSummary,
 } from '@/api/types';
@@ -278,9 +280,9 @@ export function useTopicDetail(topicId: number) {
 }
 
 export function useTopicReplies(topicId: number) {
-  const { hasToken, isHydrated, accountKey } = useAuth();
+  const { hasToken, isHydrated, accountKey, webSession } = useAuth();
   return useInfiniteQuery({
-    ...replyOptions(topicId, { hasToken, accountKey }),
+    ...replyOptions(topicId, { hasToken, accountKey, webUsername: webSession?.username }),
     enabled: isHydrated && topicId > 0,
   });
 }
@@ -359,7 +361,7 @@ export function useThankReply(topicId: number) {
   const queryClient = useQueryClient();
   const { hasToken, accountKey, webSession } = useAuth();
   const actionStateKey = v2exKeys.topicActionState(topicId, webSession?.username);
-  const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey);
+  const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
 
   return useMutation({
     mutationKey: ['thankReply', topicId],
@@ -531,17 +533,25 @@ export function resolveCreateReplyPlacement(
   return { isAtEnd, loadedCount, maxLoadedFloor };
 }
 
+export type CreateReplyInput = string | { content: string; parentReplyId?: number };
+
 export function useCreateReply(topicId: number) {
   const queryClient = useQueryClient();
   const { hasToken, webSession, accountKey } = useAuth();
 
   return useMutation({
-    mutationFn: async (content: string): Promise<CreateReplyResult> => {
-      const rawReply = await topics.reply(topicId, content);
+    mutationFn: async (input: CreateReplyInput): Promise<CreateReplyResult> => {
+      const content = typeof input === 'string' ? input : input.content;
+      const parentReplyId = typeof input === 'string' ? undefined : input.parentReplyId;
+      const rawReply = await topics.reply(
+        topicId,
+        content,
+        parentReplyId ? { parentReplyId } : undefined,
+      );
       const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
       const nowSec = Math.floor(Date.now() / 1000);
 
-      const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey);
+      const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
       const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
       const prevReplies =
         queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
@@ -569,6 +579,7 @@ export function useCreateReply(topicId: number) {
         ...rawReply,
         created: rawReply.created > 0 ? rawReply.created : nowSec,
         floor: rawReply.floor ?? fallbackFloor,
+        parentId: rawReply.parentId ?? parentReplyId,
         member: {
           ...rawReply.member,
           id: rawReply.member.id ?? cachedMe?.id,
@@ -591,6 +602,11 @@ export function useCreateReply(topicId: number) {
         });
       }
 
+      const activeThreadStyle = pages[0]?.replyThreadStyle;
+      const shouldRefreshThreaded =
+        Boolean(parentReplyId) ||
+        (activeThreadStyle !== undefined && activeThreadStyle !== 'off');
+
       if (isAtEnd && prevReplies) {
         const alreadyExists = prevReplies.pages.some((p) =>
           p.items.some((item) => item.id === enrichedReply.id),
@@ -610,9 +626,15 @@ export function useCreateReply(topicId: number) {
             }),
           };
         });
+        if (shouldRefreshThreaded) {
+          void queryClient.invalidateQueries({ queryKey: repliesKey });
+        }
         return { reply: enrichedReply, insertedIntoList: true };
       }
 
+      if (shouldRefreshThreaded && prevReplies) {
+        void queryClient.invalidateQueries({ queryKey: repliesKey });
+      }
       return { reply: enrichedReply, insertedIntoList: false };
     },
   });
@@ -664,7 +686,7 @@ export function useCreateTopic() {
           seededTopic,
         );
         queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(
-          v2exKeys.topicReplies(topicId, hasToken, accountKey),
+          v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username),
           {
             pages: [{ items: [], page: 1, hasMore: false, source: 'web' }],
             pageParams: [1],
@@ -933,5 +955,43 @@ export function useSearchTopics(query: string, sort: SearchSortMode = 'sumup') {
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
     enabled: trimmed.length > 0,
     staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useWebReplyThreadStyle(enabled = true) {
+  const { isHydrated, hasWebSession, webSession } = useAuth();
+  return useQuery<ReplyThreadStyle>({
+    queryKey: v2exKeys.replyThreadStyle(webSession?.username),
+    queryFn: async () => {
+      const info = await settings.getReplyThreadStyle();
+      return info.currentStyle;
+    },
+    enabled: isHydrated && hasWebSession && enabled,
+    staleTime: 10 * 60 * 1000,
+  });
+}
+
+export function useUpdateWebReplyThreadStyle() {
+  const queryClient = useQueryClient();
+  const { webSession } = useAuth();
+  const key = v2exKeys.replyThreadStyle(webSession?.username);
+
+  return useMutation({
+    mutationFn: (nextStyle: ReplyThreadStyle) => settings.setReplyThreadStyle(nextStyle),
+    onMutate: async (nextStyle) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<ReplyThreadStyle>(key);
+      queryClient.setQueryData<ReplyThreadStyle>(key, nextStyle);
+      return { previous };
+    },
+    onSuccess: (verifiedStyle) => {
+      queryClient.setQueryData<ReplyThreadStyle>(key, verifiedStyle);
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.topics() });
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous !== undefined) {
+        queryClient.setQueryData(key, ctx.previous);
+      }
+    },
   });
 }

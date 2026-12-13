@@ -19,6 +19,8 @@ import type {
   NotificationItem,
   PaginatedResult,
   Reply,
+  ReplyThreadSettingsInfo,
+  ReplyThreadStyle,
   TokenInfo,
   TopicDetail,
   TopicSummary,
@@ -396,8 +398,29 @@ export const topics = {
         ? web.topics.replies(topicId, page.page)
         : v2.topics.replies(topicId, page.page);
     }
-    if (page > 1)
-      return hasApiToken() ? v2.topics.replies(topicId, page) : web.topics.replies(topicId, page);
+
+    const webSessionActive = hasWebSession();
+    if (page > 1) {
+      return webSessionActive || !hasApiToken()
+        ? web.topics.replies(topicId, page)
+        : v2.topics.replies(topicId, page);
+    }
+
+    let webFailure: unknown;
+    if (webSessionActive) {
+      try {
+        const result = await web.topics.replies(topicId, 1);
+        if (result.items.length || !expectReplies()) {
+          return result;
+        }
+        webFailure = new V2exApiError('网页未返回已有回复', 502, 'API_ERROR');
+      } catch (error) {
+        if (error instanceof V2exApiError && error.status === 404) {
+          throw error;
+        }
+        webFailure = error;
+      }
+    }
 
     const tokenMode = hasApiToken();
     return publicRead(
@@ -412,10 +435,17 @@ export const topics = {
         try {
           items = await v1.replies.list(topicId, tokenMode ? v1Fallback : { timeoutMs: 4_500 });
         } catch (error) {
+          if (!tokenMode && webFailure) {
+            throw webFailure;
+          }
           if (!canFallbackRead(error) && !(error instanceof SyntaxError)) throw error;
         }
-        if (items && (items.length || (!hasWebSession() && !expectReplies()))) {
+        if (items && (items.length || (!webSessionActive && !expectReplies()))) {
           return { items, page: 1, hasMore: false, source: 'v1' };
+        }
+        if (webSessionActive) {
+          if (webFailure) throw webFailure;
+          throw new V2exApiError('备用接口未返回已有回复，请稍后重试', 502, 'API_ERROR');
         }
         const result = await web.topics.replies(topicId, 1, tokenMode ? webFallback : undefined);
         if (expectReplies() && !result.items.length)
@@ -425,25 +455,30 @@ export const topics = {
     );
   },
 
-  /** 发表主题回复（API v2 优先；仅当确定未被服务端受理时才降级 Web 会话，避免超时/5xx 重复提交） */
-  async reply(topicId: number, content: string): Promise<Reply> {
-    if (hasApiToken()) {
+  /** 发表主题回复（网页登录优先以支持楼中楼父回复关联；未网页登录或未携带父回复且确定未被受理时降级 API v2） */
+  async reply(
+    topicId: number,
+    content: string,
+    options?: { parentReplyId?: number },
+  ): Promise<Reply> {
+    if (hasWebSession()) {
       try {
-        return await v2.topics.reply(topicId, content);
+        return await web.topics.reply(topicId, content, options);
       } catch (err) {
-        const canFallbackToWeb =
-          hasWebSession() &&
+        const canFallbackToV2 =
+          !options?.parentReplyId &&
+          hasApiToken() &&
           err instanceof V2exApiError &&
-          (err.status === 401 || err.status === 403 || err.status === 404 || err.status === 405);
-        if (canFallbackToWeb) {
-          return web.topics.reply(topicId, content);
+          (err.code === 'UNAUTHORIZED' || err.status === 401 || err.status === 403);
+        if (canFallbackToV2) {
+          return v2.topics.reply(topicId, content);
         }
         throw err;
       }
     }
 
-    if (hasWebSession()) {
-      return web.topics.reply(topicId, content);
+    if (hasApiToken()) {
+      return v2.topics.reply(topicId, content);
     }
 
     throw new V2exApiError('请先登录后再发表回复', 401, 'UNAUTHORIZED');
@@ -682,6 +717,24 @@ export const search = {
   },
 } as const;
 
+export const settings = {
+  /** 获取当前网页账号的 V2EX 楼中楼样式设置（仅 Web 会话） */
+  getReplyThreadStyle(): Promise<ReplyThreadSettingsInfo> {
+    if (hasWebSession()) {
+      return web.settings.getReplyThreadStyle();
+    }
+    throw new V2exApiError('读取楼中楼设置需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
+  },
+
+  /** 切换并保存 V2EX 网页账号的楼中楼样式设置（仅 Web 会话） */
+  setReplyThreadStyle(style: ReplyThreadStyle): Promise<ReplyThreadStyle> {
+    if (hasWebSession()) {
+      return web.settings.setReplyThreadStyle(style);
+    }
+    throw new V2exApiError('同步楼中楼设置需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
+  },
+} as const;
+
 /** 聚合入口：既支持直接解构语义命名空间，也支持按通道访问 v1 / v2 / web */
 export const v2exApi = {
   auth,
@@ -690,6 +743,7 @@ export const v2exApi = {
   members,
   notifications,
   search,
+  settings,
   v1,
   v2,
   web,

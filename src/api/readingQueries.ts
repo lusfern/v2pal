@@ -15,6 +15,7 @@ import type { PaginatedResult, Reply, TopicDetail, TopicSummary } from '@/api/ty
 export interface ReadScope {
   hasToken: boolean;
   accountKey: string;
+  webUsername?: string;
 }
 
 export function topicOptions(
@@ -31,17 +32,25 @@ export function topicOptions(
   });
 }
 
-export function replyOptions(topicId: number, { hasToken, accountKey }: ReadScope) {
+export function replyOptions(
+  topicId: number,
+  { hasToken, accountKey, webUsername }: ReadScope,
+) {
   return infiniteQueryOptions({
-    queryKey: v2exKeys.topicReplies(topicId, hasToken, accountKey),
-    queryFn: ({ pageParam, client, queryKey }) =>
-      topics.replies(topicId, pageParam, () => {
+    queryKey: v2exKeys.topicReplies(topicId, hasToken, accountKey, webUsername),
+    queryFn: async ({ pageParam, client, queryKey }) => {
+      const result = await topics.replies(topicId, pageParam, () => {
         const detail = client.getQueryData<TopicDetail>(
           v2exKeys.topic(topicId, hasToken, accountKey),
         );
         const previous = client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey);
         return (detail?.replies ?? previous?.pages[0]?.items.length ?? 0) > 0;
-      }),
+      });
+      if (pageParam === 1 && result.source === 'web' && result.replyThreadStyle && webUsername) {
+        client.setQueryData(v2exKeys.replyThreadStyle(webUsername), result.replyThreadStyle);
+      }
+      return result;
+    },
     initialPageParam: 1 as ReadPage,
     getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
     staleTime: QUERY_STALE_TIME.REPLIES,

@@ -1,13 +1,25 @@
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 
+import {
+  useUpdateWebReplyThreadStyle,
+  useWebReplyThreadStyle,
+  type ReplyThreadStyle,
+} from '@/api';
 import {
   PersonalizationScreen,
   PreferenceOptions,
   personalizationStyles as shared,
 } from '@/components/PersonalizationScreen';
 import { SplitLayoutSettings } from '@/components/SplitLayoutSettings';
+import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { getReplyThreadStyleMeta, REPLY_THREAD_STYLE_OPTIONS } from '@/utils/replyThreadMeta';
+import { toastError, toastSuccess } from '@/utils/toast';
+
+const WEB_REPLY_STYLE_OPTIONS: [ReplyThreadStyle, string][] = REPLY_THREAD_STYLE_OPTIONS.map(
+  (opt) => [opt.style, opt.shortLabel],
+);
 
 export default function ReadingSettingsScreen() {
   const {
@@ -26,6 +38,22 @@ export default function ReadingSettingsScreen() {
     externalLinkMode,
     setExternalLinkMode,
   } = useAppTheme();
+  const { hasWebSession } = useAuth();
+  const { data: webThreadStyle, isLoading: isLoadingThreadStyle } = useWebReplyThreadStyle();
+  const updateWebThreadStyle = useUpdateWebReplyThreadStyle();
+
+  const handleChangeWebThreadStyle = async (nextStyle: ReplyThreadStyle) => {
+    if (updateWebThreadStyle.isPending || nextStyle === webThreadStyle) return;
+    try {
+      await updateWebThreadStyle.mutateAsync(nextStyle);
+      toastSuccess(`已同步为「${getReplyThreadStyleMeta(nextStyle).shortLabel}」`, {
+        iosIcon: 'checkmark.circle.fill',
+        iosIconColor: colors.brand,
+      });
+    } catch (err) {
+      toastError('同步楼中楼样式失败', err instanceof Error ? err.message : '请稍后重试');
+    }
+  };
 
   const divider = <View style={[shared.divider, { backgroundColor: colors.divider }]} />;
 
@@ -44,16 +72,43 @@ export default function ReadingSettingsScreen() {
         />
         {divider}
 
-        <PreferenceOptions
-          title="回复样式"
-          colors={colors}
-          options={[
-            [true, '引用'],
-            [false, '平铺'],
-          ]}
-          value={replyQuoteMode}
-          onChange={setReplyQuoteMode}
-        />
+        {hasWebSession ? (
+          <View style={styles.webReplySection}>
+            <PreferenceOptions
+              title="V2EX 楼中楼样式"
+              colors={colors}
+              options={WEB_REPLY_STYLE_OPTIONS}
+              value={webThreadStyle ?? 'off'}
+              onChange={(next) => void handleChangeWebThreadStyle(next)}
+            />
+            <View style={styles.syncHintRow}>
+              <Text style={[typography.metadata, { color: colors.textSecondary, flex: 1 }]}>
+                {webThreadStyle
+                  ? `与 V2EX 网页设置双向同步 · ${getReplyThreadStyleMeta(webThreadStyle).description}`
+                  : '与 V2EX 网页设置双向同步'}
+              </Text>
+              {isLoadingThreadStyle || updateWebThreadStyle.isPending ? (
+                <ActivityIndicator size="small" color={colors.brand} />
+              ) : null}
+            </View>
+          </View>
+        ) : (
+          <View style={styles.webReplySection}>
+            <PreferenceOptions
+              title="回复样式"
+              colors={colors}
+              options={[
+                [true, '引用'],
+                [false, '平铺'],
+              ]}
+              value={replyQuoteMode}
+              onChange={setReplyQuoteMode}
+            />
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              完成网页登录后可同步 V2EX 官方全部 6 种楼中楼样式
+            </Text>
+          </View>
+        )}
         {divider}
         {Platform.OS === 'android' && <SplitLayoutSettings />}
 
@@ -124,6 +179,14 @@ export default function ReadingSettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  webReplySection: {
+    gap: spacing.sm,
+  },
+  syncHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   fontPreviewBox: {
     borderRadius: radius.md,
     borderWidth: StyleSheet.hairlineWidth,

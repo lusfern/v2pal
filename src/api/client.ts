@@ -411,7 +411,7 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
 
 export interface WebRequestOptions {
   method?: 'GET' | 'POST';
-  formBody?: Record<string, string>;
+  formBody?: Record<string, string> | [string, string][];
   refererPath?: string;
   isAjax?: boolean;
   includeOrigin?: boolean;
@@ -559,7 +559,10 @@ export async function requestWebWithMeta(
   let body: string | undefined;
   if (options.formBody) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    body = Object.entries(options.formBody)
+    const entries = Array.isArray(options.formBody)
+      ? options.formBody
+      : Object.entries(options.formBody);
+    body = entries
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join('&');
   }

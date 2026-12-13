@@ -22,6 +22,7 @@ import {
   parseMyNodesHtml,
   parseOnceFromHtml,
   parseProblemFromHtml,
+  parseReplyThreadSettingsHtml,
   parseSigninFormHtml,
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
@@ -42,6 +43,8 @@ import type {
   NotificationItem,
   PaginatedResult,
   Reply,
+  ReplyThreadSettingsInfo,
+  ReplyThreadStyle,
   TopicDetail,
   TopicSummary,
   TopicSupplement,
@@ -163,6 +166,66 @@ interface Sov2exResponse {
 
 const SEARCH_PAGE_SIZE = 20;
 const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
+const TOPIC_PAGE_CACHE_TTL_MS = 1_500;
+
+interface TopicPageCacheEntry {
+  html: string;
+  fetchedAt: number;
+  sessionRef: ReturnType<typeof getWebSession>;
+}
+
+const topicPageInFlight = new Map<number, Promise<string>>();
+const topicPageCache = new Map<number, TopicPageCacheEntry>();
+
+export function invalidateTopicPageCache(topicId?: number): void {
+  if (topicId !== undefined) {
+    topicPageCache.delete(topicId);
+    topicPageInFlight.delete(topicId);
+  } else {
+    topicPageCache.clear();
+    topicPageInFlight.clear();
+  }
+}
+
+async function fetchTopicPage1Html(
+  topicId: number,
+  options?: { timeoutMs?: number; bypassCache?: boolean },
+): Promise<string> {
+  const sessionRef = getWebSession();
+  const cached = !options?.bypassCache ? topicPageCache.get(topicId) : undefined;
+  if (
+    cached &&
+    cached.sessionRef === sessionRef &&
+    Date.now() - cached.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS
+  ) {
+    return cached.html;
+  }
+
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    const existing = topicPageInFlight.get(topicId);
+    if (existing) return existing;
+  }
+
+  const task = requestWeb(`/t/${topicId}`, options)
+    .then((html) => {
+      topicPageCache.set(topicId, {
+        html,
+        fetchedAt: Date.now(),
+        sessionRef,
+      });
+      return html;
+    })
+    .finally(() => {
+      if (topicPageInFlight.get(topicId) === task) {
+        topicPageInFlight.delete(topicId);
+      }
+    });
+
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    topicPageInFlight.set(topicId, task);
+  }
+  return task;
+}
 
 function extractCreatedTopicId(finalUrl: string, html: string): number | undefined {
   const candidates: (string | undefined)[] = [
@@ -238,7 +301,7 @@ export function extractSubmittedReplyFromHtml(
   }
 
   if (normalizedTargetUser) {
-    const tailBoundary = Math.max(0, items.length - 3);
+    let highestIdCandidate: Reply | undefined;
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i];
       if (item.member.username.toLowerCase() !== normalizedTargetUser) {
@@ -248,9 +311,15 @@ export function extractSubmittedReplyFromHtml(
       const isRecentText = Boolean(
         item.createdText && /(?:刚刚|秒前|just now)/i.test(item.createdText),
       );
-      if (isRecentCreated || isRecentText || i >= tailBoundary) {
+      if (isRecentCreated || isRecentText) {
         return enrichMatched(item);
       }
+      if (!highestIdCandidate || item.id > highestIdCandidate.id) {
+        highestIdCandidate = item;
+      }
+    }
+    if (highestIdCandidate) {
+      return enrichMatched(highestIdCandidate);
     }
   }
 
@@ -776,6 +845,7 @@ export const web = {
         if (timer) {
           clearTimeout(timer);
         }
+        invalidateTopicPageCache();
         await clearNativeCookies();
       }
     },
@@ -980,6 +1050,7 @@ export const web = {
         );
       }
 
+      invalidateTopicPageCache(topicId);
       return {
         supplements: parseTopicSupplementsHtml(resHtml),
         canAppend: parseCanAppendFromTopicHtml(resHtml, topicId),
@@ -990,10 +1061,12 @@ export const web = {
     async replies(
       topicId: number,
       page = 1,
-      options?: { timeoutMs?: number },
+      options?: { timeoutMs?: number; bypassCache?: boolean },
     ): Promise<PaginatedResult<Reply>> {
-      const path = `/t/${topicId}?p=${page}`;
-      const html = await requestWeb(path, options);
+      const html =
+        page === 1
+          ? await fetchTopicPage1Html(topicId, options)
+          : await requestWeb(`/t/${topicId}?p=${page}`, options);
       if (
         html.includes('cf-browser-verification') ||
         html.includes('challenge-platform') ||
@@ -1005,25 +1078,53 @@ export const web = {
           'API_ERROR',
         );
       }
+      if (isTwoFactorPage(html)) {
+        if (hasWebSession()) {
+          throwWebExpired('当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证');
+        }
+        throw new V2exApiError('查看该主题需要完成两步验证', 401, 'UNAUTHORIZED');
+      }
+      if (isSigninPageHtml(html)) {
+        if (hasWebSession()) {
+          throwWebExpired('网页登录态已过期，请重新登录');
+        }
+        throw new V2exApiError('查看该主题需要登录 V2EX', 401, 'UNAUTHORIZED');
+      }
       emitWebBlacklistIfPresent(html);
       return parseTopicRepliesHtml(html, page);
     },
 
-    /** POST /t/:topicId 发表主题回复 */
-    async reply(topicId: number, content: string): Promise<Reply> {
-      const topicHtml = await requestWeb(`/t/${topicId}`);
+    /** POST /t/:topicId 发表主题回复（支持 parentReplyId 关联官方楼中楼） */
+    async reply(
+      topicId: number,
+      content: string,
+      options?: { parentReplyId?: number },
+    ): Promise<Reply> {
+      const topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
       assertNotCloudflare(topicHtml);
       assertWebLoggedIn(topicHtml);
 
       const once = parseOnceFromHtml(topicHtml);
       assertActionOnce(topicHtml, once, '当前主题暂无法回复或未能获取回复凭证');
 
+      const formBody: Record<string, string> = {
+        content,
+        once,
+      };
+      if (
+        options?.parentReplyId &&
+        Number.isSafeInteger(options.parentReplyId) &&
+        options.parentReplyId > 0
+      ) {
+        const parsedMeta = parseTopicRepliesHtml(topicHtml, 1);
+        const parentField = parsedMeta.replyParentFieldName || 'parent_id';
+        formBody[parentField] = String(options.parentReplyId);
+      }
+
+      invalidateTopicPageCache(topicId);
       const resHtml = await requestWeb(`/t/${topicId}`, {
         method: 'POST',
-        formBody: {
-          content,
-          once,
-        },
+        formBody,
         refererPath: `/t/${topicId}`,
       });
 
@@ -1051,12 +1152,18 @@ export const web = {
         return matched;
       }
 
-      const lastFloor = parsedPage.items[parsedPage.items.length - 1]?.floor;
+      let maxFloor = 0;
+      for (const item of parsedPage.items) {
+        if (item.floor && item.floor > maxFloor) {
+          maxFloor = item.floor;
+        }
+      }
       return {
         id: Date.now(),
         content,
         created: Math.floor(Date.now() / 1000),
-        floor: lastFloor ? lastFloor + 1 : undefined,
+        floor: maxFloor ? maxFloor + 1 : undefined,
+        parentId: options?.parentReplyId,
         member: {
           username: session?.username || pageUser.username || '我',
           avatar: fallbackAvatar,
@@ -1066,7 +1173,7 @@ export const web = {
 
     /** GET /t/:topicId 解析主题附言、收藏和感谢状态 */
     async actionState(topicId: number): Promise<TopicActionState> {
-      const html = await requestWeb(`/t/${topicId}`);
+      const html = await fetchTopicPage1Html(topicId);
       emitWebBlacklistIfPresent(html);
       const once = parseOnceFromHtml(html);
       const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
@@ -1140,6 +1247,7 @@ export const web = {
         method: 'GET',
         refererPath: `/t/${topicId}`,
       });
+      invalidateTopicPageCache(topicId);
 
       assertNotCloudflare(resHtml);
       assertWebLoggedIn(resHtml);
@@ -1171,6 +1279,7 @@ export const web = {
         refererPath: `/t/${topicId}`,
         isAjax: true,
       });
+      invalidateTopicPageCache(topicId);
 
       assertNotCloudflare(resText);
       assertWebLoggedIn(resText);
@@ -1191,6 +1300,7 @@ export const web = {
         refererPath: `/t/${topicId}`,
         isAjax: true,
       });
+      invalidateTopicPageCache(topicId);
 
       assertNotCloudflare(resText);
       assertWebLoggedIn(resText);
@@ -1675,6 +1785,62 @@ export const web = {
         hasMore: from + items.length < total && items.length >= SEARCH_PAGE_SIZE,
         source: 'web',
       };
+    },
+  },
+
+  settings: {
+    /** GET /settings 解析当前账号的网页楼中楼样式及表单基线 */
+    async getReplyThreadStyle(): Promise<ReplyThreadSettingsInfo> {
+      const html = await requestWeb('/settings');
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+
+      const info = parseReplyThreadSettingsHtml(html);
+      if (!info) {
+        throw new V2exApiError('未能从网页设置中解析楼中楼样式选项', 400, 'API_ERROR');
+      }
+      return info;
+    },
+
+    /** GET + POST /settings 修改楼中楼样式（完整保留表单中其他个人设置） */
+    async setReplyThreadStyle(style: ReplyThreadStyle): Promise<ReplyThreadStyle> {
+      const html = await requestWeb('/settings');
+      assertNotCloudflare(html);
+      assertWebLoggedIn(html);
+
+      const info = parseReplyThreadSettingsHtml(html);
+      if (!info) {
+        throw new V2exApiError('未能从网页设置中解析楼中楼样式选项', 400, 'API_ERROR');
+      }
+
+      const targetOption = info.options.find((opt) => opt.style === style);
+      if (!targetOption) {
+        throw new V2exApiError('网页设置暂不支持该楼中楼样式', 400, 'API_ERROR');
+      }
+
+      const formPairs: [string, string][] = [
+        ...info.baseFields,
+        [info.fieldName, targetOption.value],
+      ];
+
+      const resHtml = await requestWeb(info.formAction || '/settings', {
+        method: 'POST',
+        formBody: formPairs,
+        refererPath: '/settings',
+        includeOrigin: true,
+      });
+
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+
+      const problem = parseProblemFromHtml(resHtml);
+      if (problem) {
+        throw new V2exApiError(problem, 400, 'API_ERROR');
+      }
+
+      invalidateTopicPageCache();
+      const updated = parseReplyThreadSettingsHtml(resHtml);
+      return updated?.currentStyle ?? style;
     },
   },
 } as const;

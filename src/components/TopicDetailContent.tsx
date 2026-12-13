@@ -31,7 +31,12 @@ import {
   useTopicActionState,
   useTopicDetail,
   useTopicReplies,
+  useUpdateWebReplyThreadStyle,
+  useWebReplyThreadStyle,
   type Reply,
+  type ReplyChipRef,
+  type ReplyPreviewData,
+  type ReplyThreadStyle,
 } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
@@ -39,6 +44,8 @@ import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
+import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
+import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
@@ -67,8 +74,19 @@ import {
   showActionMenu,
   showReportReasonSheet,
 } from '@/utils/moderationActions';
-import { toastError, toastSuccess } from '@/utils/toast';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
+import { buildNestedGroupsLayout, getReplyThreadStyleMeta } from '@/utils/replyThreadMeta';
+import {
+  buildReplyTreeRows,
+  findAncestorsToUnfold,
+  type ReplyTreeRow,
+} from '@/utils/replyTreeLayout';
+
+function countReplyMentions(text: string): number {
+  return new Set((text.match(/@[\w-]+/g) || []).map((at) => at.toLowerCase())).size;
+}
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -130,6 +148,24 @@ export function TopicDetailContent({
     replyId: number;
     floor?: number;
   } | null>(null);
+  const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<number>>(() => new Set());
+  const [pinnedLine, setPinnedLine] = useState<{
+    convId: number;
+    rowIndex: number;
+    parentRowIndex?: number;
+  } | null>(null);
+  const [previewChipTarget, setPreviewChipTarget] = useState<{
+    replyId: number;
+    page?: number;
+    floor?: number;
+  } | null>(null);
+  const [replyParent, setReplyParent] = useState<{
+    id: number;
+    username: string;
+    floor?: number;
+    text: string;
+  } | null>(null);
+  const [replySeveralCount, setReplySeveralCount] = useState(0);
 
   if (prevTopicId !== topicId) {
     setPrevTopicId(topicId);
@@ -139,6 +175,11 @@ export function TopicDetailContent({
     setHighlightedReplyId(null);
     setJustPostedReplies([]);
     setJustPostedBanner(null);
+    setCollapsedTreeIds(new Set());
+    setPinnedLine(null);
+    setPreviewChipTarget(null);
+    setReplyParent(null);
+    setReplySeveralCount(0);
   }
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const listRef = useRef<LegendListRef>(null);
@@ -243,6 +284,8 @@ export function TopicDetailContent({
   const createReplyMutation = useCreateReply(topicId);
   const { data: currentMember } = useCurrentMember();
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
+  const { data: webThreadStylePref } = useWebReplyThreadStyle();
+  const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
   const thankReplyMutation = useThankReply(topicId);
@@ -320,9 +363,89 @@ export function TopicDetailContent({
     [justPostedReplies, loadedReplyIdSet, isReplyHidden],
   );
 
+  const firstRepliesPage = repliesData?.pages[0];
+  const pageThreadStyle =
+    firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
+  const isWebThreaded = pageThreadStyle !== undefined;
+  const activeWebThreadStyle: ReplyThreadStyle =
+    pageThreadStyle ?? webThreadStylePref ?? 'off';
+
+  const isCompactPane = embedded || isDuo;
+  const maxTreeDepth = isCompactPane ? 4 : 5;
+  const treeConfig = useMemo(() => ({ indentStep: isCompactPane ? 18 : 22 }), [isCompactPane]);
+  const lineConfig = useMemo(
+    () => (isCompactPane ? { step: 7, gap: 6, edge: 5 } : { step: 9, gap: 8, edge: 6 }),
+    [isCompactPane],
+  );
+
+  const repliesById = useMemo(() => {
+    const map = new Map<number, Reply>();
+    for (const item of replies) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [replies]);
+
+  const replyPreviewsMap = useMemo(() => {
+    const merged: Record<number, ReplyPreviewData> = {};
+    for (const page of repliesData?.pages ?? []) {
+      if (page.replyPreviews) {
+        Object.assign(merged, page.replyPreviews);
+      }
+    }
+    return merged;
+  }, [repliesData]);
+
+  const treeRows = useMemo<ReplyTreeRow[] | null>(
+    () =>
+      pageThreadStyle === 'tree'
+        ? buildReplyTreeRows(replies, collapsedTreeIds, maxTreeDepth)
+        : null,
+    [pageThreadStyle, replies, collapsedTreeIds, maxTreeDepth],
+  );
+
+  const treeRowById = useMemo(() => {
+    if (!treeRows) return null;
+    const map = new Map<number, ReplyTreeRow>();
+    for (const row of treeRows) {
+      map.set(row.reply.id, row);
+    }
+    return map;
+  }, [treeRows]);
+
+  const displayReplies = useMemo<Reply[]>(
+    () => (treeRows ? treeRows.map((row) => row.reply) : replies),
+    [treeRows, replies],
+  );
+
+  const linesLayout = useMemo(
+    () => (pageThreadStyle === 'lines' ? buildReplyLinesLayout(displayReplies, 5) : null),
+    [pageThreadStyle, displayReplies],
+  );
+
+  const nestedLayout = useMemo(
+    () => (pageThreadStyle === 'nested' ? buildNestedGroupsLayout(displayReplies) : null),
+    [pageThreadStyle, displayReplies],
+  );
+
   const quotedRepliesMap = useMemo(
-    () => (replyQuoteMode ? buildReplyQuotesMap(replies, topic?.member?.username) : null),
-    [replyQuoteMode, replies, topic?.member?.username],
+    () =>
+      !isWebThreaded && replyQuoteMode
+        ? buildReplyQuotesMap(replies, topic?.member?.username)
+        : null,
+    [isWebThreaded, replyQuoteMode, replies, topic?.member?.username],
+  );
+
+  const pinnedLineState = useMemo(
+    () =>
+      pinnedLine
+        ? {
+            pinnedConvId: pinnedLine.convId,
+            pinnedRowIndex: pinnedLine.rowIndex,
+            pinnedParentRowIndex: pinnedLine.parentRowIndex ?? null,
+          }
+        : undefined,
+    [pinnedLine],
   );
 
   const listExtraData = useMemo(
@@ -330,17 +453,31 @@ export function TopicDetailContent({
       actionState,
       isSelfAuthor,
       replyQuoteMode,
+      pageThreadStyle,
       highlightedReplyId,
       quotedRepliesMap,
       visibleJustPostedReplies,
+      treeRowById,
+      linesLayout,
+      nestedLayout,
+      pinnedLineState,
+      treeConfig,
+      lineConfig,
     }),
     [
       actionState,
       isSelfAuthor,
       replyQuoteMode,
+      pageThreadStyle,
       highlightedReplyId,
       quotedRepliesMap,
       visibleJustPostedReplies,
+      treeRowById,
+      linesLayout,
+      nestedLayout,
+      pinnedLineState,
+      treeConfig,
+      lineConfig,
     ],
   );
 
@@ -366,7 +503,7 @@ export function TopicDetailContent({
     (replyId: number) => {
       void Haptics.selectionAsync();
       dismissJustPostedBanner();
-      if (replies.length > 0) {
+      if (displayReplies.length > 0) {
         try {
           listRef.current?.scrollToIndex({
             index: 0,
@@ -381,13 +518,13 @@ export function TopicDetailContent({
       }
       triggerReplyHighlight(replyId, 1800);
     },
-    [dismissJustPostedBanner, replies.length, triggerReplyHighlight],
+    [dismissJustPostedBanner, displayReplies.length, triggerReplyHighlight],
   );
 
   useEffect(() => {
     const targetId = pendingScrollReplyIdRef.current;
     if (!targetId) return;
-    const idx = replies.findIndex((item) => item.id === targetId);
+    const idx = displayReplies.findIndex((item) => item.id === targetId);
     if (idx === -1) return;
     pendingScrollReplyIdRef.current = null;
     const rafId = requestAnimationFrame(() => {
@@ -395,19 +532,65 @@ export function TopicDetailContent({
         listRef.current?.scrollToIndex({
           index: idx,
           animated: true,
-          viewPosition: 0.8,
+          viewPosition: 0.5,
         });
       } catch {
         listRef.current?.scrollToEnd({ animated: true });
       }
     });
     return () => cancelAnimationFrame(rafId);
-  }, [replies]);
+  }, [displayReplies]);
 
   const handleToggleQuoteMode = useCallback(() => {
     void Haptics.selectionAsync();
     setReplyQuoteMode(!replyQuoteMode);
   }, [replyQuoteMode, setReplyQuoteMode]);
+
+  const handleSelectWebThreadStyle = useCallback(
+    async (nextStyle: ReplyThreadStyle): Promise<boolean> => {
+      if (nextStyle === activeWebThreadStyle) {
+        return true;
+      }
+      try {
+        await updateWebThreadStyleMutation.mutateAsync(nextStyle);
+        setCollapsedTreeIds(new Set());
+        setPinnedLine(null);
+        toastSuccess(`已切换为「${getReplyThreadStyleMeta(nextStyle).shortLabel}」`, {
+          iosIcon: 'checkmark.circle.fill',
+          iosIconColor: colors.brand,
+        });
+        return true;
+      } catch (err) {
+        toastError('切换楼中楼样式失败', err instanceof Error ? err.message : '请稍后重试');
+        return false;
+      }
+    },
+    [activeWebThreadStyle, colors.brand, updateWebThreadStyleMutation],
+  );
+
+  const handleToggleTreeFold = useCallback((ownerId: number) => {
+    void Haptics.selectionAsync();
+    setCollapsedTreeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ownerId)) {
+        next.delete(ownerId);
+      } else {
+        next.add(ownerId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTogglePinConversation = useCallback(
+    (convId: number, rowIndex: number, parentRowIndex?: number) => {
+      setPinnedLine((prev) =>
+        prev && prev.convId === convId && prev.rowIndex === rowIndex
+          ? null
+          : { convId, rowIndex, parentRowIndex },
+      );
+    },
+    [],
+  );
 
   const handlePressQuotedReply = useCallback(
     (quoted: QuotedReply) => {
@@ -420,6 +603,83 @@ export function TopicDetailContent({
     },
     [triggerReplyHighlight],
   );
+
+  const handleJumpToReply = useCallback(
+    (targetReplyId?: number, targetPage?: number, targetFloor?: number) => {
+      if (!targetReplyId && !targetFloor) return;
+
+      if (pageThreadStyle === 'tree' && targetReplyId) {
+        const toUnfold = findAncestorsToUnfold(replies, targetReplyId, collapsedTreeIds);
+        if (toUnfold.length > 0) {
+          setCollapsedTreeIds((prev) => {
+            const next = new Set(prev);
+            for (const id of toUnfold) next.delete(id);
+            return next;
+          });
+          pendingScrollReplyIdRef.current = targetReplyId;
+          triggerReplyHighlight(targetReplyId, 1600);
+          return;
+        }
+      }
+
+      const idx = targetReplyId
+        ? displayReplies.findIndex((item) => item.id === targetReplyId)
+        : displayReplies.findIndex((item) => item.floor === targetFloor);
+
+      if (idx !== -1) {
+        const target = displayReplies[idx];
+        try {
+          listRef.current?.scrollToIndex({
+            index: idx,
+            animated: true,
+            viewPosition: 0.25,
+          });
+        } catch {
+          listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        }
+        triggerReplyHighlight(target.id, 1600);
+        return;
+      }
+
+      const loadedPagesCount = repliesData?.pages.length ?? 0;
+      if (
+        targetReplyId &&
+        targetPage === loadedPagesCount + 1 &&
+        hasNextPage &&
+        !isFetchingNextPage
+      ) {
+        pendingScrollReplyIdRef.current = targetReplyId;
+        triggerReplyHighlight(targetReplyId, 1600);
+        void fetchNextPage({ cancelRefetch: false });
+        return;
+      }
+
+      const floorHint = targetFloor ? ` #${targetFloor}` : '';
+      toastInfo(
+        targetPage ? `目标回复${floorHint} 位于第 ${targetPage} 页` : `目标回复${floorHint} 暂未加载`,
+        hasNextPage ? '请向下翻页加载更多回复后查看' : undefined,
+      );
+    },
+    [
+      collapsedTreeIds,
+      displayReplies,
+      fetchNextPage,
+      hasNextPage,
+      isFetchingNextPage,
+      pageThreadStyle,
+      replies,
+      repliesData?.pages.length,
+      triggerReplyHighlight,
+    ],
+  );
+
+  const handlePressPreviewChip = useCallback((chip: ReplyChipRef) => {
+    setPreviewChipTarget({
+      replyId: chip.targetReplyId,
+      page: chip.targetPage,
+      floor: chip.floor,
+    });
+  }, []);
 
   const hasBody = Boolean(topic?.content?.trim() || topic?.contentRendered?.trim());
 
@@ -444,6 +704,8 @@ export function TopicDetailContent({
   const handleCloseComposer = () => {
     setReplyText('');
     setReplyImages([]);
+    setReplyParent(null);
+    setReplySeveralCount(0);
     replySelectionRef.current = null;
     setComposerOpen(false);
     Keyboard.dismiss();
@@ -463,13 +725,75 @@ export function TopicDetailContent({
     }
   };
 
+  const handleReplyToReply = (target: Reply) => {
+    if (!hasWebSession) {
+      promptWebLoginForAction('发表回复');
+      return;
+    }
+    const prefix = `@${target.member.username} `;
+    const summaryText = target.content.replace(/\s+/g, ' ').trim().replace(/^@[\w-]+\s+/, '');
+    const nextParentMeta = {
+      id: target.id,
+      username: target.member.username,
+      floor: target.floor,
+      text: summaryText,
+    };
+
+    if (replyText.length > 0) {
+      if (replyText !== prefix) {
+        const nextText = `${replyText}\n${prefix}`;
+        setReplyText(nextText);
+        if (/^\s*(@[\w-]+\s*)+$/.test(replyText)) {
+          const several = countReplyMentions(nextText);
+          if (several > 1) {
+            setReplyParent(null);
+            setReplySeveralCount(several);
+          } else {
+            setReplyParent(nextParentMeta);
+            setReplySeveralCount(0);
+          }
+        }
+      } else if (replyParent?.id === target.id) {
+        setReplyText('');
+        setReplyParent(null);
+        setReplySeveralCount(0);
+      } else {
+        setReplyParent(nextParentMeta);
+        setReplySeveralCount(0);
+      }
+    } else {
+      setReplyText(prefix);
+      setReplyParent(nextParentMeta);
+      setReplySeveralCount(0);
+    }
+
+    if (!composerOpen) {
+      setComposerOpen(true);
+    } else {
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleReplyTextChange = (nextText: string) => {
+    setReplyText(nextText);
+    if (replySeveralCount > 1) {
+      const several = countReplyMentions(nextText);
+      setReplySeveralCount(several > 1 ? several : 0);
+    }
+  };
+
   const submitReplyNow = async (trimmed: string) => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
     submittingReplyRef.current = true;
     try {
-      const { reply, insertedIntoList } = await createReplyMutation.mutateAsync(trimmed);
+      const { reply, insertedIntoList } = await createReplyMutation.mutateAsync({
+        content: trimmed,
+        parentReplyId: replyParent?.id,
+      });
       setReplyText('');
       setReplyImages([]);
+      setReplyParent(null);
+      setReplySeveralCount(0);
       replySelectionRef.current = null;
       setComposerOpen(false);
       Keyboard.dismiss();
@@ -936,36 +1260,45 @@ export function TopicDetailContent({
           <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
             全部回复 ({topic.replies})
           </Text>
-          <Pressable
-            hitSlop={10}
-            onPress={handleToggleQuoteMode}
-            accessibilityRole="button"
-            accessibilityLabel={
-              replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
-            }
-            style={({ pressed }) => [
-              styles.replyModeBtn,
-              {
-                backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
-                opacity: pressed ? 0.65 : 1,
-              },
-            ]}
-          >
-            <Ionicons
-              name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
-              size={14}
-              color={replyQuoteMode ? colors.brand : colors.textSecondary}
+          {hasWebSession ? (
+            <ReplyStyleMenuButton
+              key={topicId}
+              currentStyle={activeWebThreadStyle}
+              isSaving={updateWebThreadStyleMutation.isPending}
+              onSelect={handleSelectWebThreadStyle}
             />
-            <Text
-              style={[
-                styles.replyModeBtnText,
-                { color: replyQuoteMode ? colors.brand : colors.textSecondary },
+          ) : (
+            <Pressable
+              hitSlop={10}
+              onPress={handleToggleQuoteMode}
+              accessibilityRole="button"
+              accessibilityLabel={
+                replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
+              }
+              style={({ pressed }) => [
+                styles.replyModeBtn,
+                {
+                  backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
+                  opacity: pressed ? 0.65 : 1,
+                },
               ]}
-              allowFontScaling={false}
             >
-              {replyQuoteMode ? '引用' : '平铺'}
-            </Text>
-          </Pressable>
+              <Ionicons
+                name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
+                size={14}
+                color={replyQuoteMode ? colors.brand : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.replyModeBtnText,
+                  { color: replyQuoteMode ? colors.brand : colors.textSecondary },
+                ]}
+                allowFontScaling={false}
+              >
+                {replyQuoteMode ? '引用' : '平铺'}
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -1011,6 +1344,7 @@ export function TopicDetailContent({
               isHighlighted={highlightedReplyId === item.id}
               onPressMember={handleOpenMember}
               onReplyToUser={handleReplyToUser}
+              onReplyToReply={handleReplyToReply}
             />
           ))}
         </View>
@@ -1023,6 +1357,43 @@ export function TopicDetailContent({
   const toolNeutralBg = colors.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
   const expandedComposerContent = (
     <>
+      {replyParent ? (
+        <View style={[styles.replyParentBar, { backgroundColor: `${colors.brand}14` }]}>
+          <Ionicons name="return-down-forward-outline" size={14} color={colors.brand} />
+          <Text
+            style={[styles.replyParentBarText, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
+              @{replyParent.username}
+            </Text>
+            {replyParent.floor ? ` #${replyParent.floor}` : ''}
+            {replyParent.text ? ` · ${replyParent.text}` : ''}
+          </Text>
+          <Pressable
+            hitSlop={8}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setReplyParent(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="取消回复指定楼层"
+            style={({ pressed }) => [styles.replyParentCancelBtn, pressed && { opacity: 0.65 }]}
+          >
+            <Ionicons name="close" size={15} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+      ) : replySeveralCount > 1 ? (
+        <View style={[styles.replyParentBar, { backgroundColor: `${colors.brand}10` }]}>
+          <Ionicons name="people-outline" size={14} color={colors.brand} />
+          <Text
+            style={[styles.replyParentBarText, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            正在回复 {replySeveralCount} 位用户（将作为主题回复发表）
+          </Text>
+        </View>
+      ) : null}
       {visibleReplyImages.length > 0 ? (
         <View style={styles.composerAttachmentWrap}>
           <UploadedImageStrip
@@ -1036,7 +1407,7 @@ export function TopicDetailContent({
         ref={inputRef}
         autoFocus
         value={replyText}
-        onChangeText={setReplyText}
+        onChangeText={handleReplyTextChange}
         onSelectionChange={(e) => {
           replySelectionRef.current = e.nativeEvent.selection;
         }}
@@ -1190,9 +1561,9 @@ export function TopicDetailContent({
         />
       ) : (
         <LegendList
-          key={topicId}
+          key={`${topicId}-${pageThreadStyle ?? 'fallback'}`}
           ref={listRef}
-          data={replies}
+          data={displayReplies}
           extraData={listExtraData}
           keyExtractor={(item) => String(item.id)}
           estimatedItemSize={96}
@@ -1215,12 +1586,29 @@ export function TopicDetailContent({
               isOp={Boolean(
                 topic?.member?.username && item.member.username === topic.member.username,
               )}
+              opUsername={topic?.member?.username}
               isThanked={Boolean(item.thanked) || thankedReplySet.has(item.id)}
               thanksCount={Math.max(item.thanks ?? 0, actionState?.replyThanksMap?.[item.id] ?? 0)}
               quotedReplies={quotedRepliesMap?.get(item.id)}
+              repliesById={repliesById}
               isHighlighted={highlightedReplyId === item.id}
+              threadStyle={pageThreadStyle}
+              rowIndex={index}
+              treeRow={treeRowById?.get(item.id)}
+              treeConfig={treeConfig}
+              lineMeta={linesLayout?.rows[index]}
+              lineTotalLanes={linesLayout?.totalLanes ?? 0}
+              lineConfig={lineConfig}
+              pinnedLineState={pinnedLineState}
+              nestedGroupMeta={nestedLayout?.groupByReplyId.get(item.id)}
+              hideBottomBorder={Boolean(nestedLayout?.rootsWithChildren.has(item.id))}
               onPressQuotedReply={handlePressQuotedReply}
+              onPressReplyJump={handleJumpToReply}
+              onPressPreviewChip={handlePressPreviewChip}
+              onToggleTreeFold={handleToggleTreeFold}
+              onTogglePinConversation={handleTogglePinConversation}
               onReplyToUser={handleReplyToUser}
+              onReplyToReply={handleReplyToReply}
               onThankReply={handleThankReply}
               onPressMember={handleOpenMember}
               onMore={handleReplyMore}
@@ -1466,6 +1854,21 @@ export function TopicDetailContent({
           );
           setTimeout(() => inputRef.current?.focus(), 60);
         }}
+      />
+      <ReplyPreviewModal
+        visible={Boolean(previewChipTarget)}
+        reply={previewChipTarget ? repliesById.get(previewChipTarget.replyId) : undefined}
+        preview={previewChipTarget ? replyPreviewsMap[previewChipTarget.replyId] : undefined}
+        isOp={Boolean(
+          previewChipTarget &&
+            topic?.member?.username &&
+            (repliesById.get(previewChipTarget.replyId)?.member.username ??
+              replyPreviewsMap[previewChipTarget.replyId]?.username) === topic.member.username,
+        )}
+        targetPage={previewChipTarget?.page}
+        fallbackFloor={previewChipTarget?.floor}
+        onClose={() => setPreviewChipTarget(null)}
+        onJumpToReply={handleJumpToReply}
       />
       {topicMenu}
     </>
@@ -1763,6 +2166,22 @@ const styles = StyleSheet.create({
   },
   composerAttachmentWrap: {
     paddingHorizontal: 2,
+  },
+  replyParentBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+  },
+  replyParentBarText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  replyParentCancelBtn: {
+    padding: 2,
   },
   composerCardInput: {
     width: '100%',

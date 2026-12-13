@@ -94,6 +94,77 @@ export interface TopicDetail extends TopicSummary {
   supplements?: TopicSupplement[];
 }
 
+export type ReplyThreadStyle =
+  | 'off' // 经典平铺 (.reply-threads-off)
+  | 'strip' // 引用条 (.reply-threads-a / a.reply-strip)
+  | 'badge' // 角标 + 悬浮预览 (.reply-threads-b / a.reply-chip + .reply-answered)
+  | 'nested' // 楼中楼 (.reply-threads-c / .reply-group + .reply-group-item)
+  | 'tree' // 树形缩进 (.reply-threads-d / [data-depth] + .reply-tree-*)
+  | 'lines' // 对话连线 (.reply-threads-f / [data-parent-id] + drawReplyLines)
+  | 'quote'; // 引用楼层 (.reply-threads-e / -g / .reply-quote)
+
+export interface ReplyStripMeta {
+  targetReplyId?: number;
+  targetPage?: number;
+  who: string;
+  text: string;
+  floor?: number;
+}
+
+export interface ReplyChipRef {
+  targetReplyId: number;
+  targetPage?: number;
+  label: string;
+  floor?: number;
+}
+
+export interface ReplyQuoteNode {
+  replyId?: number;
+  page?: number;
+  username: string;
+  floor?: number;
+  timeText?: string;
+  content: string;
+  contentRendered?: string;
+  collapsedParent?: ReplyQuoteNode;
+  crossPageParent?: {
+    label: string;
+    replyId?: number;
+    page?: number;
+  };
+}
+
+export interface ReplyPreviewData {
+  id: number;
+  username: string;
+  avatar?: string;
+  floor?: number;
+  createdText?: string;
+  content: string;
+  contentRendered?: string;
+}
+
+export interface ReplyToLabel {
+  targetReplyId?: number;
+  targetPage?: number;
+  text: string;
+  floor?: number;
+}
+
+export interface ReplyThreadSettingsOption {
+  style: ReplyThreadStyle;
+  value: string;
+  label: string;
+}
+
+export interface ReplyThreadSettingsInfo {
+  currentStyle: ReplyThreadStyle;
+  fieldName: string;
+  options: ReplyThreadSettingsOption[];
+  formAction: string;
+  baseFields: [string, string][];
+}
+
 export interface Reply {
   id: number;
   content: string;
@@ -109,6 +180,20 @@ export interface Reply {
     avatar?: string;
     isPro?: boolean;
   };
+  parentId?: number;
+  threadDepth?: number;
+  threadGroupRootId?: number;
+  threadGroupOrphan?: boolean;
+  isTreeStraight?: boolean;
+  treeMoreLabel?: string;
+  replyStrip?: ReplyStripMeta;
+  replyChip?: ReplyChipRef;
+  replyLineTo?: ReplyChipRef;
+  answeredBy?: ReplyChipRef[];
+  replyQuote?: ReplyQuoteNode;
+  replyToLabel?: ReplyToLabel;
+  contentWithoutReplyAt?: string;
+  contentRenderedWithoutReplyAt?: string;
 }
 
 export type NotificationKind = 'reply' | 'mention' | 'collect' | 'thank' | 'other';
@@ -166,4 +251,7 @@ export interface PaginatedResult<T> {
   page: number;
   hasMore: boolean;
   source: 'v2' | 'v1' | 'web';
+  replyThreadStyle?: ReplyThreadStyle;
+  replyPreviews?: Record<number, ReplyPreviewData>;
+  replyParentFieldName?: string;
 }
