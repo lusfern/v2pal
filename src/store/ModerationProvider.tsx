@@ -43,6 +43,25 @@ interface SyncedBlacklistState {
   syncedAt: number | null;
 }
 
+function areSameNumberSets(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  if (a.length === 0) return true;
+  let allMatch = true;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      allMatch = false;
+      break;
+    }
+  }
+  if (allMatch) return true;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  for (let i = 0; i < b.length; i += 1) {
+    if (!setA.has(b[i])) return false;
+  }
+  return true;
+}
+
 interface ModerationState {
   blockedUsers: BlockedUserRecord[];
   hiddenTopics: HiddenTopicRecord[];
@@ -505,6 +524,14 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       if (!hasWebSessionRef.current) return;
       const now = Date.now();
       lastRemoteSyncAtRef.current = now;
+      const current = syncedBlacklistRef.current;
+      if (
+        current.syncedAt !== null &&
+        areSameNumberSets(current.blockedMemberIds, snapshot.blockedMemberIds) &&
+        areSameNumberSets(current.ignoredTopicIds, snapshot.ignoredTopicIds)
+      ) {
+        return;
+      }
       void persistSyncedBlacklist({
         blockedMemberIds: snapshot.blockedMemberIds,
         ignoredTopicIds: snapshot.ignoredTopicIds,

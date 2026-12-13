@@ -85,6 +85,7 @@ export function TopicCard({
           {topic.member?.avatar ? (
             <Image
               source={{ uri: topic.member.avatar }}
+              recyclingKey={topic.member.avatar}
               style={[styles.avatar, { backgroundColor: colors.surface2 }]}
               contentFit="cover"
               transition={150}

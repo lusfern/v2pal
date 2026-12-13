@@ -177,6 +177,7 @@ export function ReplyItem({
       {reply.member.avatar ? (
         <Image
           source={{ uri: reply.member.avatar }}
+          recyclingKey={reply.member.avatar}
           style={{
             width: avatarSize,
             height: avatarSize,
@@ -444,6 +445,7 @@ export function ReplyItem({
                   {quoted.reply.member.avatar ? (
                     <Image
                       source={{ uri: quoted.reply.member.avatar }}
+                      recyclingKey={quoted.reply.member.avatar}
                       style={[styles.quotedAvatar, { backgroundColor: colors.divider }]}
                       contentFit="cover"
                       transition={100}

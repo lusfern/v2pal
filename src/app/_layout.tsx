@@ -53,6 +53,17 @@ SplashScreen.setOptions({
   fade: true,
 });
 
+function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
+  useNetworkRecovery();
+  useAutoCheckin();
+  useHotTopicsWidgetSync();
+  useNodeTopicsWidgetSync();
+  useForegroundNotificationSync();
+  useNotificationResponseHandler(rootReady);
+  useSilentOtaUpdates();
+  return null;
+}
+
 function RootNavigator() {
   const { colors, isHydrated: isThemeHydrated } = useAppTheme();
   const { isHydrated: isAuthHydrated, isAuthenticated, savedTokenAccounts } = useAuth();
@@ -73,14 +84,6 @@ function RootNavigator() {
   };
   const startupHandledRef = useRef(false);
   const rootReady = Boolean(rootNavigationState?.key);
-
-  useNetworkRecovery();
-  useAutoCheckin();
-  useHotTopicsWidgetSync();
-  useNodeTopicsWidgetSync();
-  useForegroundNotificationSync();
-  useNotificationResponseHandler(rootReady);
-  useSilentOtaUpdates();
 
   useEffect(() => {
     if (!isAuthHydrated) return;
@@ -278,6 +281,7 @@ function RootNavigator() {
         />
       </Stack>
       <Base64DecodeHost />
+      <AppBackgroundEffects rootReady={rootReady} />
     </ThemeProvider>
   );
 }

@@ -47,9 +47,9 @@ function getPhotoEditorComponent(): PhotoEditorComponent | null {
   return cachedPhotoEditor;
 }
 
-const NativePhotoEditor: PhotoEditorComponent | null = isPhotoEditorAvailable()
-  ? getPhotoEditorComponent()
-  : null;
+function resolvePhotoEditor(): PhotoEditorComponent | null {
+  return isPhotoEditorAvailable() ? getPhotoEditorComponent() : null;
+}
 
 function renderIonicon(name: IoniconName) {
   return function EditorIonicon({ size, color }: { size: number; color: string }) {
@@ -279,7 +279,7 @@ function finalizeActiveRequest(result: PhotoExportResult | null) {
 }
 
 export function openPhotoEditor(uri: string): Promise<PhotoExportResult | null> {
-  if (!NativePhotoEditor) {
+  if (!resolvePhotoEditor()) {
     return Promise.resolve(null);
   }
 
@@ -340,6 +340,7 @@ interface PhotoEditorViewProps {
 
 export function PhotoEditorView({ uri, onCancel, onExport, onError }: PhotoEditorViewProps) {
   const { colors } = useAppTheme();
+  const NativePhotoEditor = resolvePhotoEditor();
 
   if (!NativePhotoEditor) {
     return null;

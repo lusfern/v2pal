@@ -61,7 +61,7 @@ import {
 } from '@/hooks/useImgurImageUpload';
 import { useTopicMenu } from '@/hooks/useTopicMenu';
 import { useAuth } from '@/store/AuthProvider';
-import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
+import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -110,7 +110,7 @@ export function TopicDetailContent({
 }: TopicDetailContentProps) {
   const { colors, typography, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
   const { hasWebSession, webSession } = useAuth();
-  const { recordTopicView } = useBrowsingHistory();
+  const { recordTopicView } = useBrowsingHistoryActions();
   const {
     eulaAccepted,
     acceptEula,
@@ -456,7 +456,6 @@ export function TopicDetailContent({
       pageThreadStyle,
       highlightedReplyId,
       quotedRepliesMap,
-      visibleJustPostedReplies,
       treeRowById,
       linesLayout,
       nestedLayout,
@@ -471,7 +470,6 @@ export function TopicDetailContent({
       pageThreadStyle,
       highlightedReplyId,
       quotedRepliesMap,
-      visibleJustPostedReplies,
       treeRowById,
       linesLayout,
       nestedLayout,

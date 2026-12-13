@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { type LayoutChangeEvent, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   EnrichedMarkdownText,
   type MarkdownImageBlock,
@@ -36,6 +36,138 @@ const RICH_CONTENT_CONTEXT_MENU_ITEMS: TextContextMenuItem[] = [
   },
 ];
 
+type ThemeValue = ReturnType<typeof useAppTheme>;
+const markdownStyleCache = new WeakMap<object, WeakMap<object, MarkdownStyle>>();
+
+function getCachedMarkdownStyle(
+  colors: ThemeValue['colors'],
+  typography: ThemeValue['typography'],
+): MarkdownStyle {
+  let byTypography = markdownStyleCache.get(colors);
+  if (byTypography) {
+    const cached = byTypography.get(typography);
+    if (cached) return cached;
+  } else {
+    byTypography = new WeakMap<object, MarkdownStyle>();
+    markdownStyleCache.set(colors, byTypography);
+  }
+
+  const bodySize = typography.body.fontSize ?? 16;
+  const bodyLineHeight = typography.body.lineHeight ?? 25;
+  const codeSize = typography.code.fontSize ?? 14;
+  const codeLineHeight = typography.code.lineHeight ?? 21;
+
+  const built: MarkdownStyle = {
+    paragraph: {
+      fontSize: bodySize,
+      lineHeight: bodyLineHeight,
+      color: colors.textPrimary,
+      marginBottom: spacing.sm,
+    },
+    h1: {
+      fontSize: Math.round(bodySize * 1.35),
+      lineHeight: Math.round(bodySize * 1.35 * 1.38),
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: spacing.sm,
+      marginBottom: spacing.xs,
+    },
+    h2: {
+      fontSize: Math.round(bodySize * 1.22),
+      lineHeight: Math.round(bodySize * 1.22 * 1.38),
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: spacing.sm,
+      marginBottom: spacing.xs,
+    },
+    h3: {
+      fontSize: Math.round(bodySize * 1.12),
+      lineHeight: Math.round(bodySize * 1.12 * 1.38),
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    h4: {
+      fontSize: Math.round(bodySize * 1.04),
+      lineHeight: Math.round(bodySize * 1.04 * 1.38),
+      fontWeight: '700',
+      color: colors.textPrimary,
+      marginTop: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    blockquote: {
+      fontSize: bodySize,
+      lineHeight: bodyLineHeight,
+      color: colors.textSecondary,
+      borderColor: colors.brand,
+      borderWidth: 3,
+      backgroundColor: colors.surface2,
+      borderRadius: radius.soft,
+      padding: spacing.sm,
+      gapWidth: spacing.sm,
+      marginTop: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+    list: {
+      fontSize: bodySize,
+      lineHeight: bodyLineHeight,
+      color: colors.textPrimary,
+      bulletColor: colors.textSecondary,
+      markerColor: colors.textSecondary,
+      marginBottom: spacing.sm,
+      itemSpacing: 4,
+    },
+    code: {
+      fontSize: codeSize,
+      color: colors.textPrimary,
+      backgroundColor: colors.surface2,
+    },
+    codeBlock: {
+      fontSize: codeSize,
+      lineHeight: codeLineHeight,
+      color: colors.textPrimary,
+      backgroundColor: colors.surface2,
+      borderColor: colors.divider,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderRadius: radius.md,
+      padding: spacing.md,
+      marginTop: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+    link: {
+      color: colors.link,
+      underline: true,
+    },
+    thematicBreak: {
+      color: colors.divider,
+      height: StyleSheet.hairlineWidth,
+      marginTop: spacing.sm,
+      marginBottom: spacing.sm,
+    },
+    inlineImage: {
+      size: 24,
+    },
+    image: {
+      maxHeight: MAX_IMAGE_HEIGHT,
+      resizeMode: 'contain',
+      borderRadius: radius.md,
+    },
+    table: {
+      fontSize: Math.max(13, bodySize - 1),
+      color: colors.textPrimary,
+      borderColor: colors.divider,
+      headerBackgroundColor: colors.surface2,
+      headerTextColor: colors.textPrimary,
+      marginTop: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+  };
+
+  byTypography.set(typography, built);
+  return built;
+}
+
 export function RichContent({ content, contentRendered, style }: RichContentProps) {
   const { colors, typography } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
@@ -60,6 +192,12 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
   );
 
   const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
+  const hasImages = allImageUris.length > 0;
+
+  const handleLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = Math.floor(e.nativeEvent.layout.width);
+    setContainerWidth((prev) => (w > 0 && Math.abs(w - prev) > 2 ? w : prev));
+  }, []);
 
   const handleOpenPreview = useCallback(
     (uri: string) => {
@@ -75,119 +213,10 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
     setInitialPreviewIndex(null);
   }, []);
 
-  const markdownStyle = useMemo<MarkdownStyle>(() => {
-    const bodySize = typography.body.fontSize ?? 16;
-    const bodyLineHeight = typography.body.lineHeight ?? 25;
-    const codeSize = typography.code.fontSize ?? 14;
-    const codeLineHeight = typography.code.lineHeight ?? 21;
-
-    return {
-      paragraph: {
-        fontSize: bodySize,
-        lineHeight: bodyLineHeight,
-        color: colors.textPrimary,
-        marginBottom: spacing.sm,
-      },
-      h1: {
-        fontSize: Math.round(bodySize * 1.35),
-        lineHeight: Math.round(bodySize * 1.35 * 1.38),
-        fontWeight: '700',
-        color: colors.textPrimary,
-        marginTop: spacing.sm,
-        marginBottom: spacing.xs,
-      },
-      h2: {
-        fontSize: Math.round(bodySize * 1.22),
-        lineHeight: Math.round(bodySize * 1.22 * 1.38),
-        fontWeight: '700',
-        color: colors.textPrimary,
-        marginTop: spacing.sm,
-        marginBottom: spacing.xs,
-      },
-      h3: {
-        fontSize: Math.round(bodySize * 1.12),
-        lineHeight: Math.round(bodySize * 1.12 * 1.38),
-        fontWeight: '700',
-        color: colors.textPrimary,
-        marginTop: spacing.xs,
-        marginBottom: spacing.xs,
-      },
-      h4: {
-        fontSize: Math.round(bodySize * 1.04),
-        lineHeight: Math.round(bodySize * 1.04 * 1.38),
-        fontWeight: '700',
-        color: colors.textPrimary,
-        marginTop: spacing.xs,
-        marginBottom: spacing.xs,
-      },
-      blockquote: {
-        fontSize: bodySize,
-        lineHeight: bodyLineHeight,
-        color: colors.textSecondary,
-        borderColor: colors.brand,
-        borderWidth: 3,
-        backgroundColor: colors.surface2,
-        borderRadius: radius.soft,
-        padding: spacing.sm,
-        gapWidth: spacing.sm,
-        marginTop: spacing.xs,
-        marginBottom: spacing.sm,
-      },
-      list: {
-        fontSize: bodySize,
-        lineHeight: bodyLineHeight,
-        color: colors.textPrimary,
-        bulletColor: colors.textSecondary,
-        markerColor: colors.textSecondary,
-        marginBottom: spacing.sm,
-        itemSpacing: 4,
-      },
-      code: {
-        fontSize: codeSize,
-        color: colors.textPrimary,
-        backgroundColor: colors.surface2,
-      },
-      codeBlock: {
-        fontSize: codeSize,
-        lineHeight: codeLineHeight,
-        color: colors.textPrimary,
-        backgroundColor: colors.surface2,
-        borderColor: colors.divider,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderRadius: radius.md,
-        padding: spacing.md,
-        marginTop: spacing.xs,
-        marginBottom: spacing.sm,
-      },
-      link: {
-        color: colors.link,
-        underline: true,
-      },
-      thematicBreak: {
-        color: colors.divider,
-        height: StyleSheet.hairlineWidth,
-        marginTop: spacing.sm,
-        marginBottom: spacing.sm,
-      },
-      inlineImage: {
-        size: 24,
-      },
-      image: {
-        maxHeight: MAX_IMAGE_HEIGHT,
-        resizeMode: 'contain',
-        borderRadius: radius.md,
-      },
-      table: {
-        fontSize: Math.max(13, bodySize - 1),
-        color: colors.textPrimary,
-        borderColor: colors.divider,
-        headerBackgroundColor: colors.surface2,
-        headerTextColor: colors.textPrimary,
-        marginTop: spacing.xs,
-        marginBottom: spacing.sm,
-      },
-    };
-  }, [colors, typography]);
+  const markdownStyle = useMemo<MarkdownStyle>(
+    () => getCachedMarkdownStyle(colors, typography),
+    [colors, typography],
+  );
 
   const renderers = useMemo<MarkdownRenderers>(
     () => ({
@@ -215,15 +244,7 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
   }
 
   return (
-    <View
-      style={[styles.container, style]}
-      onLayout={(e) => {
-        const w = Math.floor(e.nativeEvent.layout.width);
-        if (w > 0 && Math.abs(w - containerWidth) > 2) {
-          setContainerWidth(w);
-        }
-      }}
-    >
+    <View style={[styles.container, style]} onLayout={hasImages ? handleLayout : undefined}>
       <EnrichedMarkdownText
         flavor="github"
         markdown={markdown}
@@ -234,18 +255,20 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
         md4cFlags={{ hardSoftBreaks: true, latexMath: false }}
         onLinkPress={({ url }) => openRichContentLink(url)}
         onImagePress={({ url }) => handleOpenPreview(url)}
-        renderers={renderers}
+        renderers={hasImages ? renderers : undefined}
       />
 
-      <ImageGalleryModal
-        uris={allImageUris}
-        initialIndex={initialPreviewIndex}
-        activeIndex={previewIndex}
-        knownSizes={knownSizes}
-        onIndexChange={setPreviewIndex}
-        onMeasureImage={handleMeasureImage}
-        onClose={handleClosePreview}
-      />
+      {hasImages ? (
+        <ImageGalleryModal
+          uris={allImageUris}
+          initialIndex={initialPreviewIndex}
+          activeIndex={previewIndex}
+          knownSizes={knownSizes}
+          onIndexChange={setPreviewIndex}
+          onMeasureImage={handleMeasureImage}
+          onClose={handleClosePreview}
+        />
+      ) : null}
     </View>
   );
 }

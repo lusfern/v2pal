@@ -536,6 +536,31 @@ function promoteBlockImages(markdown: string): string {
     .trim();
 }
 
+const MAX_PARSE_CACHE_SIZE = 300;
+const prepareMarkdownCache = new Map<string, string>();
+const extractImageUrisCache = new Map<string, string[]>();
+const EMPTY_IMAGE_URIS: string[] = [];
+
+function getLruValue<T>(cache: Map<string, T>, key: string): T | undefined {
+  const value = cache.get(key);
+  if (value === undefined) return undefined;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+
+function setLruValue<T>(cache: Map<string, T>, key: string, value: T): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_PARSE_CACHE_SIZE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
+
 /**
  * Prepare V2EX post/reply content for EnrichedMarkdownText:
  * 1. Preserves <img src="..."> from HTML payloads (including web-parsed replies and
@@ -549,6 +574,12 @@ export function prepareMarkdownSource(
   content?: string | null,
   contentRendered?: string | null,
 ): string {
+  const cacheKey = `${content ?? ''}\0${contentRendered ?? ''}`;
+  const cached = getLruValue(prepareMarkdownCache, cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const renderedImages = contentRendered ? extractHtmlImageUris(contentRendered) : [];
   const renderedImageSet = new Set(renderedImages);
   const hasRenderedAnchors = contentRendered
@@ -571,7 +602,10 @@ export function prepareMarkdownSource(
     }
   }
 
-  if (!source) return '';
+  if (!source) {
+    setLruValue(prepareMarkdownCache, cacheKey, '');
+    return '';
+  }
 
   const normalized = source.replace(/\r\n/g, '\n');
 
@@ -656,12 +690,19 @@ export function prepareMarkdownSource(
     },
   );
 
-  return promoteBlockImages(withMarkdownImages);
+  const result = promoteBlockImages(withMarkdownImages);
+  setLruValue(prepareMarkdownCache, cacheKey, result);
+  return result;
 }
 
 /** Extract all unique image URLs in document order for gallery preview */
 export function extractMarkdownImageUris(markdown: string): string[] {
-  if (!markdown) return [];
+  if (!markdown) return EMPTY_IMAGE_URIS;
+  const cached = getLruValue(extractImageUrisCache, markdown);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const uris: string[] = [];
   const seen = new Set<string>();
   EXTRACT_IMAGE_REGEX.lastIndex = 0;
@@ -675,5 +716,6 @@ export function extractMarkdownImageUris(markdown: string): string[] {
       uris.push(uri);
     }
   }
+  setLruValue(extractImageUrisCache, markdown, uris);
   return uris;
 }

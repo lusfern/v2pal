@@ -360,7 +360,7 @@ function isSigninPageHtml(html: string): boolean {
 }
 
 function syncWebSessionHealthFromHtml(html: string): void {
-  if (!hasWebSession() || !isSignedInHtml(html)) {
+  if (!isWebSessionExpired() || !isSignedInHtml(html)) {
     return;
   }
   const expected = getWebSession()?.username?.trim().toLowerCase();

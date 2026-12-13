@@ -562,7 +562,7 @@ export function HotTopicsHeader({
   }, [triggerImageRetry]);
 
   useEffect(() => {
-    if (snapOffsets.length <= 1) return;
+    if (snapOffsets.length <= 1 || !isFocused || !isAppActive) return;
     lastInteractionAtRef.current = Date.now();
 
     const timer = setInterval(() => {
@@ -590,7 +590,7 @@ export function HotTopicsHeader({
     return () => {
       clearInterval(timer);
     };
-  }, [snapOffsets, scrollRef]);
+  }, [snapOffsets, scrollRef, isFocused, isAppActive]);
 
   const scrollHandler = useAnimatedScrollHandler(
     {

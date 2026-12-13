@@ -75,6 +75,7 @@ export function NotificationRow({ item, onPress, onPressMember, onDelete }: Noti
             {item.actorAvatar ? (
               <Image
                 source={{ uri: item.actorAvatar }}
+                recyclingKey={item.actorAvatar}
                 style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                 contentFit="cover"
                 transition={120}

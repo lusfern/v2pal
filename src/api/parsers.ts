@@ -120,17 +120,47 @@ function parseNumericIdList(raw?: string): number[] {
   return ids;
 }
 
+interface WebBlacklistCacheEntry {
+  html: string;
+  result: WebBlacklistSnapshot;
+}
+
+const MAX_BLACKLIST_CACHE_SIZE = 2;
+const webBlacklistParseCache: WebBlacklistCacheEntry[] = [];
+
 /**
  * 从 V2EX 已登录网页 HTML 的内联脚本变量中提取 `blocked = [...]` 与 `ignored_topics = [...]`
  */
 export function parseWebBlacklistFromHtml(html: string): WebBlacklistSnapshot {
+  for (let i = 0; i < webBlacklistParseCache.length; i += 1) {
+    const entry = webBlacklistParseCache[i];
+    if (entry.html === html) {
+      return {
+        hasBlacklistMarker: entry.result.hasBlacklistMarker,
+        blockedMemberIds: [...entry.result.blockedMemberIds],
+        ignoredTopicIds: [...entry.result.ignoredTopicIds],
+      };
+    }
+  }
+
   const blockedMatch = html.match(/\bblocked\s*=\s*\[([^\]]*)\]/);
   const ignoredMatch = html.match(/\bignored_topics\s*=\s*\[([^\]]*)\]/);
 
-  return {
+  const result: WebBlacklistSnapshot = {
     hasBlacklistMarker: Boolean(blockedMatch || ignoredMatch),
     blockedMemberIds: parseNumericIdList(blockedMatch?.[1]),
     ignoredTopicIds: parseNumericIdList(ignoredMatch?.[1]),
+  };
+
+  if (webBlacklistParseCache.length >= MAX_BLACKLIST_CACHE_SIZE) {
+    webBlacklistParseCache.shift();
+  }
+  webBlacklistParseCache.push({ html, result });
+
+  return {
+    hasBlacklistMarker: result.hasBlacklistMarker,
+    blockedMemberIds: [...result.blockedMemberIds],
+    ignoredTopicIds: [...result.ignoredTopicIds],
   };
 }
 
@@ -1034,6 +1064,49 @@ interface BalancedTagSpan {
   innerHtml: string;
 }
 
+const MAX_DYNAMIC_REGEX_CACHE_SIZE = 256;
+const balancedTagRegexCache = new Map<string, RegExp>();
+const cssClassRegexCache = new Map<string, RegExp>();
+const classOpenTagRegexCache = new Map<string, RegExp>();
+const htmlAttrRegexCache = new Map<string, RegExp>();
+
+function getCachedRegex(cache: Map<string, RegExp>, key: string, pattern: string, flags: string): RegExp {
+  let regex = cache.get(key);
+  if (!regex) {
+    regex = new RegExp(pattern, flags);
+    if (cache.size < MAX_DYNAMIC_REGEX_CACHE_SIZE) {
+      cache.set(key, regex);
+    }
+  }
+  return regex;
+}
+
+function getBalancedTagRegex(tagName: string): RegExp {
+  return getCachedRegex(balancedTagRegexCache, tagName, `<\\/?${tagName}\\b[^>]*>`, 'gi');
+}
+
+function getCssClassRegex(className: string): RegExp {
+  return getCachedRegex(cssClassRegexCache, className, `(?:^|\\s)${className}(?:\\s|$)`, 'i');
+}
+
+function getClassOpenTagRegex(tagPattern: string, className: string): RegExp {
+  return getCachedRegex(
+    classOpenTagRegexCache,
+    `${tagPattern}\0${className}`,
+    `<(${tagPattern})\\b[^>]*\\bclass=["'](?:[^"']*\\s)?${className}(?:\\s[^"']*)?["'][^>]*>`,
+    'gi',
+  );
+}
+
+function getHtmlAttrRegex(attrName: string): RegExp {
+  return getCachedRegex(
+    htmlAttrRegexCache,
+    attrName,
+    `\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`,
+    'i',
+  );
+}
+
 /**
  * 从指定开标签结束位置 `openEnd` 起，按嵌套深度配对寻找同标签的闭合位置。
  */
@@ -1042,7 +1115,7 @@ function findBalancedTagEnd(
   openEnd: number,
   tagName: string,
 ): { closeStart: number; closeEnd: number } | null {
-  const regex = new RegExp(`<\\/?${tagName}\\b[^>]*>`, 'gi');
+  const regex = getBalancedTagRegex(tagName);
   regex.lastIndex = openEnd;
   let depth = 1;
   let match: RegExpExecArray | null;
@@ -1067,7 +1140,7 @@ function findBalancedTagEnd(
 
 function hasCssClass(classAttr: string | undefined, className: string): boolean {
   if (!classAttr) return false;
-  return new RegExp(`(?:^|\\s)${className}(?:\\s|$)`, 'i').test(classAttr);
+  return getCssClassRegex(className).test(classAttr);
 }
 
 function findBalancedElementByClass(
@@ -1076,10 +1149,7 @@ function findBalancedElementByClass(
   className: string,
   fromIndex = 0,
 ): BalancedTagSpan | null {
-  const openRegex = new RegExp(
-    `<${tagName}\\b[^>]*\\bclass=["'](?:[^"']*\\s)?${className}(?:\\s[^"']*)?["'][^>]*>`,
-    'gi',
-  );
+  const openRegex = getClassOpenTagRegex(tagName, className);
   openRegex.lastIndex = fromIndex;
   const match = openRegex.exec(html);
   if (!match) return null;
@@ -1113,10 +1183,7 @@ function findBalancedElementByClassAnyTag(
   fromIndex = 0,
 ): BalancedTagSpan | null {
   const tagPattern = tagNames.join('|');
-  const openRegex = new RegExp(
-    `<(${tagPattern})\\b[^>]*\\bclass=["'](?:[^"']*\\s)?${className}(?:\\s[^"']*)?["'][^>]*>`,
-    'gi',
-  );
+  const openRegex = getClassOpenTagRegex(tagPattern, className);
   openRegex.lastIndex = fromIndex;
   const match = openRegex.exec(html);
   if (!match) return null;
@@ -1155,7 +1222,7 @@ function removeBalancedElementsByClass(html: string, tagName: string, className:
 }
 
 function extractHtmlAttribute(tag: string, attrName: string): string | undefined {
-  const regex = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+  const regex = getHtmlAttrRegex(attrName);
   const match = tag.match(regex);
   const raw = match?.[1] ?? match?.[2];
   return raw !== undefined ? decodeHtmlEntities(raw) : undefined;
@@ -1727,11 +1794,30 @@ function parseGroupChildren(
   }
 }
 
+interface TopicRepliesParseCacheEntry {
+  html: string;
+  page: number;
+  result: PaginatedResult<Reply>;
+}
+
+const MAX_REPLIES_PARSE_CACHE_SIZE = 2;
+const topicRepliesParseCache: TopicRepliesParseCacheEntry[] = [];
+
 /**
  * 解析 V2EX 主题详情页 HTML 中的回复列表（`/t/:topicId?p=:page`），
  * 支持经典平铺及 V2EX 全部 6 种官方楼中楼样式，同时兼容 API v1 / v2 基础字段。
  */
 export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<Reply> {
+  for (let i = 0; i < topicRepliesParseCache.length; i += 1) {
+    const entry = topicRepliesParseCache[i];
+    if (entry.html === html && entry.page === page) {
+      return {
+        ...entry.result,
+        items: [...entry.result.items],
+      };
+    }
+  }
+
   const items: Reply[] = [];
   const seen = new Set<number>();
 
@@ -1804,7 +1890,7 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
   const maxPage = maxPageMatch ? Number(maxPageMatch[1]) : page;
   const hasMore = items.length > 0 && (nextPageRegex.test(html) || maxPage > page);
 
-  return {
+  const result: PaginatedResult<Reply> = {
     items,
     page,
     hasMore,
@@ -1812,6 +1898,16 @@ export function parseTopicRepliesHtml(html: string, page = 1): PaginatedResult<R
     replyThreadStyle,
     replyPreviews,
     replyParentFieldName,
+  };
+
+  if (topicRepliesParseCache.length >= MAX_REPLIES_PARSE_CACHE_SIZE) {
+    topicRepliesParseCache.shift();
+  }
+  topicRepliesParseCache.push({ html, page, result });
+
+  return {
+    ...result,
+    items: [...result.items],
   };
 }
 

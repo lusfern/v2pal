@@ -7,6 +7,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {
@@ -46,6 +47,46 @@ export interface SavedTokenAccount {
   quickLogin?: boolean;
 }
 
+let currentRateLimit: RateLimitInfo | null = null;
+const rateLimitListeners = new Set<() => void>();
+
+function setRateLimitStore(next: RateLimitInfo | null): void {
+  if (
+    currentRateLimit === next ||
+    (currentRateLimit !== null &&
+      next !== null &&
+      currentRateLimit.limit === next.limit &&
+      currentRateLimit.remaining === next.remaining &&
+      currentRateLimit.reset === next.reset &&
+      currentRateLimit.updatedAt === next.updatedAt)
+  ) {
+    return;
+  }
+  currentRateLimit = next;
+  for (const listener of rateLimitListeners) {
+    listener();
+  }
+}
+
+function subscribeRateLimitStore(listener: () => void): () => void {
+  rateLimitListeners.add(listener);
+  return () => {
+    rateLimitListeners.delete(listener);
+  };
+}
+
+function getRateLimitSnapshot(): RateLimitInfo | null {
+  return currentRateLimit;
+}
+
+export function useRateLimit(): RateLimitInfo | null {
+  return useSyncExternalStore(
+    subscribeRateLimitStore,
+    getRateLimitSnapshot,
+    getRateLimitSnapshot,
+  );
+}
+
 interface AuthContextValue {
   token: string | null;
   webSession: WebSession | null;
@@ -59,7 +100,6 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isHydrated: boolean;
   host: ApiHost;
-  rateLimit: RateLimitInfo | null;
   loginWithToken: (
     rawToken: string,
     expectedAccount?: string,
@@ -86,7 +126,6 @@ const AuthContext = createContext<AuthContextValue>({
   isAuthenticated: false,
   isHydrated: false,
   host: DEFAULT_API_HOST,
-  rateLimit: null,
   loginWithToken: async () => {
     throw new Error('AuthProvider not mounted');
   },
@@ -156,7 +195,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loggingOutRef = useRef<Promise<void> | null>(null);
   const [host, setHostState] = useState<ApiHost>(DEFAULT_API_HOST);
   const [isHydrated, setIsHydrated] = useState(false);
-  const [rateLimit, setRateLimit] = useState<RateLimitInfo | null>(null);
 
   const upsertSavedAccount = useCallback(async (nextAccount: SavedTokenAccount) => {
     const updated = withAccount(savedTokenAccountsRef.current, nextAccount);
@@ -167,7 +205,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const deactivateToken = useCallback(() => {
     setToken(null);
-    setRateLimit(null);
+    setRateLimitStore(null);
     configureApiClient({ token: null });
     void queryClient.invalidateQueries();
   }, [queryClient]);
@@ -239,6 +277,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setToken(null);
         setWebSession(null);
         setWebSessionExpired(false);
+        setRateLimitStore(null);
         configureApiClient({ token: null, webSession: null });
         queryClient.clear();
         loggingOutRef.current = null;
@@ -253,7 +292,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     configureApiClient({
-      onRateLimit: (info) => setRateLimit(info),
+      onRateLimit: (info) => setRateLimitStore(info),
       onUnauthorized: () => {
         deactivateToken();
         void deleteSecureItem(STORAGE_KEYS.TOKEN);
@@ -372,7 +411,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } else {
         await setSecureItem(STORAGE_KEYS.TOKEN, trimmed);
       }
-      setRateLimit(null);
+      setRateLimitStore(null);
       configureApiClient({ token: trimmed });
       setToken(trimmed);
       if (!expectedAccount) await upsertSavedAccount(entry);
@@ -483,7 +522,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         savedTokenAccountsRef.current = [];
         setSavedTokenAccounts([]);
         setHostState(DEFAULT_API_HOST);
-        setRateLimit(null);
+        setRateLimitStore(null);
         queryClient.clear();
         loggingOutRef.current = null;
       }
@@ -536,7 +575,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAuthenticated: hasToken || hasWeb,
       isHydrated,
       host,
-      rateLimit,
       loginWithToken,
       switchTokenAccount,
       removeSavedTokenAccount,
@@ -558,7 +596,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authMode,
       isHydrated,
       host,
-      rateLimit,
       loginWithToken,
       switchTokenAccount,
       removeSavedTokenAccount,

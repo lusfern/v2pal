@@ -37,6 +37,7 @@ export function NodeRow({ node, onPress, selected = false }: NodeRowProps) {
       {node.avatar ? (
         <Image
           source={{ uri: node.avatar }}
+          recyclingKey={node.avatar}
           style={[styles.avatar, { backgroundColor: colors.surface2 }]}
           contentFit="cover"
           transition={120}

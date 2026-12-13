@@ -30,7 +30,7 @@ import {
 } from '@/services/appUpdates';
 import { useAutoCheckinPreference } from '@/services/autoCheckin';
 import { useNotificationPreferences } from '@/services/backgroundNotifications';
-import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
+import { useAuth, useRateLimit, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useImgurConfig } from '@/store/ImgurProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -83,12 +83,12 @@ export default function SettingsScreen() {
     hasWebSession,
     webSessionExpired,
     authMode,
-    rateLimit,
     switchTokenAccount,
     removeSavedTokenAccount,
     logoutToken,
     logout,
   } = useAuth();
+  const rateLimit = useRateLimit();
   const { data: member } = useCurrentMember();
   const { data: tokenInfo } = useTokenInfo();
   const {
