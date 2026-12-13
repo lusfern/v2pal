@@ -30,6 +30,8 @@ import { syncHotTopicsToWidget, syncLatestTopicsToWidget } from '@/widgets/syncH
 import { syncNodeTopicsToWidget } from '@/widgets/syncNodeTopicsWidget';
 import {
   web,
+  type AppendTopicParams,
+  type AppendTopicResult,
   type CreateTopicParams,
   type MemberActionState,
   type NodeActionState,
@@ -426,6 +428,14 @@ export const topics = {
       return web.topics.create(params);
     }
     throw new V2exApiError('发帖需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
+  },
+
+  /** 为自己的主题添加附言（仅支持 Web 会话，官方 API 暂未开放） */
+  append(topicId: number, params: AppendTopicParams): Promise<AppendTopicResult> {
+    if (hasWebSession()) {
+      return web.topics.append(topicId, params);
+    }
+    throw new V2exApiError('添加附言需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
   },
 
   /** 获取主题的收藏/感谢及回复感谢状态（仅 Web 会话） */

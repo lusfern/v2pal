@@ -38,6 +38,7 @@ import type {
   TopicSummary,
 } from '@/api/types';
 import type {
+  AppendTopicParams,
   CreateTopicParams,
   MemberActionState,
   NodeActionState,
@@ -625,6 +626,62 @@ export function useCreateTopic() {
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: v2exKeys.feeds() });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
+    },
+  });
+}
+
+export function useAppendTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken, webSession, accountKey } = useAuth();
+
+  return useMutation({
+    mutationFn: (params: AppendTopicParams) => topics.append(topicId, params),
+    onSuccess: (result, variables) => {
+      const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
+      const actionKey = v2exKeys.topicActionState(topicId, webSession?.username);
+
+      const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
+      const prevAction = queryClient.getQueryData<TopicActionState>(actionKey);
+      const prevTopicSupplements = prevTopic?.supplements ?? [];
+      const prevActionSupplements = prevAction?.supplements ?? [];
+      const baseSupplements =
+        prevActionSupplements.length >= prevTopicSupplements.length
+          ? prevActionSupplements
+          : prevTopicSupplements;
+
+      const nextSupplements =
+        result.supplements.length > 0
+          ? result.supplements
+          : [
+              ...baseSupplements,
+              {
+                id: baseSupplements.length + 1,
+                content: variables.content.trim(),
+                created: Math.floor(Date.now() / 1000),
+              },
+            ];
+
+      queryClient.setQueryData<TopicActionState>(actionKey, (prev) => ({
+        isCollected: prev?.isCollected ?? false,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+        ...prev,
+        supplements: nextSupplements,
+        canAppend: result.canAppend,
+      }));
+
+      queryClient.setQueryData<TopicDetail>(topicKey, (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          supplements: nextSupplements,
+        };
+      });
+
+      void queryClient.invalidateQueries({ queryKey: topicKey });
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
     },
   });
 }

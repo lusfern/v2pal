@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ENABLE_IMAGE_UPLOAD,
   useCreateReply,
+  useCurrentMember,
   useThankReply,
   useThankTopic,
   useToggleFavoriteTopic,
@@ -240,6 +241,7 @@ export function TopicDetailContent({
   } = useTopicReplies(topicId);
 
   const createReplyMutation = useCreateReply(topicId);
+  const { data: currentMember } = useCurrentMember();
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
@@ -259,7 +261,18 @@ export function TopicDetailContent({
     recordTopicView(topic);
   }, [topic, topicId, isTopicPreview, isTopicModerated, recordTopicView]);
 
-  const supplements = topic?.supplements?.length ? topic.supplements : actionState?.supplements;
+  const supplements =
+    (actionState?.supplements?.length ?? 0) > (topic?.supplements?.length ?? 0)
+      ? actionState?.supplements
+      : topic?.supplements?.length
+        ? topic.supplements
+        : actionState?.supplements;
+  const currentUsername = webSession?.username || currentMember?.username;
+  const isSelfAuthor = Boolean(
+    topic?.member?.username &&
+    currentUsername &&
+    topic.member.username.toLowerCase() === currentUsername.toLowerCase(),
+  );
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicThanked = Boolean(actionState?.isThanked);
   const thankedReplySet = useMemo(
@@ -305,12 +318,20 @@ export function TopicDetailContent({
   const listExtraData = useMemo(
     () => ({
       actionState,
+      isSelfAuthor,
       replyQuoteMode,
       highlightedReplyId,
       quotedRepliesMap,
       visibleJustPostedReplies,
     }),
-    [actionState, replyQuoteMode, highlightedReplyId, quotedRepliesMap, visibleJustPostedReplies],
+    [
+      actionState,
+      isSelfAuthor,
+      replyQuoteMode,
+      highlightedReplyId,
+      quotedRepliesMap,
+      visibleJustPostedReplies,
+    ],
   );
 
   const triggerReplyHighlight = useCallback((replyId: number, durationMs = 1800) => {
@@ -496,16 +517,36 @@ export function TopicDetailContent({
     await submitReplyNow(payload);
   };
 
+  const handleOpenAppendTopic = () => {
+    if (!hasWebSession) {
+      promptWebLoginForAction('添加附言');
+      return;
+    }
+    router.push({
+      pathname: '/append-topic',
+      params: {
+        topicId: String(topicId),
+        title: topic?.title ?? '',
+        supplementCount: String(supplements?.length ?? 0),
+        canAppend:
+          typeof actionState?.canAppend === 'boolean' ? (actionState.canAppend ? '1' : '0') : '',
+      },
+    });
+  };
+
   const handleTopicMore = () => {
     const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
-    const isSelfAuthor = Boolean(
-      authorName &&
-      webSession?.username &&
-      authorName.toLowerCase() === webSession.username.toLowerCase(),
-    );
 
     const options: ActionOption[] = [
+      ...(isSelfAuthor
+        ? [
+            {
+              label: '添加附言',
+              onPress: handleOpenAppendTopic,
+            },
+          ]
+        : []),
       {
         label: '分享',
         onPress: async () => {
@@ -848,6 +889,36 @@ export function TopicDetailContent({
                 <RichContent content={sup.content} contentRendered={sup.content_rendered} />
               </View>
             ))}
+          </View>
+        ) : null}
+
+        {isSelfAuthor && !isTopicPreview ? (
+          <View style={styles.appendEntryRow}>
+            <Pressable
+              hitSlop={8}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                handleOpenAppendTopic();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="添加附言"
+              style={({ pressed }) => [
+                styles.appendEntryBtn,
+                {
+                  backgroundColor: `${colors.brand}12`,
+                  borderColor: `${colors.brand}30`,
+                  opacity: pressed ? 0.68 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="add-circle-outline" size={15} color={colors.brand} />
+              <Text
+                style={[styles.appendEntryText, { color: colors.brand }]}
+                allowFontScaling={false}
+              >
+                添加附言
+              </Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -1607,6 +1678,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderLeftWidth: 3,
     gap: 4,
+  },
+  appendEntryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  appendEntryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  appendEntryText: {
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 17,
   },
   repliesDivider: {
     flexDirection: 'row',

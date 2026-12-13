@@ -11,7 +11,9 @@ import {
   V2exApiError,
 } from '@/api/client';
 import {
+  parseAppendTopicFormHtml,
   parseBalanceFromHtml,
+  parseCanAppendFromTopicHtml,
   parseDailyCheckinAmountFromBalanceHtml,
   parseDailyMissionHtml,
   parseMainNoticeFromHtml,
@@ -89,6 +91,7 @@ export type TwoStepSigninResult =
 
 export interface TopicActionState {
   supplements?: TopicSupplement[];
+  canAppend?: boolean;
   once?: string;
   isCollected: boolean;
   isThanked: boolean;
@@ -120,6 +123,16 @@ export interface CreateTopicParams {
   content: string;
   nodeName: string;
   syntax?: 'default' | 'markdown';
+}
+
+export interface AppendTopicParams {
+  content: string;
+  syntax?: 'default' | 'markdown';
+}
+
+export interface AppendTopicResult {
+  supplements: TopicSupplement[];
+  canAppend: boolean;
 }
 
 export type SearchSortMode = 'sumup' | 'created';
@@ -832,6 +845,75 @@ export const web = {
       return { topicId };
     },
 
+    /** GET + POST /append/topic/:topicId 为自己的主题添加附言 */
+    async append(
+      topicId: number,
+      { content, syntax = 'markdown' }: AppendTopicParams,
+    ): Promise<AppendTopicResult> {
+      const trimmed = content.trim();
+      if (!trimmed) {
+        throw new V2exApiError('请输入附言内容', 400, 'API_ERROR');
+      }
+
+      const appendPath = `/append/topic/${topicId}`;
+      const pageHtml = await requestWeb(appendPath, {
+        refererPath: `/t/${topicId}`,
+      });
+      assertNotCloudflare(pageHtml);
+      assertWebLoggedIn(pageHtml);
+
+      const parsedForm = parseAppendTopicFormHtml(pageHtml, topicId);
+      if (!parsedForm.hasForm) {
+        throw new V2exApiError(
+          parsedForm.problem ||
+            parsedForm.message ||
+            '当前主题暂不可添加附言（可能非主题作者、已达附言上限或仍在冷却期内）',
+          400,
+          'API_ERROR',
+        );
+      }
+
+      assertActionOnce(pageHtml, parsedForm.once, '无法获取附言操作凭证，请刷新后重试');
+
+      const formBody: Record<string, string> = {
+        content: trimmed,
+        once: parsedForm.once,
+      };
+      if (parsedForm.syntaxFieldMode === 'numeric') {
+        formBody.syntax = syntax === 'markdown' ? '1' : '0';
+      } else if (parsedForm.syntaxFieldMode === 'named') {
+        formBody.syntax = syntax === 'markdown' ? 'markdown' : 'default';
+      }
+
+      const resHtml = await requestWeb(appendPath, {
+        method: 'POST',
+        formBody,
+        refererPath: appendPath,
+      });
+
+      assertNotCloudflare(resHtml);
+      assertWebLoggedIn(resHtml);
+
+      const problem = parseProblemFromHtml(resHtml);
+      if (problem) {
+        throw new V2exApiError(problem, 400, 'API_ERROR');
+      }
+
+      const resForm = parseAppendTopicFormHtml(resHtml, topicId);
+      if (resForm.hasForm) {
+        throw new V2exApiError(
+          resForm.problem || resForm.message || '添加附言未生效，请检查内容后重试',
+          400,
+          'API_ERROR',
+        );
+      }
+
+      return {
+        supplements: parseTopicSupplementsHtml(resHtml),
+        canAppend: parseCanAppendFromTopicHtml(resHtml, topicId),
+      };
+    },
+
     /** GET /t/:topicId?p=:page 网页 HTML 解析主题回复列表 */
     async replies(
       topicId: number,
@@ -942,6 +1024,7 @@ export const web = {
         thankedReplyIds,
         replyThanksMap,
         supplements: parseTopicSupplementsHtml(html),
+        canAppend: parseCanAppendFromTopicHtml(html, topicId),
       };
     },
 

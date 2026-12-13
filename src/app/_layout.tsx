@@ -19,7 +19,6 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { shouldRetryQuery } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
-import { PhotoEditorHost } from '@/components/PhotoEditorModal';
 import { useDuo } from '@/hooks/useDuo';
 import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
@@ -172,6 +171,22 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="append-topic"
+          options={{
+            title: '添加附言',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="photo-editor"
+          options={{
+            headerShown: false,
+            presentation: 'fullScreenModal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: false,
+          }}
+        />
+        <Stack.Screen
           name="imgur-config"
           options={{
             title: 'Imgur 图床',
@@ -253,7 +268,6 @@ function RootNavigator() {
         />
       </Stack>
       <Base64DecodeHost />
-      <PhotoEditorHost />
     </ThemeProvider>
   );
 }

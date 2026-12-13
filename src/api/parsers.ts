@@ -926,6 +926,96 @@ export function parseTopicSupplementsHtml(html: string): TopicSupplement[] {
   return supplements;
 }
 
+export interface ParsedAppendTopicForm {
+  hasForm: boolean;
+  once?: string;
+  syntaxFieldMode: 'none' | 'numeric' | 'named';
+  problem?: string;
+  message?: string;
+}
+
+/** 判断主题详情页 HTML 是否包含当前用户的「添加附言」入口链接 */
+export function parseCanAppendFromTopicHtml(html: string, topicId: number): boolean {
+  if (!Number.isInteger(topicId) || topicId <= 0) return false;
+  return new RegExp(
+    `href=["'](?:https?:\\/\\/[^"']+)?\\/append\\/topic\\/${topicId}(?:[?"'#]|["'])`,
+    'i',
+  ).test(html);
+}
+
+/** 解析 `/append/topic/:topicId` 页面中的附言表单、once 凭证、syntax 字段格式与页面提示 */
+export function parseAppendTopicFormHtml(html: string, topicId: number): ParsedAppendTopicForm {
+  const problem = parseProblemFromHtml(html);
+  const message = parseMessageFromHtml(html);
+
+  if (!Number.isInteger(topicId) || topicId <= 0) {
+    return {
+      hasForm: false,
+      syntaxFieldMode: 'none',
+      problem,
+      message,
+    };
+  }
+
+  const formRegex = new RegExp(
+    `<form\\b[^>]*\\baction=["'][^"']*\\/append\\/topic\\/${topicId}(?:[?"'#][^"']*)?["'][^>]*>([\\s\\S]*?)<\\/form>`,
+    'i',
+  );
+  const formMatch = html.match(formRegex);
+  if (!formMatch) {
+    return {
+      hasForm: false,
+      syntaxFieldMode: 'none',
+      problem,
+      message,
+    };
+  }
+
+  const formHtml = formMatch[1] ?? '';
+  let once: string | undefined;
+  const onceInputMatch = formHtml.match(/<input\b[^>]*\bname=["']once["'][^>]*>/i);
+  if (onceInputMatch?.[0]) {
+    const valMatch = onceInputMatch[0].match(/\bvalue=["']([^"']+)["']/i);
+    if (valMatch?.[1]) {
+      once = valMatch[1].trim();
+    }
+  }
+  if (!once) {
+    once = parseOnceFromHtml(formHtml) ?? parseOnceFromHtml(html);
+  }
+
+  let syntaxFieldMode: ParsedAppendTopicForm['syntaxFieldMode'] = 'none';
+  const selectMatch = formHtml.match(
+    /<select\b[^>]*\bname=["']syntax["'][^>]*>([\s\S]*?)<\/select>/i,
+  );
+  if (selectMatch) {
+    const selectInner = selectMatch[1] ?? '';
+    const optionValues: string[] = [];
+    const optionValueRegex = /<option\b[^>]*\bvalue=["']([^"']*)["'][^>]*>/gi;
+    let optMatch: RegExpExecArray | null;
+    while ((optMatch = optionValueRegex.exec(selectInner)) !== null) {
+      optionValues.push(optMatch[1].trim().toLowerCase());
+    }
+    if (optionValues.includes('0') || optionValues.includes('1')) {
+      syntaxFieldMode = 'numeric';
+    } else if (optionValues.includes('default') || optionValues.includes('markdown')) {
+      syntaxFieldMode = 'named';
+    } else {
+      syntaxFieldMode = 'numeric';
+    }
+  } else if (/\bname=["']syntax["']/i.test(formHtml)) {
+    syntaxFieldMode = 'numeric';
+  }
+
+  return {
+    hasForm: true,
+    once,
+    syntaxFieldMode,
+    problem,
+    message,
+  };
+}
+
 /**
  * 解析 V2EX 主题详情页 HTML 中的回复列表（`/t/:topicId?p=:page`），
  * 统一输出为 `PaginatedResult<Reply>`，与 API v1 / v2 格式保持一致。

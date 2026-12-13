@@ -9,8 +9,9 @@ import type {
 } from '@dahab-tech/react-native-media-editor/photoEditor';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { requireOptionalNativeModule } from 'expo';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import React from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { toastError } from '@/utils/toast';
@@ -253,106 +254,122 @@ const PHOTO_EDITOR_ZH_STRINGS: Partial<MediaEditorStrings> = {
   photoLoadError: '图片加载失败',
 };
 
-interface PhotoEditRequest {
+const EDITOR_MOUNT_TIMEOUT_MS = 2500;
+
+export interface ActivePhotoEditRequest {
+  id: number;
   uri: string;
+  mounted: boolean;
+  mountTimer: ReturnType<typeof setTimeout> | null;
   resolve: (result: PhotoExportResult | null) => void;
 }
 
-type PhotoEditorListener = (request: PhotoEditRequest) => void;
+let nextRequestId = 1;
+let activeRequest: ActivePhotoEditRequest | null = null;
 
-const editorListeners = new Set<PhotoEditorListener>();
+function finalizeActiveRequest(result: PhotoExportResult | null) {
+  const current = activeRequest;
+  if (!current) return;
+  if (current.mountTimer) {
+    clearTimeout(current.mountTimer);
+    current.mountTimer = null;
+  }
+  activeRequest = null;
+  current.resolve(result);
+}
 
 export function openPhotoEditor(uri: string): Promise<PhotoExportResult | null> {
-  if (!NativePhotoEditor || editorListeners.size === 0) {
+  if (!NativePhotoEditor) {
     return Promise.resolve(null);
   }
 
+  if (activeRequest) {
+    finalizeActiveRequest(null);
+  }
+
+  const id = nextRequestId++;
+
   return new Promise((resolve) => {
-    for (const listener of editorListeners) {
-      listener({ uri, resolve });
+    const mountTimer = setTimeout(() => {
+      if (activeRequest && activeRequest.id === id && !activeRequest.mounted) {
+        console.warn('[PhotoEditor] Editor screen failed to mount in time');
+        toastError('图片编辑器未能打开', '请重试');
+        finalizeActiveRequest(null);
+      }
+    }, EDITOR_MOUNT_TIMEOUT_MS);
+
+    activeRequest = {
+      id,
+      uri,
+      mounted: false,
+      mountTimer,
+      resolve,
+    };
+
+    try {
+      router.push('/photo-editor');
+    } catch (err) {
+      console.warn('[PhotoEditor] Failed to navigate to editor:', err);
+      finalizeActiveRequest(null);
     }
   });
 }
 
-export function PhotoEditorHost() {
+export function claimActivePhotoEditRequest(): { id: number; uri: string } | null {
+  if (!activeRequest) return null;
+  activeRequest.mounted = true;
+  if (activeRequest.mountTimer) {
+    clearTimeout(activeRequest.mountTimer);
+    activeRequest.mountTimer = null;
+  }
+  return { id: activeRequest.id, uri: activeRequest.uri };
+}
+
+export function settlePhotoEditRequest(id: number, result: PhotoExportResult | null): void {
+  if (activeRequest && activeRequest.id === id) {
+    finalizeActiveRequest(result);
+  }
+}
+
+interface PhotoEditorViewProps {
+  uri: string;
+  onCancel: () => void;
+  onExport: (result: PhotoExportResult) => void;
+  onError: (err: Error) => void;
+}
+
+export function PhotoEditorView({ uri, onCancel, onExport, onError }: PhotoEditorViewProps) {
   const { colors } = useAppTheme();
-  const [request, setRequest] = useState<PhotoEditRequest | null>(null);
-  const activeRequestRef = useRef<PhotoEditRequest | null>(null);
 
-  const settleActive = useCallback((result: PhotoExportResult | null) => {
-    const active = activeRequestRef.current;
-    if (!active) return;
-    activeRequestRef.current = null;
-    setRequest(null);
-    active.resolve(result);
-  }, []);
-
-  useEffect(() => {
-    const listener: PhotoEditorListener = (nextRequest) => {
-      if (activeRequestRef.current) {
-        activeRequestRef.current.resolve(null);
-      }
-      activeRequestRef.current = nextRequest;
-      setRequest(nextRequest);
-    };
-
-    editorListeners.add(listener);
-    return () => {
-      editorListeners.delete(listener);
-      if (activeRequestRef.current) {
-        activeRequestRef.current.resolve(null);
-        activeRequestRef.current = null;
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (request && !NativePhotoEditor) {
-      settleActive(null);
-    }
-  }, [request, settleActive]);
-
-  if (!request || !NativePhotoEditor) {
+  if (!NativePhotoEditor) {
     return null;
   }
 
   return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="fullScreen"
-      statusBarTranslucent
-      onRequestClose={() => settleActive(null)}
-    >
-      <NativePhotoEditor
-        source={request.uri}
-        colorScheme={colors.isDark ? 'dark' : 'light'}
-        theme={{
-          colors: {
-            accent: colors.brand,
-            onAccent: '#FFFFFF',
-            danger: colors.alert,
-          },
-        }}
-        locale="zh-Hans"
-        direction="ltr"
-        strings={PHOTO_EDITOR_ZH_STRINGS}
-        icons={PHOTO_EDITOR_ICONS}
-        tools={PHOTO_EDITOR_TOOLS}
-        exportOptions={{
-          format: 'jpeg',
-          quality: 85,
-          maxDimension: 2048,
-        }}
-        onCancel={() => settleActive(null)}
-        onExport={(result) => settleActive(result)}
-        onError={(err) => {
-          console.warn('[PhotoEditor] Error:', err);
-          toastError('图片编辑失败', err.message || '请重试');
-          settleActive(null);
-        }}
-      />
-    </Modal>
+    <NativePhotoEditor
+      source={uri}
+      colorScheme={colors.isDark ? 'dark' : 'light'}
+      theme={{
+        colors: {
+          accent: colors.brand,
+          onAccent: '#FFFFFF',
+          danger: colors.alert,
+        },
+      }}
+      locale="zh-Hans"
+      direction="ltr"
+      strings={PHOTO_EDITOR_ZH_STRINGS}
+      icons={PHOTO_EDITOR_ICONS}
+      tools={PHOTO_EDITOR_TOOLS}
+      exportOptions={{
+        format: 'jpeg',
+        quality: 85,
+        maxDimension: 2048,
+      }}
+      onCancel={onCancel}
+      onExport={onExport}
+      onError={onError}
+    />
   );
 }
 

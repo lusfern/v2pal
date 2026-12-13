@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import type * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Keyboard, Platform } from 'react-native';
 
 import { isPhotoEditorAvailable, openPhotoEditor } from '@/components/PhotoEditorModal';
 import { pickImageForUpload, uploadImageWithFallback } from '@/services/imgurUpload';
@@ -84,6 +84,13 @@ export function removeUploadedImageFromContent(text: string, url: string): strin
   return next;
 }
 
+const IOS_PICKER_DISMISS_DELAY_MS = 420;
+
+function waitForIosPickerDismissal(): Promise<void> {
+  if (Platform.OS !== 'ios') return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, IOS_PICKER_DISMISS_DELAY_MS));
+}
+
 interface UseImgurImageUploadOptions {
   onUploaded: (image: UploadedImageItem) => void;
 }
@@ -117,11 +124,13 @@ export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) 
 
     uploadingRef.current = true;
     try {
+      Keyboard.dismiss();
       const asset = await pickImageForUpload();
       if (!asset) return;
 
       let uploadAsset = asset;
       if (!isGifAsset(asset) && isPhotoEditorAvailable()) {
+        await waitForIosPickerDismissal();
         const edited = await openPhotoEditor(asset.uri);
         if (!edited) return;
 
