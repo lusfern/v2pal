@@ -1,0 +1,28 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.v2pal.htmlparser'
+version = '1.0.0'
+
+android {
+  namespace 'com.v2pal.htmlparser'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  testOptions {
+    unitTests.all {
+      systemProperty 'v2pal.fixturesDir', System.getProperty('v2pal.fixturesDir', '')
+      systemProperty 'v2pal.outDir', System.getProperty('v2pal.outDir', '')
+      systemProperty 'v2pal.benchIters', System.getProperty('v2pal.benchIters', '1')
+    }
+  }
+}
+
+dependencies {
+  implementation 'org.jsoup:jsoup:1.18.3'
+
+  testImplementation 'junit:junit:4.13.2'
+}

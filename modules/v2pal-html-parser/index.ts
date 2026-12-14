@@ -38,7 +38,7 @@ interface V2PalHtmlParserNativeModule {
 }
 
 const nativeModule =
-  Platform.OS === 'ios'
+  Platform.OS === 'ios' || Platform.OS === 'android'
     ? requireOptionalNativeModule<V2PalHtmlParserNativeModule>('V2PalHtmlParser')
     : null;
 

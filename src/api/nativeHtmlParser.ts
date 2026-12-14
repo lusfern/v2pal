@@ -138,7 +138,7 @@ function scheduleShadowVerifyTopicPage(
 }
 
 /**
- * 解析 V2EX 主题页 HTML（iOS 优先使用原生 libxml2 后台线程单次建树，其他平台或异常时自动回退 JS）。
+ * 解析 V2EX 主题页 HTML（iOS 优先使用原生 libxml2、Android 优先使用原生 Jsoup 后台线程单次建树，其他情况或异常时自动回退 JS）。
  * 同一份 HTML 的 detail / replies / actionState / blacklist 共享同一次后台解析 Promise。
  */
 export async function parseTopicPageAsync(
