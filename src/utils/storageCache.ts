@@ -7,6 +7,8 @@ import {
 } from 'expo-file-system/legacy';
 import { Image } from 'expo-image';
 
+import { clearImageLoadCaches } from '@/components/rich-content/types';
+
 export interface StorageBreakdown {
   /** expo-image / SDWebImage / Glide 等图片磁盘缓存（字节） */
   imageCacheBytes: number;
@@ -224,6 +226,7 @@ function updateCachedBreakdownAfterClear(patch: Partial<StorageBreakdown>): void
 }
 
 export async function clearImageCache(): Promise<void> {
+  clearImageLoadCaches();
   try {
     await Image.clearDiskCache();
   } catch {

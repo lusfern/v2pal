@@ -17,6 +17,7 @@ import { extractMarkdownImageUris, prepareMarkdownSource } from '@/components/ri
 import {
   imageSizeCache,
   MAX_IMAGE_HEIGHT,
+  setCachedImageSize,
   type ImageSize,
   type RichContentProps,
 } from '@/components/rich-content/types';
@@ -177,7 +178,7 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
   const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
 
   const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
-    imageSizeCache.set(uri, size);
+    setCachedImageSize(uri, size);
     // 正文和回复可能同时加载同一张图，每个实例都需要从占位尺寸更新。
     setKnownSizes((curr) => {
       const prev = curr[uri];

@@ -8,6 +8,8 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 
+const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
+
 export interface NodeRowProps {
   node: NodeSummary;
   onPress: (node: NodeSummary) => void;
@@ -38,9 +40,10 @@ export function NodeRow({ node, onPress, selected = false }: NodeRowProps) {
         <Image
           source={{ uri: node.avatar }}
           recyclingKey={node.avatar}
+          cachePolicy="memory-disk"
           style={[styles.avatar, { backgroundColor: colors.surface2 }]}
           contentFit="cover"
-          transition={120}
+          transition={AVATAR_TRANSITION}
         />
       ) : (
         <View

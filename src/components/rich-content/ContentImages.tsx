@@ -1,17 +1,20 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
+import React, { memo, useCallback } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import {
   isSmallEmojiSize,
   MAX_IMAGE_HEIGHT,
   type ImageSize,
 } from '@/components/rich-content/types';
+import { useImageLoadState } from '@/components/rich-content/useImageLoadState';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
+
+const BLOCK_IMAGE_TRANSITION = { duration: 180, skipOnCacheHit: 'all' } as const;
 
 interface BlockImageProps {
   uri: string;
@@ -22,7 +25,7 @@ interface BlockImageProps {
   onPress: (uri: string) => void;
 }
 
-export function BlockImage({
+export const BlockImage = memo(function BlockImage({
   uri,
   alt,
   maxWidth,
@@ -31,39 +34,78 @@ export function BlockImage({
   onPress,
 }: BlockImageProps) {
   const { colors, typography, fullWidthImages } = useAppTheme();
-  const [failed, setFailed] = useState(false);
+  const {
+    status,
+    showIndicator,
+    progress,
+    attempt,
+    source,
+    recyclingKey,
+    onLoadStart,
+    onProgress,
+    onLoad: markLoaded,
+    onDisplay,
+    onError,
+    retry,
+  } = useImageLoadState(uri);
 
-  const handleLoad = (event: ImageLoadEventData) => {
-    const { width, height } = event.source;
-    if (width > 0 && height > 0 && (cachedSize?.width !== width || cachedSize.height !== height)) {
-      onMeasure(uri, { width, height });
-    }
-  };
+  const handleLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      markLoaded();
+      const { width, height } = event.source;
+      if (
+        width > 0 &&
+        height > 0 &&
+        (cachedSize?.width !== width || cachedSize.height !== height)
+      ) {
+        onMeasure(uri, { width, height });
+      }
+    },
+    [cachedSize?.height, cachedSize?.width, markLoaded, onMeasure, uri],
+  );
 
-  if (failed) {
+  if (status === 'error') {
     return (
-      <Pressable
-        onPress={() => {
-          void Haptics.selectionAsync();
-          void openExternalUrl(uri);
-        }}
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.imageFallback,
           {
             backgroundColor: colors.surface2,
             borderColor: colors.divider,
-            opacity: pressed ? 0.7 : 1,
           },
         ]}
       >
-        <Ionicons name="image-outline" size={16} color={colors.textSecondary} />
-        <Text
-          style={[typography.metadata, styles.imageFallbackText, { color: colors.link }]}
-          numberOfLines={1}
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            retry();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="图片加载失败，点击重试"
+          style={({ pressed }) => [styles.imageFallbackRetry, { opacity: pressed ? 0.7 : 1 }]}
         >
-          {alt || uri}
-        </Text>
-      </Pressable>
+          <Ionicons name="refresh-outline" size={16} color={colors.textSecondary} />
+          <Text
+            style={[typography.metadata, styles.imageFallbackText, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            {alt ? `${alt} · 点击重试` : '图片加载失败，点击重试'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          hitSlop={8}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            void openExternalUrl(uri);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="在浏览器中打开图片"
+          style={({ pressed }) => [styles.imageFallbackOpenBtn, { opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Ionicons name="open-outline" size={15} color={colors.link} />
+        </Pressable>
+      </View>
     );
   }
 
@@ -110,16 +152,36 @@ export function BlockImage({
       ]}
     >
       <Image
-        source={{ uri }}
+        key={attempt}
+        source={source}
+        recyclingKey={recyclingKey}
+        cachePolicy="memory-disk"
         style={{ width: innerWidth, maxWidth: '100%', height: innerHeight }}
         contentFit="contain"
-        transition={180}
+        transition={BLOCK_IMAGE_TRANSITION}
+        onLoadStart={onLoadStart}
+        onProgress={onProgress}
         onLoad={handleLoad}
-        onError={() => setFailed(true)}
+        onDisplay={onDisplay}
+        onError={onError}
       />
+
+      {showIndicator ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.loadingOverlay]}>
+          <ActivityIndicator size="small" color={colors.textSecondary} />
+          {!isSmall && progress !== null && progress > 0 && progress < 100 ? (
+            <Text
+              style={[typography.metadata, styles.progressText, { color: colors.textTertiary }]}
+              allowFontScaling={false}
+            >
+              {progress}%
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   blockImageWrap: {
@@ -137,16 +199,36 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     overflow: 'hidden',
   },
+  loadingOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
+  },
+  progressText: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
   imageFallback: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  imageFallbackRetry: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   imageFallbackText: {
     flex: 1,
+  },
+  imageFallbackOpenBtn: {
+    paddingLeft: spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

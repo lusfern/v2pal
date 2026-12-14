@@ -1,0 +1,105 @@
+// Run with node --test scripts/image-load-cache.test.mjs (Node 24).
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+
+const prefetchCalls = [];
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    if (name === 'expo-image') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent('export const Image = { prefetch: async () => true };'),
+      };
+    }
+    return next(name, context);
+  },
+});
+
+const { Image } = await import('expo-image');
+Image.prefetch = async (urls, options) => {
+  prefetchCalls.push({ urls, options });
+  return true;
+};
+
+const {
+  MAX_IMAGE_CACHE_ENTRIES,
+  clearImageLoadCaches,
+  imageSizeCache,
+  isImageKnownLoaded,
+  markImageLoaded,
+  prefetchImages,
+  setCachedImageSize,
+} = await import('../src/components/rich-content/types.ts');
+hooks.deregister();
+
+test('setCachedImageSize enforces bounded LRU eviction and updates recency', () => {
+  clearImageLoadCaches();
+
+  for (let i = 0; i < MAX_IMAGE_CACHE_ENTRIES; i += 1) {
+    setCachedImageSize(`https://example.com/${i}.png`, { width: 100 + i, height: 100 });
+  }
+  assert.equal(imageSizeCache.size, MAX_IMAGE_CACHE_ENTRIES);
+
+  // Touch the oldest entry so entry 1 becomes the oldest
+  setCachedImageSize('https://example.com/0.png', { width: 200, height: 200 });
+  setCachedImageSize('https://example.com/new.png', { width: 300, height: 300 });
+
+  assert.equal(imageSizeCache.size, MAX_IMAGE_CACHE_ENTRIES);
+  assert.deepEqual(imageSizeCache.get('https://example.com/0.png'), { width: 200, height: 200 });
+  assert.equal(imageSizeCache.has('https://example.com/1.png'), false);
+  assert.deepEqual(imageSizeCache.get('https://example.com/new.png'), { width: 300, height: 300 });
+});
+
+test('markImageLoaded tracks bounded loaded URIs and clearImageLoadCaches resets everything', () => {
+  clearImageLoadCaches();
+
+  for (let i = 0; i < MAX_IMAGE_CACHE_ENTRIES + 5; i += 1) {
+    markImageLoaded(`https://example.com/img-${i}.png`);
+  }
+  assert.equal(isImageKnownLoaded('https://example.com/img-0.png'), false);
+  assert.equal(
+    isImageKnownLoaded(`https://example.com/img-${MAX_IMAGE_CACHE_ENTRIES + 4}.png`),
+    true,
+  );
+
+  setCachedImageSize('https://example.com/size.png', { width: 50, height: 50 });
+  clearImageLoadCaches();
+  assert.equal(imageSizeCache.size, 0);
+  assert.equal(
+    isImageKnownLoaded(`https://example.com/img-${MAX_IMAGE_CACHE_ENTRIES + 4}.png`),
+    false,
+  );
+});
+
+test('prefetchImages skips local, already-loaded, and already-prefetched URIs', () => {
+  clearImageLoadCaches();
+  prefetchCalls.length = 0;
+
+  markImageLoaded('https://example.com/already-loaded.png');
+  prefetchImages([
+    '',
+    'file:///tmp/local.png',
+    'data:image/png;base64,abc',
+    'https://example.com/already-loaded.png',
+    'https://example.com/a.png',
+    'https://example.com/b.png',
+  ]);
+
+  assert.equal(prefetchCalls.length, 1);
+  assert.deepEqual(prefetchCalls[0], {
+    urls: ['https://example.com/a.png', 'https://example.com/b.png'],
+    options: { cachePolicy: 'memory-disk' },
+  });
+
+  // Subsequent call for same URLs is deduped
+  prefetchImages(['https://example.com/a.png', 'https://example.com/c.png']);
+  assert.equal(prefetchCalls.length, 2);
+  assert.deepEqual(prefetchCalls[1], {
+    urls: ['https://example.com/c.png'],
+    options: { cachePolicy: 'memory-disk' },
+  });
+});

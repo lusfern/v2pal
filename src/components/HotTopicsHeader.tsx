@@ -55,6 +55,7 @@ const AUTO_SCROLL_TICK_MS = 500;
 const SKELETON_ITEMS = [0, 1];
 /** 前台有限指数退避：针对未生成封面图（404/失败）的热议卡片自动重试间隔 */
 const IMAGE_RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
+const POSTER_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 /** 页面重新聚焦 / App 回前台触发失败图片重试的最小冷却时间 */
 const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
 /** 右侧渐进模糊在 Safe Area 左侧提前过渡的宽度，避免出现生硬边界 */
@@ -249,9 +250,10 @@ function HotTopicCard({
           <Image
             key={`${bgUri}#${effectiveImageState.attempt}`}
             source={imageSource}
+            cachePolicy="memory-disk"
             style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
             contentFit="cover"
-            transition={150}
+            transition={POSTER_TRANSITION}
             onLoad={() =>
               setImageState((prev) => ({
                 uri: bgUri,
@@ -452,7 +454,10 @@ export function HotTopicsHeader({
   const triggerImageRetry = useCallback((options?: { bypassCooldown?: boolean }) => {
     if (!onlineManager.isOnline()) return;
     const now = Date.now();
-    if (!options?.bypassCooldown && now - lastEventRetryAtRef.current < IMAGE_EVENT_RETRY_COOLDOWN_MS) {
+    if (
+      !options?.bypassCooldown &&
+      now - lastEventRetryAtRef.current < IMAGE_EVENT_RETRY_COOLDOWN_MS
+    ) {
       return;
     }
     lastEventRetryAtRef.current = now;
@@ -801,10 +806,7 @@ export function HotTopicsHeader({
       </View>
 
       <View
-        style={[
-          styles.paginationRow,
-          rightSafeInset > 0 ? { paddingRight: rightSafeInset } : null,
-        ]}
+        style={[styles.paginationRow, rightSafeInset > 0 ? { paddingRight: rightSafeInset } : null]}
       >
         {hotTopics.length > 1
           ? hotTopics.map(({ topic }, index) => (

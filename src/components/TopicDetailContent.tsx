@@ -404,8 +404,7 @@ export function TopicDetailContent({
   const pageThreadStyle =
     firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
   const isWebThreaded = pageThreadStyle !== undefined;
-  const activeWebThreadStyle: ReplyThreadStyle =
-    pageThreadStyle ?? webThreadStylePref ?? 'off';
+  const activeWebThreadStyle: ReplyThreadStyle = pageThreadStyle ?? webThreadStylePref ?? 'off';
 
   const syncHeaderBackdropVisibility = useCallback(() => {
     const shouldShow =
@@ -481,9 +480,7 @@ export function TopicDetailContent({
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (embedded) return;
       const y = event.nativeEvent.contentOffset.y;
-      const expectedRestY = useFrostedIosHeader
-        ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT)
-        : 0;
+      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
       if (restScrollOffsetYRef.current === null && Math.abs(y - expectedRestY) <= 28) {
         restScrollOffsetYRef.current = y;
       }
@@ -498,9 +495,7 @@ export function TopicDetailContent({
       if (embedded) return;
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       const y = contentOffset.y;
-      const expectedRestY = useFrostedIosHeader
-        ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT)
-        : 0;
+      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
       const restY = restScrollOffsetYRef.current ?? expectedRestY;
       const topInset = Math.max(0, -restY);
       const scrolledY = y - restY;
@@ -621,7 +616,13 @@ export function TopicDetailContent({
         modeStore={headerTitleModeStore}
       />
     ),
-    [colors.textPrimary, headerTitleModeStore, headerTitleText, headerTitleVisibility, topicTitleText],
+    [
+      colors.textPrimary,
+      headerTitleModeStore,
+      headerTitleText,
+      headerTitleVisibility,
+      topicTitleText,
+    ],
   );
 
   const isCompactPane = embedded || isDuo;
@@ -908,7 +909,9 @@ export function TopicDetailContent({
 
       const floorHint = targetFloor ? ` #${targetFloor}` : '';
       toastInfo(
-        targetPage ? `目标回复${floorHint} 位于第 ${targetPage} 页` : `目标回复${floorHint} 暂未加载`,
+        targetPage
+          ? `目标回复${floorHint} 位于第 ${targetPage} 页`
+          : `目标回复${floorHint} 暂未加载`,
         hasNextPage ? '请向下翻页加载更多回复后查看' : undefined,
       );
     },
@@ -983,7 +986,10 @@ export function TopicDetailContent({
       return;
     }
     const prefix = `@${target.member.username} `;
-    const summaryText = target.content.replace(/\s+/g, ' ').trim().replace(/^@[\w-]+\s+/, '');
+    const summaryText = target.content
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^@[\w-]+\s+/, '');
     const nextParentMeta = {
       id: target.id,
       username: target.member.username,
@@ -1393,6 +1399,7 @@ export function TopicDetailContent({
             {topic.member?.avatar ? (
               <Image
                 source={{ uri: topic.member.avatar }}
+                cachePolicy="memory-disk"
                 style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                 contentFit="cover"
               />
@@ -2127,9 +2134,9 @@ export function TopicDetailContent({
         preview={previewChipTarget ? replyPreviewsMap[previewChipTarget.replyId] : undefined}
         isOp={Boolean(
           previewChipTarget &&
-            topic?.member?.username &&
-            (repliesById.get(previewChipTarget.replyId)?.member.username ??
-              replyPreviewsMap[previewChipTarget.replyId]?.username) === topic.member.username,
+          topic?.member?.username &&
+          (repliesById.get(previewChipTarget.replyId)?.member.username ??
+            replyPreviewsMap[previewChipTarget.replyId]?.username) === topic.member.username,
         )}
         targetPage={previewChipTarget?.page}
         fallbackFloor={previewChipTarget?.floor}

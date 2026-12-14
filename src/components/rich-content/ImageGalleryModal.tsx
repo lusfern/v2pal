@@ -1,14 +1,26 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React, { useCallback, useEffect, useRef } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnUI } from 'react-native-worklets';
 
-import { type ImageSize } from '@/components/rich-content/types';
+import { prefetchImages, type ImageSize } from '@/components/rich-content/types';
+import {
+  useImageLoadState,
+  type ImageLoadStatus,
+} from '@/components/rich-content/useImageLoadState';
 import {
   ZoomableGallery,
   type ZoomableGalleryRef,
@@ -18,6 +30,55 @@ import { openExternalUrl } from '@/utils/externalLink';
 
 const THUMB_SIZE = 48;
 const THUMB_GAP = 8;
+const THUMB_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
+
+interface GalleryThumbnailProps {
+  uri: string;
+  index: number;
+  isActive: boolean;
+  onSelect: (index: number) => void;
+}
+
+const GalleryThumbnail = memo(function GalleryThumbnail({
+  uri,
+  index,
+  isActive,
+  onSelect,
+}: GalleryThumbnailProps) {
+  const { showIndicator, source, recyclingKey, onLoadStart, onLoad, onDisplay, onError } =
+    useImageLoadState(uri);
+
+  return (
+    <Pressable
+      onPress={() => onSelect(index)}
+      accessibilityRole="button"
+      accessibilityLabel={`查看第 ${index + 1} 张图片`}
+      style={({ pressed }) => [
+        styles.thumbItem,
+        isActive ? styles.thumbItemActive : styles.thumbItemInactive,
+        pressed && { opacity: 0.85 },
+      ]}
+    >
+      <Image
+        source={source}
+        recyclingKey={recyclingKey}
+        cachePolicy="memory-disk"
+        style={styles.thumbImage}
+        contentFit="cover"
+        transition={THUMB_TRANSITION}
+        onLoadStart={onLoadStart}
+        onLoad={onLoad}
+        onDisplay={onDisplay}
+        onError={onError}
+      />
+      {showIndicator ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.thumbLoadingOverlay]}>
+          <ActivityIndicator size="small" color="rgba(255, 255, 255, 0.75)" />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
 
 interface ImageGalleryModalProps {
   uris: string[];
@@ -42,6 +103,8 @@ export function ImageGalleryModal({
   const galleryRef = useRef<ZoomableGalleryRef>(null);
   const thumbsRef = useRef<FlatList<string>>(null);
   const backdropOpacity = useSharedValue(1);
+  const [failedUris, setFailedUris] = useState<Record<string, boolean>>({});
+  const [retryTokens, setRetryTokens] = useState<Record<string, number>>({});
 
   const visible = initialIndex !== null && uris.length > 0;
   const activeUri = visible ? (uris[activeIndex] ?? null) : null;
@@ -54,6 +117,16 @@ export function ImageGalleryModal({
       });
     }
   }, [visible, backdropOpacity]);
+
+  useEffect(() => {
+    if (!visible || uris.length <= 1) return;
+    const neighbors = [uris[activeIndex - 1], uris[activeIndex + 1], uris[activeIndex + 2]].filter(
+      (uri): uri is string => Boolean(uri),
+    );
+    if (neighbors.length > 0) {
+      prefetchImages(neighbors);
+    }
+  }, [visible, activeIndex, uris]);
 
   // Keep active thumbnail centered when user swipes the gallery
   useEffect(() => {
@@ -70,6 +143,10 @@ export function ImageGalleryModal({
     }
   }, [visible, activeIndex, uris.length]);
 
+  const handleClose = useCallback(() => {
+    setFailedUris({});
+    onClose();
+  }, [onClose]);
   const handleSelectThumbnail = useCallback(
     (index: number) => {
       if (index === activeIndex) return;
@@ -79,6 +156,21 @@ export function ImageGalleryModal({
     },
     [activeIndex, onIndexChange],
   );
+
+  const handleSlideStatusChange = useCallback((uri: string, status: ImageLoadStatus) => {
+    setFailedUris((prev) => {
+      const nextFailed = status === 'error';
+      if (Boolean(prev[uri]) === nextFailed) return prev;
+      return { ...prev, [uri]: nextFailed };
+    });
+  }, []);
+
+  const handleRetryActive = useCallback(() => {
+    if (!activeUri) return;
+    void Haptics.selectionAsync();
+    setFailedUris((prev) => ({ ...prev, [activeUri]: false }));
+    setRetryTokens((prev) => ({ ...prev, [activeUri]: (prev[activeUri] ?? 0) + 1 }));
+  }, [activeUri]);
 
   const backdropStyle = useAnimatedStyle(
     () => ({
@@ -93,7 +185,7 @@ export function ImageGalleryModal({
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.root}>
         <Animated.View
@@ -108,12 +200,30 @@ export function ImageGalleryModal({
             initialIndex={initialIndex}
             knownSizes={knownSizes}
             gap={16}
+            retryTokens={retryTokens}
             onIndexChange={onIndexChange}
             onMeasureImage={onMeasureImage}
-            onTap={onClose}
-            onClose={onClose}
+            onSlideStatusChange={handleSlideStatusChange}
+            onTap={handleClose}
+            onClose={handleClose}
             backdropOpacity={backdropOpacity}
           />
+        ) : null}
+
+        {visible && activeUri && failedUris[activeUri] ? (
+          <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.retryOverlay]}>
+            <Pressable
+              onPress={handleRetryActive}
+              accessibilityRole="button"
+              accessibilityLabel="重新加载图片"
+              style={({ pressed }) => [styles.retryPill, { opacity: pressed ? 0.75 : 1 }]}
+            >
+              <Ionicons name="refresh" size={16} color="#FFFFFF" />
+              <Text style={styles.retryText} allowFontScaling={false}>
+                重新加载
+              </Text>
+            </Pressable>
+          </View>
         ) : null}
 
         {/* Top bar: close, page counter, open in browser */}
@@ -123,7 +233,7 @@ export function ImageGalleryModal({
         >
           <Pressable
             hitSlop={10}
-            onPress={onClose}
+            onPress={handleClose}
             accessibilityLabel="关闭图片预览"
             style={({ pressed }) => [styles.iconBtn, { opacity: pressed ? 0.7 : 1 }]}
           >
@@ -143,7 +253,7 @@ export function ImageGalleryModal({
               hitSlop={10}
               onPress={() => {
                 const target = activeUri;
-                onClose();
+                handleClose();
                 void openExternalUrl(target);
               }}
               accessibilityLabel="在浏览器中打开图片"
@@ -174,28 +284,14 @@ export function ImageGalleryModal({
                 offset: (THUMB_SIZE + THUMB_GAP) * index,
                 index,
               })}
-              renderItem={({ item, index }) => {
-                const isActive = index === activeIndex;
-                return (
-                  <Pressable
-                    onPress={() => handleSelectThumbnail(index)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`查看第 ${index + 1} 张图片`}
-                    style={({ pressed }) => [
-                      styles.thumbItem,
-                      isActive ? styles.thumbItemActive : styles.thumbItemInactive,
-                      pressed && { opacity: 0.85 },
-                    ]}
-                  >
-                    <Image
-                      source={{ uri: item }}
-                      style={styles.thumbImage}
-                      contentFit="cover"
-                      transition={100}
-                    />
-                  </Pressable>
-                );
-              }}
+              renderItem={({ item, index }) => (
+                <GalleryThumbnail
+                  uri={item}
+                  index={index}
+                  isActive={index === activeIndex}
+                  onSelect={handleSelectThumbnail}
+                />
+              )}
             />
           </View>
         ) : null}
@@ -210,6 +306,25 @@ const styles = StyleSheet.create({
   },
   backdropBg: {
     backgroundColor: 'rgba(0, 0, 0, 0.92)',
+  },
+  retryOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPill: {
+    marginTop: 108,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  retryText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
   },
   topBar: {
     position: 'absolute',
@@ -274,5 +389,9 @@ const styles = StyleSheet.create({
   thumbImage: {
     width: '100%',
     height: '100%',
+  },
+  thumbLoadingOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -1,4 +1,5 @@
-import { Image } from 'expo-image';
+import Ionicons from '@react-native-vector-icons/ionicons';
+import { Image, type ImageLoadEventData } from 'expo-image';
 import React, {
   forwardRef,
   memo,
@@ -9,7 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -24,6 +25,10 @@ import Animated, {
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { imageSizeCache, type ImageSize } from '@/components/rich-content/types';
+import {
+  useImageLoadState,
+  type ImageLoadStatus,
+} from '@/components/rich-content/useImageLoadState';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 6;
@@ -38,6 +43,7 @@ const PAN_DISMISS = 3;
 
 const DEFAULT_GAP = 16;
 const RENDER_WINDOW_RADIUS = 2;
+const GALLERY_IMAGE_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 
 const TIMING_CONFIG = {
   duration: 220,
@@ -59,8 +65,10 @@ export interface ZoomableGalleryProps {
   initialIndex: number;
   knownSizes: Record<string, ImageSize>;
   gap?: number;
+  retryTokens?: Record<string, number>;
   onIndexChange: (index: number) => void;
   onMeasureImage: (uri: string, size: ImageSize) => void;
+  onSlideStatusChange?: (uri: string, status: ImageLoadStatus) => void;
   onTap: () => void;
   onClose: () => void;
   backdropOpacity?: SharedValue<number>;
@@ -96,13 +104,7 @@ function clampIndex(index: number, length: number): number {
   return Math.max(0, Math.min(length - 1, Math.round(index)));
 }
 
-function computeBounds(
-  imgW: number,
-  imgH: number,
-  scaleVal: number,
-  vpW: number,
-  vpH: number,
-) {
+function computeBounds(imgW: number, imgH: number, scaleVal: number, vpW: number, vpH: number) {
   'worklet';
   return {
     x: Math.max(0, imgW * scaleVal - vpW) / 2,
@@ -113,6 +115,8 @@ function computeBounds(
 interface ZoomableGalleryItemProps {
   uri: string;
   index: number;
+  isActive: boolean;
+  retryToken: number;
   width: number;
   height: number;
   left: number;
@@ -123,11 +127,14 @@ interface ZoomableGalleryItemProps {
   translateY: SharedValue<number>;
   scale: SharedValue<number>;
   onMeasureImage: (uri: string, size: ImageSize) => void;
+  onStatusChange?: (uri: string, status: ImageLoadStatus) => void;
 }
 
 const ZoomableGalleryItem = memo(function ZoomableGalleryItem({
   uri,
   index,
+  isActive,
+  retryToken,
   width,
   height,
   left,
@@ -138,7 +145,25 @@ const ZoomableGalleryItem = memo(function ZoomableGalleryItem({
   translateY,
   scale,
   onMeasureImage,
+  onStatusChange,
 }: ZoomableGalleryItemProps) {
+  const {
+    status,
+    showIndicator,
+    progress,
+    source,
+    recyclingKey,
+    onLoadStart,
+    onProgress,
+    onLoad: markLoaded,
+    onDisplay,
+    onError,
+  } = useImageLoadState(uri, retryToken);
+
+  useEffect(() => {
+    onStatusChange?.(uri, status);
+  }, [onStatusChange, status, uri]);
+
   const transformStyle = useAnimatedStyle(() => {
     if (currentIndex.value !== index) {
       return {
@@ -155,26 +180,57 @@ const ZoomableGalleryItem = memo(function ZoomableGalleryItem({
   }, [index, currentIndex, translateX, translateY, scale]);
 
   const handleLoad = useCallback(
-    (e: { source: { width: number; height: number } }) => {
+    (e: ImageLoadEventData) => {
+      markLoaded();
       const { width: srcW, height: srcH } = e.source;
       if (srcW > 0 && srcH > 0) {
         onMeasureImage(uri, { width: srcW, height: srcH });
       }
     },
-    [uri, onMeasureImage],
+    [markLoaded, uri, onMeasureImage],
   );
 
   return (
     <View style={[styles.slide, { left, width, height }]}>
       <Animated.View style={transformStyle}>
         <Image
-          source={{ uri }}
+          key={retryToken}
+          source={source}
+          recyclingKey={recyclingKey}
+          cachePolicy="memory-disk"
+          priority={isActive ? 'high' : 'normal'}
           style={{ width: imageWidth, height: imageHeight }}
           contentFit="contain"
-          transition={150}
+          transition={GALLERY_IMAGE_TRANSITION}
+          onLoadStart={onLoadStart}
+          onProgress={onProgress}
           onLoad={handleLoad}
+          onDisplay={onDisplay}
+          onError={onError}
         />
       </Animated.View>
+
+      {showIndicator ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.statusOverlay]}>
+          <View style={styles.loadingPill}>
+            <ActivityIndicator size="large" color="#FFFFFF" />
+            {progress !== null && progress > 0 && progress < 100 ? (
+              <Text style={styles.progressText} allowFontScaling={false}>
+                {progress}%
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      {status === 'error' ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.statusOverlay]}>
+          <Ionicons name="image-outline" size={32} color="rgba(255, 255, 255, 0.72)" />
+          <Text style={styles.errorText} allowFontScaling={false}>
+            图片加载失败
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -186,8 +242,10 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
       initialIndex,
       knownSizes,
       gap = DEFAULT_GAP,
+      retryTokens,
       onIndexChange,
       onMeasureImage,
+      onSlideStatusChange,
       onTap,
       onClose,
       backdropOpacity,
@@ -203,6 +261,7 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
     const onTapRef = useRef(onTap);
     const onCloseRef = useRef(onClose);
     const onMeasureImageRef = useRef(onMeasureImage);
+    const onSlideStatusChangeRef = useRef(onSlideStatusChange);
     useEffect(() => {
       onIndexChangeRef.current = onIndexChange;
     }, [onIndexChange]);
@@ -215,6 +274,9 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
     useEffect(() => {
       onMeasureImageRef.current = onMeasureImage;
     }, [onMeasureImage]);
+    useEffect(() => {
+      onSlideStatusChangeRef.current = onSlideStatusChange;
+    }, [onSlideStatusChange]);
 
     const triggerIndexChange = useCallback((nextIndex: number) => {
       setRenderIndex(nextIndex);
@@ -231,6 +293,10 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
 
     const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
       onMeasureImageRef.current(uri, size);
+    }, []);
+
+    const handleSlideStatusChange = useCallback((uri: string, status: ImageLoadStatus) => {
+      onSlideStatusChangeRef.current?.(uri, status);
     }, []);
 
     const getDisplaySize = useCallback(
@@ -300,11 +366,7 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
     const prevViewportRef = useRef({ width: windowWidth, height: windowHeight, gap });
     useEffect(() => {
       const prev = prevViewportRef.current;
-      if (
-        prev.width === windowWidth &&
-        prev.height === windowHeight &&
-        prev.gap === gap
-      ) {
+      if (prev.width === windowWidth && prev.height === windowHeight && prev.gap === gap) {
         return;
       }
       prevViewportRef.current = { width: windowWidth, height: windowHeight, gap };
@@ -496,10 +558,7 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
           } else if (panMode.value === PAN_PAGER) {
             cancelAnimation(pagerOffset);
             const stride = vpWidth.value + gapSv.value;
-            pagerOffset.value = withTiming(
-              -currentIndex.value * stride,
-              PAGER_TIMING_CONFIG,
-            );
+            pagerOffset.value = withTiming(-currentIndex.value * stride, PAGER_TIMING_CONFIG);
           }
           panMode.value = PAN_NONE;
 
@@ -530,15 +589,9 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
           let nextScale = rawScale;
 
           if (rawScale > MAX_SCALE) {
-            nextScale = Math.min(
-              MAX_RUBBER_SCALE,
-              MAX_SCALE + (rawScale - MAX_SCALE) * 0.35,
-            );
+            nextScale = Math.min(MAX_RUBBER_SCALE, MAX_SCALE + (rawScale - MAX_SCALE) * 0.35);
           } else if (rawScale < MIN_SCALE) {
-            nextScale = Math.max(
-              MIN_RUBBER_SCALE,
-              MIN_SCALE - (MIN_SCALE - rawScale) * 0.45,
-            );
+            nextScale = Math.max(MIN_RUBBER_SCALE, MIN_SCALE - (MIN_SCALE - rawScale) * 0.45);
           }
 
           const ratio = nextScale / baseScale;
@@ -745,8 +798,7 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
           if (panMode.value === PAN_PAGER) {
             if (totalCount.value <= 1) return;
             const minOffset = -(totalCount.value - 1) * stride;
-            const rawOffset =
-              panStartPagerOffset.value + (e.translationX - panLockOffsetX.value);
+            const rawOffset = panStartPagerOffset.value + (e.translationX - panLockOffsetX.value);
             if (rawOffset > 0) {
               pagerOffset.value = rawOffset * 0.3;
             } else if (rawOffset < minOffset) {
@@ -909,6 +961,8 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
                     key={`${index}-${uri}`}
                     uri={uri}
                     index={index}
+                    isActive={index === renderIndex}
+                    retryToken={retryTokens?.[uri] ?? 0}
                     width={windowWidth}
                     height={windowHeight}
                     left={index * stride}
@@ -919,6 +973,7 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
                     translateY={translateY}
                     scale={scale}
                     onMeasureImage={handleMeasureImage}
+                    onStatusChange={handleSlideStatusChange}
                   />
                 );
               })}
@@ -944,5 +999,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  statusOverlay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  loadingPill: {
+    minWidth: 68,
+    minHeight: 68,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  progressText: {
+    color: 'rgba(255, 255, 255, 0.88)',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  errorText: {
+    color: 'rgba(255, 255, 255, 0.78)',
+    fontSize: 13,
+    fontWeight: '500',
   },
 });

@@ -18,6 +18,9 @@ import { getQuotedPreviewText, type QuotedReply } from '@/utils/replyQuotes';
 import type { NestedGroupMeta } from '@/utils/replyThreadMeta';
 import type { ReplyTreeRow } from '@/utils/replyTreeLayout';
 
+const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
+const QUOTED_AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
+
 interface ReplyItemProps {
   reply: Reply;
   floor?: number;
@@ -123,9 +126,7 @@ export function ReplyItem({
   const shouldStripReplyAt =
     reply.contentWithoutReplyAt !== undefined &&
     (isTreeMode || (isLinesMode && Boolean(lineMeta && !lineMeta.isUnlined)));
-  const displayContent = shouldStripReplyAt
-    ? (reply.contentWithoutReplyAt ?? '')
-    : reply.content;
+  const displayContent = shouldStripReplyAt ? (reply.contentWithoutReplyAt ?? '') : reply.content;
   const displayContentRendered = shouldStripReplyAt
     ? reply.contentRenderedWithoutReplyAt
     : reply.contentRendered;
@@ -138,7 +139,9 @@ export function ReplyItem({
     threadStyle === 'lines' &&
     Boolean(lineMeta?.showJumpBadge) &&
     Boolean(reply.replyLineTo || reply.parentId);
-  const lineColor = isLinesMode ? getReplyLineColor(lineMeta?.colorIndex, colors.isDark) : colors.brand;
+  const lineColor = isLinesMode
+    ? getReplyLineColor(lineMeta?.colorIndex, colors.isDark)
+    : colors.brand;
 
   const showBadgeChip = threadStyle === 'badge' && Boolean(reply.replyChip);
   const showAnsweredBy =
@@ -178,6 +181,7 @@ export function ReplyItem({
         <Image
           source={{ uri: reply.member.avatar }}
           recyclingKey={reply.member.avatar}
+          cachePolicy="memory-disk"
           style={{
             width: avatarSize,
             height: avatarSize,
@@ -185,7 +189,7 @@ export function ReplyItem({
             backgroundColor: colors.surface2,
           }}
           contentFit="cover"
-          transition={120}
+          transition={AVATAR_TRANSITION}
         />
       ) : (
         <View
@@ -306,11 +310,7 @@ export function ReplyItem({
 
         {displayThanks > 0 ? (
           <View style={styles.thanksBadge}>
-            <Ionicons
-              name="heart"
-              size={11}
-              color={isThanked ? colors.brand : colors.accentWarm}
-            />
+            <Ionicons name="heart" size={11} color={isThanked ? colors.brand : colors.accentWarm} />
             <Text
               style={[
                 typography.metadata,
@@ -354,10 +354,7 @@ export function ReplyItem({
             pressed && reply.replyToLabel?.targetReplyId ? { opacity: 0.68 } : null,
           ]}
         >
-          <Text
-            style={[styles.replyToText, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
+          <Text style={[styles.replyToText, { color: colors.textSecondary }]} numberOfLines={1}>
             {reply.replyToLabel.text}
           </Text>
         </Pressable>
@@ -397,10 +394,7 @@ export function ReplyItem({
             {reply.replyStrip.floor ? ` #${reply.replyStrip.floor}` : ''}
           </Text>
           {reply.replyStrip.text ? (
-            <Text
-              style={[styles.stripText, { color: colors.textSecondary }]}
-              numberOfLines={1}
-            >
+            <Text style={[styles.stripText, { color: colors.textSecondary }]} numberOfLines={1}>
               {reply.replyStrip.text}
             </Text>
           ) : null}
@@ -446,9 +440,10 @@ export function ReplyItem({
                     <Image
                       source={{ uri: quoted.reply.member.avatar }}
                       recyclingKey={quoted.reply.member.avatar}
+                      cachePolicy="memory-disk"
                       style={[styles.quotedAvatar, { backgroundColor: colors.divider }]}
                       contentFit="cover"
-                      transition={100}
+                      transition={QUOTED_AVATAR_TRANSITION}
                     />
                   ) : (
                     <View
@@ -686,11 +681,7 @@ export function ReplyItem({
           backgroundColor: rowBg,
           paddingTop: topPadding,
           paddingBottom: bottomPadding,
-          paddingLeft: isLinesMode
-            ? lineGutterWidth
-            : isTreeMode
-              ? treePaddingLeft
-              : spacing.lg,
+          paddingLeft: isLinesMode ? lineGutterWidth : isTreeMode ? treePaddingLeft : spacing.lg,
           paddingRight: spacing.lg,
           borderTopWidth: isTreeMode && treeRow?.hasTopDivider ? StyleSheet.hairlineWidth : 0,
           borderTopColor: colors.divider,

@@ -9,6 +9,8 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
 
+const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
+
 interface NotificationRowProps {
   item: NotificationItem;
   onPress: (item: NotificationItem) => void;
@@ -76,9 +78,10 @@ export function NotificationRow({ item, onPress, onPressMember, onDelete }: Noti
               <Image
                 source={{ uri: item.actorAvatar }}
                 recyclingKey={item.actorAvatar}
+                cachePolicy="memory-disk"
                 style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                 contentFit="cover"
-                transition={120}
+                transition={AVATAR_TRANSITION}
               />
             ) : (
               <View

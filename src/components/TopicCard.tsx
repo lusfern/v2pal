@@ -11,6 +11,8 @@ import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatCount, formatRelativeTime } from '@/utils/format';
 
+const AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+
 interface TopicCardProps {
   topic: TopicSummary;
   onPress: (topic: TopicSummary) => void;
@@ -86,9 +88,10 @@ export function TopicCard({
             <Image
               source={{ uri: topic.member.avatar }}
               recyclingKey={topic.member.avatar}
+              cachePolicy="memory-disk"
               style={[styles.avatar, { backgroundColor: colors.surface2 }]}
               contentFit="cover"
-              transition={150}
+              transition={AVATAR_TRANSITION}
             />
           ) : (
             <View
