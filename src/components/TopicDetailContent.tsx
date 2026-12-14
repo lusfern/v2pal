@@ -160,6 +160,7 @@ export function TopicDetailContent({
   }, [embedded, onEmbeddedBack]);
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const useFrostedIosHeader = !embedded && Platform.OS === 'ios';
+  const shouldAutoHideHeaderTitle = useFrostedIosHeader;
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
   const headerTitleVisibility = useSharedValue(1);
   const headerBackdropVisibility = useSharedValue(0);
@@ -419,16 +420,17 @@ export function TopicDetailContent({
 
   const setHeaderTitleHidden = useCallback(
     (hidden: boolean) => {
-      if (isHeaderTitleHiddenRef.current !== hidden) {
-        isHeaderTitleHiddenRef.current = hidden;
-        headerTitleVisibility.value = withTiming(hidden ? 0 : 1, {
+      const nextHidden = shouldAutoHideHeaderTitle ? hidden : false;
+      if (isHeaderTitleHiddenRef.current !== nextHidden) {
+        isHeaderTitleHiddenRef.current = nextHidden;
+        headerTitleVisibility.value = withTiming(nextHidden ? 0 : 1, {
           duration: HEADER_FADE_DURATION_MS,
           easing: Easing.out(Easing.cubic),
         });
       }
       syncHeaderBackdropVisibility();
     },
-    [headerTitleVisibility, syncHeaderBackdropVisibility],
+    [headerTitleVisibility, shouldAutoHideHeaderTitle, syncHeaderBackdropVisibility],
   );
 
   useEffect(() => {
@@ -544,6 +546,12 @@ export function TopicDetailContent({
         return;
       }
 
+      if (!shouldAutoHideHeaderTitle) {
+        lastScrollYRef.current = y;
+        scrollDeltaRef.current = 0;
+        return;
+      }
+
       const prevY = lastScrollYRef.current;
       lastScrollYRef.current = y;
       if (prevY === null) return;
@@ -586,6 +594,7 @@ export function TopicDetailContent({
       insets.bottom,
       insets.top,
       setHeaderTitleHidden,
+      shouldAutoHideHeaderTitle,
       syncHeaderBackdropVisibility,
       useFrostedIosHeader,
     ],

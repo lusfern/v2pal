@@ -100,7 +100,9 @@ export function TopicHeaderTitle({
   const trimmedTopicTitle = topicTitle?.trim() || '';
   const displayTitle = showTopicTitle && trimmedTopicTitle ? trimmedTopicTitle : nodeTitle;
   const maxWidthStyle =
-    Platform.OS === 'ios' ? { maxWidth: Math.max(140, windowWidth - 156) } : undefined;
+    Platform.OS === 'ios'
+      ? { maxWidth: Math.max(140, windowWidth - 156) }
+      : { maxWidth: Math.max(140, windowWidth - 144) };
 
   return (
     <Animated.View pointerEvents="none" style={[styles.container, maxWidthStyle, animatedStyle]}>
