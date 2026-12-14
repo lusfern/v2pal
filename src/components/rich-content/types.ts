@@ -1,16 +1,24 @@
 import { Image } from 'expo-image';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+export interface OpenImageViewerParams {
+  uris: string[];
+  initialIndex: number;
+  knownSizes: Record<string, ImageSize>;
+  onMeasureImage?: (uri: string, size: ImageSize) => void;
+}
+
 export interface RichContentProps {
   content?: string | null;
   contentRendered?: string | null;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
-}
-
-export interface ImageSize {
-  width: number;
-  height: number;
+  onOpenImageGallery?: (params: OpenImageViewerParams) => void;
 }
 
 export const MAX_IMAGE_HEIGHT = 340;

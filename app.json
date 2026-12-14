@@ -56,7 +56,7 @@
       }
     },
     "android": {
-      "versionCode": 13,
+      "versionCode": 14,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/app-icons/android/dark-1-foreground.png"
@@ -269,6 +269,15 @@
           "photosPermission": "允许 V2Pal 访问您的相册，用于发帖和回复时上传图片。",
           "cameraPermission": "用于通过相机实时识别屏幕上的 V2EX Personal Access Token。",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "允许 V2Pal 访问您的相册，用于保存或上传图片。",
+          "savePhotosPermission": "允许 V2Pal 将图片保存到您的相册。",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": []
         }
       ],
       [

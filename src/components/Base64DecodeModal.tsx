@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -32,14 +32,19 @@ export function openBase64Decode(initialText: string): void {
 }
 
 export function Base64DecodeHost() {
-  const [state, setState] = useState<{ visible: boolean; initialText: string }>({
+  const [state, setState] = useState<{
+    visible: boolean;
+    initialText: string;
+    sessionId: number;
+  }>({
     visible: false,
     initialText: '',
+    sessionId: 0,
   });
 
   useEffect(() => {
     const listener: DecodeListener = (initialText) => {
-      setState({ visible: true, initialText });
+      setState((prev) => ({ visible: true, initialText, sessionId: prev.sessionId + 1 }));
     };
     decodeListeners.add(listener);
     return () => {
@@ -47,15 +52,12 @@ export function Base64DecodeHost() {
     };
   }, []);
 
-  if (!state.visible) {
-    return null;
-  }
-
   return (
     <Base64DecodeModal
       visible={state.visible}
       initialText={state.initialText}
-      onClose={() => setState({ visible: false, initialText: '' })}
+      sessionKey={state.sessionId}
+      onClose={() => setState((prev) => ({ ...prev, visible: false, initialText: '' }))}
     />
   );
 }
@@ -63,18 +65,19 @@ export function Base64DecodeHost() {
 interface Base64DecodeModalProps {
   visible: boolean;
   initialText: string;
+  sessionKey?: number;
   onClose: () => void;
 }
 
-export function Base64DecodeModal({ visible, initialText, onClose }: Base64DecodeModalProps) {
+interface Base64DecodeDialogProps {
+  initialText: string;
+  onClose: () => void;
+  onOpenLink: (url: string) => void;
+}
+
+function Base64DecodeDialog({ initialText, onClose, onOpenLink }: Base64DecodeDialogProps) {
   const { colors, typography } = useAppTheme();
   const [rawText, setRawText] = useState(initialText);
-
-  useEffect(() => {
-    if (visible) {
-      setRawText(initialText);
-    }
-  }, [visible, initialText]);
 
   const result = useMemo(() => decodeBase64Text(rawText), [rawText]);
   const safeUrl = useMemo(
@@ -86,20 +89,10 @@ export function Base64DecodeModal({ visible, initialText, onClose }: Base64Decod
     [result],
   );
 
-  const handleClose = () => {
-    onClose();
-  };
-
   const handleDecodeAgain = () => {
     if (!result.ok) return;
     void Haptics.selectionAsync();
     setRawText(result.decoded.trim());
-  };
-
-  const handleOpenLink = () => {
-    if (!safeUrl) return;
-    onClose();
-    openRichContentLink(safeUrl);
   };
 
   const handleCopy = async () => {
@@ -118,169 +111,216 @@ export function Base64DecodeModal({ visible, initialText, onClose }: Base64Decod
   };
 
   return (
+    <KeyboardAvoidingView
+      style={styles.backdrop}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
+    >
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+
+      <View style={[styles.dialog, { backgroundColor: colors.card, borderColor: colors.divider }]}>
+        <View style={styles.header}>
+          <Ionicons name="lock-open-outline" size={18} color={colors.brand} />
+          <Text style={[typography.navTitle, { color: colors.textPrimary, flex: 1 }]}>
+            Base64 解码
+          </Text>
+          <Pressable hitSlop={8} onPress={onClose} accessibilityLabel="关闭">
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
+          </Pressable>
+        </View>
+
+        <TextInput
+          value={rawText}
+          onChangeText={setRawText}
+          placeholder="请输入或粘贴 Base64 字符串..."
+          placeholderTextColor={colors.textTertiary}
+          autoFocus={false}
+          autoCapitalize="none"
+          autoCorrect={false}
+          multiline
+          style={[
+            styles.input,
+            typography.code,
+            {
+              backgroundColor: colors.surface2,
+              color: colors.textPrimary,
+              borderColor: colors.divider,
+            },
+          ]}
+        />
+
+        {result.ok ? (
+          <View
+            style={[
+              styles.resultBox,
+              { backgroundColor: colors.surface2, borderColor: colors.divider },
+            ]}
+          >
+            <View style={styles.resultHeader}>
+              <Text style={[typography.metadata, { color: colors.textTertiary }]}>解码结果</Text>
+              {canDecodeAgain ? (
+                <Pressable
+                  onPress={handleDecodeAgain}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    styles.decodeAgainBtn,
+                    {
+                      backgroundColor: `${colors.brand}18`,
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="refresh-outline" size={12} color={colors.brand} />
+                  <Text
+                    style={[typography.nodePill, { color: colors.brand }]}
+                    allowFontScaling={false}
+                  >
+                    再次解码
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            <ScrollView style={styles.resultScroll} showsVerticalScrollIndicator>
+              <Text selectable style={[typography.body, { color: colors.textPrimary }]}>
+                {result.decoded}
+              </Text>
+            </ScrollView>
+          </View>
+        ) : rawText.trim().length > 0 ? (
+          <View
+            style={[
+              styles.errorBox,
+              {
+                backgroundColor: `${colors.alert}14`,
+                borderColor: `${colors.alert}40`,
+              },
+            ]}
+          >
+            <Ionicons name="alert-circle-outline" size={16} color={colors.alert} />
+            <Text style={[typography.metadata, { color: colors.alert, flex: 1 }]}>
+              {result.error}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.actions}>
+          {safeUrl ? (
+            <Pressable
+              onPress={() => onOpenLink(safeUrl)}
+              style={({ pressed }) => [
+                styles.btn,
+                styles.btnContent,
+                {
+                  backgroundColor: colors.surface2,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="open-outline" size={16} color={colors.link} />
+              <Text style={[typography.button, { color: colors.link }]}>打开链接</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [
+                styles.btn,
+                {
+                  backgroundColor: colors.surface2,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Text style={[typography.button, { color: colors.textSecondary }]}>关闭</Text>
+            </Pressable>
+          )}
+
+          <Pressable
+            onPress={() => void handleCopy()}
+            disabled={!result.ok}
+            style={({ pressed }) => [
+              styles.btn,
+              styles.confirmBtn,
+              styles.btnContent,
+              {
+                backgroundColor: !result.ok
+                  ? colors.surface2
+                  : pressed
+                    ? colors.brandPressed
+                    : colors.brand,
+              },
+            ]}
+          >
+            <Ionicons
+              name="copy-outline"
+              size={16}
+              color={result.ok ? '#FFFFFF' : colors.textTertiary}
+            />
+            <Text
+              style={[typography.button, { color: result.ok ? '#FFFFFF' : colors.textTertiary }]}
+            >
+              复制结果
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+export function Base64DecodeModal({
+  visible,
+  initialText,
+  sessionKey = 0,
+  onClose,
+}: Base64DecodeModalProps) {
+  const pendingLinkRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      pendingLinkRef.current = null;
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      pendingLinkRef.current = null;
+    };
+  }, []);
+
+  const handleOpenLink = (url: string) => {
+    if (Platform.OS === 'ios') {
+      if (pendingLinkRef.current) return;
+      pendingLinkRef.current = url;
+      onClose();
+      return;
+    }
+    onClose();
+    openRichContentLink(url);
+  };
+
+  const handleModalDismiss = () => {
+    const target = pendingLinkRef.current;
+    if (!target) return;
+    pendingLinkRef.current = null;
+    openRichContentLink(target);
+  };
+
+  return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={handleClose}
+      onRequestClose={onClose}
+      onDismiss={handleModalDismiss}
     >
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 24 : 0}
-      >
-        <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
-
-        <View
-          style={[styles.dialog, { backgroundColor: colors.card, borderColor: colors.divider }]}
-        >
-          <View style={styles.header}>
-            <Ionicons name="lock-open-outline" size={18} color={colors.brand} />
-            <Text style={[typography.navTitle, { color: colors.textPrimary, flex: 1 }]}>
-              Base64 解码
-            </Text>
-            <Pressable hitSlop={8} onPress={handleClose} accessibilityLabel="关闭">
-              <Ionicons name="close" size={20} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <TextInput
-            value={rawText}
-            onChangeText={setRawText}
-            placeholder="请输入或粘贴 Base64 字符串..."
-            placeholderTextColor={colors.textTertiary}
-            autoFocus={false}
-            autoCapitalize="none"
-            autoCorrect={false}
-            multiline
-            style={[
-              styles.input,
-              typography.code,
-              {
-                backgroundColor: colors.surface2,
-                color: colors.textPrimary,
-                borderColor: colors.divider,
-              },
-            ]}
-          />
-
-          {result.ok ? (
-            <View
-              style={[
-                styles.resultBox,
-                { backgroundColor: colors.surface2, borderColor: colors.divider },
-              ]}
-            >
-              <View style={styles.resultHeader}>
-                <Text style={[typography.metadata, { color: colors.textTertiary }]}>解码结果</Text>
-                {canDecodeAgain ? (
-                  <Pressable
-                    onPress={handleDecodeAgain}
-                    hitSlop={6}
-                    style={({ pressed }) => [
-                      styles.decodeAgainBtn,
-                      {
-                        backgroundColor: `${colors.brand}18`,
-                        opacity: pressed ? 0.7 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="refresh-outline" size={12} color={colors.brand} />
-                    <Text
-                      style={[typography.nodePill, { color: colors.brand }]}
-                      allowFontScaling={false}
-                    >
-                      再次解码
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              <ScrollView style={styles.resultScroll} showsVerticalScrollIndicator>
-                <Text selectable style={[typography.body, { color: colors.textPrimary }]}>
-                  {result.decoded}
-                </Text>
-              </ScrollView>
-            </View>
-          ) : rawText.trim().length > 0 ? (
-            <View
-              style={[
-                styles.errorBox,
-                {
-                  backgroundColor: `${colors.alert}14`,
-                  borderColor: `${colors.alert}40`,
-                },
-              ]}
-            >
-              <Ionicons name="alert-circle-outline" size={16} color={colors.alert} />
-              <Text style={[typography.metadata, { color: colors.alert, flex: 1 }]}>
-                {result.error}
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={styles.actions}>
-            {safeUrl ? (
-              <Pressable
-                onPress={handleOpenLink}
-                style={({ pressed }) => [
-                  styles.btn,
-                  styles.btnContent,
-                  {
-                    backgroundColor: colors.surface2,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <Ionicons name="open-outline" size={16} color={colors.link} />
-                <Text style={[typography.button, { color: colors.link }]}>打开链接</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={handleClose}
-                style={({ pressed }) => [
-                  styles.btn,
-                  {
-                    backgroundColor: colors.surface2,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <Text style={[typography.button, { color: colors.textSecondary }]}>关闭</Text>
-              </Pressable>
-            )}
-
-            <Pressable
-              onPress={() => void handleCopy()}
-              disabled={!result.ok}
-              style={({ pressed }) => [
-                styles.btn,
-                styles.confirmBtn,
-                styles.btnContent,
-                {
-                  backgroundColor: !result.ok
-                    ? colors.surface2
-                    : pressed
-                      ? colors.brandPressed
-                      : colors.brand,
-                },
-              ]}
-            >
-              <Ionicons
-                name="copy-outline"
-                size={16}
-                color={result.ok ? '#FFFFFF' : colors.textTertiary}
-              />
-              <Text
-                style={[typography.button, { color: result.ok ? '#FFFFFF' : colors.textTertiary }]}
-              >
-                复制结果
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
+      <Base64DecodeDialog
+        key={sessionKey}
+        initialText={initialText}
+        onClose={onClose}
+        onOpenLink={handleOpenLink}
+      />
     </Modal>
   );
 }

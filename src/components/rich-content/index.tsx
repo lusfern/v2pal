@@ -11,7 +11,7 @@ import {
 
 import { openBase64Decode } from '@/components/Base64DecodeModal';
 import { BlockImage } from '@/components/rich-content/ContentImages';
-import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
+import { openImageViewer } from '@/components/rich-content/imageViewerSession';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
 import { extractMarkdownImageUris, prepareMarkdownSource } from '@/components/rich-content/parser';
 import {
@@ -169,12 +169,15 @@ function getCachedMarkdownStyle(
   return built;
 }
 
-export function RichContent({ content, contentRendered, style }: RichContentProps) {
+export function RichContent({
+  content,
+  contentRendered,
+  style,
+  onOpenImageGallery,
+}: RichContentProps) {
   const { colors, typography } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>(Math.max(200, windowWidth - 48));
-  const [initialPreviewIndex, setInitialPreviewIndex] = useState<number | null>(null);
-  const [previewIndex, setPreviewIndex] = useState<number>(0);
   const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
 
   const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
@@ -204,15 +207,20 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
     (uri: string) => {
       const idx = allImageUris.indexOf(uri);
       const resolved = idx >= 0 ? idx : 0;
-      setPreviewIndex(resolved);
-      setInitialPreviewIndex(resolved);
+      const params = {
+        uris: allImageUris,
+        initialIndex: resolved,
+        knownSizes,
+        onMeasureImage: handleMeasureImage,
+      };
+      if (onOpenImageGallery) {
+        onOpenImageGallery(params);
+      } else {
+        openImageViewer(params);
+      }
     },
-    [allImageUris],
+    [allImageUris, handleMeasureImage, knownSizes, onOpenImageGallery],
   );
-
-  const handleClosePreview = useCallback(() => {
-    setInitialPreviewIndex(null);
-  }, []);
 
   const markdownStyle = useMemo<MarkdownStyle>(
     () => getCachedMarkdownStyle(colors, typography),
@@ -258,18 +266,6 @@ export function RichContent({ content, contentRendered, style }: RichContentProp
         onImagePress={({ url }) => handleOpenPreview(url)}
         renderers={hasImages ? renderers : undefined}
       />
-
-      {hasImages ? (
-        <ImageGalleryModal
-          uris={allImageUris}
-          initialIndex={initialPreviewIndex}
-          activeIndex={previewIndex}
-          knownSizes={knownSizes}
-          onIndexChange={setPreviewIndex}
-          onMeasureImage={handleMeasureImage}
-          onClose={handleClosePreview}
-        />
-      ) : null}
     </View>
   );
 }

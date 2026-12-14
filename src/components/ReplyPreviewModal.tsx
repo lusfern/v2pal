@@ -1,13 +1,15 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Reply, ReplyPreviewData } from '@/api';
 import { ProBadge } from '@/components/ProBadge';
 import { RichContent } from '@/components/RichContent';
+import { openImageViewer } from '@/components/rich-content/imageViewerSession';
+import type { OpenImageViewerParams } from '@/components/rich-content/types';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
@@ -39,6 +41,37 @@ export function ReplyPreviewModal({
 }: ReplyPreviewModalProps) {
   const { colors, typography } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const pendingImageViewerRef = useRef<OpenImageViewerParams | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      pendingImageViewerRef.current = null;
+    }
+  }, [visible]);
+
+  useEffect(() => {
+    return () => {
+      pendingImageViewerRef.current = null;
+    };
+  }, []);
+
+  const handleOpenImageGallery = (params: OpenImageViewerParams) => {
+    if (Platform.OS === 'ios') {
+      if (pendingImageViewerRef.current) return;
+      pendingImageViewerRef.current = params;
+      onClose();
+      return;
+    }
+    onClose();
+    openImageViewer(params);
+  };
+
+  const handleModalDismiss = () => {
+    const target = pendingImageViewerRef.current;
+    if (!target) return;
+    pendingImageViewerRef.current = null;
+    openImageViewer(target);
+  };
 
   const targetId = reply?.id ?? preview?.id;
   const username = reply?.member.username ?? preview?.username ?? '未知用户';
@@ -56,6 +89,7 @@ export function ReplyPreviewModal({
       transparent
       animationType="fade"
       onRequestClose={onClose}
+      onDismiss={handleModalDismiss}
       statusBarTranslucent
     >
       <Pressable
@@ -154,7 +188,11 @@ export function ReplyPreviewModal({
             showsVerticalScrollIndicator
           >
             {content || contentRendered ? (
-              <RichContent content={content} contentRendered={contentRendered} />
+              <RichContent
+                content={content}
+                contentRendered={contentRendered}
+                onOpenImageGallery={handleOpenImageGallery}
+              />
             ) : (
               <Text style={[typography.body, { color: colors.textSecondary }]}>
                 {targetPage ? `该回复位于第 ${targetPage} 页，点击下方按钮可查看` : '暂无预览内容'}

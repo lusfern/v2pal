@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import {
   DarkTheme,
   DefaultTheme,
@@ -71,6 +72,7 @@ function RootNavigator() {
   const { colors, isHydrated: isThemeHydrated } = useAppTheme();
   const { isHydrated: isAuthHydrated, isAuthenticated, savedTokenAccounts } = useAuth();
   const { isDuo } = useDuo();
+  const useImageViewerLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const pathname = usePathname();
   const rootNavigationState = useRootNavigationState();
   const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
@@ -200,6 +202,30 @@ function RootNavigator() {
             presentation: 'fullScreenModal',
             animation: 'slide_from_bottom',
             gestureEnabled: false,
+          }}
+        />
+        <Stack.Screen
+          name="image-viewer"
+          options={{
+            title: '',
+            presentation: 'fullScreenModal',
+            animation: 'fade',
+            gestureEnabled: false,
+            headerShown: true,
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
+            headerTintColor: useImageViewerLiquidGlass ? colors.textPrimary : '#FFFFFF',
+            headerTitleStyle: {
+              color: '#FFFFFF',
+              fontSize: 15,
+              fontWeight: '600',
+            },
+            contentStyle: { backgroundColor: '#000000' },
+            statusBarStyle: 'light',
+            ...(Platform.OS === 'ios'
+              ? { scrollEdgeEffects: { top: 'hidden' } }
+              : { statusBarTranslucent: true }),
           }}
         />
         <Stack.Screen

@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { ImageGalleryModal } from '@/components/rich-content/ImageGalleryModal';
+import { openImageViewer } from '@/components/rich-content/imageViewerSession';
 import type { ImageSize } from '@/components/rich-content/types';
 import { useImageLoadState } from '@/components/rich-content/useImageLoadState';
 import type { UploadedImageItem } from '@/hooks/useImgurImageUpload';
@@ -92,17 +92,9 @@ interface UploadedImageStripProps {
 }
 
 export function UploadedImageStrip({ images, onRemove, compact = false }: UploadedImageStripProps) {
-  const [galleryInitialIndex, setGalleryInitialIndex] = useState<number | null>(null);
-  const [galleryActiveIndex, setGalleryActiveIndex] = useState(0);
   const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
 
   const previewUris = useMemo(() => images.map((item) => item.previewUri || item.url), [images]);
-
-  const handleOpenPreview = useCallback((index: number) => {
-    void Haptics.selectionAsync();
-    setGalleryInitialIndex(index);
-    setGalleryActiveIndex(index);
-  }, []);
 
   const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
     setKnownSizes((prev) => {
@@ -114,9 +106,18 @@ export function UploadedImageStrip({ images, onRemove, compact = false }: Upload
     });
   }, []);
 
-  const handleClosePreview = useCallback(() => {
-    setGalleryInitialIndex(null);
-  }, []);
+  const handleOpenPreview = useCallback(
+    (index: number) => {
+      void Haptics.selectionAsync();
+      openImageViewer({
+        uris: previewUris,
+        initialIndex: index,
+        knownSizes,
+        onMeasureImage: handleMeasureImage,
+      });
+    },
+    [handleMeasureImage, knownSizes, previewUris],
+  );
 
   if (images.length === 0) {
     return null;
@@ -125,35 +126,23 @@ export function UploadedImageStrip({ images, onRemove, compact = false }: Upload
   const thumbSize = compact ? 56 : 72;
 
   return (
-    <>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.scrollContent, compact ? styles.scrollContentCompact : null]}
-      >
-        {images.map((item, index) => (
-          <UploadedImageThumb
-            key={item.id}
-            item={item}
-            index={index}
-            thumbSize={thumbSize}
-            onPreview={handleOpenPreview}
-            onRemove={onRemove}
-          />
-        ))}
-      </ScrollView>
-
-      <ImageGalleryModal
-        uris={previewUris}
-        initialIndex={galleryInitialIndex}
-        activeIndex={galleryActiveIndex}
-        knownSizes={knownSizes}
-        onIndexChange={setGalleryActiveIndex}
-        onMeasureImage={handleMeasureImage}
-        onClose={handleClosePreview}
-      />
-    </>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={[styles.scrollContent, compact ? styles.scrollContentCompact : null]}
+    >
+      {images.map((item, index) => (
+        <UploadedImageThumb
+          key={item.id}
+          item={item}
+          index={index}
+          thumbSize={thumbSize}
+          onPreview={handleOpenPreview}
+          onRemove={onRemove}
+        />
+      ))}
+    </ScrollView>
   );
 }
 
