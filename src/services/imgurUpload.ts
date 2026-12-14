@@ -197,7 +197,61 @@ function classifyImgurError(
   });
 }
 
-export async function pickImageForUpload(): Promise<ImagePicker.ImagePickerAsset | null> {
+export type ImageUploadSource = 'library' | 'camera';
+
+export class CameraPermissionDeniedError extends Error {
+  readonly canAskAgain: boolean;
+
+  constructor(canAskAgain: boolean) {
+    super('未授予相机权限');
+    this.name = 'CameraPermissionDeniedError';
+    this.canAskAgain = canAskAgain;
+  }
+}
+
+export async function takePhotoForUpload(): Promise<ImagePicker.ImagePickerAsset | null> {
+  if (Platform.OS !== 'web') {
+    let permission = await ImagePicker.getCameraPermissionsAsync();
+    if (!permission.granted) {
+      permission = await ImagePicker.requestCameraPermissionsAsync();
+    }
+    if (!permission.granted) {
+      throw new CameraPermissionDeniedError(permission.canAskAgain);
+    }
+  }
+
+  let result: ImagePicker.ImagePickerResult;
+  try {
+    result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      allowsEditing: false,
+      quality: 0.85,
+      cameraType: ImagePicker.CameraType.back,
+      preferredAssetRepresentationMode:
+        ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (/simulator|not available|no camera/i.test(message)) {
+      throw new Error('当前设备不支持拍照功能');
+    }
+    throw err;
+  }
+
+  if (result.canceled || !result.assets?.length) {
+    return null;
+  }
+
+  return result.assets[0];
+}
+
+export async function pickImageForUpload(
+  source: ImageUploadSource = 'library',
+): Promise<ImagePicker.ImagePickerAsset | null> {
+  if (source === 'camera') {
+    return takePhotoForUpload();
+  }
+
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     allowsEditing: false,

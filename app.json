@@ -39,7 +39,7 @@
           "zh-Hans"
         ],
         "ITSAppUsesNonExemptEncryption": false,
-        "NSCameraUsageDescription": "用于通过相机实时识别屏幕上的 V2EX Personal Access Token。"
+        "NSCameraUsageDescription": "允许 V2Pal 使用相机拍照上传图片，以及实时识别屏幕上的 V2EX Personal Access Token。"
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -267,7 +267,7 @@
         "expo-image-picker",
         {
           "photosPermission": "允许 V2Pal 访问您的相册，用于发帖和回复时上传图片。",
-          "cameraPermission": "用于通过相机实时识别屏幕上的 V2EX Personal Access Token。",
+          "cameraPermission": "允许 V2Pal 使用相机拍照上传图片，以及实时识别屏幕上的 V2EX Personal Access Token。",
           "microphonePermission": false
         }
       ],

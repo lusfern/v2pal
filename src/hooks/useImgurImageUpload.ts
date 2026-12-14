@@ -2,11 +2,17 @@ import * as Haptics from 'expo-haptics';
 import type * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import { Alert, Keyboard, Platform } from 'react-native';
+import { Alert, Keyboard, Linking, Platform } from 'react-native';
 
 import { isPhotoEditorAvailable, openPhotoEditor } from '@/components/PhotoEditorModal';
-import { pickImageForUpload, uploadImageWithFallback } from '@/services/imgurUpload';
+import {
+  CameraPermissionDeniedError,
+  pickImageForUpload,
+  uploadImageWithFallback,
+  type ImageUploadSource,
+} from '@/services/imgurUpload';
 import { getDefaultImgurClientIds, useImgurConfig } from '@/store/ImgurProvider';
+import { showActionMenu } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 function isGifAsset(asset: ImagePicker.ImagePickerAsset): boolean {
@@ -84,7 +90,13 @@ export function removeUploadedImageFromContent(text: string, url: string): strin
   return next;
 }
 
+const IOS_ACTION_SHEET_DISMISS_DELAY_MS = 120;
 const IOS_PICKER_DISMISS_DELAY_MS = 420;
+
+function waitForIosActionSheetDismissal(): Promise<void> {
+  if (Platform.OS !== 'ios') return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, IOS_ACTION_SHEET_DISMISS_DELAY_MS));
+}
 
 function waitForIosPickerDismissal(): Promise<void> {
   if (Platform.OS !== 'ios') return Promise.resolve();
@@ -100,78 +112,122 @@ export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) 
   const [isUploading, setIsUploading] = useState(false);
   const uploadingRef = useRef(false);
 
-  const pickAndUpload = useCallback(async () => {
-    if (uploadingRef.current) return;
+  const runPickAndUpload = useCallback(
+    async (source: ImageUploadSource, fromActionSheet: boolean) => {
+      if (uploadingRef.current) return;
 
-    void Haptics.selectionAsync();
+      uploadingRef.current = true;
+      try {
+        Keyboard.dismiss();
+        if (fromActionSheet) {
+          await waitForIosActionSheetDismissal();
+        }
+        const asset = await pickImageForUpload(source);
+        if (!asset) return;
 
-    if (!isConfigured) {
-      Alert.alert(
-        '未配置 Imgur Client-ID',
-        '上传图片需要你自己的 Imgur Client-ID，是否现在前往设置？',
-        [
-          { text: '取消', style: 'cancel' },
-          {
-            text: '去配置',
-            onPress: () => {
-              router.push('/imgur-config');
+        let uploadAsset = asset;
+        if (!isGifAsset(asset) && isPhotoEditorAvailable()) {
+          await waitForIosPickerDismissal();
+          const edited = await openPhotoEditor(asset.uri);
+          if (!edited) return;
+
+          const ext = edited.format === 'png' ? 'png' : 'jpg';
+          uploadAsset = {
+            ...asset,
+            uri: edited.uri,
+            width: edited.width,
+            height: edited.height,
+            mimeType: edited.format === 'png' ? 'image/png' : 'image/jpeg',
+            fileName: replaceFileExtension(asset.fileName, ext),
+            fileSize: undefined,
+            base64: undefined,
+          };
+        }
+
+        setIsUploading(true);
+        const imageUrl = await uploadImageWithFallback(uploadAsset, {
+          customClientId: clientId,
+          defaultClientIds: getDefaultImgurClientIds(),
+        });
+        onUploaded({
+          id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          url: imageUrl,
+          previewUri: uploadAsset.uri || imageUrl,
+        });
+        toastSuccess('图片已上传', {
+          iosIcon: 'photo.badge.checkmark',
+        });
+      } catch (err) {
+        if (err instanceof CameraPermissionDeniedError) {
+          if (!err.canAskAgain) {
+            Alert.alert('无法打开相机', '请在系统设置中允许 V2Pal 使用相机拍照上传图片。', [
+              { text: '取消', style: 'cancel' },
+              { text: '前往设置', onPress: () => void Linking.openSettings() },
+            ]);
+          } else {
+            toastError('未授予相机权限', '请允许使用相机以拍照上传图片');
+          }
+          return;
+        }
+        console.warn('[ImgurUpload] Failed:', err);
+        toastError(
+          '上传图片失败',
+          err instanceof Error ? err.message : '请检查网络或 Client-ID 配置',
+          4,
+        );
+      } finally {
+        uploadingRef.current = false;
+        setIsUploading(false);
+      }
+    },
+    [clientId, onUploaded],
+  );
+
+  const pickAndUpload = useCallback(
+    async (source?: ImageUploadSource) => {
+      if (uploadingRef.current) return;
+
+      void Haptics.selectionAsync();
+
+      if (!isConfigured) {
+        Alert.alert(
+          '未配置 Imgur Client-ID',
+          '上传图片需要你自己的 Imgur Client-ID，是否现在前往设置？',
+          [
+            { text: '取消', style: 'cancel' },
+            {
+              text: '去配置',
+              onPress: () => {
+                router.push('/imgur-config');
+              },
             },
-          },
-        ],
-      );
-      return;
-    }
-
-    uploadingRef.current = true;
-    try {
-      Keyboard.dismiss();
-      const asset = await pickImageForUpload();
-      if (!asset) return;
-
-      let uploadAsset = asset;
-      if (!isGifAsset(asset) && isPhotoEditorAvailable()) {
-        await waitForIosPickerDismissal();
-        const edited = await openPhotoEditor(asset.uri);
-        if (!edited) return;
-
-        const ext = edited.format === 'png' ? 'png' : 'jpg';
-        uploadAsset = {
-          ...asset,
-          uri: edited.uri,
-          width: edited.width,
-          height: edited.height,
-          mimeType: edited.format === 'png' ? 'image/png' : 'image/jpeg',
-          fileName: replaceFileExtension(asset.fileName, ext),
-          fileSize: undefined,
-          base64: undefined,
-        };
+          ],
+        );
+        return;
       }
 
-      setIsUploading(true);
-      const imageUrl = await uploadImageWithFallback(uploadAsset, {
-        customClientId: clientId,
-        defaultClientIds: getDefaultImgurClientIds(),
-      });
-      onUploaded({
-        id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        url: imageUrl,
-        previewUri: uploadAsset.uri || imageUrl,
-      });
-      toastSuccess('图片已上传', {
-        iosIcon: 'photo.badge.checkmark',
-      });
-    } catch (err) {
-      console.warn('[ImgurUpload] Failed:', err);
-      toastError(
-        '上传图片失败',
-        err instanceof Error ? err.message : '请检查网络或 Client-ID 配置',
-        4,
-      );
-    } finally {
-      uploadingRef.current = false;
-      setIsUploading(false);
-    }
-  }, [clientId, isConfigured, onUploaded]);
+      if (source || Platform.OS === 'web') {
+        await runPickAndUpload(source ?? 'library', false);
+        return;
+      }
+
+      showActionMenu(undefined, undefined, [
+        {
+          label: '拍照',
+          onPress: () => {
+            void runPickAndUpload('camera', true);
+          },
+        },
+        {
+          label: '从相册选择',
+          onPress: () => {
+            void runPickAndUpload('library', true);
+          },
+        },
+      ]);
+    },
+    [isConfigured, runPickAndUpload],
+  );
 
   return {
     isUploading,
