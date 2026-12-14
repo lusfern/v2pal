@@ -6,8 +6,29 @@ import {
   readDirectoryAsync,
 } from 'expo-file-system/legacy';
 import { Image } from 'expo-image';
+import { Platform } from 'react-native';
 
 import { clearImageLoadCaches } from '@/components/rich-content/types';
+
+export const IMAGE_CACHE_MAX_MEMORY_COST = 120 * 1024 * 1024;
+export const IMAGE_CACHE_MAX_DISK_SIZE = 200 * 1024 * 1024;
+export const IMAGE_CACHE_MAX_MEMORY_COUNT = 300;
+
+let imageCacheConfigured = false;
+
+export function configureImageCache(): void {
+  if (imageCacheConfigured || Platform.OS !== 'ios') return;
+  imageCacheConfigured = true;
+  try {
+    Image.configureCache({
+      maxMemoryCost: IMAGE_CACHE_MAX_MEMORY_COST,
+      maxDiskSize: IMAGE_CACHE_MAX_DISK_SIZE,
+      maxMemoryCount: IMAGE_CACHE_MAX_MEMORY_COUNT,
+    });
+  } catch {
+    // ignore if native module unavailable
+  }
+}
 
 export interface StorageBreakdown {
   /** expo-image / SDWebImage / Glide 等图片磁盘缓存（字节） */

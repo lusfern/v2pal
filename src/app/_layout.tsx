@@ -34,6 +34,7 @@ import {
   waitForOnboardingReady,
 } from '@/services/onboarding';
 import { AuthProvider, useAuth } from '@/store/AuthProvider';
+import { configureImageCache } from '@/utils/storageCache';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
@@ -46,6 +47,8 @@ configureReanimatedLogger({
   level: ReanimatedLogLevel.warn,
   strict: false,
 });
+
+configureImageCache();
 
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({
