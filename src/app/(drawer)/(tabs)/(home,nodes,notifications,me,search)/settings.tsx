@@ -19,7 +19,6 @@ import {
 } from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD, ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
-import { ApiTokenBanner } from '@/components/ApiTokenBanner';
 import { CloudEnabledLabel } from '@/components/CloudStartup';
 import { SafeScreen } from '@/components/SafeScreen';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
@@ -307,7 +306,7 @@ export default function SettingsScreen() {
     router.push('/storage');
   };
 
-  const tokenEntry =
+  const quickTokenLoginRow =
     quickLoginAccount && !ENABLE_MULTI_ACCOUNT ? (
       <View style={[styles.savedAccountRow, { borderColor: colors.divider }]}>
         <Pressable
@@ -338,9 +337,7 @@ export default function SettingsScreen() {
           <Ionicons name="trash-outline" size={18} color={colors.textSecondary} />
         </Pressable>
       </View>
-    ) : (
-      <ApiTokenBanner />
-    );
+    ) : null;
 
   return (
     <SafeScreen>
@@ -571,7 +568,7 @@ export default function SettingsScreen() {
                 </Pressable>
               ) : null}
 
-              {tokenEntry}
+              {quickTokenLoginRow}
             </View>
           ) : (
             <View style={styles.loginForm}>
@@ -589,9 +586,29 @@ export default function SettingsScreen() {
                 <Text style={[typography.button, { color: '#FFFFFF' }]}>登录 V2EX</Text>
               </Pressable>
 
-              {tokenEntry}
+              {quickTokenLoginRow}
             </View>
           )}
+
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+          <Pressable
+            disabled={Boolean(switchingToken)}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push({ pathname: '/web-signin', params: { mode: 'token' } });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="API Token"
+            style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Ionicons name="key-outline" size={18} color={colors.textSecondary} />
+            <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>API Token</Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              {hasToken ? '已配置' : '未配置'}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+          </Pressable>
         </View>
 
         {/* Appearance & Reading Preferences */}

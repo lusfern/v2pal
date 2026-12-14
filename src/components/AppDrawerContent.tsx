@@ -11,12 +11,19 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useCurrentMember, useDailyCheckin, useDailyCheckinStatus, useMyBalance } from '@/api';
+import {
+  ENABLE_IMAGE_UPLOAD,
+  useCurrentMember,
+  useDailyCheckin,
+  useDailyCheckinStatus,
+  useMyBalance,
+} from '@/api';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
+import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
@@ -31,22 +38,15 @@ const AUTH_MODE_BADGE = {
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors } = useAppTheme();
-  const {
-    isAuthenticated,
-    isHydrated,
-    hasWebSession,
-    webSessionExpired,
-    webSession,
-    hasToken,
-    authMode,
-    accountKey,
-  } = useAuth();
+  const { isAuthenticated, hasWebSession, webSessionExpired, webSession, authMode, accountKey } =
+    useAuth();
   const { data: member } = useCurrentMember();
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
   const { data: checkinStatus, refetch: refetchCheckinStatus } =
     useDailyCheckinStatus(isDrawerOpen);
   const checkinMutation = useDailyCheckin();
+  const { items: uploadedGalleryItems } = useUploadedImages();
   const [isRechecking, setIsRechecking] = useState(false);
   const insets = useSafeAreaInsets();
 
@@ -157,11 +157,6 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     }
 
     await performCheckin();
-  };
-
-  const handlePromptApiToken = () => {
-    void Haptics.selectionAsync();
-    closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'token' } }));
   };
 
   const handlePromptWebRelogin = () => {
@@ -434,50 +429,6 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               )}
             </Pressable>
           ) : null}
-
-          {isHydrated && !hasToken ? (
-            <Pressable
-              onPress={handlePromptApiToken}
-              accessibilityRole="button"
-              accessibilityLabel={
-                hasWebSession
-                  ? '开启高速浏览，配置官方令牌加载更稳更快'
-                  : '仅绑定官方令牌，不登录账号绑定即可提速浏览'
-              }
-              style={({ pressed }) => [
-                styles.tokenPromoBtn,
-                {
-                  backgroundColor: colors.surface2,
-                  borderColor: colors.divider,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.tokenPromoIcon,
-                  { backgroundColor: colors.card, borderColor: colors.divider },
-                ]}
-              >
-                <Ionicons name="flash-outline" size={16} color={colors.textPrimary} />
-              </View>
-              <View style={styles.tokenPromoText}>
-                <Text
-                  style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
-                  numberOfLines={1}
-                >
-                  {hasWebSession ? '开启高速浏览（可选）' : '仅绑定官方令牌（可选）'}
-                </Text>
-                <Text
-                  style={[styles.tokenPromoDesc, { color: colors.textSecondary }]}
-                  numberOfLines={2}
-                >
-                  {hasWebSession ? '配置官方令牌，加载更稳更快' : '不登录账号，绑定即可提速浏览'}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={15} color={colors.textTertiary} />
-            </Pressable>
-          ) : null}
         </View>
 
         {/* Menu */}
@@ -498,6 +449,13 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             label="浏览历史"
             onPress={() => closeAndRun(() => router.push('/history'))}
           />
+          {ENABLE_IMAGE_UPLOAD || uploadedGalleryItems.length > 0 ? (
+            <DrawerMenuRow
+              icon="images-outline"
+              label="已上传图库"
+              onPress={() => closeAndRun(() => router.push('/uploaded-images'))}
+            />
+          ) : null}
         </View>
       </DrawerContentScrollView>
 
@@ -659,32 +617,6 @@ const styles = StyleSheet.create({
   checkinPillText: {
     fontSize: 12,
     fontWeight: '600',
-  },
-  tokenPromoBtn: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  tokenPromoIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tokenPromoText: {
-    flex: 1,
-    gap: 2,
-  },
-  tokenPromoDesc: {
-    fontSize: 11,
-    lineHeight: 15,
   },
   guestWrap: {
     gap: spacing.md,
