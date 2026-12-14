@@ -269,6 +269,9 @@ export function NodeDetailContent({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
+          loadingComponent={
+            <TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />
+          }
           actionLabel={error ? '加载失败，点击刷新' : undefined}
           onAction={() => void refetch()}
           endLabel="已加载全部主题"

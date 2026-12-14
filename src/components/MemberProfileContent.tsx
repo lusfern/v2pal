@@ -695,65 +695,73 @@ export function MemberProfileContent({
           }
           ListFooterComponent={
             showTopicsV1FooterAction ? (
-              <View style={styles.v1FooterContainer}>
-                {hasWebSession ? (
-                  <Pressable
-                    onPress={() => {
-                      if (!isFetchingMoreTopics) {
+              hasWebSession && isFetchingMoreTopics ? (
+                <TopicListSkeleton
+                  count={2}
+                  showPreview={false}
+                  accessibilityLabel="正在加载更多主题"
+                />
+              ) : (
+                <View style={styles.v1FooterContainer}>
+                  {hasWebSession ? (
+                    <Pressable
+                      onPress={() => {
                         void Haptics.selectionAsync();
                         void fetchMoreTopics();
-                      }
-                    }}
-                    disabled={isFetchingMoreTopics}
-                    style={({ pressed }) => [
-                      styles.v1FooterButton,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.divider,
-                        opacity: pressed || isFetchingMoreTopics ? 0.72 : 1,
-                      },
-                    ]}
-                  >
-                    {isFetchingMoreTopics ? (
-                      <ActivityIndicator size="small" color={colors.brand} />
-                    ) : (
+                      }}
+                      style={({ pressed }) => [
+                        styles.v1FooterButton,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.divider,
+                          opacity: pressed ? 0.72 : 1,
+                        },
+                      ]}
+                    >
                       <Text
                         style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}
                       >
                         查看更多主题
                       </Text>
-                    )}
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      router.push({ pathname: '/web-signin', params: { mode: 'web' } });
-                    }}
-                    style={({ pressed }) => [
-                      styles.v1FooterHintCard,
-                      {
-                        backgroundColor: colors.card,
-                        borderColor: colors.divider,
-                        opacity: pressed ? 0.78 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="globe-outline" size={16} color={colors.brand} />
-                    <Text style={[typography.metadata, { color: colors.textSecondary, flex: 1 }]}>
-                      如需查看更多主题，请使用网页登录
-                    </Text>
-                    <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
-                      去登录
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        router.push({ pathname: '/web-signin', params: { mode: 'web' } });
+                      }}
+                      style={({ pressed }) => [
+                        styles.v1FooterHintCard,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.divider,
+                          opacity: pressed ? 0.78 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="globe-outline" size={16} color={colors.brand} />
+                      <Text style={[typography.metadata, { color: colors.textSecondary, flex: 1 }]}>
+                        如需查看更多主题，请使用网页登录
+                      </Text>
+                      <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
+                        去登录
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )
             ) : (
               <ListFooter
                 isLoadingMore={isFetchingMoreTopics}
                 hasMore={Boolean(hasMoreTopics)}
                 hasItems={topics.length > 0}
+                loadingComponent={
+                  <TopicListSkeleton
+                    count={2}
+                    showPreview={false}
+                    accessibilityLabel="正在加载更多主题"
+                  />
+                }
                 endLabel="已加载全部主题"
               />
             )
@@ -895,6 +903,13 @@ export function MemberProfileContent({
                   isLoadingMore={isFetchingMoreFavTopics}
                   hasMore={Boolean(hasMoreFavTopics)}
                   hasItems={favTopics.length > 0}
+                  loadingComponent={
+                    <TopicListSkeleton
+                      count={2}
+                      showPreview={false}
+                      accessibilityLabel="正在加载更多收藏主题"
+                    />
+                  }
                   endLabel="已加载全部收藏主题"
                 />
               ) : null

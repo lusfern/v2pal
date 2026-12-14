@@ -172,6 +172,9 @@ export function FeedTabPanel({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
+          loadingComponent={
+            <TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />
+          }
           actionLabel={
             error ? '加载失败，点击刷新' : onPressMoreLatest ? '查看更多新主题' : undefined
           }

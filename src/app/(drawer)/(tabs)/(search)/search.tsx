@@ -30,7 +30,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
-import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { HotTopicListSkeleton, TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -448,15 +448,7 @@ export default function SearchScreen() {
             </View>
 
             {isLoadingHotTopics && hotTopics.length === 0 ? (
-              <View
-                style={[
-                  styles.hotCard,
-                  styles.inlineLoadingCard,
-                  { backgroundColor: colors.card, borderColor: colors.divider },
-                ]}
-              >
-                <ActivityIndicator size="small" color={colors.brand} />
-              </View>
+              <HotTopicListSkeleton count={5} />
             ) : hotTopics.length > 0 ? (
               <View
                 style={[
@@ -629,6 +621,9 @@ export default function SearchScreen() {
               isLoadingMore={isFetchingMoreTopics}
               hasMore={Boolean(hasMoreTopics) && !topicsError}
               hasItems={topics.length > 0}
+              loadingComponent={
+                <TopicListSkeleton count={2} accessibilityLabel="正在加载更多搜索结果" />
+              }
               actionLabel={topicsError ? '加载失败，点击重试' : undefined}
               onAction={() => void refetchTopics()}
               endLabel="已加载全部搜索结果"
@@ -727,11 +722,6 @@ const styles = StyleSheet.create({
   inlineLoading: {
     paddingVertical: spacing.sm,
     alignItems: 'center',
-  },
-  inlineLoadingCard: {
-    paddingVertical: spacing.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   hotCard: {
     borderRadius: radius.card,

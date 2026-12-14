@@ -148,7 +148,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   if (!isHotFeed) {
     return {
       data: standardFeed.data,
-      isLoading: standardFeed.isLoading,
+      isLoading: standardFeed.isLoading || (!isHydrated && !standardFeed.data),
       isRefetching: standardFeed.isRefetching,
       isFetchingNextPage: standardFeed.isFetchingNextPage,
       hasNextPage: Boolean(standardFeed.hasNextPage),
@@ -163,7 +163,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
 
   return {
     data: mergedHotData,
-    isLoading: hasAnyItems ? false : hotApiQuery.isLoading || hotWebQuery.isLoading,
+    isLoading: hasAnyItems ? false : !isHydrated || hotApiQuery.isLoading || hotWebQuery.isLoading,
     isRefetching: hotApiQuery.isRefetching || (!hasApiItems && hotWebQuery.isRefetching),
     isFetchingNextPage: hasApiItems && hotWebQuery.isLoading && !hotApiQuery.isRefetching,
     hasNextPage: false,

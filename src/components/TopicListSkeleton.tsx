@@ -17,17 +17,19 @@ interface TopicListSkeletonProps {
   count?: number;
   showPreview?: boolean;
   style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
+}
+
+interface HotTopicListSkeletonProps {
+  count?: number;
+  style?: StyleProp<ViewStyle>;
+  accessibilityLabel?: string;
 }
 
 const TITLE_SECOND_LINE_WIDTHS = ['68%', '46%', '78%', '55%', '62%', '42%'] as const;
+const HOT_TITLE_WIDTHS = ['78%', '64%', '86%', '58%', '72%'] as const;
 
-export function TopicListSkeleton({
-  count = 6,
-  showPreview = true,
-  style,
-}: TopicListSkeletonProps) {
-  const { colors, viewMode } = useAppTheme();
-  const isCard = viewMode === 'card';
+export function useSkeletonPulseStyle() {
   const reducedMotion = useReducedMotion();
   const pulse = useSharedValue(reducedMotion ? 0.72 : 1);
 
@@ -51,9 +53,20 @@ export function TopicListSkeleton({
     };
   }, [pulse, reducedMotion]);
 
-  const animatedPulseStyle = useAnimatedStyle(() => ({
+  return useAnimatedStyle(() => ({
     opacity: pulse.value,
   }));
+}
+
+export function TopicListSkeleton({
+  count = 6,
+  showPreview = true,
+  style,
+  accessibilityLabel = '正在加载主题列表',
+}: TopicListSkeletonProps) {
+  const { colors, viewMode } = useAppTheme();
+  const isCard = viewMode === 'card';
+  const animatedPulseStyle = useSkeletonPulseStyle();
 
   const items = Array.from({ length: count }, (_, idx) => idx);
 
@@ -61,7 +74,7 @@ export function TopicListSkeleton({
     <View
       style={[styles.list, style]}
       accessibilityRole="progressbar"
-      accessibilityLabel="正在加载主题列表"
+      accessibilityLabel={accessibilityLabel}
     >
       {items.map((idx) => {
         const secondLineWidth = TITLE_SECOND_LINE_WIDTHS[idx % TITLE_SECOND_LINE_WIDTHS.length];
@@ -110,6 +123,59 @@ export function TopicListSkeleton({
                 <View style={[styles.footerBarSmall, { backgroundColor: colors.surface2 }]} />
                 <View style={[styles.footerBarMedium, { backgroundColor: colors.surface2 }]} />
               </View>
+            </Animated.View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+export function HotTopicListSkeleton({
+  count = 5,
+  style,
+  accessibilityLabel = '正在加载今日热帖',
+}: HotTopicListSkeletonProps) {
+  const { colors } = useAppTheme();
+  const animatedPulseStyle = useSkeletonPulseStyle();
+  const items = Array.from({ length: count }, (_, idx) => idx);
+
+  return (
+    <View
+      style={[
+        styles.hotCard,
+        { backgroundColor: colors.card, borderColor: colors.divider },
+        style,
+      ]}
+      accessibilityRole="progressbar"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {items.map((idx) => {
+        const titleWidth = HOT_TITLE_WIDTHS[idx % HOT_TITLE_WIDTHS.length];
+        return (
+          <View
+            key={idx}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[
+              styles.hotRow,
+              idx < items.length - 1 && {
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: colors.divider,
+              },
+            ]}
+          >
+            <Animated.View style={[styles.hotRowInner, animatedPulseStyle]}>
+              <View style={[styles.hotRankBar, { backgroundColor: colors.surface2 }]} />
+              <View style={styles.hotTitleWrap}>
+                <View
+                  style={[
+                    styles.hotTitleBar,
+                    { width: titleWidth, backgroundColor: colors.surface2 },
+                  ]}
+                />
+              </View>
+              <View style={[styles.hotReplyBar, { backgroundColor: colors.surface2 }]} />
             </Animated.View>
           </View>
         );
@@ -200,5 +266,37 @@ const styles = StyleSheet.create({
     width: 88,
     height: 11,
     borderRadius: 5,
+  },
+  hotCard: {
+    borderRadius: radius.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  hotRow: {
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+  },
+  hotRowInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  hotRankBar: {
+    width: 16,
+    height: 14,
+    borderRadius: 4,
+  },
+  hotTitleWrap: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  hotTitleBar: {
+    height: 14,
+    borderRadius: 5,
+  },
+  hotReplyBar: {
+    width: 26,
+    height: 12,
+    borderRadius: 4,
   },
 });

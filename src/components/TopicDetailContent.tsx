@@ -54,6 +54,7 @@ import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
+import { ReplyListSkeleton } from '@/components/ReplyListSkeleton';
 import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
 import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
@@ -292,6 +293,7 @@ export function TopicDetailContent({
 
   const {
     data: repliesData,
+    isPending: isPendingReplies,
     isLoading: isLoadingReplies,
     isRefetching: isRefetchingReplies,
     isFetchingNextPage,
@@ -300,6 +302,11 @@ export function TopicDetailContent({
     refetch: refetchReplies,
     fetchNextPage,
   } = useTopicReplies(topicId);
+
+  const showRepliesSkeleton =
+    (topicId > 0 && (isPendingReplies || isLoadingReplies)) || isRefetchingReplies;
+  const initialReplySkeletonCount =
+    topic?.replies && topic.replies > 0 ? Math.min(5, Math.max(2, topic.replies)) : 3;
 
   const createReplyMutation = useCreateReply(topicId);
   const { data: currentMember } = useCurrentMember();
@@ -1873,8 +1880,8 @@ export function TopicDetailContent({
           }}
           onEndReachedThreshold={1}
           ListEmptyComponent={
-            isLoadingReplies ? (
-              <EmptyState loading title="正在加载回复..." />
+            showRepliesSkeleton ? (
+              <ReplyListSkeleton count={initialReplySkeletonCount} />
             ) : repliesError ? (
               <EmptyState
                 icon="cloud-offline-outline"
@@ -1892,6 +1899,9 @@ export function TopicDetailContent({
               isLoadingMore={isFetchingNextPage}
               hasMore={Boolean(hasNextPage) && !repliesError}
               hasItems={replies.length > 0}
+              loadingComponent={
+                <ReplyListSkeleton count={2} accessibilityLabel="正在加载更多回复" />
+              }
               actionLabel={repliesError ? '加载失败，点击刷新' : undefined}
               onAction={() => void refetchReplies()}
               endLabel="已加载全部回复"

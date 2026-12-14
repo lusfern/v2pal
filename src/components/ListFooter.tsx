@@ -12,6 +12,7 @@ interface ListFooterProps {
   endLabel?: string;
   actionLabel?: string;
   onAction?: () => void;
+  loadingComponent?: React.ReactNode;
 }
 
 export function ListFooter({
@@ -21,10 +22,14 @@ export function ListFooter({
   endLabel = '已加载全部内容',
   actionLabel,
   onAction,
+  loadingComponent,
 }: ListFooterProps) {
   const { colors, typography: appTypography } = useAppTheme();
 
   if (isLoadingMore) {
+    if (loadingComponent !== undefined) {
+      return <>{loadingComponent}</>;
+    }
     return (
       <View style={styles.container}>
         <ActivityIndicator size="small" color={colors.brand} />
