@@ -226,7 +226,9 @@ export function TopicDetailContent({
   const replySelectionRef = useRef<TextSelection | null>(null);
 
   const handleReplyImageUploaded = useCallback((image: UploadedImageItem) => {
-    setReplyImages((prev) => [...prev, image]);
+    setReplyImages((prev) =>
+      prev.some((item) => item.url === image.url) ? prev : [...prev, image],
+    );
     setTimeout(() => inputRef.current?.focus(), 60);
   }, []);
 
@@ -235,9 +237,14 @@ export function TopicDetailContent({
   }, []);
 
   const hasReplyPayload = Boolean(replyText.trim() || replyImages.length > 0);
+  const existingReplyImageUrls = useMemo(
+    () => replyImages.map((item) => item.url),
+    [replyImages],
+  );
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleReplyImageUploaded,
+    existingUrls: existingReplyImageUrls,
   });
 
   useEffect(() => {

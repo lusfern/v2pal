@@ -257,6 +257,66 @@ export function NotificationHeroBadge({
   );
 }
 
+/**
+ * iCloud 同步页动态徽章：开启时轻快弹跳，同步中温和上下呼吸浮动。
+ */
+export function CloudHeroBadge({
+  enabled,
+  busy,
+  pulseTrigger,
+  brandColor,
+}: {
+  enabled: boolean;
+  busy: boolean;
+  pulseTrigger: number;
+  brandColor: string;
+}) {
+  const scale = useSharedValue(1);
+  const floatY = useSharedValue(0);
+
+  useEffect(() => {
+    if (pulseTrigger <= 0) return;
+    scale.value = withSequence(
+      withTiming(1.12, { duration: 110, easing: Easing.out(Easing.quad) }),
+      withSpring(1, { damping: 12, stiffness: 240 }),
+    );
+  }, [pulseTrigger, scale]);
+
+  useEffect(() => {
+    if (busy) {
+      floatY.value = withRepeat(
+        withTiming(-3, {
+          duration: 650,
+          easing: Easing.inOut(Easing.sin),
+        }),
+        -1,
+        true,
+      );
+      return;
+    }
+    floatY.value = withTiming(0, {
+      duration: 180,
+      easing: Easing.out(Easing.quad),
+    });
+  }, [busy, floatY]);
+
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }, { translateY: floatY.value }],
+  }));
+
+  return (
+    <View style={[styles.bellBadge, { backgroundColor: `${brandColor}1A` }]}>
+      <Animated.View style={iconStyle}>
+        <Ionicons
+          name={enabled ? 'cloud-done' : 'cloud-outline'}
+          size={26}
+          color={brandColor}
+        />
+      </Animated.View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   glowWrap: {
     position: 'absolute',

@@ -24,6 +24,15 @@ export function formatViewedTime(viewedAtMs?: number): string {
   return `${rel}浏览`;
 }
 
+export function formatUploadedTime(uploadedAtMs?: number): string {
+  if (!uploadedAtMs) return '';
+  const rel = formatRelativeTime(Math.floor(uploadedAtMs / 1000));
+  if (!rel) return '';
+  if (rel === '刚刚') return '刚刚上传';
+  if (rel.includes('-')) return `上传于 ${rel}`;
+  return `${rel}上传`;
+}
+
 export function formatDate(timestampSeconds?: number): string {
   if (!timestampSeconds) return '-';
   const date = new Date(timestampSeconds * 1000);

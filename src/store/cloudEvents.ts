@@ -2,7 +2,16 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 export type Group =
-  'appearance' | 'tabs' | 'history' | 'nodes' | 'draft' | 'search' | 'font' | 'imgur' | 'token';
+  | 'appearance'
+  | 'tabs'
+  | 'history'
+  | 'nodes'
+  | 'draft'
+  | 'search'
+  | 'font'
+  | 'imgur'
+  | 'uploadedImages'
+  | 'token';
 const listeners = new Set<() => void>();
 const versions = new Map<Group, number>();
 const subscribe = (listener: () => void) => {
@@ -25,7 +34,10 @@ export function refreshGroups(groups: Set<Group>) {
 
 // Only the iOS sync controller subscribes. Native imports stay outside shared storage.
 export const cloudEvents: {
-  write?: (pairs: [string, string][], removedTopic?: number) => Promise<void> | undefined;
+  write?: (
+    pairs: [string, string][],
+    removedKeys?: number | string | readonly string[],
+  ) => Promise<void> | undefined;
   writeImgur?: (value: string) => Promise<void>;
   reset?: () => Promise<void>;
 } = {};

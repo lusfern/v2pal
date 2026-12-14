@@ -277,6 +277,7 @@ test('Token 冲突不触发后台上传，其他偏好变化后仍能处理，�
     '@/services/cloud/sync.ios': b,
     '@/store/AuthProvider': {},
     '@/store/BrowsingHistoryProvider': {},
+    '@/store/UploadedImagesProvider': {},
     '@/store/HomeTabsProvider': {},
     '@/theme/ThemeProvider': {},
   });
@@ -643,11 +644,12 @@ test('发帖草稿在双设备间双向同步并支持清空，且按开关与 V
   const guestDraftKey = 'v2ex_create_topic_draft_v1::guest';
   const a = await device(t, cloud, {}, user('tokenA'));
   const b = await device(t, cloud, {}, user('tokenB'));
-  await a.on('draft');
-  await b.on('draft');
+  assert.equal(a.status().config.groups.draft, true);
+  assert.equal(b.status().config.groups.draft, true);
 
   // 关闭草稿同步的设备（guest）不会上传草稿
   const c = await device(t, cloud);
+  await c.configure('draft', false);
   await c.store.setScopedPrefItem(
     'v2ex_create_topic_draft_v1',
     'guest',
@@ -697,24 +699,24 @@ test('未开启草稿同步时写入保留时间戳不被云端旧空值覆盖�
   await a.synchronize();
   const cloudAt = JSON.parse(cloud.payload).fields[key].at;
 
-  // 设备 B 在 draft 关闭期间新建草稿，随后开启 draft，不应被云端更早的空草稿覆盖
+  // 设备 B 在未开启同步期间新建草稿，随后开启同步，不应被云端更早的空草稿覆盖
   t.mock.method(Date, 'now', () => cloudAt + 100);
-  const b = await device(t, cloud, {}, user('tokenB'));
+  const b = await device(t, cloud, {}, user('tokenB'), false);
   const localDraft = JSON.stringify({ title: 'LocalNew', content: 'keep me' });
   await b.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', localDraft);
-  await b.on('draft');
+  await b.on('enabled');
   assert.equal(b.raw.get(key), localDraft);
   assert.equal(cloud.field(key), localDraft);
 
-  // 设备 C 在 draft 关闭期间写过未同步草稿后又清空，再开启 draft 不能把云端已有草稿清空
-  const c = await device(t, cloud, {}, user('tokenC'));
+  // 设备 C 在未开启同步期间写过草稿后又清空，再开启同步不能把云端已有草稿清空
+  const c = await device(t, cloud, {}, user('tokenC'), false);
   await c.store.setScopedPrefItem(
     'v2ex_create_topic_draft_v1',
     'user:example',
     '{"title":"Temp","content":"1"}',
   );
   await c.store.setScopedPrefItem('v2ex_create_topic_draft_v1', 'user:example', '');
-  await c.on('draft');
+  await c.on('enabled');
   assert.equal(cloud.field(key), localDraft);
   assert.equal(c.raw.get(key), localDraft);
 });
@@ -735,8 +737,8 @@ test('升级前的无时间戳本地旧草稿首次合并不会被云端空草�
   assert.equal(cloud.field(key), '');
 
   const legacyDraft = JSON.stringify({ title: 'LegacyDraft', content: 'from old version' });
-  const b = await device(t, cloud, { [key]: legacyDraft }, user('tokenB'));
-  await b.on('draft');
+  const b = await device(t, cloud, { [key]: legacyDraft }, user('tokenB'), false);
+  await b.on('enabled');
   assert.equal(b.raw.get(key), legacyDraft);
   assert.equal(cloud.field(key), legacyDraft);
 });
@@ -756,4 +758,64 @@ test('已同步草稿在暂停期间被清空，重新开启后能同步清空�
   await a.on('draft');
   assert.equal(cloud.field(key), '');
   assert.equal(a.raw.get(key), '');
+});
+
+test('已上传图库默认开启同步，跨账号共享并双向合并，支持单删、批删与清空', async (t) => {
+  const cloud = server();
+  const galleryKey = 'v2ex_uploaded_images_v1';
+  const a = await device(t, cloud, {}, user('tokenA'));
+  assert.equal(a.status().config.groups.uploadedImages, true);
+
+  const b = await device(t, cloud);
+  assert.equal(b.status().config.groups.uploadedImages, true);
+
+  const img1 = { url: 'https://i.imgur.com/One111.png', uploadedAt: 100 };
+  const img2 = { url: 'https://i.imgur.com/Two222.png', uploadedAt: 200 };
+  const img3 = { url: 'https://i.imgur.com/Three3.png', uploadedAt: 300 };
+
+  await a.store.setPrefItem(galleryKey, JSON.stringify([img2, img1]));
+  await a.synchronize();
+  assert.equal(cloud.field(galleryKey), JSON.stringify([img2, img1]));
+
+  // guest 账号（设备 B）能同步同一份已上传图库，并合入本地新图
+  b.refreshed.length = 0;
+  await b.synchronize();
+  assert.deepEqual(JSON.parse(b.raw.get(galleryKey)), [img2, img1]);
+  assert.ok(b.refreshed.includes('uploadedImages'));
+
+  await b.store.setPrefItem(galleryKey, JSON.stringify([img3, img2, img1]));
+  await b.synchronize();
+
+  // 设备 A 离线删除 img1，再同步后 img1 从云端和设备 B 移除，但不误删 img3
+  await a.store.setPrefItem(galleryKey, JSON.stringify([img2]), img1.url);
+  await a.synchronize();
+  assert.deepEqual(JSON.parse(cloud.field(galleryKey)), [img3, img2]);
+  await b.synchronize();
+  assert.deepEqual(JSON.parse(b.raw.get(galleryKey)), [img3, img2]);
+
+  // 批量删除 img2 和 img3
+  await b.store.setPrefItem(galleryKey, JSON.stringify([]), [img2.url, img3.url]);
+  await b.synchronize();
+  assert.deepEqual(JSON.parse(cloud.field(galleryKey)), []);
+
+  // 再次上传后清空图库，清空状态会同步到另一台设备
+  const img4 = { url: 'https://i.imgur.com/Four44.png', uploadedAt: 500 };
+  await a.store.setPrefItem(galleryKey, JSON.stringify([img4]));
+  await a.synchronize();
+  await b.synchronize();
+  assert.deepEqual(JSON.parse(b.raw.get(galleryKey)), [img4]);
+
+  await a.store.setPrefItem(galleryKey, JSON.stringify([]));
+  await a.synchronize();
+  await b.synchronize();
+  assert.deepEqual(JSON.parse(b.raw.get(galleryKey)), []);
+
+  // 从未开启同步的设备 C 本地清空，随后开启同步不会误删云端已有图库
+  await a.store.setPrefItem(galleryKey, JSON.stringify([img4]));
+  await a.synchronize();
+  const c = await device(t, cloud, {}, user('tokenC'), false);
+  await c.store.setPrefItem(galleryKey, JSON.stringify([]));
+  await c.on('enabled');
+  assert.deepEqual(JSON.parse(c.raw.get(galleryKey)), [img4]);
+  assert.deepEqual(JSON.parse(cloud.field(galleryKey)), [img4]);
 });

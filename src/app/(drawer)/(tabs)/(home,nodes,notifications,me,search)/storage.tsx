@@ -18,6 +18,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
+import { useUploadedImagesActions } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import {
@@ -42,6 +43,7 @@ export default function StorageScreen() {
   const { colors, typography, resetTheme } = useAppTheme();
   const { resetAppAuth } = useAuth();
   const { clearHistory } = useBrowsingHistoryActions();
+  const { clearUploadedImages } = useUploadedImagesActions();
   const { resetTabs } = useHomeTabs();
   const queryClient = useQueryClient();
 
@@ -180,6 +182,7 @@ export default function StorageScreen() {
             try {
               await resetAppAuth();
               await clearHistory();
+              await clearUploadedImages();
               await clearAllCaches(queryClient);
               resetTheme();
               await resetTabs();

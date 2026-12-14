@@ -1,6 +1,7 @@
 // One value per preference, except the tabs and their default which move together.
 export type Mode = 'merge' | 'restore' | 'replace';
-export type ListKind = 'history' | 'search' | 'nodes';
+export type ListKind = 'history' | 'search' | 'nodes' | 'images';
+export type RemovedListKeys = number | string | readonly string[];
 export interface Stamp {
   synced?: boolean; // Local only. Excluded from the CloudKit snapshot.
   at: number;
@@ -17,7 +18,11 @@ export interface Snapshot {
   fields: Record<string, Field>;
 }
 
-type Item = string | { id: number; viewedAt: number } | { name: string };
+type Item =
+  | string
+  | { id: number; viewedAt: number }
+  | { name: string }
+  | { url: string; uploadedAt: number };
 function entries(raw: string | null) {
   const items: Item[] = JSON.parse(raw ?? '[]');
   return items.map((item) => ({
@@ -27,9 +32,31 @@ function entries(raw: string | null) {
         ? 'q:' + item
         : 'id' in item
           ? 't:' + item.id
-          : 'n:' + item.name.toLowerCase(),
-    viewed: typeof item !== 'string' && 'viewedAt' in item ? item.viewedAt : undefined,
+          : 'url' in item
+            ? 'u:' + item.url
+            : 'n:' + item.name.toLowerCase(),
+    stampedAt:
+      typeof item !== 'string'
+        ? 'viewedAt' in item
+          ? item.viewedAt
+          : 'uploadedAt' in item
+            ? item.uploadedAt
+            : undefined
+        : undefined,
   }));
+}
+
+function normalizeRemovedKeys(removed?: RemovedListKeys): string[] {
+  if (typeof removed === 'number') {
+    return removed ? ['t:' + removed] : [];
+  }
+  if (typeof removed === 'string') {
+    return removed ? ['u:' + removed] : [];
+  }
+  if (Array.isArray(removed)) {
+    return removed.filter(Boolean).map((u) => 'u:' + u);
+  }
+  return [];
 }
 
 // Advance past every observed clock, including remote devices ahead of local time.
@@ -45,26 +72,29 @@ export function stampList(
   raw: string | null,
   previous: Stamp | undefined,
   at: number,
-  removedTopic?: number,
+  removed?: RemovedListKeys,
 ): Stamp {
   const rows = entries(raw);
+  const removedKeys = normalizeRemovedKeys(removed);
   at = nextTime(previous, at);
-  if (!rows.length && !removedTopic) return { at, cleared: at, times: {}, removed: {} };
-  const removed = { ...previous?.removed };
+  if (!rows.length && removedKeys.length === 0) return { at, cleared: at, times: {}, removed: {} };
+  const nextRemoved = { ...previous?.removed };
   const times: Record<string, number> = {};
-  for (const [index, { key, viewed }] of rows.entries()) {
+  for (const [index, { key, stampedAt }] of rows.entries()) {
     const prior = previous?.times?.[key] ?? 0;
-    const newView = previous && !removedTopic && index === 0 && viewed && !prior;
-    times[key] = viewed
-      ? Math.max(viewed, prior, newView ? at : 0)
+    const isNewTopEntry = previous && removedKeys.length === 0 && index === 0 && stampedAt && !prior;
+    times[key] = stampedAt
+      ? Math.max(stampedAt, prior, isNewTopEntry ? at : 0)
       : index === 0
         ? at
         : prior || at - index;
-    delete removed[key];
+    delete nextRemoved[key];
   }
   // Removing the last visible entry must not erase unseen items on another device.
-  if (removedTopic) removed['t:' + removedTopic] = at;
-  return { at, times, removed, cleared: previous?.cleared ?? 0 };
+  for (const key of removedKeys) {
+    nextRemoved[key] = at;
+  }
+  return { at, times, removed: nextRemoved, cleared: previous?.cleared ?? 0 };
 }
 
 export function reconcile(
@@ -96,15 +126,15 @@ export function reconcile(
     for (const [key, time] of Object.entries(field.removed ?? {})) {
       if (time > cleared) removed[key] = Math.max(removed[key] ?? 0, time);
     }
-    for (const { key, item, viewed } of entries(field.values[0])) {
-      const time = field.times?.[key] ?? viewed ?? field.at;
+    for (const { key, item, stampedAt } of entries(field.values[0])) {
+      const time = field.times?.[key] ?? stampedAt ?? field.at;
       if (time > cleared && time > (byId.get(key)?.time ?? 0)) byId.set(key, { item, time });
     }
   }
   const rows = [...byId]
     .filter(([key, row]) => row.time > (removed[key] ?? 0))
     .sort((a, b) => b[1].time - a[1].time)
-    .slice(0, kind === 'history' ? 200 : 12);
+    .slice(0, kind === 'history' || kind === 'images' ? 200 : 12);
   const times: Record<string, number> = {};
   for (const [key, row] of rows) {
     times[key] = row.time;

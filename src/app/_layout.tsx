@@ -41,6 +41,7 @@ import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
 import { ImgurProvider } from '@/store/ImgurProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
+import { UploadedImagesProvider } from '@/store/UploadedImagesProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 import { useHotTopicsWidgetSync, useNodeTopicsWidgetSync } from '@/widgets';
 
@@ -236,6 +237,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="uploaded-image-picker"
+          options={{
+            title: '已上传图库',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
           name="appearance"
           options={{
             title: '主题个性化',
@@ -338,18 +346,20 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
             <BrowsingHistoryProvider>
-              <HomeTabsProvider>
-                <ImageServiceProvider>
-                  <ImgurProvider>
-                    <ModerationProvider>
-                      <AppThemeProvider>
-                        {Platform.OS === 'ios' && <CloudStartup />}
-                        <RootNavigator />
-                      </AppThemeProvider>
-                    </ModerationProvider>
-                  </ImgurProvider>
-                </ImageServiceProvider>
-              </HomeTabsProvider>
+              <UploadedImagesProvider>
+                <HomeTabsProvider>
+                  <ImageServiceProvider>
+                    <ImgurProvider>
+                      <ModerationProvider>
+                        <AppThemeProvider>
+                          {Platform.OS === 'ios' && <CloudStartup />}
+                          <RootNavigator />
+                        </AppThemeProvider>
+                      </ModerationProvider>
+                    </ImgurProvider>
+                  </ImageServiceProvider>
+                </HomeTabsProvider>
+              </UploadedImagesProvider>
             </BrowsingHistoryProvider>
           </AuthProvider>
         </QueryClientProvider>

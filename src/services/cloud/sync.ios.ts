@@ -17,6 +17,7 @@ import {
   type Snapshot,
   type Stamp,
   type ListKind,
+  type RemovedListKeys,
 } from './merge';
 import {
   applyImgur,
@@ -46,9 +47,10 @@ const configKey = 'v2pal_icloud_v1';
 const defaults = {
   appearance: true,
   tabs: true,
+  uploadedImages: true,
+  draft: true,
   history: false,
   nodes: false,
-  draft: false,
   imgur: false,
   token: false,
   search: false,
@@ -193,6 +195,7 @@ function fields(scope: string): Spec[] {
     ].map((key) => ({ group: 'appearance' as const, keys: [key] })),
     { group: 'font', keys: [K.FONT_SIZE] },
     { group: 'history', keys: [K.BROWSING_HISTORY], kind: 'history' },
+    { group: 'uploadedImages', keys: [K.UPLOADED_IMAGES], kind: 'images' },
     { group: 'tabs', keys: [scoped(K.HOME_TABS), scoped(K.HOME_DEFAULT_TAB)] },
     { group: 'nodes', keys: [scoped(K.RECENT_PUBLISH_NODES)], kind: 'nodes' },
     { group: 'draft', keys: [scoped(K.CREATE_TOPIC_DRAFT)] },
@@ -238,7 +241,7 @@ async function flushUnsaved() {
     throw new Error('本机数据未保存，将在下次同步时重试。');
   }
 }
-function writePreferences(pairs: Pair[], removedTopic?: number) {
+function writePreferences(pairs: Pair[], removedKeys?: RemovedListKeys) {
   const [key, value] = pairs[0];
   const spec = fields(key.split('::')[1] ?? account).find((f) => f.keys[0] === key);
   if (!spec) return;
@@ -249,6 +252,7 @@ function writePreferences(pairs: Pair[], removedTopic?: number) {
     if (reset !== resetID) return;
     const prior = config.stamps[id];
     const selected = config.enabled && config.groups[spec.group];
+    const hasItemTimestamps = spec.kind === 'history' || spec.kind === 'images';
     // Clearing a never-synced local draft must not become an instruction to erase
     // a remote draft when draft sync is later enabled.
     if (spec.group === 'draft' && value === '' && !selected && !prior?.synced && !config.base[id]) {
@@ -272,14 +276,14 @@ function writePreferences(pairs: Pair[], removedTopic?: number) {
     // local list must not become an instruction to delete a remote list.
     const known = !!prior || !!config.base[id];
     const needsDates =
-      (spec.kind && spec.kind !== 'history' && value !== '[]') ||
+      (spec.kind && !hasItemTimestamps && value !== '[]') ||
       (spec.group === 'draft' && value !== '');
     if (!selected && !known && !status.busy && !needsDates) {
       await AsyncStorage.multiSet(pairs);
       return;
     }
     const stamp = spec.kind
-      ? stampList(value, prior, Date.now(), removedTopic)
+      ? stampList(value, prior, Date.now(), removedKeys)
       : { at: nextTime(prior, Date.now()) };
     if (spec.kind && !selected && !prior?.synced) {
       delete stamp.cleared;
@@ -685,16 +689,17 @@ export async function synchronize(action: Action = 'sync') {
           let stamp = stamps[id];
           let fieldMode: Mode = mode;
           if (!stamp && kind && values[0] && values[0] !== '[]') {
+            const hasItemTimestamps = kind === 'history' || kind === 'images';
             // Old clients had no per-item dates for searches or recent nodes.
             // Unknown dates must not silently undo a clear or discard an entire list.
-            if (kind !== 'history' && remote?.cleared && mode === 'merge') {
+            if (!hasItemTimestamps && remote?.cleared && mode === 'merge') {
               if (!(await confirmLegacyMerge(kind))) fieldMode = 'restore';
               if (session !== sessionID) return;
             }
             stamp = stampList(
               values[0],
               undefined,
-              kind === 'history' ? now : nextTime(remote, now) + 12,
+              hasItemTimestamps ? now : nextTime(remote, now) + 12,
             );
           } else if (
             !stamp &&

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router, Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect, type Href } from 'expo-router';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -34,6 +34,7 @@ import { useAuth, useRateLimit, type SavedTokenAccount } from '@/store/AuthProvi
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useImgurConfig } from '@/store/ImgurProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
@@ -99,6 +100,7 @@ export default function SettingsScreen() {
   } = useImageService();
   const { hasCustomClientId: imgurCustomConfigured, hasDefaultClientIds: imgurHasDefaults } =
     useImgurConfig();
+  const { items: uploadedGalleryItems } = useUploadedImages();
   const {
     blockedUsers,
     hiddenTopics,
@@ -744,6 +746,29 @@ export default function SettingsScreen() {
                 </Text>
                 <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                   {imgurCustomConfigured ? '已配置' : imgurHasDefaults ? '默认图床' : '未配置'}
+                </Text>
+                <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+              </Pressable>
+            </>
+          ) : null}
+
+          {ENABLE_IMAGE_UPLOAD || uploadedGalleryItems.length > 0 ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/uploaded-images' as Href);
+                }}
+                style={({ pressed }) => [styles.actionRow, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="images-outline" size={18} color={colors.textSecondary} />
+                <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>
+                  已上传图库
+                </Text>
+                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                  {uploadedGalleryItems.length > 0 ? `${uploadedGalleryItems.length} 张` : '暂无'}
                 </Text>
                 <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
               </Pressable>

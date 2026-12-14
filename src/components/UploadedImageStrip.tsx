@@ -52,81 +52,99 @@ const UploadedImageThumb = memo(function UploadedImageThumb({
     useImageLoadState(uri);
 
   return (
-    <View style={[styles.itemWrap, { width: thumbSize, height: thumbSize }]}>
-      <Pressable
-        onPress={() => onPreview(index)}
-        accessibilityRole="button"
-        accessibilityLabel="预览已上传图片"
-        style={({ pressed }) => [
-          styles.thumbButton,
-          {
-            width: thumbSize,
-            height: thumbSize,
-            borderRadius: cornerRadius,
-            borderColor: colors.divider,
-            backgroundColor: colors.surface2,
-            opacity: pressed ? 0.8 : 1,
-          },
-        ]}
-      >
-        <Image
-          source={source}
-          recyclingKey={recyclingKey}
-          cachePolicy="memory-disk"
-          contentFit="cover"
-          transition={THUMB_TRANSITION}
-          style={styles.thumbImage}
-          onLoadStart={onLoadStart}
-          onLoad={onLoad}
-          onDisplay={onDisplay}
-          onError={onError}
-        />
-        {showIndicator ? (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.thumbLoadingOverlay]}>
-            <ActivityIndicator size="small" color={colors.textSecondary} />
-          </View>
-        ) : null}
-      </Pressable>
+    <View style={[styles.itemColumn, { width: thumbSize }]}>
+      <View style={[styles.itemWrap, { width: thumbSize, height: thumbSize }]}>
+        <Pressable
+          onPress={() => onPreview(index)}
+          accessibilityRole="button"
+          accessibilityLabel="预览已上传图片"
+          style={({ pressed }) => [
+            styles.thumbButton,
+            {
+              width: thumbSize,
+              height: thumbSize,
+              borderRadius: cornerRadius,
+              borderColor: colors.divider,
+              backgroundColor: colors.surface2,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          <Image
+            source={source}
+            recyclingKey={recyclingKey}
+            cachePolicy="disk"
+            contentFit="cover"
+            transition={THUMB_TRANSITION}
+            style={styles.thumbImage}
+            onLoadStart={onLoadStart}
+            onLoad={onLoad}
+            onDisplay={onDisplay}
+            onError={onError}
+          />
+          {showIndicator ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.thumbLoadingOverlay]}>
+              <ActivityIndicator size="small" color={colors.textSecondary} />
+            </View>
+          ) : null}
+        </Pressable>
 
-      <Pressable
-        onPress={() => {
-          void Haptics.selectionAsync();
-          onRemove(item.id);
-        }}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="删除图片"
-        style={({ pressed }) => [styles.removeBtn, { opacity: pressed ? 0.7 : 1 }]}
-      >
-        <Ionicons name="close" size={12} color="#FFFFFF" />
-      </Pressable>
+        <Pressable
+          onPress={() => {
+            void Haptics.selectionAsync();
+            onRemove(item.id);
+          }}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="删除图片"
+          style={({ pressed }) => [styles.removeBtn, { opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Ionicons name="close" size={12} color="#FFFFFF" />
+        </Pressable>
+      </View>
 
       {onInsertInline ? (
         isInline ? (
-          <View pointerEvents="none" style={styles.inlineBadgeWrap}>
-            <View style={[styles.inlineBadgePill, styles.inlineBadgePillInserted]}>
-              <Text numberOfLines={1} style={styles.inlineBadgeText} allowFontScaling={false}>
-                在文中
-              </Text>
-            </View>
+          <View
+            pointerEvents="none"
+            style={[styles.inlineActionBtn, { backgroundColor: colors.surface2 }]}
+          >
+            <Ionicons name="checkmark" size={12} color={colors.textTertiary} />
+            <Text
+              numberOfLines={1}
+              style={[styles.inlineActionDoneText, { color: colors.textTertiary }]}
+              allowFontScaling={false}
+            >
+              已在文中
+            </Text>
           </View>
         ) : (
-          <View pointerEvents="box-none" style={styles.inlineBadgeWrap}>
-            <Pressable
-              hitSlop={4}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                onInsertInline(item);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="将图片插到正文光标处"
-              style={({ pressed }) => [styles.inlineBadgePill, { opacity: pressed ? 0.72 : 1 }]}
+          <Pressable
+            hitSlop={{ top: 4, bottom: 6, left: 4, right: 4 }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              onInsertInline(item);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="将图片插到正文光标处"
+            style={({ pressed }) => [
+              styles.inlineActionBtn,
+              {
+                backgroundColor: `${colors.brand}16`,
+                borderColor: `${colors.brand}33`,
+                borderWidth: StyleSheet.hairlineWidth,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[styles.inlineActionText, { color: colors.brand }]}
+              allowFontScaling={false}
             >
-              <Text numberOfLines={1} style={styles.inlineBadgeText} allowFontScaling={false}>
-                插到文中
-              </Text>
-            </Pressable>
-          </View>
+              插到文中
+            </Text>
+          </Pressable>
         )
       ) : null}
     </View>
@@ -209,7 +227,11 @@ export function UploadedImageStrip({
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[styles.scrollContent, compact ? styles.scrollContentCompact : null]}
+      contentContainerStyle={[
+        styles.scrollContent,
+        onInsertInline ? styles.scrollContentWithInlineActions : null,
+        compact ? styles.scrollContentCompact : null,
+      ]}
     >
       {images.map((item, index) => (
         <UploadedImageThumb
@@ -280,14 +302,20 @@ export function UploadedImageStrip({
 const styles = StyleSheet.create({
   scrollContent: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: spacing.sm,
     paddingTop: 6,
     paddingRight: 6,
   },
+  scrollContentWithInlineActions: {
+    paddingBottom: 6,
+  },
   scrollContentCompact: {
     paddingHorizontal: spacing.xs,
     paddingBottom: 2,
+  },
+  itemColumn: {
+    gap: 6,
   },
   itemWrap: {
     position: 'relative',
@@ -343,25 +371,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  inlineBadgeWrap: {
-    position: 'absolute',
-    left: 2,
-    right: 2,
-    bottom: 4,
+  inlineActionBtn: {
+    width: '100%',
+    height: 30,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
   },
-  inlineBadgePill: {
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
-  },
-  inlineBadgePillInserted: {
-    backgroundColor: 'rgba(0, 0, 0, 0.48)',
-  },
-  inlineBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 10,
+  inlineActionText: {
+    fontSize: 12,
     fontWeight: '600',
+  },
+  inlineActionDoneText: {
+    fontSize: 12,
+    fontWeight: '500',
   },
 });

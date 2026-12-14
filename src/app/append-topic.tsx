@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -68,15 +68,23 @@ export default function AppendTopicScreen() {
   const bodySelectionRef = useRef<TextSelection | null>(null);
 
   const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    setUploadedImages((prev) => [...prev, image]);
+    setUploadedImages((prev) =>
+      prev.some((item) => item.url === image.url) ? prev : [...prev, image],
+    );
   }, []);
 
   const handleRemoveUploadedImage = useCallback((id: string) => {
     setUploadedImages((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const existingImageUrls = useMemo(
+    () => uploadedImages.map((item) => item.url),
+    [uploadedImages],
+  );
+
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,
+    existingUrls: existingImageUrls,
   });
 
   const hasValidTopicId = Number.isInteger(topicId) && topicId > 0;

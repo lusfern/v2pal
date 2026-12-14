@@ -1,4 +1,5 @@
 import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
 import type * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -12,8 +13,41 @@ import {
   type ImageUploadSource,
 } from '@/services/imgurUpload';
 import { getDefaultImgurClientIds, useImgurConfig } from '@/store/ImgurProvider';
+import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { showActionMenu } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
+import { openUploadedImagePicker } from '@/utils/uploadedImagePickerSession';
+
+async function seedUploadedImageDiskCache(
+  localUri: string | undefined,
+  imageUrl: string,
+): Promise<void> {
+  const trimmedLocal = localUri?.trim();
+  const normalizedLocalUri = trimmedLocal
+    ? trimmedLocal.startsWith('/')
+      ? `file://${trimmedLocal}`
+      : trimmedLocal
+    : '';
+
+  if (
+    Platform.OS !== 'web' &&
+    normalizedLocalUri &&
+    typeof Image.writeToCacheAsync === 'function'
+  ) {
+    try {
+      await Image.writeToCacheAsync(normalizedLocalUri, imageUrl);
+      return;
+    } catch {
+      // Fall back to disk prefetch below if direct cache seeding fails
+    }
+  }
+
+  try {
+    await Image.prefetch([imageUrl], { cachePolicy: 'disk' });
+  } catch {
+    // Ignore prefetch failure
+  }
+}
 
 function isGifAsset(asset: ImagePicker.ImagePickerAsset): boolean {
   if (asset.mimeType?.toLowerCase() === 'image/gif') {
@@ -204,10 +238,22 @@ function waitForIosPickerDismissal(): Promise<void> {
 
 interface UseImgurImageUploadOptions {
   onUploaded: (image: UploadedImageItem) => void;
+  allowPickFromGallery?: boolean;
+  existingUrls?: readonly string[];
 }
 
-export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) {
+export function useImgurImageUpload({
+  onUploaded,
+  allowPickFromGallery = true,
+  existingUrls,
+}: UseImgurImageUploadOptions) {
   const { clientId, isConfigured } = useImgurConfig();
+  const {
+    items: uploadedGalleryItems,
+    recordUploadedImage,
+    getPreviewUri,
+  } = useUploadedImages();
+  const uploadedGalleryCount = uploadedGalleryItems.length;
   const [isUploading, setIsUploading] = useState(false);
   const uploadingRef = useRef(false);
 
@@ -248,6 +294,13 @@ export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) 
           customClientId: clientId,
           defaultClientIds: getDefaultImgurClientIds(),
         });
+        recordUploadedImage({
+          url: imageUrl,
+          width: uploadAsset.width,
+          height: uploadAsset.height,
+          previewUri: uploadAsset.uri,
+        });
+        void seedUploadedImageDiskCache(uploadAsset.uri, imageUrl);
         onUploaded({
           id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           url: imageUrl,
@@ -279,8 +332,57 @@ export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) 
         setIsUploading(false);
       }
     },
-    [clientId, onUploaded],
+    [clientId, onUploaded, recordUploadedImage],
   );
+
+  const runPickFromGallery = useCallback(
+    async (fromActionSheet: boolean) => {
+      if (uploadingRef.current) return;
+
+      uploadingRef.current = true;
+      try {
+        Keyboard.dismiss();
+        if (fromActionSheet) {
+          await waitForIosActionSheetDismissal();
+        }
+        const picked = await openUploadedImagePicker({ excludedUrls: existingUrls });
+        if (!picked || picked.length === 0) return;
+
+        picked.forEach((record, index) => {
+          onUploaded({
+            id: `img_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`,
+            url: record.url,
+            previewUri: getPreviewUri(record.url),
+          });
+        });
+        toastSuccess(picked.length > 1 ? `已添加 ${picked.length} 张图片` : '已添加图片', {
+          iosIcon: 'photo.badge.checkmark',
+        });
+      } catch (err) {
+        console.warn('[ImgurUpload] Pick from gallery failed:', err);
+        toastError('选择图片失败', err instanceof Error ? err.message : '请重试');
+      } finally {
+        uploadingRef.current = false;
+      }
+    },
+    [existingUrls, getPreviewUri, onUploaded],
+  );
+
+  const promptImgurConfig = useCallback(() => {
+    Alert.alert(
+      '未配置 Imgur Client-ID',
+      '上传图片需要你自己的 Imgur Client-ID，是否现在前往设置？',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '去配置',
+          onPress: () => {
+            router.push('/imgur-config');
+          },
+        },
+      ],
+    );
+  }, []);
 
   const pickAndUpload = useCallback(
     async (source?: ImageUploadSource) => {
@@ -288,44 +390,76 @@ export function useImgurImageUpload({ onUploaded }: UseImgurImageUploadOptions) 
 
       void Haptics.selectionAsync();
 
-      if (!isConfigured) {
-        Alert.alert(
-          '未配置 Imgur Client-ID',
-          '上传图片需要你自己的 Imgur Client-ID，是否现在前往设置？',
-          [
-            { text: '取消', style: 'cancel' },
-            {
-              text: '去配置',
-              onPress: () => {
-                router.push('/imgur-config');
+      if (source) {
+        if (!isConfigured) {
+          promptImgurConfig();
+          return;
+        }
+        await runPickAndUpload(source, false);
+        return;
+      }
+
+      const canPickGallery = allowPickFromGallery;
+      if (!isConfigured && !canPickGallery) {
+        promptImgurConfig();
+        return;
+      }
+
+      if (Platform.OS === 'web' && !canPickGallery) {
+        await runPickAndUpload('library', false);
+        return;
+      }
+
+      const options = [
+        ...(Platform.OS !== 'web'
+          ? [
+              {
+                label: '拍照',
+                onPress: () => {
+                  if (!isConfigured) {
+                    promptImgurConfig();
+                    return;
+                  }
+                  void runPickAndUpload('camera', true);
+                },
               },
-            },
-          ],
-        );
-        return;
-      }
-
-      if (source || Platform.OS === 'web') {
-        await runPickAndUpload(source ?? 'library', false);
-        return;
-      }
-
-      showActionMenu(undefined, undefined, [
-        {
-          label: '拍照',
-          onPress: () => {
-            void runPickAndUpload('camera', true);
-          },
-        },
+            ]
+          : []),
         {
           label: '从相册选择',
           onPress: () => {
+            if (!isConfigured) {
+              promptImgurConfig();
+              return;
+            }
             void runPickAndUpload('library', true);
           },
         },
-      ]);
+        ...(canPickGallery
+          ? [
+              {
+                label:
+                  uploadedGalleryCount > 0
+                    ? `从已上传图库选择（${uploadedGalleryCount}）`
+                    : '从已上传图库选择',
+                onPress: () => {
+                  void runPickFromGallery(true);
+                },
+              },
+            ]
+          : []),
+      ];
+
+      showActionMenu(undefined, undefined, options);
     },
-    [isConfigured, runPickAndUpload],
+    [
+      allowPickFromGallery,
+      isConfigured,
+      promptImgurConfig,
+      runPickAndUpload,
+      runPickFromGallery,
+      uploadedGalleryCount,
+    ],
   );
 
   return {

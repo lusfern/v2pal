@@ -19,6 +19,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import OnboardingCloudStep from '@/components/OnboardingCloudStep';
 import { AmbientBrandGlow, NotificationHeroBadge } from '@/components/OnboardingMotion';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAutoCheckinPreference } from '@/services/autoCheckin';
@@ -77,6 +78,13 @@ const PREVIEW_TOPICS = [
   },
 ] as const;
 
+type OnboardingStep = 'appearance' | 'notifications' | 'icloud';
+
+const ONBOARDING_STEPS: readonly OnboardingStep[] =
+  Platform.OS === 'ios'
+    ? ['appearance', 'icloud', 'notifications']
+    : ['appearance', 'notifications'];
+
 export default function OnboardingScreen() {
   const {
     typography: scaledTypography,
@@ -95,7 +103,10 @@ export default function OnboardingScreen() {
     useAutoCheckinPreference();
   const { preferences: notifyPrefs } = useNotificationPreferences();
 
-  const [step, setStep] = useState<0 | 1>(0);
+  const [stepIndex, setStepIndex] = useState(0);
+  const currentStep = ONBOARDING_STEPS[stepIndex] ?? ONBOARDING_STEPS[0];
+  const isFirstStep = stepIndex === 0;
+  const isLastStep = stepIndex === ONBOARDING_STEPS.length - 1;
   const [bellRingCount, setBellRingCount] = useState(0);
   const [hexInput, setHexInput] = useState(colors.brand.toUpperCase());
   const [isFinishing, setIsFinishing] = useState(false);
@@ -150,20 +161,24 @@ export default function OnboardingScreen() {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (step === 1) {
-        setStep(0);
+      if (stepIndex > 0) {
+        setStepIndex((prev) => Math.max(0, prev - 1));
         scrollRef.current?.scrollTo({ y: 0, animated: false });
         return true;
       }
       return false;
     });
     return () => sub.remove();
-  }, [step]);
+  }, [stepIndex]);
 
-  const goToStep = (next: 0 | 1) => {
-    if (next === step) return;
+  const goToStep = (nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(ONBOARDING_STEPS.length - 1, nextIndex));
+    if (clamped === stepIndex) return;
+    if (currentStep === 'appearance') {
+      flushAccentColor();
+    }
     void Haptics.selectionAsync();
-    setStep(next);
+    setStepIndex(clamped);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -258,7 +273,7 @@ export default function OnboardingScreen() {
               }
         }
       />
-      {step === 1 && Platform.OS !== 'android' ? (
+      {!isFirstStep && Platform.OS !== 'android' ? (
         <HeaderToolbar
           placement="left"
           items={[
@@ -268,7 +283,7 @@ export default function OnboardingScreen() {
               sfIcon: 'chevron.left',
               androidIcon: 'arrow-back',
               accessibilityLabel: '上一步',
-              onPress: () => goToStep(0),
+              onPress: () => goToStep(stepIndex - 1),
             },
           ]}
         />
@@ -294,9 +309,9 @@ export default function OnboardingScreen() {
           <View style={styles.androidSheetHeader}>
             <View style={[styles.androidGrabber, { backgroundColor: colors.divider }]} />
             <View style={styles.androidHeaderRow}>
-              {step === 1 ? (
+              {!isFirstStep ? (
                 <Pressable
-                  onPress={() => goToStep(0)}
+                  onPress={() => goToStep(stepIndex - 1)}
                   accessibilityRole="button"
                   accessibilityLabel="上一步"
                   hitSlop={8}
@@ -331,7 +346,7 @@ export default function OnboardingScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {step === 0 ? (
+          {currentStep === 'appearance' ? (
             <View style={styles.contentColumn}>
               <View style={styles.header}>
                 <Text style={[styles.title, { color: colors.textPrimary }]}>欢迎使用 V2Pal</Text>
@@ -600,7 +615,7 @@ export default function OnboardingScreen() {
                 </View>
               </View>
             </View>
-          ) : (
+          ) : currentStep === 'notifications' ? (
             <View style={styles.contentColumn}>
               <View style={styles.header}>
                 <NotificationHeroBadge
@@ -679,6 +694,8 @@ export default function OnboardingScreen() {
                 ) : null}
               </View>
             </View>
+          ) : (
+            <OnboardingCloudStep brandColor={colors.brand} />
           )}
         </ScrollView>
 
@@ -694,21 +711,21 @@ export default function OnboardingScreen() {
         >
           <View style={[styles.contentColumn, styles.footerActions]}>
             <View style={styles.dotsRow}>
-              {[0, 1].map((idx) => (
+              {ONBOARDING_STEPS.map((item, idx) => (
                 <View
-                  key={idx}
+                  key={item}
                   style={[
                     styles.dot,
-                    step === idx && styles.dotActive,
-                    { backgroundColor: step === idx ? colors.brand : colors.divider },
+                    stepIndex === idx && styles.dotActive,
+                    { backgroundColor: stepIndex === idx ? colors.brand : colors.divider },
                   ]}
                 />
               ))}
             </View>
 
-            {step === 0 ? (
+            {!isLastStep ? (
               <Pressable
-                onPress={() => goToStep(1)}
+                onPress={() => goToStep(stepIndex + 1)}
                 style={({ pressed }) => [
                   styles.primaryButton,
                   { backgroundColor: pressed ? colors.brandPressed : colors.brand },

@@ -74,6 +74,13 @@ export function TabStackLayout() {
           headerBackButtonDisplayMode: 'minimal',
         }}
       />
+      <Stack.Screen
+        name="uploaded-images"
+        options={{
+          title: '已上传图库',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
     </Stack>
   );
 }

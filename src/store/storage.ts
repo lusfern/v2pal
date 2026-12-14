@@ -41,6 +41,7 @@ export const STORAGE_KEYS = {
   SEARCHED_TAB_NODES: 'v2ex_searched_tab_nodes_v1',
   IMAGE_SERVICE: 'v2ex_image_service',
   IMGUR_CLIENT_ID: 'v2ex_imgur_client_id',
+  UPLOADED_IMAGES: 'v2ex_uploaded_images_v1',
   MODERATION: 'v2ex_moderation_v1',
   SYNCED_BLACKLIST: 'v2ex_synced_blacklist_v1',
   BLOCKED_MEMBER_PROFILES: 'v2ex_blocked_member_profiles_v1',
@@ -128,10 +129,10 @@ export async function getPrefItem(key: string): Promise<string | null> {
 export async function setPrefItem(
   key: string,
   value: string,
-  removedTopic?: number,
+  removedKeys?: number | string | readonly string[],
 ): Promise<void> {
   try {
-    await (cloudEvents.write?.([[key, value]], removedTopic) ?? AsyncStorage.setItem(key, value));
+    await (cloudEvents.write?.([[key, value]], removedKeys) ?? AsyncStorage.setItem(key, value));
   } catch {
     // ignore
   }

@@ -99,3 +99,80 @@ test('编辑期间收到推送，保存草稿时保留远端新增和默认标�
     tabField('latest b a d c', 'c', 4).values,
   );
 });
+
+const imgItem = (url, uploadedAt) => ({ url, uploadedAt });
+test('已上传图库按 URL 区分大小写去重，保留最新上传且最多保留 200 张', () => {
+  const a = list(
+    [imgItem('https://i.imgur.com/AbC.png', 20), imgItem('https://i.imgur.com/def.jpg', 10)],
+    20,
+  );
+  const b = list(
+    [imgItem('https://i.imgur.com/abc.png', 30), imgItem('https://i.imgur.com/def.jpg', 25)],
+    30,
+  );
+  const merged = merge(a, b, 'images');
+  assert.deepEqual(values(merged), [
+    imgItem('https://i.imgur.com/abc.png', 30),
+    imgItem('https://i.imgur.com/def.jpg', 25),
+    imgItem('https://i.imgur.com/AbC.png', 20),
+  ]);
+  assert.deepEqual(merge(merged, a, 'images'), merged);
+  assert.deepEqual(merge(b, a, 'images'), merged);
+
+  const many = list(
+    Array.from({ length: 205 }, (_, i) => imgItem(`https://i.imgur.com/img${i}.png`, 100 + i)),
+    400,
+  );
+  assert.equal(values(merge(many, a, 'images')).length, 200);
+});
+
+test('已上传图库单条与批量删除不误删其他设备记录，重新上传可恢复', () => {
+  const base = list(
+    [
+      imgItem('https://i.imgur.com/a.png', 20),
+      imgItem('https://i.imgur.com/b.png', 15),
+      imgItem('https://i.imgur.com/c.png', 10),
+    ],
+    20,
+  );
+  const singleDeleted = list(
+    [imgItem('https://i.imgur.com/b.png', 15)],
+    40,
+    list([imgItem('https://i.imgur.com/a.png', 20), imgItem('https://i.imgur.com/b.png', 15)], 20),
+    'https://i.imgur.com/a.png',
+  );
+  assert.deepEqual(values(merge(base, singleDeleted, 'images')), [
+    imgItem('https://i.imgur.com/b.png', 15),
+    imgItem('https://i.imgur.com/c.png', 10),
+  ]);
+
+  const batchDeleted = list(
+    [],
+    50,
+    base,
+    ['https://i.imgur.com/a.png', 'https://i.imgur.com/b.png'],
+  );
+  assert.deepEqual(values(merge(base, batchDeleted, 'images')), [
+    imgItem('https://i.imgur.com/c.png', 10),
+  ]);
+
+  const reuploaded = list([imgItem('https://i.imgur.com/a.png', 60)], 60);
+  assert.deepEqual(values(merge(batchDeleted, reuploaded, 'images')), [
+    imgItem('https://i.imgur.com/a.png', 60),
+  ]);
+});
+
+test('已上传图库清空后仅合入更晚上传的图片', () => {
+  const oldImages = list(
+    [imgItem('https://i.imgur.com/old1.png', 20), imgItem('https://i.imgur.com/old2.png', 10)],
+    20,
+  );
+  const cleared = list([], 40, oldImages);
+  const mixed = list(
+    [imgItem('https://i.imgur.com/new.png', 50), imgItem('https://i.imgur.com/old1.png', 20)],
+    50,
+  );
+  assert.deepEqual(values(merge(cleared, mixed, 'images')), [
+    imgItem('https://i.imgur.com/new.png', 50),
+  ]);
+});

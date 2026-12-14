@@ -5,6 +5,7 @@ import { resolveTokenConflict, startCloud, useCloudStatus } from '@/services/clo
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
+import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 export function CloudEnabledLabel() {
@@ -54,10 +55,11 @@ export default function CloudStartup() {
     return () => sub.remove();
   }, [accountKey, busy, conflictTag, loginWithToken]);
   const { isLoaded: history } = useBrowsingHistory();
+  const { isLoaded: uploadedImages } = useUploadedImages();
   const { isLoaded: tabs } = useHomeTabs();
   const { isHydrated: theme } = useAppTheme();
   const active = token ? savedTokenAccounts.find((item) => item.token === token) : undefined;
-  const ready = isHydrated && history && tabs && theme;
+  const ready = isHydrated && history && uploadedImages && tabs && theme;
   useEffect(() => {
     if (ready) return startCloud(accountKey, active);
   }, [ready, accountKey, active]);

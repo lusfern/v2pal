@@ -678,7 +678,9 @@ export default function CreateTopicScreen() {
   );
 
   const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    setUploadedImages((prev) => [...prev, image]);
+    setUploadedImages((prev) =>
+      prev.some((item) => item.url === image.url) ? prev : [...prev, image],
+    );
   }, []);
 
   const handleInsertUploadedImage = useCallback(
@@ -727,8 +729,14 @@ export default function CreateTopicScreen() {
     [content, uploadedImages],
   );
 
+  const existingImageUrls = useMemo(
+    () => uploadedImages.map((item) => item.url),
+    [uploadedImages],
+  );
+
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,
+    existingUrls: existingImageUrls,
   });
 
   const handlePickAndUploadImage = useCallback(() => {

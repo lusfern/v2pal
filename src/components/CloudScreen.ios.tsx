@@ -20,19 +20,20 @@ import type { Group } from '@/store/cloudEvents';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 
-const options: [Group, string][] = [
+export const CLOUD_SYNC_OPTIONS: readonly [Group, string][] = [
   ['appearance', '外观与个性化'],
   ['tabs', '首页标签配置'],
+  ['uploadedImages', '已上传图库'],
+  ['draft', '发帖草稿'],
   ['history', '浏览历史'],
   ['nodes', '最近发帖节点'],
-  ['draft', '发帖草稿'],
   ['search', '搜索历史'],
   ['font', '字体大小'],
   ['imgur', '图床 ID（Imgur）'],
   ['token', 'API Token'],
 ];
 
-function changeToggle(key: Group | 'enabled', next: boolean) {
+export function toggleCloudOption(key: Group | 'enabled', next: boolean) {
   if (key === 'token' && next) {
     Alert.alert(
       '同步 API Token？',
@@ -77,7 +78,7 @@ export default function CloudScreen() {
         accessibilityLabel={title}
         value={value}
         disabled={disabled}
-        onValueChange={(next) => changeToggle(key, next)}
+        onValueChange={(next) => toggleCloudOption(key, next)}
         trackColor={{ true: colors.brand, false: colors.surface2 }}
       />
     </View>
@@ -116,7 +117,7 @@ export default function CloudScreen() {
           ) : null}
         </View>
         <Text style={hint}>
-          开启后默认只同步外观与首页标签配置。关闭同步会保留本机和云端数据，并重置同步选项。
+          开启后默认同步外观、首页标签配置、已上传图库与发帖草稿。关闭同步会保留本机和云端数据，并重置同步选项。
         </Text>
         {enabled && pushWarning && (
           <Text style={hint}>暂时无法订阅 iCloud 变更，重新打开 App 时仍会同步。</Text>
@@ -144,7 +145,7 @@ export default function CloudScreen() {
           <>
             <Text style={hint}>同步内容</Text>
             <View style={card}>
-              {options.map(([key, label], i) => (
+              {CLOUD_SYNC_OPTIONS.map(([key, label], i) => (
                 <Fragment key={key}>
                   {i > 0 ? divider : null}
                   {toggle(key, label, groups[key])}
@@ -153,11 +154,11 @@ export default function CloudScreen() {
             </View>
             <Text style={hint}>
               首页标签、最近发帖节点、发帖草稿和搜索历史按 V2EX
-              账号分别同步。浏览历史由各账号共享，删除和清空操作也会同步。Cookie
+              账号分别同步。浏览历史和已上传图库由各账号共享，删除和清空操作也会同步。Cookie
               和屏蔽记录不会上传。
             </Text>
             <Text style={hint}>
-              图床仅同步自定义 Imgur Client-ID。API Token
+              图床仅同步自定义 Imgur Client-ID，已上传图库同步图片链接与上传时间。API Token
               按账号加密同步，在其他设备上需手动确认登录。
             </Text>
             {groups.token && accounts.length > 0 && (
