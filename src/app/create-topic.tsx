@@ -35,9 +35,11 @@ import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import {
+  composeContentWithAttachments,
   formatUploadedImageSnippet,
   insertImageAtSelection,
   removeUploadedImageFromContent,
+  stripDamagedInlineImageToken,
   type UploadedImageItem,
   useImgurImageUpload,
 } from '@/hooks/useImgurImageUpload';
@@ -70,6 +72,7 @@ interface StoredDraft {
   title?: string;
   content?: string;
   node?: Partial<NodeOption>;
+  images?: string[];
 }
 
 interface EditorHistoryState {
@@ -129,18 +132,54 @@ function normalizeDraftNode(node?: Partial<NodeOption> | null): NodeOption | nul
   return { name, title };
 }
 
-function serializeDraft(title: string, content: string, node: NodeOption | null): string {
-  if (title.trim().length === 0 && content.trim().length === 0) return '';
+function sanitizeDraftImageUrls(rawUrls?: readonly unknown[]): string[] {
+  if (!Array.isArray(rawUrls)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of rawUrls) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!/^https?:\/\//i.test(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function draftUrlsToUploadedImages(urls: readonly string[]): UploadedImageItem[] {
+  return urls.map((url, index) => ({
+    id: `draft_img_${index}_${url}`,
+    url,
+    previewUri: url,
+  }));
+}
+
+function serializeDraft(
+  title: string,
+  content: string,
+  node: NodeOption | null,
+  imageUrls: readonly string[] = [],
+): string {
+  const cleanImages = sanitizeDraftImageUrls(imageUrls);
+  if (title.trim().length === 0 && content.trim().length === 0 && cleanImages.length === 0) {
+    return '';
+  }
   const normalizedNode = normalizeDraftNode(node);
-  const payload: StoredDraft = normalizedNode
-    ? { title, content, node: normalizedNode }
-    : { title, content };
+  const payload: StoredDraft = {
+    title,
+    content,
+    ...(normalizedNode ? { node: normalizedNode } : {}),
+    ...(cleanImages.length > 0 ? { images: cleanImages } : {}),
+  };
   return JSON.stringify(payload);
 }
 
-function parseStoredDraft(
-  raw: string | null,
-): { title: string; content: string; node: NodeOption | null } | null {
+function parseStoredDraft(raw: string | null): {
+  title: string;
+  content: string;
+  node: NodeOption | null;
+  images: string[];
+} | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -148,11 +187,19 @@ function parseStoredDraft(
     const candidate = parsed as StoredDraft;
     const savedTitle = typeof candidate.title === 'string' ? candidate.title : '';
     const savedContent = typeof candidate.content === 'string' ? candidate.content : '';
-    if (savedTitle.trim().length === 0 && savedContent.trim().length === 0) return null;
+    const savedImages = sanitizeDraftImageUrls(candidate.images);
+    if (
+      savedTitle.trim().length === 0 &&
+      savedContent.trim().length === 0 &&
+      savedImages.length === 0
+    ) {
+      return null;
+    }
     return {
       title: savedTitle,
       content: savedContent,
       node: normalizeDraftNode(candidate.node),
+      images: savedImages,
     };
   } catch {
     return null;
@@ -194,11 +241,11 @@ export default function CreateTopicScreen() {
   const skipDraftPersistRef = useRef(false);
   const historyRef = useRef<EditorHistoryState>({ entries: [''], index: 0 });
   const lastTypedAtRef = useRef(0);
-  const latestStateRef = useRef({ title, content, selectedNode });
+  const latestStateRef = useRef({ title, content, selectedNode, uploadedImages });
 
   useEffect(() => {
-    latestStateRef.current = { title, content, selectedNode };
-  }, [title, content, selectedNode]);
+    latestStateRef.current = { title, content, selectedNode, uploadedImages };
+  }, [title, content, selectedNode, uploadedImages]);
 
   const syncHistoryFlags = useCallback(() => {
     const { entries, index } = historyRef.current;
@@ -277,10 +324,16 @@ export default function CreateTopicScreen() {
         appliedDraftCloudRevisionRef.current = revisionAtRead;
         const parsed = parseStoredDraft(raw);
         if (parsed) {
-          lastPersistedDraftRef.current = serializeDraft(parsed.title, parsed.content, parsed.node);
+          lastPersistedDraftRef.current = serializeDraft(
+            parsed.title,
+            parsed.content,
+            parsed.node,
+            parsed.images,
+          );
           setTitle(parsed.title);
           setContent(parsed.content);
           setSelectedNode(parsed.node);
+          setUploadedImages(draftUrlsToUploadedImages(parsed.images));
           resetHistory(parsed.content);
           setDraftBannerMode('restored');
         } else {
@@ -320,14 +373,18 @@ export default function CreateTopicScreen() {
       if (!active || skipDraftPersistRef.current || submittingRef.current) return;
       const parsed = parseStoredDraft(raw);
       const incomingCanonical = parsed
-        ? serializeDraft(parsed.title, parsed.content, parsed.node)
+        ? serializeDraft(parsed.title, parsed.content, parsed.node, parsed.images)
         : '';
       if (incomingCanonical === lastPersistedDraftRef.current) return;
 
       const latest = latestStateRef.current;
       if (
-        serializeDraft(latest.title, latest.content, latest.selectedNode) !==
-        lastPersistedDraftRef.current
+        serializeDraft(
+          latest.title,
+          latest.content,
+          latest.selectedNode,
+          latest.uploadedImages.map((item) => item.url),
+        ) !== lastPersistedDraftRef.current
       ) {
         return;
       }
@@ -341,6 +398,7 @@ export default function CreateTopicScreen() {
         setTitle(parsed.title);
         setContent(parsed.content);
         setSelectedNode(parsed.node);
+        setUploadedImages(draftUrlsToUploadedImages(parsed.images));
         resetHistory(parsed.content);
         setDraftBannerMode('synced');
       } else {
@@ -362,7 +420,12 @@ export default function CreateTopicScreen() {
   // Debounced local auto-save of draft
   useEffect(() => {
     if (!hasWebSession || !draftHydratedRef.current || skipDraftPersistRef.current) return;
-    const nextCanonical = serializeDraft(title, content, selectedNode);
+    const nextCanonical = serializeDraft(
+      title,
+      content,
+      selectedNode,
+      uploadedImages.map((item) => item.url),
+    );
     if (nextCanonical === lastPersistedDraftRef.current) return;
 
     const timer = setTimeout(() => {
@@ -379,7 +442,7 @@ export default function CreateTopicScreen() {
         draftDebounceTimerRef.current = null;
       }
     };
-  }, [accountKey, content, hasWebSession, selectedNode, title]);
+  }, [accountKey, content, hasWebSession, selectedNode, title, uploadedImages]);
 
   const saveDraftNow = useCallback(async () => {
     if (draftDebounceTimerRef.current) {
@@ -388,7 +451,12 @@ export default function CreateTopicScreen() {
     }
     if (!hasWebSession || !draftHydratedRef.current || skipDraftPersistRef.current) return;
     const latest = latestStateRef.current;
-    const nextCanonical = serializeDraft(latest.title, latest.content, latest.selectedNode);
+    const nextCanonical = serializeDraft(
+      latest.title,
+      latest.content,
+      latest.selectedNode,
+      latest.uploadedImages.map((item) => item.url),
+    );
     if (nextCanonical === lastPersistedDraftRef.current) return;
     lastPersistedDraftRef.current = nextCanonical;
     await setScopedPrefItem(STORAGE_KEYS.CREATE_TOPIC_DRAFT, accountKey, nextCanonical);
@@ -480,10 +548,22 @@ export default function CreateTopicScreen() {
 
   const handleBodyChange = useCallback(
     (nextText: string) => {
+      const prevContent = latestStateRef.current.content;
+      const urls = latestStateRef.current.uploadedImages.map((item) => item.url);
+      if (urls.length > 0) {
+        const cleaned = stripDamagedInlineImageToken(prevContent, nextText, urls);
+        if (cleaned) {
+          applyEditorMutation({
+            text: cleaned.text,
+            selection: { start: cleaned.cursor, end: cleaned.cursor },
+          });
+          return;
+        }
+      }
       pushHistorySnapshot(nextText, true);
       setContent(nextText);
     },
-    [pushHistorySnapshot],
+    [applyEditorMutation, pushHistorySnapshot],
   );
 
   const handleBodySelectionChange = useCallback((selection: EditorSelection) => {
@@ -597,7 +677,11 @@ export default function CreateTopicScreen() {
     [applyEditorMutation],
   );
 
-  const handleImageUploaded = useCallback(
+  const handleImageUploaded = useCallback((image: UploadedImageItem) => {
+    setUploadedImages((prev) => [...prev, image]);
+  }, []);
+
+  const handleInsertUploadedImage = useCallback(
     (image: UploadedImageItem) => {
       const snippet = formatUploadedImageSnippet(image.url, 'markdown');
       const currentText = latestStateRef.current.content;
@@ -606,36 +690,50 @@ export default function CreateTopicScreen() {
         bodySelectionRef.current,
         snippet,
       );
+      bodyInputRef.current?.focus();
       applyEditorMutation({
         text: nextText,
         selection: { start: nextCursor, end: nextCursor },
       });
-      setUploadedImages((prev) => [...prev, image]);
+      toastSuccess('已插入正文', { message: '发布时不会重复附加' });
     },
     [applyEditorMutation],
   );
 
   const handleRemoveUploadedImage = useCallback(
     (id: string) => {
-      const target = uploadedImages.find((item) => item.id === id);
-      if (target) {
+      const target = latestStateRef.current.uploadedImages.find((item) => item.id === id);
+      if (target && latestStateRef.current.content.includes(target.url)) {
         const nextText = removeUploadedImageFromContent(latestStateRef.current.content, target.url);
         pushHistorySnapshot(nextText, false);
         setContent(nextText);
       }
       setUploadedImages((prev) => prev.filter((item) => item.id !== id));
     },
-    [pushHistorySnapshot, uploadedImages],
+    [pushHistorySnapshot],
   );
 
-  const visibleUploadedImages = useMemo(
-    () => uploadedImages.filter((item) => content.includes(item.url)),
+  const inlineImageUrls = useMemo(
+    () =>
+      new Set(uploadedImages.filter((item) => content.includes(item.url)).map((item) => item.url)),
     [uploadedImages, content],
+  );
+
+  const allImagesInline =
+    uploadedImages.length > 0 && uploadedImages.every((item) => inlineImageUrls.has(item.url));
+
+  const previewContent = useMemo(
+    () => composeContentWithAttachments(content, uploadedImages, 'markdown'),
+    [content, uploadedImages],
   );
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,
   });
+
+  const handlePickAndUploadImage = useCallback(() => {
+    void pickAndUploadImage();
+  }, [pickAndUploadImage]);
 
   const filteredNodes = useMemo<NodeSummary[]>(() => {
     const q = nodeSearch.trim().toLowerCase();
@@ -726,9 +824,10 @@ export default function CreateTopicScreen() {
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
+      const finalContent = composeContentWithAttachments(content, uploadedImages, 'markdown');
       const result = await createTopicMutation.mutateAsync({
         title: trimmedTitle,
-        content,
+        content: finalContent,
         nodeName: targetNode.name,
         syntax: 'markdown',
       });
@@ -858,57 +957,75 @@ export default function CreateTopicScreen() {
       keyboardShouldPersistTaps="handled"
     >
       {/* Editorial Canvas */}
-      <View style={[styles.canvasCard, { backgroundColor: colors.card }]}>
-        <View style={styles.titleRow}>
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="输入主题标题（必填）"
-            placeholderTextColor={colors.textTertiary}
-            maxLength={120}
-            multiline
-            style={[styles.titleInput, { color: colors.textPrimary }]}
-          />
-          {title.length >= 80 ? (
+      <View style={styles.titleRow}>
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder="输入主题标题（必填）"
+          placeholderTextColor={colors.textTertiary}
+          maxLength={120}
+          multiline
+          style={[styles.titleInput, { color: colors.textPrimary }]}
+        />
+        {title.length >= 80 ? (
+          <Text
+            style={[
+              typography.metadata,
+              styles.titleCounter,
+              { color: title.length >= 115 ? colors.alert : colors.textTertiary },
+            ]}
+            allowFontScaling={false}
+          >
+            {title.length}/120
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
+
+      <MarkdownEditor
+        inputRef={bodyInputRef}
+        value={content}
+        onChangeText={handleBodyChange}
+        onSelectionChange={handleBodySelectionChange}
+        onSmartMutation={applyEditorMutation}
+        style={ENABLE_IMAGE_UPLOAD ? styles.bodyEditorWithMedia : undefined}
+      />
+
+      {ENABLE_IMAGE_UPLOAD || uploadedImages.length > 0 ? (
+        <View style={styles.uploadedStripWrap}>
+          {uploadedImages.length > 0 ? (
             <Text
               style={[
                 typography.metadata,
-                styles.titleCounter,
-                { color: title.length >= 115 ? colors.alert : colors.textTertiary },
+                styles.uploadedStripHint,
+                { color: colors.textTertiary },
               ]}
-              allowFontScaling={false}
             >
-              {title.length}/120
+              {allImagesInline
+                ? `附图（${uploadedImages.length}）· 已全部放入正文`
+                : `附图（${uploadedImages.length}）· 默认附在文末`}
             </Text>
           ) : null}
+          <UploadedImageStrip
+            images={uploadedImages}
+            inlineUrls={inlineImageUrls}
+            onInsertInline={handleInsertUploadedImage}
+            onRemove={handleRemoveUploadedImage}
+            onAdd={ENABLE_IMAGE_UPLOAD ? handlePickAndUploadImage : undefined}
+            isAdding={isUploadingImage}
+            addLabel="添加图片"
+            tileSize={96}
+          />
         </View>
-
-        <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
-
-        <MarkdownEditor
-          inputRef={bodyInputRef}
-          value={content}
-          onChangeText={handleBodyChange}
-          onSelectionChange={handleBodySelectionChange}
-          onSmartMutation={applyEditorMutation}
-        />
-
-        {visibleUploadedImages.length > 0 ? (
-          <View style={[styles.uploadedStripWrap, { borderTopColor: colors.divider }]}>
-            <UploadedImageStrip
-              images={visibleUploadedImages}
-              onRemove={handleRemoveUploadedImage}
-            />
-          </View>
-        ) : null}
-      </View>
+      ) : null}
     </ScrollView>
   );
 
   const toolbarElement = (
     <MarkdownToolbar
       onAction={handleFormatAction}
-      onUploadImage={() => void pickAndUploadImage()}
+      onUploadImage={handlePickAndUploadImage}
       isUploadingImage={isUploadingImage}
       showUploadImage={ENABLE_IMAGE_UPLOAD}
       onOpenBase64={() => setEncodeModalOpen(true)}
@@ -921,9 +1038,13 @@ export default function CreateTopicScreen() {
   );
 
   return (
-    <SafeScreen>
+    <SafeScreen style={{ backgroundColor: colors.card }}>
       <Stack.Screen
-        options={{ title: '发布新主题', gestureEnabled: !hasUnsavedDraft && !isPublishing }}
+        options={{
+          title: '发布新主题',
+          gestureEnabled: !hasUnsavedDraft && !isPublishing,
+          contentStyle: { backgroundColor: colors.card },
+        }}
       />
       {Platform.OS === 'ios' ? (
         <HeaderToolbar
@@ -955,180 +1076,190 @@ export default function CreateTopicScreen() {
         ]}
       />
 
-      {/* Fixed Compact Top Utility Bar */}
-      <View
-        style={[
-          styles.utilityBar,
-          { backgroundColor: colors.card, borderBottomColor: colors.divider },
-        ]}
-      >
-        <Pressable
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setNodeSearch('');
-            setNodePickerVisible(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={
-            selectedNode ? `选择节点，当前 ${selectedNode.title}` : '选择发布节点'
-          }
-          style={({ pressed }) => [
-            styles.nodeSelectorPill,
-            selectedNode
-              ? {
-                  backgroundColor: colors.surface2,
-                  borderColor: colors.divider,
-                  opacity: pressed ? 0.72 : 1,
-                }
-              : {
-                  backgroundColor: `${colors.brand}12`,
-                  borderColor: `${colors.brand}45`,
-                  opacity: pressed ? 0.72 : 1,
-                },
+      <View style={[styles.flex, { backgroundColor: colors.card }]}>
+        {/* Fixed Compact Top Utility Bar */}
+        <View
+          style={[
+            styles.utilityBar,
+            { backgroundColor: colors.card, borderBottomColor: colors.divider },
           ]}
         >
-          <Ionicons name="pricetag-outline" size={14} color={colors.brand} />
-          {selectedNode ? (
-            <>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setNodeSearch('');
+              setNodePickerVisible(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              selectedNode ? `选择节点，当前 ${selectedNode.title}` : '选择发布节点'
+            }
+            style={({ pressed }) => [
+              styles.nodeSelectorPill,
+              selectedNode
+                ? {
+                    backgroundColor: colors.surface2,
+                    borderColor: colors.divider,
+                    opacity: pressed ? 0.72 : 1,
+                  }
+                : {
+                    backgroundColor: `${colors.brand}12`,
+                    borderColor: `${colors.brand}45`,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+            ]}
+          >
+            <Ionicons name="pricetag-outline" size={14} color={colors.brand} />
+            {selectedNode ? (
+              <>
+                <Text
+                  style={[
+                    typography.metadata,
+                    styles.nodeSelectorLabel,
+                    { color: colors.textPrimary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {selectedNode.title}
+                </Text>
+                <Text
+                  style={[typography.metadata, { color: colors.textTertiary }]}
+                  numberOfLines={1}
+                >
+                  /{selectedNode.name}
+                </Text>
+              </>
+            ) : (
               <Text
-                style={[
-                  typography.metadata,
-                  styles.nodeSelectorLabel,
-                  { color: colors.textPrimary },
-                ]}
+                style={[typography.metadata, styles.nodeSelectorLabel, { color: colors.brand }]}
                 numberOfLines={1}
               >
-                {selectedNode.title}
+                选择节点
               </Text>
-              <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
-                /{selectedNode.name}
-              </Text>
-            </>
-          ) : (
-            <Text
-              style={[typography.metadata, styles.nodeSelectorLabel, { color: colors.brand }]}
-              numberOfLines={1}
-            >
-              选择节点
-            </Text>
-          )}
-          <Ionicons
-            name="chevron-down"
-            size={13}
-            color={selectedNode ? colors.textTertiary : colors.brand}
-          />
-        </Pressable>
+            )}
+            <Ionicons
+              name="chevron-down"
+              size={13}
+              color={selectedNode ? colors.textTertiary : colors.brand}
+            />
+          </Pressable>
 
-        <View style={styles.utilityRight}>
-          {hasAnyInput ? (
-            <Pressable
-              onPress={handleOpenClearMenu}
-              accessibilityRole="button"
-              accessibilityLabel="清空"
-              style={({ pressed }) => [
-                styles.clearBtn,
-                {
-                  backgroundColor: colors.surface2,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="trash-outline" size={13} color={colors.textSecondary} />
-              <Text
-                style={[styles.clearBtnLabel, { color: colors.textSecondary }]}
-                allowFontScaling={false}
+          <View style={styles.utilityRight}>
+            {hasAnyInput ? (
+              <Pressable
+                onPress={handleOpenClearMenu}
+                accessibilityRole="button"
+                accessibilityLabel="清空"
+                style={({ pressed }) => [
+                  styles.clearBtn,
+                  {
+                    backgroundColor: colors.surface2,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
               >
+                <Ionicons name="trash-outline" size={13} color={colors.textSecondary} />
+                <Text
+                  style={[styles.clearBtnLabel, { color: colors.textSecondary }]}
+                  allowFontScaling={false}
+                >
+                  清空
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <View style={[styles.segmentedTrack, { backgroundColor: colors.surface2 }]}>
+              <Pressable
+                onPress={() => handleSwitchMode('edit')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === 'edit' }}
+                style={[
+                  styles.segmentedBtn,
+                  mode === 'edit' && [styles.segmentedBtnActive, { backgroundColor: colors.card }],
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.segmentedLabel,
+                    { color: mode === 'edit' ? colors.textPrimary : colors.textSecondary },
+                  ]}
+                  allowFontScaling={false}
+                >
+                  编辑
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => handleSwitchMode('preview')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: mode === 'preview' }}
+                style={[
+                  styles.segmentedBtn,
+                  mode === 'preview' && [
+                    styles.segmentedBtnActive,
+                    { backgroundColor: colors.card },
+                  ],
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.segmentedLabel,
+                    { color: mode === 'preview' ? colors.textPrimary : colors.textSecondary },
+                  ]}
+                  allowFontScaling={false}
+                >
+                  预览
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+
+        {/* Restored / Synced Draft Banner */}
+        {draftBannerMode && mode === 'edit' ? (
+          <View
+            style={[
+              styles.draftBanner,
+              { backgroundColor: `${colors.brand}10`, borderBottomColor: colors.divider },
+            ]}
+          >
+            <Ionicons name="document-text-outline" size={14} color={colors.brand} />
+            <Text
+              style={[typography.metadata, styles.draftBannerText, { color: colors.textSecondary }]}
+            >
+              {draftBannerMode === 'synced' ? '已从 iCloud 同步草稿' : '已恢复上次草稿'}
+            </Text>
+            <Pressable hitSlop={8} onPress={handleOpenClearMenu}>
+              <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
                 清空
               </Text>
             </Pressable>
-          ) : null}
-
-          <View style={[styles.segmentedTrack, { backgroundColor: colors.surface2 }]}>
-            <Pressable
-              onPress={() => handleSwitchMode('edit')}
-              accessibilityRole="button"
-              accessibilityState={{ selected: mode === 'edit' }}
-              style={[
-                styles.segmentedBtn,
-                mode === 'edit' && [styles.segmentedBtnActive, { backgroundColor: colors.card }],
-              ]}
-            >
-              <Text
-                style={[
-                  styles.segmentedLabel,
-                  { color: mode === 'edit' ? colors.textPrimary : colors.textSecondary },
-                ]}
-                allowFontScaling={false}
-              >
-                编辑
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => handleSwitchMode('preview')}
-              accessibilityRole="button"
-              accessibilityState={{ selected: mode === 'preview' }}
-              style={[
-                styles.segmentedBtn,
-                mode === 'preview' && [styles.segmentedBtnActive, { backgroundColor: colors.card }],
-              ]}
-            >
-              <Text
-                style={[
-                  styles.segmentedLabel,
-                  { color: mode === 'preview' ? colors.textPrimary : colors.textSecondary },
-                ]}
-                allowFontScaling={false}
-              >
-                预览
-              </Text>
-            </Pressable>
           </View>
-        </View>
-      </View>
+        ) : null}
 
-      {/* Restored / Synced Draft Banner */}
-      {draftBannerMode && mode === 'edit' ? (
-        <View
-          style={[
-            styles.draftBanner,
-            { backgroundColor: `${colors.brand}10`, borderBottomColor: colors.divider },
-          ]}
-        >
-          <Ionicons name="document-text-outline" size={14} color={colors.brand} />
-          <Text
-            style={[typography.metadata, styles.draftBannerText, { color: colors.textSecondary }]}
-          >
-            {draftBannerMode === 'synced' ? '已从 iCloud 同步草稿' : '已恢复上次草稿'}
-          </Text>
-          <Pressable hitSlop={8} onPress={handleOpenClearMenu}>
-            <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
-              清空
-            </Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {mode === 'edit' ? (
-        Platform.OS === 'ios' && Platform.isPad ? (
-          <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={56}>
-            {editScrollBody}
-            {toolbarElement}
-          </KeyboardAvoidingView>
+        {mode === 'edit' ? (
+          Platform.OS === 'ios' && Platform.isPad ? (
+            <KeyboardAvoidingView
+              style={styles.flex}
+              behavior="padding"
+              keyboardVerticalOffset={56}
+            >
+              {editScrollBody}
+              {toolbarElement}
+            </KeyboardAvoidingView>
+          ) : (
+            <View style={styles.flex}>
+              {editScrollBody}
+              {toolbarElement}
+            </View>
+          )
         ) : (
-          <View style={styles.flex}>
-            {editScrollBody}
-            {toolbarElement}
-          </View>
-        )
-      ) : (
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={[
-            styles.previewScrollContent,
-            { paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.lg },
-          ]}
-        >
-          <View style={[styles.previewCard, { backgroundColor: colors.card }]}>
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[
+              styles.previewScrollContent,
+              { paddingBottom: Math.max(insets.bottom, spacing.xl) + spacing.lg },
+            ]}
+          >
             <View style={styles.previewMetaRow}>
               {selectedNode ? (
                 <>
@@ -1174,248 +1305,248 @@ export default function CreateTopicScreen() {
 
             <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
 
-            {content.trim().length > 0 ? (
-              <RichContent content={content} />
+            {previewContent.trim().length > 0 ? (
+              <RichContent content={previewContent} />
             ) : (
               <Text style={[typography.body, { color: colors.textTertiary }]}>
                 暂无正文内容，切换回「编辑」继续编写。
               </Text>
             )}
-          </View>
-        </ScrollView>
-      )}
-
-      <Base64EncodeModal
-        visible={encodeModalOpen}
-        onClose={() => setEncodeModalOpen(false)}
-        onConfirm={handleInsertBase64}
-      />
-
-      <LinkInsertModal
-        visible={linkModalOpen}
-        initialLabel={linkInitialLabel}
-        onClose={() => setLinkModalOpen(false)}
-        onConfirm={handleInsertLink}
-      />
-
-      {/* Full Node Picker Modal */}
-      <Modal
-        visible={nodePickerVisible}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setNodePickerVisible(false)}
-      >
-        <View style={[styles.modalRoot, { backgroundColor: colors.canvas }]}>
-          <View
-            style={[
-              styles.modalHeader,
-              { backgroundColor: colors.card, borderBottomColor: colors.divider },
-            ]}
-          >
-            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>选择发布节点</Text>
-            <Pressable hitSlop={8} onPress={() => setNodePickerVisible(false)}>
-              <Ionicons name="close" size={22} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <View
-            style={[
-              styles.modalSearchWrap,
-              { backgroundColor: colors.card, borderBottomColor: colors.divider },
-            ]}
-          >
-            <View style={[styles.modalSearchBox, { backgroundColor: colors.surface2 }]}>
-              <Ionicons name="search" size={16} color={colors.textTertiary} />
-              <TextInput
-                value={nodeSearch}
-                onChangeText={setNodeSearch}
-                placeholder="搜索节点名称或英文标识..."
-                placeholderTextColor={colors.textTertiary}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={[styles.modalSearchInput, { color: colors.textPrimary }]}
-              />
-            </View>
-          </View>
-
-          <ScrollView keyboardShouldPersistTaps="handled">
-            {!nodeSearch.trim() ? (
-              recentNodes.length > 0 ? (
-                <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
-                  <View style={styles.rowBetween}>
-                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                      最近使用
-                    </Text>
-                    <Pressable hitSlop={8} onPress={handleClearRecentNodes}>
-                      <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                        清空
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <View style={styles.modalRecentPills}>
-                    {recentNodes.map((node) => {
-                      const active = selectedNode?.name === node.name;
-                      return (
-                        <Pressable
-                          key={node.name}
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            handleSelectNode(node);
-                            setNodeSearch('');
-                            setNodePickerVisible(false);
-                          }}
-                          style={[
-                            styles.modalRecentPill,
-                            {
-                              backgroundColor: active ? colors.brand : colors.card,
-                              borderColor: active ? colors.brand : colors.divider,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              typography.nodePill,
-                              { color: active ? '#FFFFFF' : colors.textPrimary },
-                            ]}
-                            allowFontScaling={false}
-                          >
-                            {node.title}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : (
-                <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
-                  <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-                    常用节点
-                  </Text>
-                  <View style={styles.modalRecentPills}>
-                    {QUICK_NODES.map((node) => {
-                      const active = selectedNode?.name === node.name;
-                      return (
-                        <Pressable
-                          key={node.name}
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            handleSelectNode(node);
-                            setNodeSearch('');
-                            setNodePickerVisible(false);
-                          }}
-                          style={[
-                            styles.modalRecentPill,
-                            {
-                              backgroundColor: active ? colors.brand : colors.card,
-                              borderColor: active ? colors.brand : colors.divider,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              typography.nodePill,
-                              { color: active ? '#FFFFFF' : colors.textPrimary },
-                            ]}
-                            allowFontScaling={false}
-                          >
-                            {node.title}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              )
-            ) : null}
-
-            {!nodeSearch.trim() ? (
-              <Text
-                style={[
-                  typography.sectionHeader,
-                  styles.modalAllNodesTitle,
-                  { color: colors.textSecondary },
-                ]}
-              >
-                全部节点
-              </Text>
-            ) : null}
-
-            {filteredNodes.map((node) => {
-              const active = selectedNode?.name === node.name;
-              return (
-                <Pressable
-                  key={node.name}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    handleSelectNode({ name: node.name, title: node.title || node.name });
-                    setNodePickerVisible(false);
-                  }}
-                  style={({ pressed }) => [
-                    styles.modalNodeRow,
-                    {
-                      backgroundColor: pressed ? colors.surface2 : colors.card,
-                      borderBottomColor: colors.divider,
-                    },
-                  ]}
-                >
-                  <View style={styles.flex}>
-                    <Text
-                      style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
-                    >
-                      {node.title || node.name}
-                    </Text>
-                    <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                      /{node.name}
-                    </Text>
-                  </View>
-                  {active ? <Ionicons name="checkmark" size={18} color={colors.brand} /> : null}
-                </Pressable>
-              );
-            })}
           </ScrollView>
-        </View>
-      </Modal>
+        )}
 
-      {isPublishing ? (
-        <View
-          accessibilityViewIsModal
-          accessibilityLabel="正在发布主题"
-          style={[
-            StyleSheet.absoluteFill,
-            styles.submittingOverlay,
-            { backgroundColor: colors.isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.16)' },
-          ]}
+        <Base64EncodeModal
+          visible={encodeModalOpen}
+          onClose={() => setEncodeModalOpen(false)}
+          onConfirm={handleInsertBase64}
+        />
+
+        <LinkInsertModal
+          visible={linkModalOpen}
+          initialLabel={linkInitialLabel}
+          onClose={() => setLinkModalOpen(false)}
+          onConfirm={handleInsertLink}
+        />
+
+        {/* Full Node Picker Modal */}
+        <Modal
+          visible={nodePickerVisible}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setNodePickerVisible(false)}
         >
-          {useLiquidGlass ? (
-            <GlassView
-              glassEffectStyle="regular"
-              colorScheme={colors.isDark ? 'dark' : 'light'}
-              style={styles.submittingHudGlass}
-            >
-              <ActivityIndicator size="small" color={colors.textPrimary} />
-              <Text
-                style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
-              >
-                正在发布主题...
-              </Text>
-            </GlassView>
-          ) : (
+          <View style={[styles.modalRoot, { backgroundColor: colors.canvas }]}>
             <View
               style={[
-                styles.submittingHudCard,
-                { backgroundColor: colors.card, borderColor: colors.divider },
+                styles.modalHeader,
+                { backgroundColor: colors.card, borderBottomColor: colors.divider },
               ]}
             >
-              <ActivityIndicator size="small" color={colors.brand} />
-              <Text
-                style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
-              >
-                正在发布主题...
-              </Text>
+              <Text style={[typography.navTitle, { color: colors.textPrimary }]}>选择发布节点</Text>
+              <Pressable hitSlop={8} onPress={() => setNodePickerVisible(false)}>
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </Pressable>
             </View>
-          )}
-        </View>
-      ) : null}
+
+            <View
+              style={[
+                styles.modalSearchWrap,
+                { backgroundColor: colors.card, borderBottomColor: colors.divider },
+              ]}
+            >
+              <View style={[styles.modalSearchBox, { backgroundColor: colors.surface2 }]}>
+                <Ionicons name="search" size={16} color={colors.textTertiary} />
+                <TextInput
+                  value={nodeSearch}
+                  onChangeText={setNodeSearch}
+                  placeholder="搜索节点名称或英文标识..."
+                  placeholderTextColor={colors.textTertiary}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={[styles.modalSearchInput, { color: colors.textPrimary }]}
+                />
+              </View>
+            </View>
+
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {!nodeSearch.trim() ? (
+                recentNodes.length > 0 ? (
+                  <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
+                    <View style={styles.rowBetween}>
+                      <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                        最近使用
+                      </Text>
+                      <Pressable hitSlop={8} onPress={handleClearRecentNodes}>
+                        <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                          清空
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.modalRecentPills}>
+                      {recentNodes.map((node) => {
+                        const active = selectedNode?.name === node.name;
+                        return (
+                          <Pressable
+                            key={node.name}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              handleSelectNode(node);
+                              setNodeSearch('');
+                              setNodePickerVisible(false);
+                            }}
+                            style={[
+                              styles.modalRecentPill,
+                              {
+                                backgroundColor: active ? colors.brand : colors.card,
+                                borderColor: active ? colors.brand : colors.divider,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                typography.nodePill,
+                                { color: active ? '#FFFFFF' : colors.textPrimary },
+                              ]}
+                              allowFontScaling={false}
+                            >
+                              {node.title}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : (
+                  <View style={[styles.modalRecentSection, { borderBottomColor: colors.divider }]}>
+                    <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                      常用节点
+                    </Text>
+                    <View style={styles.modalRecentPills}>
+                      {QUICK_NODES.map((node) => {
+                        const active = selectedNode?.name === node.name;
+                        return (
+                          <Pressable
+                            key={node.name}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              handleSelectNode(node);
+                              setNodeSearch('');
+                              setNodePickerVisible(false);
+                            }}
+                            style={[
+                              styles.modalRecentPill,
+                              {
+                                backgroundColor: active ? colors.brand : colors.card,
+                                borderColor: active ? colors.brand : colors.divider,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                typography.nodePill,
+                                { color: active ? '#FFFFFF' : colors.textPrimary },
+                              ]}
+                              allowFontScaling={false}
+                            >
+                              {node.title}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )
+              ) : null}
+
+              {!nodeSearch.trim() ? (
+                <Text
+                  style={[
+                    typography.sectionHeader,
+                    styles.modalAllNodesTitle,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  全部节点
+                </Text>
+              ) : null}
+
+              {filteredNodes.map((node) => {
+                const active = selectedNode?.name === node.name;
+                return (
+                  <Pressable
+                    key={node.name}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      handleSelectNode({ name: node.name, title: node.title || node.name });
+                      setNodePickerVisible(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.modalNodeRow,
+                      {
+                        backgroundColor: pressed ? colors.surface2 : colors.card,
+                        borderBottomColor: colors.divider,
+                      },
+                    ]}
+                  >
+                    <View style={styles.flex}>
+                      <Text
+                        style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
+                      >
+                        {node.title || node.name}
+                      </Text>
+                      <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                        /{node.name}
+                      </Text>
+                    </View>
+                    {active ? <Ionicons name="checkmark" size={18} color={colors.brand} /> : null}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </Modal>
+
+        {isPublishing ? (
+          <View
+            accessibilityViewIsModal
+            accessibilityLabel="正在发布主题"
+            style={[
+              StyleSheet.absoluteFill,
+              styles.submittingOverlay,
+              { backgroundColor: colors.isDark ? 'rgba(0, 0, 0, 0.36)' : 'rgba(0, 0, 0, 0.16)' },
+            ]}
+          >
+            {useLiquidGlass ? (
+              <GlassView
+                glassEffectStyle="regular"
+                colorScheme={colors.isDark ? 'dark' : 'light'}
+                style={styles.submittingHudGlass}
+              >
+                <ActivityIndicator size="small" color={colors.textPrimary} />
+                <Text
+                  style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
+                >
+                  正在发布主题...
+                </Text>
+              </GlassView>
+            ) : (
+              <View
+                style={[
+                  styles.submittingHudCard,
+                  { backgroundColor: colors.card, borderColor: colors.divider },
+                ]}
+              >
+                <ActivityIndicator size="small" color={colors.brand} />
+                <Text
+                  style={[typography.body, styles.submittingLabel, { color: colors.textPrimary }]}
+                >
+                  正在发布主题...
+                </Text>
+              </View>
+            )}
+          </View>
+        ) : null}
+      </View>
     </SafeScreen>
   );
 }
@@ -1499,14 +1630,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   editorScrollContent: {
+    flexGrow: 1,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
+    paddingTop: spacing.lg,
     paddingBottom: spacing.xl,
-    gap: spacing.md,
-  },
-  canvasCard: {
-    borderRadius: radius.card,
-    padding: spacing.lg,
     gap: spacing.md,
   },
   titleRow: {
@@ -1524,16 +1651,20 @@ const styles = StyleSheet.create({
   hairlineDivider: {
     height: StyleSheet.hairlineWidth,
   },
+  bodyEditorWithMedia: {
+    minHeight: 160,
+    paddingBottom: spacing.md,
+  },
   uploadedStripWrap: {
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: spacing.xs,
+  },
+  uploadedStripHint: {
+    marginBottom: 2,
   },
   previewScrollContent: {
-    padding: spacing.lg,
-  },
-  previewCard: {
-    borderRadius: radius.card,
-    padding: spacing.lg,
+    flexGrow: 1,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
     gap: spacing.md,
   },
   previewMetaRow: {

@@ -90,6 +90,105 @@ export function removeUploadedImageFromContent(text: string, url: string): strin
   return next;
 }
 
+export function composeContentWithAttachments(
+  text: string,
+  images: readonly Pick<UploadedImageItem, 'url'>[],
+  syntax: 'default' | 'markdown' = 'default',
+): string {
+  const seen = new Set<string>();
+  const pendingSnippets: string[] = [];
+
+  for (const item of images) {
+    const cleanUrl = item.url.trim();
+    if (!cleanUrl || seen.has(cleanUrl)) continue;
+    seen.add(cleanUrl);
+    if (text.includes(cleanUrl)) continue;
+    pendingSnippets.push(formatUploadedImageSnippet(cleanUrl, syntax));
+  }
+
+  if (pendingSnippets.length === 0) {
+    return text;
+  }
+
+  const joined = pendingSnippets.join(syntax === 'markdown' ? '\n\n' : '\n');
+  if (text.trim().length === 0) {
+    return joined;
+  }
+  return `${text.trimEnd()}\n\n${joined}`;
+}
+
+export function stripDamagedInlineImageToken(
+  prevText: string,
+  nextText: string,
+  urls: readonly string[],
+): { text: string; cursor: number } | null {
+  if (urls.length === 0 || nextText.length >= prevText.length || prevText === nextText) {
+    return null;
+  }
+
+  let prefixLen = 0;
+  const minLen = Math.min(prevText.length, nextText.length);
+  while (prefixLen < minLen && prevText[prefixLen] === nextText[prefixLen]) {
+    prefixLen += 1;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = minLen - prefixLen;
+  while (
+    suffixLen < maxSuffix &&
+    prevText[prevText.length - 1 - suffixLen] === nextText[nextText.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+
+  const delStart = prefixLen;
+  const delEnd = prevText.length - suffixLen;
+
+  let removeStart = delStart;
+  let removeEnd = delEnd;
+  let foundDamaged = false;
+
+  for (const rawUrl of urls) {
+    const cleanUrl = rawUrl.trim();
+    if (!cleanUrl) continue;
+    const escaped = escapeRegExp(cleanUrl);
+    const regex = new RegExp(`!\\[[^\\]]*\\]\\(${escaped}\\)|${escaped}`, 'g');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(prevText)) !== null) {
+      const mStart = match.index;
+      const mEnd = mStart + match[0].length;
+      const overlaps = delStart < mEnd && delEnd > mStart;
+      const fullyDeleted = delStart <= mStart && delEnd >= mEnd;
+      if (overlaps && !fullyDeleted) {
+        foundDamaged = true;
+        removeStart = Math.min(removeStart, mStart);
+        removeEnd = Math.max(removeEnd, mEnd);
+      }
+    }
+  }
+
+  if (!foundDamaged) {
+    return null;
+  }
+
+  if (removeStart > 0 && prevText[removeStart - 1] === '\n' && prevText[removeEnd] === '\n') {
+    removeEnd += 1;
+  } else if (removeStart === 0 && prevText[removeEnd] === '\n') {
+    removeEnd += 1;
+  } else if (
+    removeStart > 0 &&
+    prevText[removeStart - 1] === '\n' &&
+    removeEnd === prevText.length
+  ) {
+    removeStart -= 1;
+  }
+
+  return {
+    text: `${prevText.slice(0, removeStart)}${prevText.slice(removeEnd)}`,
+    cursor: removeStart,
+  };
+}
+
 const IOS_ACTION_SHEET_DISMISS_DELAY_MS = 120;
 const IOS_PICKER_DISMISS_DELAY_MS = 420;
 

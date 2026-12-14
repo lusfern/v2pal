@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,9 +23,7 @@ import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import {
-  formatUploadedImageSnippet,
-  insertImageAtSelection,
-  removeUploadedImageFromContent,
+  composeContentWithAttachments,
   type TextSelection,
   type UploadedImageItem,
   useImgurImageUpload,
@@ -70,34 +68,12 @@ export default function AppendTopicScreen() {
   const bodySelectionRef = useRef<TextSelection | null>(null);
 
   const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    const snippet = formatUploadedImageSnippet(image.url, 'markdown');
-    setContent((prev) => {
-      const { nextText, nextCursor } = insertImageAtSelection(
-        prev,
-        bodySelectionRef.current,
-        snippet,
-      );
-      bodySelectionRef.current = { start: nextCursor, end: nextCursor };
-      return nextText;
-    });
     setUploadedImages((prev) => [...prev, image]);
   }, []);
 
-  const handleRemoveUploadedImage = useCallback(
-    (id: string) => {
-      const target = uploadedImages.find((item) => item.id === id);
-      if (target) {
-        setContent((text) => removeUploadedImageFromContent(text, target.url));
-      }
-      setUploadedImages((prev) => prev.filter((item) => item.id !== id));
-    },
-    [uploadedImages],
-  );
-
-  const visibleUploadedImages = useMemo(
-    () => uploadedImages.filter((item) => content.includes(item.url)),
-    [uploadedImages, content],
-  );
+  const handleRemoveUploadedImage = useCallback((id: string) => {
+    setUploadedImages((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,
@@ -106,7 +82,10 @@ export default function AppendTopicScreen() {
   const hasValidTopicId = Number.isInteger(topicId) && topicId > 0;
   const hasUnsavedDraft = content.trim().length > 0 || uploadedImages.length > 0;
   const canSubmit =
-    hasValidTopicId && hasWebSession && content.trim().length > 0 && !appendTopicMutation.isPending;
+    hasValidTopicId &&
+    hasWebSession &&
+    (content.trim().length > 0 || uploadedImages.length > 0) &&
+    !appendTopicMutation.isPending;
 
   const handleClose = () => {
     if (submittingRef.current || appendTopicMutation.isPending) return;
@@ -128,8 +107,9 @@ export default function AppendTopicScreen() {
     if (submittingRef.current || appendTopicMutation.isPending) return;
     submittingRef.current = true;
     try {
+      const finalContent = composeContentWithAttachments(content, uploadedImages, 'markdown');
       await appendTopicMutation.mutateAsync({
-        content,
+        content: finalContent,
         syntax: 'markdown',
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -150,8 +130,8 @@ export default function AppendTopicScreen() {
       Alert.alert('提示', '主题参数无效');
       return;
     }
-    if (!content.trim()) {
-      Alert.alert('提示', '请输入附言内容');
+    if (!content.trim() && uploadedImages.length === 0) {
+      Alert.alert('提示', '请输入附言内容或上传图片');
       return;
     }
     if (!hasWebSession) {
@@ -373,12 +353,9 @@ export default function AppendTopicScreen() {
               style={[styles.bodyInput, { color: colors.textPrimary }]}
             />
 
-            {visibleUploadedImages.length > 0 ? (
+            {uploadedImages.length > 0 ? (
               <View style={[styles.uploadedStripWrap, { borderTopColor: colors.divider }]}>
-                <UploadedImageStrip
-                  images={visibleUploadedImages}
-                  onRemove={handleRemoveUploadedImage}
-                />
+                <UploadedImageStrip images={uploadedImages} onRemove={handleRemoveUploadedImage} />
               </View>
             ) : null}
           </View>

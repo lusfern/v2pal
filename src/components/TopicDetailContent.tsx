@@ -64,9 +64,7 @@ import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import {
-  formatUploadedImageSnippet,
-  insertImageAtSelection,
-  removeUploadedImageFromContent,
+  composeContentWithAttachments,
   type TextSelection,
   type UploadedImageItem,
   useImgurImageUpload,
@@ -228,37 +226,15 @@ export function TopicDetailContent({
   const replySelectionRef = useRef<TextSelection | null>(null);
 
   const handleReplyImageUploaded = useCallback((image: UploadedImageItem) => {
-    const snippet = formatUploadedImageSnippet(image.url, 'default');
-    setReplyText((prev) => {
-      const { nextText, nextCursor } = insertImageAtSelection(
-        prev,
-        replySelectionRef.current,
-        snippet,
-      );
-      replySelectionRef.current = { start: nextCursor, end: nextCursor };
-      return nextText;
-    });
     setReplyImages((prev) => [...prev, image]);
     setTimeout(() => inputRef.current?.focus(), 60);
   }, []);
 
-  const handleRemoveReplyImage = useCallback(
-    (id: string) => {
-      const target = replyImages.find((item) => item.id === id);
-      if (target) {
-        setReplyText((text) => removeUploadedImageFromContent(text, target.url));
-      }
-      setReplyImages((prev) => prev.filter((item) => item.id !== id));
-    },
-    [replyImages],
-  );
+  const handleRemoveReplyImage = useCallback((id: string) => {
+    setReplyImages((prev) => prev.filter((item) => item.id !== id));
+  }, []);
 
-  const visibleReplyImages = useMemo(
-    () => replyImages.filter((item) => replyText.includes(item.url)),
-    [replyImages, replyText],
-  );
-
-  const hasReplyPayload = Boolean(replyText.trim());
+  const hasReplyPayload = Boolean(replyText.trim() || replyImages.length > 0);
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleReplyImageUploaded,
@@ -1087,7 +1063,7 @@ export function TopicDetailContent({
 
   const handleSubmitReply = async () => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
-    const payload = replyText.trim();
+    const payload = composeContentWithAttachments(replyText, replyImages, 'default').trim();
     if (!payload) return;
     if (!hasWebSession) {
       promptWebLoginForAction('发表回复');
@@ -1663,13 +1639,9 @@ export function TopicDetailContent({
           </Text>
         </View>
       ) : null}
-      {visibleReplyImages.length > 0 ? (
+      {replyImages.length > 0 ? (
         <View style={styles.composerAttachmentWrap}>
-          <UploadedImageStrip
-            images={visibleReplyImages}
-            onRemove={handleRemoveReplyImage}
-            compact
-          />
+          <UploadedImageStrip images={replyImages} onRemove={handleRemoveReplyImage} compact />
         </View>
       ) : null}
       <TextInput
