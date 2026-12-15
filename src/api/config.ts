@@ -2,6 +2,12 @@ export const DEFAULT_API_HOST = 'https://www.v2ex.com' as const;
 
 export type ApiHost = typeof DEFAULT_API_HOST;
 
+export const V2PAL_API_HOST = (process.env.EXPO_PUBLIC_V2PAL_HOST ?? '').trim().replace(/\/+$/, '');
+
+export const WEEKLY_HOT_DEFAULT_LIMIT = 20;
+export const WEEKLY_HOT_MAX_LIMIT = 20;
+export const WEEKLY_HOT_MAX_PAGE = 1000;
+
 export const V2EX_TOKEN_SETTINGS_URL = 'https://www.v2ex.com/settings/tokens';
 
 /** 临时功能开关：多账号切换（下版本开启） */

@@ -7,4 +7,5 @@ export * from '@/api/queryKeys';
 export * from '@/api/types';
 export * from '@/api/v1';
 export * from '@/api/v2';
+export * from '@/api/v2pal';
 export * from '@/api/web';

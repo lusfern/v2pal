@@ -8,7 +8,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { onlineManager } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -423,7 +423,6 @@ export function HotTopicsHeader({
   const { colors } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
 
   const { data, dataUpdatedAt, isLoading, isRefetching } = useHotTopicsApi();
   const { getTopicImageUrl } = useImageService();
@@ -504,7 +503,6 @@ export function HotTopicsHeader({
 
   const syncActiveIndex = useCallback((nextIndex: number) => {
     activeIndexRef.current = nextIndex;
-    setActiveIndex(nextIndex);
   }, []);
 
   useEffect(() => {
@@ -588,7 +586,6 @@ export function HotTopicsHeader({
       const nextOffset = snapOffsets[nextIdx] ?? 0;
       lastInteractionAtRef.current = Date.now();
       activeIndexRef.current = nextIdx;
-      setActiveIndex(nextIdx);
       scrollRef.current?.scrollTo({ x: nextOffset, animated: true });
     }, AUTO_SCROLL_TICK_MS);
 
@@ -653,14 +650,17 @@ export function HotTopicsHeader({
       lastInteractionAtRef.current = Date.now();
       activeIndexRef.current = index;
       scrollRef.current?.scrollTo({ x: offset, animated: true });
-      setActiveIndex(index);
     },
     [snapOffsets, scrollRef],
   );
 
+  const handleOpenHotRanking = useCallback(() => {
+    if (isDrawerGestureBlockingTap()) return;
+    void Haptics.selectionAsync();
+    router.push('/hot-ranking');
+  }, []);
+
   const showSkeleton = (isLoading || isRefetching) && hotTopics.length === 0;
-  const safeActiveIndex = hotTopics.length > 0 ? Math.min(activeIndex, hotTopics.length - 1) : 0;
-  const displayIndex = safeActiveIndex + 1;
   const rightFadeGradient = useMemo(
     () =>
       `linear-gradient(to right, ${hexToRgba(colors.card, 0)} 0%, ${hexToRgba(colors.card, 0.14)} 42%, ${hexToRgba(colors.card, 0.46)} 78%, ${hexToRgba(colors.card, 0.72)} 100%)`,
@@ -753,14 +753,21 @@ export function HotTopicsHeader({
             今日热议
           </Text>
         </View>
-        {hotTopics.length > 1 ? (
+        <Pressable
+          onPress={handleOpenHotRanking}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="查看近期热议"
+          style={({ pressed }) => [styles.rankingButton, pressed && styles.rankingButtonPressed]}
+        >
           <Text
-            style={[styles.counterText, { color: colors.textTertiary }]}
+            style={[styles.rankingButtonText, { color: colors.textSecondary }]}
             allowFontScaling={false}
           >
-            {displayIndex} / {hotTopics.length}
+            近期热议
           </Text>
-        ) : null}
+          <Ionicons name="chevron-forward" size={13} color={colors.textTertiary} />
+        </Pressable>
       </View>
 
       <View style={styles.carouselWrap}>
@@ -855,11 +862,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
   },
-  counterText: {
-    fontSize: 12,
+  rankingButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  rankingButtonPressed: {
+    opacity: 0.6,
+  },
+  rankingButtonText: {
+    fontSize: 12.5,
     fontWeight: '500',
     lineHeight: 16,
-    fontVariant: ['tabular-nums'],
   },
   scrollContent: {
     paddingHorizontal: HORIZONTAL_PADDING,

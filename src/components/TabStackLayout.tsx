@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 import React from 'react';
+import { Platform } from 'react-native';
 
 import { useDuo } from '@/hooks/useDuo';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -23,6 +24,23 @@ export function TabStackLayout() {
         options={{
           title: '主题详情',
           headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
+        name="hot-ranking"
+        options={{
+          title: '近期热议',
+          ...(Platform.OS === 'ios'
+            ? {
+                headerBackButtonDisplayMode: 'minimal',
+                headerTransparent: true,
+                headerStyle: { backgroundColor: 'transparent' },
+                headerShadowVisible: false,
+                scrollEdgeEffects: { top: 'hidden' },
+              }
+            : {
+                headerShown: false,
+              }),
         }}
       />
       <Stack.Screen

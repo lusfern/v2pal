@@ -8,6 +8,7 @@ export const v2exKeys = {
   sectionTab: (tabName: string) => [...v2exKeys.feeds(), 'tab', tabName] as const,
   hotApi: () => [...v2exKeys.feeds(), 'hot', 'api'] as const,
   hotWeb: () => [...v2exKeys.feeds(), 'hot', 'web'] as const,
+  hotWeekly: (limit = 20) => [...v2exKeys.feeds(), 'hot', 'weekly', limit] as const,
   nodes: () => [...v2exKeys.all, 'node'] as const,
   allNodes: () => [...v2exKeys.nodes(), 'all'] as const,
   node: (nodeName: string) => [...v2exKeys.nodes(), nodeName] as const,

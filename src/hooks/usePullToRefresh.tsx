@@ -22,6 +22,7 @@ export interface UsePullToRefreshOptions {
   onRefresh: () => void | Promise<unknown>;
   enabled?: boolean;
   minDurationMs?: number;
+  progressViewOffset?: number;
 }
 
 export interface UsePullToRefreshResult {
@@ -35,6 +36,7 @@ export function usePullToRefresh({
   onRefresh,
   enabled = true,
   minDurationMs = DEFAULT_MIN_REFRESH_DURATION_MS,
+  progressViewOffset,
 }: UsePullToRefreshOptions): UsePullToRefreshResult {
   const { colors } = useAppTheme();
   const [refreshing, setRefreshing] = useState(false);
@@ -114,9 +116,10 @@ export function usePullToRefresh({
         tintColor={colors.brand}
         colors={[colors.brand]}
         progressBackgroundColor={colors.card}
+        progressViewOffset={progressViewOffset}
       />
     );
-  }, [colors.brand, colors.card, enabled, handlePullRefresh, refreshing]);
+  }, [colors.brand, colors.card, enabled, handlePullRefresh, progressViewOffset, refreshing]);
 
   return {
     refreshing,

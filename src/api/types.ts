@@ -255,3 +255,24 @@ export interface PaginatedResult<T> {
   replyPreviews?: Record<number, ReplyPreviewData>;
   replyParentFieldName?: string;
 }
+
+export interface WeeklyHotTopic extends TopicSummary {
+  rank: number;
+  imageUrl?: string;
+  imageStatus?: string;
+  firstHotAt?: number;
+  lastHotAt?: number;
+}
+
+export interface WeeklyHotTopicsPage {
+  period: string;
+  windowDays: number;
+  sort: string;
+  since?: string;
+  until?: string;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+  nextPage: number | null;
+  items: WeeklyHotTopic[];
+}

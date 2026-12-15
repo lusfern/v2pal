@@ -19,7 +19,7 @@ import {
   topics,
   type ReadPage,
 } from '@/api/api';
-import { QUERY_STALE_TIME } from '@/api/config';
+import { QUERY_STALE_TIME, WEEKLY_HOT_DEFAULT_LIMIT } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import {
@@ -39,6 +39,7 @@ import type {
   TopicDetail,
   TopicSummary,
 } from '@/api/types';
+import { clampWeeklyHotLimit, v2pal } from '@/api/v2pal';
 import type {
   AppendTopicParams,
   CreateTopicParams,
@@ -95,6 +96,19 @@ export function useHotTopicsWeb(enabled = true) {
   return useQuery({
     ...hotWebOptions(webSession?.username),
     enabled: isHydrated && enabled,
+  });
+}
+
+/** 获取 V2Pal 按周热门榜单（分页无限滚动） */
+export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
+  const safeLimit = clampWeeklyHotLimit(limit);
+  return useInfiniteQuery({
+    queryKey: v2exKeys.hotWeekly(safeLimit),
+    queryFn: ({ pageParam }) => v2pal.hot.weekly(pageParam, safeLimit),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore && lastPage.nextPage !== null ? lastPage.nextPage : undefined,
+    staleTime: QUERY_STALE_TIME.FEED,
   });
 }
 
@@ -604,8 +618,7 @@ export function useCreateReply(topicId: number) {
 
       const activeThreadStyle = pages[0]?.replyThreadStyle;
       const shouldRefreshThreaded =
-        Boolean(parentReplyId) ||
-        (activeThreadStyle !== undefined && activeThreadStyle !== 'off');
+        Boolean(parentReplyId) || (activeThreadStyle !== undefined && activeThreadStyle !== 'off');
 
       if (isAtEnd && prevReplies) {
         const alreadyExists = prevReplies.pages.some((p) =>
