@@ -77,6 +77,7 @@
     "build:ios:preview:local": "npx eas-cli@latest build --profile preview --platform ios --local",
     "build:android:local": "npx eas-cli@latest build --profile production --platform android --local",
     "update:prod": "npx expo export --platform ios --platform android --output-dir dist --clear && npx eas-cli@latest update --channel production --environment production --skip-bundler --input-dir dist",
+    "update:prod:android": "npx expo export --platform android --output-dir dist --clear && npx eas-cli@latest update --channel production --environment production --platform android --skip-bundler --input-dir dist",
     "update:preview": "npx expo export --platform ios --platform android --output-dir dist --clear && npx eas-cli@latest update --channel preview --environment preview --skip-bundler --input-dir dist"
   },
   "private": true
