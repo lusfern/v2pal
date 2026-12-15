@@ -9,11 +9,9 @@ import {
   requestWebImageDataUri,
   requestWebWithMeta,
   V2exApiError,
+  type WebRequestOptions,
 } from '@/api/client';
-import {
-  parseTopicPageAsync,
-  parseWebTopicsAsync,
-} from '@/api/nativeHtmlParser';
+import { parseTopicPageAsync, parseWebTopicsAsync } from '@/api/nativeHtmlParser';
 import {
   parseAppendTopicFormHtml,
   parseBalanceFromHtml,
@@ -57,6 +55,8 @@ import type {
 export interface SigninInfo {
   isRateLimited: boolean;
   formUnavailable: boolean;
+  alreadyLoggedIn?: boolean;
+  alreadyLoggedInUsername?: string;
   captchaDataUri?: string;
   once?: string;
   next: string;
@@ -350,8 +350,7 @@ function assertNotCloudflare(
 function isTwoFactorPage(html: string): boolean {
   return (
     /id=["']otp_code["']/i.test(html) ||
-    /<title>[^<]*(?:两步验证|Two-Factor|Two Factor|2FA)[^<]*<\/title>/i.test(html) ||
-    /action=["'][^"']*\/2fa["']/i.test(html)
+    /<form\b[^>]*\baction=["'][^"']*\/2fa(?:[?"'#]|["'])/i.test(html)
   );
 }
 
@@ -390,6 +389,20 @@ function assertWebLoggedIn(html: string): void {
     throwWebExpired('网页登录态已过期，请重新登录');
   }
   syncWebSessionHealthFromHtml(html);
+}
+
+async function requestSignedInWeb(path: string, options?: WebRequestOptions): Promise<string> {
+  const html = await requestWeb(path, options);
+  if (
+    hasWebSession() &&
+    (!options?.method || options.method === 'GET') &&
+    !isCloudflareChallenge(html) &&
+    !isTwoFactorPage(html) &&
+    isSigninPageHtml(html)
+  ) {
+    return requestWeb(path, options);
+  }
+  return html;
 }
 
 function assertActionOnce(
@@ -473,16 +486,18 @@ export const web = {
      * GET /signin 获取登录表单动态字段名、once 与同会话验证码图片（Data URI）
      * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
      */
-    async signinInfo(): Promise<SigninInfo> {
-      // 未登录或网页会话已过期时先清理可能残留的旧 PB3_SESSION / 跨子域 Cookie，避免与新登录会话冲突引发 CSRF 失效
-      if (!hasWebSession() || isWebSessionExpired()) {
+    async signinInfo(options?: { forceClearSession?: boolean }): Promise<SigninInfo> {
+      const shouldClearExisting =
+        Boolean(options?.forceClearSession) || !hasWebSession() || isWebSessionExpired();
+      // 仅在显式重置、未登录或会话已失效时清理原生 Cookie，避免误进登录页清空有效登录态
+      if (shouldClearExisting) {
         await clearNativeCookies();
       }
 
       let { html, finalOrigin } = await requestWebWithMeta('/signin', {
         method: 'GET',
         refererPath: '/',
-        skipStoredCookie: true,
+        skipStoredCookie: shouldClearExisting,
       });
       assertNotCloudflare(
         html,
@@ -491,8 +506,21 @@ export const web = {
 
       let parsed = parseSigninFormHtml(html);
 
-      // 若原生 Cookie 池中残留旧登录态导致 /signin 重定向到首页，清理后再拉一次干净的登录表单
       if (parsed.alreadyLoggedIn) {
+        if (!shouldClearExisting) {
+          syncWebSessionHealthFromHtml(html);
+          const activeUser = parseWebUserFromHtml(html);
+          return {
+            isRateLimited: false,
+            formUnavailable: false,
+            alreadyLoggedIn: true,
+            alreadyLoggedInUsername: activeUser.username ?? getWebSession()?.username,
+            next: parsed.next,
+            signinHost: finalOrigin,
+          };
+        }
+
+        // 若原生 Cookie 池中残留旧登录态导致 /signin 重定向到首页，清理后再拉一次干净的登录表单
         await clearNativeCookies();
         ({ html, finalOrigin } = await requestWebWithMeta('/signin', {
           method: 'GET',
@@ -862,12 +890,14 @@ export const web = {
     /** GET /?tab=:tab 网页端首页板块主题列表（tech / creative / play / apple / jobs / deals / city / hot / all / r2 / nodes / members） */
     async tab(tab: string): Promise<PaginatedResult<TopicSummary>> {
       const normalizedTab = tab.trim();
-      if (AUTH_REQUIRED_SECTION_TABS.has(normalizedTab) && !hasWebSession()) {
+      const requiresAuth = AUTH_REQUIRED_SECTION_TABS.has(normalizedTab);
+      if (requiresAuth && !hasWebSession()) {
         throw new V2exApiError('查看该板块需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
       }
-      const html = await requestWeb(`/?tab=${encodeURIComponent(normalizedTab)}`);
+      const tabPath = `/?tab=${encodeURIComponent(normalizedTab)}`;
+      const html = requiresAuth ? await requestSignedInWeb(tabPath) : await requestWeb(tabPath);
       assertNotCloudflare(html);
-      if (AUTH_REQUIRED_SECTION_TABS.has(normalizedTab)) {
+      if (requiresAuth) {
         assertWebLoggedIn(html);
       }
       emitWebBlacklistIfPresent(html);
@@ -959,7 +989,7 @@ export const web = {
       nodeName,
       syntax = 'markdown',
     }: CreateTopicParams): Promise<CreateTopicResult> {
-      const writeHtml = await requestWeb(`/new/${encodeURIComponent(nodeName)}`);
+      const writeHtml = await requestSignedInWeb(`/new/${encodeURIComponent(nodeName)}`);
       assertNotCloudflare(writeHtml);
       assertWebLoggedIn(writeHtml);
 
@@ -1005,7 +1035,7 @@ export const web = {
       }
 
       const appendPath = `/append/topic/${topicId}`;
-      const pageHtml = await requestWeb(appendPath, {
+      const pageHtml = await requestSignedInWeb(appendPath, {
         refererPath: `/t/${topicId}`,
       });
       assertNotCloudflare(pageHtml);
@@ -1108,7 +1138,17 @@ export const web = {
       content: string,
       options?: { parentReplyId?: number },
     ): Promise<Reply> {
-      const topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
+      let topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
+      if (
+        hasWebSession() &&
+        !isCloudflareChallenge(topicHtml) &&
+        !isTwoFactorPage(topicHtml) &&
+        (isSigninPageHtml(topicHtml) ||
+          (!isSignedInHtml(topicHtml) && !parseOnceFromHtml(topicHtml)))
+      ) {
+        invalidateTopicPageCache(topicId);
+        topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
+      }
       assertNotCloudflare(topicHtml);
       assertWebLoggedIn(topicHtml);
 
@@ -1193,7 +1233,7 @@ export const web = {
       currentlyCollected: boolean,
       _onceOverride?: string,
     ): Promise<boolean> {
-      const pageHtml = await requestWeb(`/t/${topicId}`);
+      const pageHtml = await requestSignedInWeb(`/t/${topicId}`);
       assertNotCloudflare(pageHtml);
       assertWebLoggedIn(pageHtml);
 
@@ -1247,7 +1287,7 @@ export const web = {
 
     /** POST /thank/topic/:id?once=:once 感谢主题作者 */
     async thank(topicId: number, _onceOverride?: string): Promise<void> {
-      const html = await requestWeb(`/t/${topicId}`);
+      const html = await requestSignedInWeb(`/t/${topicId}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
 
@@ -1268,7 +1308,7 @@ export const web = {
 
     /** POST /thank/reply/:replyId?once=:once 感谢指定回复 */
     async thankReply(topicId: number, replyId: number, _onceOverride?: string): Promise<void> {
-      const html = await requestWeb(`/t/${topicId}`);
+      const html = await requestSignedInWeb(`/t/${topicId}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
 
@@ -1297,7 +1337,7 @@ export const web = {
 
     /** GET /my/topics?p=:page 我收藏的主题 */
     async favoriteTopics(page = 1): Promise<PaginatedResult<TopicSummary>> {
-      const html = await requestWeb(`/my/topics?p=${page}`);
+      const html = await requestSignedInWeb(`/my/topics?p=${page}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
       return parseWebTopicsAsync(html, page);
@@ -1305,7 +1345,7 @@ export const web = {
 
     /** GET /my/nodes 我收藏的节点 */
     async favoriteNodes(): Promise<NodeSummary[]> {
-      const html = await requestWeb('/my/nodes');
+      const html = await requestSignedInWeb('/my/nodes');
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
       return parseMyNodesHtml(html);
@@ -1313,7 +1353,7 @@ export const web = {
 
     /** GET /member/:username 解析当前用户对该成员的关注状态、屏蔽状态与 once */
     async actionState(username: string): Promise<MemberActionState> {
-      const html = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      const html = await requestSignedInWeb(`/member/${encodeURIComponent(username)}`);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
       emitWebBlacklistIfPresent(html);
@@ -1338,13 +1378,13 @@ export const web = {
 
     /** GET / 或 /recent 提取当前账号的 blocked 与 ignored_topics 列表 */
     async blacklist(): Promise<WebBlacklistSnapshot> {
-      const homeHtml = await requestWeb('/');
+      const homeHtml = await requestSignedInWeb('/');
       assertNotCloudflare(homeHtml);
       assertWebLoggedIn(homeHtml);
       let snapshot = emitWebBlacklistIfPresent(homeHtml);
 
       if (!snapshot.hasBlacklistMarker) {
-        const recentHtml = await requestWeb('/recent', { refererPath: '/' });
+        const recentHtml = await requestSignedInWeb('/recent', { refererPath: '/' });
         assertNotCloudflare(recentHtml);
         assertWebLoggedIn(recentHtml);
         snapshot = emitWebBlacklistIfPresent(recentHtml);
@@ -1364,7 +1404,7 @@ export const web = {
 
       if (username) {
         const memberPath = `/member/${encodeURIComponent(username)}`;
-        const pageHtml = await requestWeb(memberPath);
+        const pageHtml = await requestSignedInWeb(memberPath);
         assertNotCloudflare(pageHtml);
         assertWebLoggedIn(pageHtml);
 
@@ -1411,7 +1451,7 @@ export const web = {
       }
 
       if (memberId && memberId > 0) {
-        const homeHtml = await requestWeb('/');
+        const homeHtml = await requestSignedInWeb('/');
         assertNotCloudflare(homeHtml);
         assertWebLoggedIn(homeHtml);
         const once = parseOnceFromHtml(homeHtml);
@@ -1435,7 +1475,7 @@ export const web = {
 
     /** GET /settings/reset/blocked?once=:once 清除 V2EX 账号的全部屏蔽用户 */
     async resetBlocked(): Promise<void> {
-      const homeHtml = await requestWeb('/');
+      const homeHtml = await requestSignedInWeb('/');
       assertNotCloudflare(homeHtml);
       assertWebLoggedIn(homeHtml);
       const once = parseOnceFromHtml(homeHtml);
@@ -1456,7 +1496,7 @@ export const web = {
       currentlyFollowing: boolean,
       memberIdOverride?: number,
     ): Promise<boolean> {
-      const pageHtml = await requestWeb(`/member/${encodeURIComponent(username)}`);
+      const pageHtml = await requestSignedInWeb(`/member/${encodeURIComponent(username)}`);
       assertNotCloudflare(pageHtml);
       assertWebLoggedIn(pageHtml);
 
@@ -1488,7 +1528,7 @@ export const web = {
 
     /** GET / 或 /balance 解析当前账号金/银/铜币余额 */
     async balance(): Promise<BalanceInfo | null> {
-      const homeHtml = await requestWeb('/');
+      const homeHtml = await requestSignedInWeb('/');
       assertNotCloudflare(homeHtml);
       assertWebLoggedIn(homeHtml);
       emitWebBlacklistIfPresent(homeHtml);
@@ -1497,7 +1537,7 @@ export const web = {
         return fromHome;
       }
 
-      const balanceHtml = await requestWeb('/balance');
+      const balanceHtml = await requestSignedInWeb('/balance');
       assertNotCloudflare(balanceHtml);
       assertWebLoggedIn(balanceHtml);
       return parseBalanceFromHtml(balanceHtml);
@@ -1505,7 +1545,7 @@ export const web = {
 
     /** GET /mission/daily 检查当前账号今日签到状态 */
     async checkinStatus(): Promise<DailyCheckinStatus> {
-      const html = await requestWeb('/mission/daily');
+      const html = await requestSignedInWeb('/mission/daily');
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
       return parseDailyMissionHtml(html);
@@ -1518,7 +1558,7 @@ export const web = {
      * 3. GET /balance 解析最新一条「每日登录」奖励铜币数与最新余额
      */
     async checkin(): Promise<DailyCheckinResult> {
-      const missionHtml = await requestWeb('/mission/daily');
+      const missionHtml = await requestSignedInWeb('/mission/daily');
       assertNotCloudflare(missionHtml);
       assertWebLoggedIn(missionHtml);
 
@@ -1575,7 +1615,7 @@ export const web = {
     /** GET /notifications?p=:page */
     async list(page = 1): Promise<PaginatedResult<NotificationItem>> {
       const path = page > 1 ? `/notifications?p=${page}` : '/notifications';
-      const html = await requestWeb(path);
+      const html = await requestSignedInWeb(path);
       if (
         html.includes('cf-browser-verification') ||
         html.includes('challenge-platform') ||
@@ -1593,7 +1633,7 @@ export const web = {
 
     /** POST /delete/notification/:id?once=:once */
     async remove(notificationId: number, _onceOverride?: string): Promise<void> {
-      const html = await requestWeb('/notifications');
+      const html = await requestSignedInWeb('/notifications');
       assertNotCloudflare(html, '网页请求触发了 Cloudflare 验证，请稍后重试或绑定 API Token');
       assertWebLoggedIn(html);
 
@@ -1639,7 +1679,7 @@ export const web = {
     /** GET /go/:nodeName 解析当前用户对该节点的收藏（关注）状态、nodeId 与 once */
     async actionState(nodeName: string): Promise<NodeActionState> {
       const nodePath = `/go/${encodeURIComponent(nodeName)}`;
-      const html = await requestWeb(nodePath);
+      const html = await requestSignedInWeb(nodePath);
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
       emitWebBlacklistIfPresent(html);
@@ -1659,7 +1699,7 @@ export const web = {
       nodeIdOverride?: number,
     ): Promise<boolean> {
       const nodePath = `/go/${encodeURIComponent(nodeName)}`;
-      const pageHtml = await requestWeb(nodePath);
+      const pageHtml = await requestSignedInWeb(nodePath);
       assertNotCloudflare(pageHtml);
       assertWebLoggedIn(pageHtml);
       emitWebBlacklistIfPresent(pageHtml);
@@ -1771,7 +1811,7 @@ export const web = {
   settings: {
     /** GET /settings 解析当前账号的网页楼中楼样式及表单基线 */
     async getReplyThreadStyle(): Promise<ReplyThreadSettingsInfo> {
-      const html = await requestWeb('/settings');
+      const html = await requestSignedInWeb('/settings');
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
 
@@ -1784,7 +1824,7 @@ export const web = {
 
     /** GET + POST /settings 修改楼中楼样式（完整保留表单中其他个人设置） */
     async setReplyThreadStyle(style: ReplyThreadStyle): Promise<ReplyThreadStyle> {
-      const html = await requestWeb('/settings');
+      const html = await requestSignedInWeb('/settings');
       assertNotCloudflare(html);
       assertWebLoggedIn(html);
 

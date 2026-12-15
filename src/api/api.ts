@@ -97,8 +97,8 @@ export const auth = {
   },
 
   /** 获取原生表单登录所需的动态字段与验证码 */
-  signinInfo(): Promise<SigninInfo> {
-    return web.auth.signinInfo();
+  signinInfo(options?: { forceClearSession?: boolean }): Promise<SigninInfo> {
+    return web.auth.signinInfo(options);
   },
 
   /** 账号密码 + 图形验证码直连登录 */

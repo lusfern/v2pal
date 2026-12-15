@@ -17,6 +17,7 @@ import {
   DEFAULT_API_HOST,
   getApiToken,
   getWebSession,
+  isWebSessionExpired,
   members,
   v2exKeys,
   type ApiHost,
@@ -80,11 +81,7 @@ function getRateLimitSnapshot(): RateLimitInfo | null {
 }
 
 export function useRateLimit(): RateLimitInfo | null {
-  return useSyncExternalStore(
-    subscribeRateLimitStore,
-    getRateLimitSnapshot,
-    getRateLimitSnapshot,
-  );
+  return useSyncExternalStore(subscribeRateLimitStore, getRateLimitSnapshot, getRateLimitSnapshot);
 }
 
 interface AuthContextValue {
@@ -332,6 +329,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           webSession: parsedWebSession,
           host: DEFAULT_API_HOST,
         });
+        setWebSessionExpired(isWebSessionExpired());
 
         setToken(savedToken);
         savedTokenAccountsRef.current = parsedAccounts;

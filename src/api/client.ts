@@ -142,6 +142,7 @@ export async function publicRead<T>(
 }
 
 export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
+  const prevWeb = runtimeConfig.webSession;
   if (
     ('token' in next && runtimeConfig.token !== next.token) ||
     ('host' in next && runtimeConfig.host !== next.host)
@@ -150,7 +151,14 @@ export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
   }
   Object.assign(runtimeConfig, next);
   if ('webSession' in next && next.webSessionExpired === undefined) {
-    runtimeConfig.webSessionExpired = false;
+    const nextWeb = next.webSession;
+    const isSameSession =
+      Boolean(prevWeb?.username && nextWeb?.username) &&
+      prevWeb?.username.toLowerCase() === nextWeb?.username.toLowerCase() &&
+      prevWeb?.loggedInAt === nextWeb?.loggedInAt;
+    if (!isSameSession) {
+      runtimeConfig.webSessionExpired = false;
+    }
   }
 }
 
@@ -539,6 +547,7 @@ export async function requestWebWithMeta(
       : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     'User-Agent': WEB_USER_AGENT,
     Referer: `${origin}${options.refererPath ?? path}`,
+    ...NO_STORE_HEADERS,
   };
 
   if (options.includeOrigin || method === 'POST') {
@@ -562,9 +571,7 @@ export async function requestWebWithMeta(
     const entries = Array.isArray(options.formBody)
       ? options.formBody
       : Object.entries(options.formBody);
-    body = entries
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-      .join('&');
+    body = entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   }
 
   let status: number;
@@ -666,6 +673,7 @@ export async function requestWebImageDataUri(
     Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
     'User-Agent': WEB_USER_AGENT,
     Referer: `${origin}${options.refererPath ?? '/signin'}`,
+    ...NO_STORE_HEADERS,
   };
 
   let status: number;

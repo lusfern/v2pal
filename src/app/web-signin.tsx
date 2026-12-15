@@ -246,6 +246,7 @@ export default function SigninScreen() {
   const captchaInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const tokenInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const completedRef = useRef(false);
+  const isMountedRef = useRef(true);
   const visitedSigninFormRef = useRef(false);
   const manualCheckRef = useRef(false);
   const staleSessionPromptedRef = useRef(false);
@@ -300,29 +301,40 @@ export default function SigninScreen() {
 
   const signinUrl = `${host}/signin`;
 
-  const loadSigninInfo = useCallback(async (options?: { keepError?: boolean }) => {
-    if (Platform.OS === 'web') return;
-    const reqId = ++signinInfoReqIdRef.current;
-    setLoadingSigninInfo(true);
-    setSigninInfoError(null);
-    if (!options?.keepError) {
-      setAccountError(null);
-    }
-
-    try {
-      const info = await auth.signinInfo();
-      if (reqId !== signinInfoReqIdRef.current) return;
-      setSigninInfo(info);
-    } catch (err) {
-      if (reqId !== signinInfoReqIdRef.current) return;
-      setSigninInfoError(
-        err instanceof Error ? err.message : '加载登录验证码失败，请重试或使用底部网页登录',
-      );
-    } finally {
-      if (reqId === signinInfoReqIdRef.current) {
-        setLoadingSigninInfo(false);
+  const loadSigninInfo = useCallback(
+    async (options?: { keepError?: boolean; forceClearSession?: boolean }) => {
+      if (Platform.OS === 'web') return;
+      const reqId = ++signinInfoReqIdRef.current;
+      setLoadingSigninInfo(true);
+      setSigninInfoError(null);
+      if (!options?.keepError) {
+        setAccountError(null);
       }
-    }
+
+      try {
+        const info = await auth.signinInfo({
+          forceClearSession: options?.forceClearSession,
+        });
+        if (reqId !== signinInfoReqIdRef.current) return;
+        setSigninInfo(info);
+      } catch (err) {
+        if (reqId !== signinInfoReqIdRef.current) return;
+        setSigninInfoError(
+          err instanceof Error ? err.message : '加载登录验证码失败，请重试或使用底部网页登录',
+        );
+      } finally {
+        if (reqId === signinInfoReqIdRef.current) {
+          setLoadingSigninInfo(false);
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -572,16 +584,48 @@ export default function SigninScreen() {
     completedRef.current = true;
     setCompletingWebView(true);
     try {
+      let resolvedUsername = session.username;
+      let resolvedAvatar = normalizeAvatarUrl(session.avatar);
+      let resolvedOnce = session.once || undefined;
+
+      // iOS WKWebView 通过 WKHTTPCookieStoreObserver 异步同步 HttpOnly Cookie 到 NSHTTPCookieStorage，
+      // 在卸载 WebView 前轮询原生请求确认 Cookie 已同步落盘，避免刚关闭登录页即失效。
+      if (Platform.OS !== 'web') {
+        const expected = session.username.trim().toLowerCase();
+        const retryDelaysMs = [150, 300, 600];
+        for (const delayMs of retryDelaysMs) {
+          if (!isMountedRef.current) return;
+          try {
+            const nativeStatus = await auth.sessionStatus();
+            const nativeUsername = nativeStatus.username?.trim();
+            if (nativeUsername && (!expected || nativeUsername.toLowerCase() === expected)) {
+              resolvedUsername = nativeUsername;
+              resolvedAvatar = normalizeAvatarUrl(nativeStatus.avatar) ?? resolvedAvatar;
+              resolvedOnce = nativeStatus.once || resolvedOnce;
+              break;
+            }
+          } catch {
+            // ignore transient check failures and retry after delay
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+
+      if (!isMountedRef.current) return;
       await loginWithWebSession({
-        username: session.username,
-        avatar: normalizeAvatarUrl(session.avatar),
-        once: session.once || undefined,
+        username: resolvedUsername,
+        avatar: resolvedAvatar,
+        once: resolvedOnce,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.back();
+      if (isMountedRef.current) {
+        router.back();
+      }
     } catch {
       completedRef.current = false;
-      setCompletingWebView(false);
+      if (isMountedRef.current) {
+        setCompletingWebView(false);
+      }
     }
   };
 
@@ -752,6 +796,73 @@ export default function SigninScreen() {
             Web 预览环境受浏览器跨域限制不支持账号直连登录，请切换到上方的「Token 登录」，或在 iOS /
             Android 客户端中使用账号登录。
           </Text>
+        </View>
+      );
+    }
+
+    if (signinInfo?.alreadyLoggedIn && !twoStepOnce) {
+      return (
+        <View style={styles.formWrap}>
+          <ScrollView
+            style={styles.formScroll}
+            contentContainerStyle={styles.formContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View
+              style={[
+                styles.formCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              <Text style={[typography.largeTitle, { color: colors.textPrimary }]}>
+                当前网页会话有效
+              </Text>
+              <Text style={[typography.body, { color: colors.textSecondary }]}>
+                {`账号「${signinInfo.alreadyLoggedInUsername || '当前账号'}」已处于网页登录状态，无需重新登录。`}
+              </Text>
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.back();
+                }}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  {
+                    backgroundColor: pressed ? colors.brandPressed : colors.brand,
+                  },
+                ]}
+              >
+                <Text style={[typography.button, { color: '#FFFFFF' }]}>返回</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  void loadSigninInfo({ forceClearSession: true });
+                }}
+                disabled={loadingSigninInfo}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  {
+                    borderColor: colors.divider,
+                    opacity: pressed || loadingSigninInfo ? 0.65 : 1,
+                  },
+                ]}
+              >
+                {loadingSigninInfo ? (
+                  <ActivityIndicator size="small" color={colors.textSecondary} />
+                ) : (
+                  <Text style={[typography.button, { color: colors.textSecondary }]}>
+                    退出当前会话并切换账号
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+
+            {renderWebSigninButton()}
+          </ScrollView>
+          {legalFooter}
         </View>
       );
     }

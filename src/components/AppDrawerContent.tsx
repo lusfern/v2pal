@@ -7,7 +7,7 @@ import {
   getDrawerStatusFromState,
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +17,7 @@ import {
   useDailyCheckin,
   useDailyCheckinStatus,
   useMyBalance,
+  V2exApiError,
 } from '@/api';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
@@ -48,10 +49,19 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const checkinMutation = useDailyCheckin();
   const { items: uploadedGalleryItems } = useUploadedImages();
   const [isRechecking, setIsRechecking] = useState(false);
+  const prevDrawerOpenRef = useRef(false);
   const insets = useSafeAreaInsets();
 
-  const isCheckedIn = Boolean(hasWebSession && checkinStatus?.checkedIn);
+  const isCheckedIn = Boolean(hasWebSession && !webSessionExpired && checkinStatus?.checkedIn);
   const isCheckinBusy = checkinMutation.isPending || isRechecking;
+
+  useEffect(() => {
+    const wasOpen = prevDrawerOpenRef.current;
+    prevDrawerOpenRef.current = isDrawerOpen;
+    if (isDrawerOpen && !wasOpen && hasWebSession && webSessionExpired) {
+      void refetchCheckinStatus();
+    }
+  }, [isDrawerOpen, hasWebSession, webSessionExpired, refetchCheckinStatus]);
 
   useEffect(() => {
     if (!hasWebSession || !checkinStatus) return;
@@ -117,25 +127,65 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     }
   };
 
+  const showExpiredReloginAlert = () => {
+    Alert.alert('网页登录已过期', '当前 V2EX 网页会话已失效，是否前往重新登录以继续签到？', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '重新登录',
+        onPress: () =>
+          closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })),
+      },
+    ]);
+  };
+
   const handleCheckin = async () => {
     if (isCheckinBusy) return;
     void Haptics.selectionAsync();
 
-    if (!hasWebSession || webSessionExpired) {
-      Alert.alert(
-        webSessionExpired ? '网页登录已过期' : '需要网页登录',
-        webSessionExpired
-          ? '当前 V2EX 网页会话已失效，是否前往重新登录以继续签到？'
-          : '每日签到依赖 V2EX 网页会话，是否前往完成网页登录？',
-        [
-          { text: '取消', style: 'cancel' },
-          {
-            text: webSessionExpired ? '重新登录' : '前往登录',
-            onPress: () =>
-              closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })),
-          },
-        ],
-      );
+    if (!hasWebSession) {
+      Alert.alert('需要网页登录', '每日签到依赖 V2EX 网页会话，是否前往完成网页登录？', [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '前往登录',
+          onPress: () =>
+            closeAndRun(() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })),
+        },
+      ]);
+      return;
+    }
+
+    if (webSessionExpired) {
+      setIsRechecking(true);
+      try {
+        const refreshed = await refetchCheckinStatus();
+        if (refreshed.data) {
+          if (!refreshed.data.checkedIn) {
+            setIsRechecking(false);
+            await performCheckin();
+            return;
+          }
+          const streakDays = refreshed.data.streakDays ?? checkinStatus?.streakDays;
+          toastInfo(
+            '今日已签到',
+            streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取',
+          );
+          return;
+        }
+        if (refreshed.error instanceof V2exApiError && refreshed.error.code !== 'UNAUTHORIZED') {
+          toastError('签到失败', refreshed.error.message);
+          return;
+        }
+        if (refreshed.error && !(refreshed.error instanceof V2exApiError)) {
+          toastError(
+            '签到失败',
+            refreshed.error instanceof Error ? refreshed.error.message : '请稍后重试',
+          );
+          return;
+        }
+        showExpiredReloginAlert();
+      } finally {
+        setIsRechecking(false);
+      }
       return;
     }
 
@@ -211,12 +261,26 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                     {member?.username ?? '已登录'}
                   </Text>
                   {member?.isPro ? <ProBadge /> : null}
-                  <View style={[styles.modeBadge, { backgroundColor: colors.surface2 }]}>
+                  <View
+                    style={[
+                      styles.modeBadge,
+                      {
+                        backgroundColor: webSessionExpired ? `${colors.alert}18` : colors.surface2,
+                      },
+                    ]}
+                  >
                     <Text
-                      style={[styles.modeBadgeText, { color: colors.textSecondary }]}
+                      style={[
+                        styles.modeBadgeText,
+                        { color: webSessionExpired ? colors.alert : colors.textSecondary },
+                      ]}
                       allowFontScaling={false}
                     >
-                      {AUTH_MODE_BADGE[authMode]}
+                      {webSessionExpired
+                        ? authMode === 'hybrid'
+                          ? '网页已过期 + Token'
+                          : '会话已过期'
+                        : AUTH_MODE_BADGE[authMode]}
                     </Text>
                   </View>
                 </View>
