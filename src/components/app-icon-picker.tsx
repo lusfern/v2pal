@@ -26,10 +26,14 @@ interface AppIconAsset {
 
 // Names must match the alternate icons declared in app.json; null restores the primary icon (dark-1).
 const ALL_APP_ICONS: readonly AppIconAsset[] = [
-  { name: null, label: '深色 1（默认）', source: require('@/assets/app-icons/dark-1.png') },
-  { name: 'Dark2', label: '深色 2', source: require('@/assets/app-icons/dark-2.png') },
-  { name: 'Light1', label: '浅色 1', source: require('@/assets/app-icons/light-1.png') },
-  { name: 'Light2', label: '浅色 2', source: require('@/assets/app-icons/light-2.png') },
+  {
+    name: null,
+    label: '深色 1（默认）',
+    source: require('@/assets/app-icons/previews/dark-1.webp'),
+  },
+  { name: 'Dark2', label: '深色 2', source: require('@/assets/app-icons/previews/dark-2.webp') },
+  { name: 'Light1', label: '浅色 1', source: require('@/assets/app-icons/previews/light-1.webp') },
+  { name: 'Light2', label: '浅色 2', source: require('@/assets/app-icons/previews/light-2.webp') },
 ];
 
 export function AppIconPicker() {
