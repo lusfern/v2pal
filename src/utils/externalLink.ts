@@ -1,5 +1,5 @@
 import * as WebBrowser from 'expo-web-browser';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 export type ExternalLinkMode = 'in_app' | 'external';
 
@@ -45,7 +45,11 @@ export async function openExternalUrl(url: string): Promise<void> {
   }
 
   try {
-    await WebBrowser.openBrowserAsync(safeUrl);
+    if (Platform.OS === 'android') {
+      await WebBrowser.openBrowserAsync(safeUrl, { createTask: false });
+    } else {
+      await WebBrowser.openBrowserAsync(safeUrl);
+    }
   } catch {
     // Ignore browser launch failures for malformed or cancelled requests
   }
