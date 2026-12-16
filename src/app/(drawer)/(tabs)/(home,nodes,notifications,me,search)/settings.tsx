@@ -38,7 +38,6 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 import { formatDate } from '@/utils/format';
-import { SUPPORT_FORM_URL } from '@/utils/moderationActions';
 import { formatBytes, getLastStorageBreakdown, inspectAppStorageAsync } from '@/utils/storageCache';
 import { toastError, toastSuccess } from '@/utils/toast';
 import { getNodeTopicsWidgetDefaultNode } from '@/widgets';
@@ -57,12 +56,6 @@ const ABOUT_LINKS = [
         } as const,
       ]
     : []),
-  {
-    title: '反馈与举报',
-    icon: 'chatbox-ellipses-outline',
-    source: '在线表单',
-    url: SUPPORT_FORM_URL,
-  },
 ] as const;
 
 const AUTH_MODE_LABEL = {
