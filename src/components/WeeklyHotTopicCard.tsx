@@ -142,15 +142,6 @@ export function WeeklyHotTopicCard({
 
   const metaRow = (
     <View style={styles.metaRow}>
-      <Text
-        style={[compactMetaStyle, styles.mutedRankText, { color: colors.textTertiary }]}
-        allowFontScaling={false}
-      >
-        #{topic.rank}
-      </Text>
-      <Text style={[styles.dot, { color: colors.textTertiary }]} allowFontScaling={false}>
-        ·
-      </Text>
       {authorTrigger}
       {timestampNode}
       <View style={styles.spacer} />
@@ -280,10 +271,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-  },
-  mutedRankText: {
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
   },
   textCardPadding: {
     padding: 12,
