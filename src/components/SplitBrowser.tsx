@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { SafeScreen } from '@/components/SafeScreen';
 import { SplitDetailPlaceholder } from '@/components/SplitDetailPlaceholder';
+import { useHeaderlessScreenOptions } from '@/hooks/useHeaderlessScreenOptions';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 export interface SplitBrowserProps {
@@ -16,9 +17,10 @@ export interface SplitBrowserProps {
 
 export function SplitBrowser({ tab, split, primaryWidth, primary, children }: SplitBrowserProps) {
   const { colors } = useAppTheme();
+  const screenOptions = useHeaderlessScreenOptions(tab === 'home' ? '首页' : '节点');
   return (
     <SafeScreen includeTop fullWidth={split} style={{ backgroundColor: colors.card }}>
-      <Stack.Screen options={{ title: tab === 'home' ? '首页' : '节点', headerShown: false }} />
+      <Stack.Screen options={screenOptions} />
       <View style={[styles.row, { backgroundColor: colors.canvas }]}>
         <View
           style={

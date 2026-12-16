@@ -26,6 +26,7 @@ import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
+import { useHeaderlessScreenOptions } from '@/hooks/useHeaderlessScreenOptions';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -64,6 +65,7 @@ export function HomeFeedContent({
   onReselectHome,
 }: HomeFeedContentProps) {
   const isSplitPrimary = mode === 'split-primary';
+  const screenOptions = useHeaderlessScreenOptions('首页', !isSplitPrimary);
   const { colors, typography, showHotTopics, viewMode } = useAppTheme();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
@@ -357,12 +359,7 @@ export function HomeFeedContent({
 
   return (
     <SafeScreen ignoreRightInset={extendHotTopicsRight}>
-      <Stack.Screen
-        options={{
-          title: '首页',
-          headerShown: false,
-        }}
-      />
+      <Stack.Screen options={screenOptions} />
       <View style={{ height: insets.top, backgroundColor: colors.card }} />
       {feedBody}
     </SafeScreen>
