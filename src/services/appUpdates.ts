@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
  * 请勿为热更新修改 `app.json` 中的 `version`（`runtimeVersion.policy` 为 `appVersion`）；
  * 每次在同一原生版本下发 EAS Update 时递增此处数字，发新原生大版本时可重置为空字符串 `''`。
  */
-export const OTA_REVISION = '2';
+export const OTA_REVISION = '';
 
 /** 前台切回时静默检查热更新的最小冷却时间：30 分钟 */
 export const OTA_FOREGROUND_CHECK_COOLDOWN_MS = 30 * 60 * 1000;

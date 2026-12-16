@@ -2,7 +2,7 @@
   "expo": {
     "name": "V2Pal",
     "slug": "v2pal",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -19,7 +19,7 @@
     "ios": {
       "icon": "./assets/app-icons/dark-1.png",
       "bundleIdentifier": "com.lusitong.v2pal",
-      "buildNumber": "19",
+      "buildNumber": "22",
       "supportsTablet": true,
       "entitlements": {
         "com.apple.developer.icloud-container-identifiers": [
@@ -59,7 +59,7 @@
       }
     },
     "android": {
-      "versionCode": 16,
+      "versionCode": 19,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/app-icons/android/dark-1-foreground.png"
