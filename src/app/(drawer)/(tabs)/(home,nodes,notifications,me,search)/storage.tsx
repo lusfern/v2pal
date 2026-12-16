@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -62,7 +63,7 @@ export default function StorageScreen() {
     }
   }, [queryClient]);
 
-  const { refreshControl } = usePullToRefresh({
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: reloadStats,
   });
 
@@ -490,6 +491,7 @@ export default function StorageScreen() {
           </Pressable>
         </View>
       </ScrollView>
+      <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} />
     </SafeScreen>
   );
 }

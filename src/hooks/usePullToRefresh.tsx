@@ -3,6 +3,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactEle
 import { Platform, RefreshControl, type RefreshControlProps } from 'react-native';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
+import {
+  buildRefreshFeedback,
+  didRefreshSucceed,
+  extractRefreshItemIds,
+  type RefreshFeedbackState,
+  type RefreshItemKey,
+} from '@/utils/refreshResult';
 
 const DEFAULT_MIN_REFRESH_DURATION_MS = 350;
 
@@ -20,9 +27,11 @@ export function triggerRefreshStartHaptic(): void {
 
 export interface UsePullToRefreshOptions {
   onRefresh: () => void | Promise<unknown>;
+  getItemIds?: () => readonly RefreshItemKey[] | null | undefined;
   enabled?: boolean;
   minDurationMs?: number;
   progressViewOffset?: number;
+  successMessage?: string | false;
 }
 
 export interface UsePullToRefreshResult {
@@ -30,25 +39,36 @@ export interface UsePullToRefreshResult {
   onRefresh: () => void;
   triggerRefresh: () => void;
   refreshControl: ReactElement<RefreshControlProps> | undefined;
+  feedback: RefreshFeedbackState | null;
+  clearFeedback: (id?: number) => void;
 }
 
 export function usePullToRefresh({
   onRefresh,
+  getItemIds,
   enabled = true,
   minDurationMs = DEFAULT_MIN_REFRESH_DURATION_MS,
   progressViewOffset,
+  successMessage = '已更新',
 }: UsePullToRefreshOptions): UsePullToRefreshResult {
   const { colors } = useAppTheme();
   const [refreshing, setRefreshing] = useState(false);
+  const [feedback, setFeedback] = useState<RefreshFeedbackState | null>(null);
 
   const onRefreshRef = useRef(onRefresh);
+  const getItemIdsRef = useRef(getItemIds);
   const mountedRef = useRef(true);
   const refreshingRef = useRef(false);
+  const feedbackIdRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     onRefreshRef.current = onRefresh;
   }, [onRefresh]);
+
+  useEffect(() => {
+    getItemIdsRef.current = getItemIds;
+  }, [getItemIds]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -73,10 +93,18 @@ export function usePullToRefresh({
       }
 
       const startedAt = Date.now();
+      const beforeIds = getItemIdsRef.current?.();
+      let succeeded = false;
+      let nextFeedback: { message: string; tone: 'updated' | 'upToDate' } | null = null;
 
       void (async () => {
         try {
-          await onRefreshRef.current();
+          const result = await onRefreshRef.current();
+          succeeded = didRefreshSucceed(result);
+          if (succeeded && successMessage !== false) {
+            const afterIds = extractRefreshItemIds(result);
+            nextFeedback = buildRefreshFeedback(beforeIds, afterIds, successMessage);
+          }
         } catch {
           // Query hooks surface their own error states.
         } finally {
@@ -92,12 +120,26 @@ export function usePullToRefresh({
           refreshingRef.current = false;
           if (mountedRef.current) {
             setRefreshing(false);
+            if (succeeded && successMessage !== false && nextFeedback) {
+              if (Platform.OS === 'ios') {
+                void Haptics.selectionAsync().catch(() => {});
+              }
+              feedbackIdRef.current += 1;
+              setFeedback({
+                id: feedbackIdRef.current,
+                ...nextFeedback,
+              });
+            }
           }
         }
       })();
     },
-    [enabled, minDurationMs],
+    [enabled, minDurationMs, successMessage],
   );
+
+  const clearFeedback = useCallback((id?: number) => {
+    setFeedback((curr) => (curr && (id === undefined || curr.id === id) ? null : curr));
+  }, []);
 
   const handlePullRefresh = useCallback(() => {
     runRefresh(true);
@@ -126,5 +168,7 @@ export function usePullToRefresh({
     onRefresh: handlePullRefresh,
     triggerRefresh,
     refreshControl,
+    feedback,
+    clearFeedback,
   };
 }

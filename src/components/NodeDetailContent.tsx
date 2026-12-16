@@ -17,6 +17,7 @@ import {
 import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
@@ -28,6 +29,7 @@ import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 import { toastError, toastSuccess } from '@/utils/toast';
 import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets';
 
@@ -156,14 +158,16 @@ export function NodeDetailContent({
     toggleFavoriteMutation,
   ]);
 
-  const { refreshControl } = usePullToRefresh({
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
       const tasks: Promise<unknown>[] = [refetchNode(), refetch()];
       if (hasWebSession) {
         tasks.push(refetchActionState());
       }
-      await Promise.allSettled(tasks);
+      const [, topicsResult] = await Promise.allSettled(tasks);
+      return topicsResult;
     },
+    getItemIds: () => extractQueryDataIds(data),
   });
 
   const handleOpenTopic = useOpenTopic(
@@ -220,63 +224,66 @@ export function NodeDetailContent({
   const showTopicsSkeleton = (Boolean(nodeName) && (isPending || isLoading)) || isRefetching;
 
   const listBody = (
-    <LegendList
-      ref={listRef}
-      data={topics}
-      extraData={selectedTopicId}
-      keyExtractor={(item) => String(item.id)}
-      estimatedItemSize={120}
-      recycleItems
-      contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
-      ListHeaderComponent={headerComponent}
-      contentContainerStyle={
-        viewMode === 'card' ? styles.cardListContent : styles.classicListContent
-      }
-      refreshControl={refreshControl}
-      renderItem={({ item }) => (
-        <TopicCard
-          topic={item}
-          selected={selectedTopicId === item.id}
-          onPress={handleOpenTopic}
-          onPressMember={handleOpenMember}
-        />
-      )}
-      onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
-          void fetchNextPage({ cancelRefetch: false });
+    <View style={styles.container}>
+      <LegendList
+        ref={listRef}
+        data={topics}
+        extraData={selectedTopicId}
+        keyExtractor={(item) => String(item.id)}
+        estimatedItemSize={120}
+        recycleItems
+        contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
+        ListHeaderComponent={headerComponent}
+        contentContainerStyle={
+          viewMode === 'card' ? styles.cardListContent : styles.classicListContent
         }
-      }}
-      onEndReachedThreshold={1.2}
-      ListEmptyComponent={
-        showTopicsSkeleton ? (
-          <TopicListSkeleton
-            count={6}
-            style={viewMode === 'card' && !headerComponent ? styles.skeletonTopPad : undefined}
+        refreshControl={refreshControl}
+        renderItem={({ item }) => (
+          <TopicCard
+            topic={item}
+            selected={selectedTopicId === item.id}
+            onPress={handleOpenTopic}
+            onPressMember={handleOpenMember}
           />
-        ) : error ? (
-          <EmptyState
-            icon="cloud-offline-outline"
-            title="加载节点失败"
-            description={error instanceof Error ? error.message : '请稍后重试'}
-            actionLabel="重试"
+        )}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+            void fetchNextPage({ cancelRefetch: false });
+          }
+        }}
+        onEndReachedThreshold={1.2}
+        ListEmptyComponent={
+          showTopicsSkeleton ? (
+            <TopicListSkeleton
+              count={6}
+              style={viewMode === 'card' && !headerComponent ? styles.skeletonTopPad : undefined}
+            />
+          ) : error ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title="加载节点失败"
+              description={error instanceof Error ? error.message : '请稍后重试'}
+              actionLabel="重试"
+              onAction={() => void refetch()}
+            />
+          ) : (
+            <EmptyState icon="albums-outline" title="该节点暂无主题" />
+          )
+        }
+        ListFooterComponent={
+          <ListFooter
+            isLoadingMore={isFetchingNextPage}
+            hasMore={Boolean(hasNextPage) && !error}
+            hasItems={topics.length > 0}
+            loadingComponent={<TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />}
+            actionLabel={error ? '加载失败，点击刷新' : undefined}
             onAction={() => void refetch()}
+            endLabel="已加载全部主题"
           />
-        ) : (
-          <EmptyState icon="albums-outline" title="该节点暂无主题" />
-        )
-      }
-      ListFooterComponent={
-        <ListFooter
-          isLoadingMore={isFetchingNextPage}
-          hasMore={Boolean(hasNextPage) && !error}
-          hasItems={topics.length > 0}
-          loadingComponent={<TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />}
-          actionLabel={error ? '加载失败，点击刷新' : undefined}
-          onAction={() => void refetch()}
-          endLabel="已加载全部主题"
-        />
-      }
-    />
+        }
+      />
+      <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} />
+    </View>
   );
 
   if (embedded) {

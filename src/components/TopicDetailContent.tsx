@@ -50,6 +50,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import {
   ReplyComposer,
   type ReplyComposerHandle,
@@ -81,6 +82,7 @@ import {
   showReportReasonSheet,
 } from '@/utils/moderationActions';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 import { buildNestedGroupsLayout, getReplyThreadStyleMeta } from '@/utils/replyThreadMeta';
@@ -294,14 +296,16 @@ export function TopicDetailContent({
   const thankTopicMutation = useThankTopic(topicId);
   const thankReplyMutation = useThankReply(topicId);
 
-  const { refreshControl } = usePullToRefresh({
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
       const tasks: Promise<unknown>[] = [refetchTopic(), refetchReplies()];
       if (hasWebSession) {
         tasks.push(refetchActionState());
       }
-      await Promise.allSettled(tasks);
+      const [topicResult, repliesResult] = await Promise.allSettled(tasks);
+      return [topicResult, repliesResult];
     },
+    getItemIds: () => extractQueryDataIds(repliesData),
   });
 
   const isHiddenTopic = topicId > 0 && isTopicHidden(topicId);
@@ -1991,6 +1995,13 @@ export function TopicDetailContent({
           )}
         </View>
       ) : null}
+      <RefreshFeedbackPill
+        feedback={feedback}
+        onHidden={clearFeedback}
+        topOffset={
+          useFrostedIosHeader ? insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + spacing.sm : spacing.sm
+        }
+      />
       <ReplyPreviewModal
         visible={Boolean(previewChipTarget)}
         reply={previewChipTarget ? repliesById.get(previewChipTarget.replyId) : undefined}

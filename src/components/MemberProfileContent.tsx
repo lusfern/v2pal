@@ -29,6 +29,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { MemberReplyRow } from '@/components/MemberReplyRow';
 import { ProBadge } from '@/components/ProBadge';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
@@ -45,6 +46,7 @@ import {
   showReportReasonSheet,
 } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const PROFILE_HEADER_HEIGHT = 116;
@@ -372,17 +374,21 @@ export function MemberProfileContent({
 
   const topicsPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([onRefreshMember(), refetchTopics()]),
+    getItemIds: () => extractQueryDataIds(topicsData),
   });
   const repliesPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([onRefreshMember(), refetchReplies()]),
+    getItemIds: () => extractQueryDataIds(repliesData),
   });
   const favTopicsPullRefresh = usePullToRefresh({
     enabled: hasWebSession,
     onRefresh: () => refetchFavTopics(),
+    getItemIds: () => extractQueryDataIds(favTopicsData),
   });
   const favNodesPullRefresh = usePullToRefresh({
     enabled: hasWebSession,
     onRefresh: () => refetchFavNodes(),
+    getItemIds: () => extractQueryDataIds(favNodes),
   });
 
   const historyItems = useMemo<BrowsingHistoryItem[]>(() => {
@@ -743,7 +749,9 @@ export function MemberProfileContent({
                       <Text style={[typography.metadata, { color: colors.textSecondary, flex: 1 }]}>
                         如需查看更多主题，请使用网页登录
                       </Text>
-                      <Text style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}>
+                      <Text
+                        style={[typography.metadata, { color: colors.brand, fontWeight: '600' }]}
+                      >
                         去登录
                       </Text>
                     </Pressable>
@@ -766,6 +774,11 @@ export function MemberProfileContent({
               />
             )
           }
+        />
+        <RefreshFeedbackPill
+          feedback={topicsPullRefresh.feedback}
+          onHidden={topicsPullRefresh.clearFeedback}
+          followCollapsibleHeader
         />
       </Tabs.Tab>
 
@@ -838,6 +851,11 @@ export function MemberProfileContent({
               endLabel="已加载全部回复"
             />
           }
+        />
+        <RefreshFeedbackPill
+          feedback={repliesPullRefresh.feedback}
+          onHidden={repliesPullRefresh.clearFeedback}
+          followCollapsibleHeader
         />
       </Tabs.Tab>
 
@@ -915,6 +933,11 @@ export function MemberProfileContent({
               ) : null
             }
           />
+          <RefreshFeedbackPill
+            feedback={favTopicsPullRefresh.feedback}
+            onHidden={favTopicsPullRefresh.clearFeedback}
+            followCollapsibleHeader
+          />
         </Tabs.Tab>
       ) : null}
 
@@ -963,6 +986,11 @@ export function MemberProfileContent({
                 />
               )
             }
+          />
+          <RefreshFeedbackPill
+            feedback={favNodesPullRefresh.feedback}
+            onHidden={favNodesPullRefresh.clearFeedback}
+            followCollapsibleHeader
           />
         </Tabs.Tab>
       ) : null}

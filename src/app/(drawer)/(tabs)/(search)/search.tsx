@@ -28,6 +28,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FilterPills, type FilterPillOption } from '@/components/FilterPills';
 import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { HotTopicListSkeleton, TopicListSkeleton } from '@/components/TopicListSkeleton';
@@ -40,6 +41,7 @@ import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/stor
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 
 type SearchScope = 'sumup' | 'created' | 'nodes';
 
@@ -268,16 +270,25 @@ export default function SearchScreen() {
 
   const discoveryPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([refetchHotTopics(), refetchNodes()]),
+    getItemIds: () => extractQueryDataIds(hotTopicsData),
   });
   const nodesPullRefresh = usePullToRefresh({
     onRefresh: () => {
       setVisibleNodeCount(NODES_PAGE_SIZE);
       return refetchNodes();
     },
+    getItemIds: () => extractQueryDataIds(allNodes),
   });
   const topicsPullRefresh = usePullToRefresh({
     onRefresh: () => refetchTopics(),
+    getItemIds: () => extractQueryDataIds(topicsData),
   });
+  const activePullRefresh =
+    activeQuery.length === 0
+      ? discoveryPullRefresh
+      : scope === 'nodes'
+        ? nodesPullRefresh
+        : topicsPullRefresh;
 
   return (
     <SafeScreen>
@@ -631,6 +642,10 @@ export default function SearchScreen() {
           }
         />
       )}
+      <RefreshFeedbackPill
+        feedback={activePullRefresh.feedback}
+        onHidden={activePullRefresh.clearFeedback}
+      />
     </SafeScreen>
   );
 }

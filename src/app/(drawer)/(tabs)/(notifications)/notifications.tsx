@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -30,6 +31,7 @@ import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NotificationTabKey = 'reply' | 'collect' | 'thank';
@@ -55,8 +57,9 @@ export default function NotificationsScreen() {
   const { data, isLoading, isFetchingNextPage, hasNextPage, error, refetch, fetchNextPage } =
     useNotifications();
 
-  const { refreshControl } = usePullToRefresh({
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: () => refetch(),
+    getItemIds: () => extractQueryDataIds(data),
   });
 
   useFocusEffect(
@@ -282,6 +285,11 @@ export default function NotificationsScreen() {
                     endLabel="已加载全部提醒"
                   />
                 }
+              />
+              <RefreshFeedbackPill
+                feedback={feedback}
+                onHidden={clearFeedback}
+                followCollapsibleHeader
               />
             </Tabs.Tab>
           );

@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWeeklyHotTopics, WEEKLY_HOT_DEFAULT_LIMIT, type WeeklyHotTopic } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
@@ -37,6 +38,7 @@ import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 
 const GRID_HORIZONTAL_PADDING = spacing.md;
 const GRID_COLUMN_GAP = 10;
@@ -269,8 +271,9 @@ export default function WeeklyHotRankingScreen() {
     fetchNextPage,
   } = useWeeklyHotTopics(WEEKLY_HOT_DEFAULT_LIMIT);
 
-  const { refreshControl } = usePullToRefresh({
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: refetch,
+    getItemIds: () => extractQueryDataIds(data),
     progressViewOffset: isAndroidFloatingHeader ? ANDROID_HEADER_HEIGHT : undefined,
   });
 
@@ -426,6 +429,11 @@ export default function WeeklyHotRankingScreen() {
           <View style={{ height: insets.top, backgroundColor: colors.canvas }} />
           <View style={styles.androidContainer}>
             {list}
+            <RefreshFeedbackPill
+              feedback={feedback}
+              onHidden={clearFeedback}
+              topOffset={ANDROID_HEADER_HEIGHT + spacing.sm}
+            />
             <Animated.View
               pointerEvents={androidHeaderHidden ? 'none' : 'auto'}
               style={[
@@ -459,6 +467,11 @@ export default function WeeklyHotRankingScreen() {
       ) : (
         <>
           {list}
+          <RefreshFeedbackPill
+            feedback={feedback}
+            onHidden={clearFeedback}
+            topOffset={insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + spacing.sm}
+          />
           {useFrostedIosHeader ? (
             <TopicHeaderBackdrop
               visibility={headerBackdropVisibility}

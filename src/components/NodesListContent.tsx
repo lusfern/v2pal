@@ -12,12 +12,14 @@ import { EmptyState } from '@/components/EmptyState';
 import { FilterPills, type FilterPillOption } from '@/components/FilterPills';
 import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NodeCategoryKey =
@@ -354,11 +356,17 @@ export function NodesListContent({
       tasks.push(refetchFavorites());
     }
     if (tasks.length > 0) {
-      await Promise.allSettled(tasks);
+      return Promise.allSettled(tasks);
     }
   }, [allNodes.length, category, hasWebSession, refetch, refetchFavorites]);
 
-  const { refreshControl } = usePullToRefresh({ onRefresh: handleRefresh });
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
+    onRefresh: handleRefresh,
+    getItemIds: () =>
+      extractQueryDataIds(
+        category === 'favorites' && allNodes.length > 0 ? favoriteNodes : allNodes,
+      ),
+  });
 
   const handleOpenNode = useCallback(
     (node: NodeSummary) => {
@@ -544,59 +552,62 @@ export function NodesListContent({
           onAction={() => void refetch()}
         />
       ) : (
-        <LegendList
-          data={visibleNodes}
-          extraData={activeSelectedNode}
-          keyExtractor={(item) => item.name}
-          estimatedItemSize={64}
-          recycleItems
-          contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
-          keyboardDismissMode="on-drag"
-          ListHeaderComponent={favoriteHeaderComponent}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: insets.bottom + spacing.xl },
-          ]}
-          refreshControl={refreshControl}
-          onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.4}
-          ListFooterComponent={
-            <ListFooter
-              isLoadingMore={false}
-              hasMore={hasMoreNodes}
-              hasItems={visibleNodes.length > 0}
-              endLabel="已加载全部节点"
-            />
-          }
-          renderItem={({ item }) => (
-            <NodeRow
-              node={item}
-              selected={activeSelectedNode === item.name}
-              onPress={handleOpenNode}
-            />
-          )}
-          ListEmptyComponent={
-            trimmedQuery.length > 0 ? (
-              <EmptyState
-                icon="search-outline"
-                title="未找到匹配的节点"
-                description={`没有找到包含「${searchQuery.trim()}」的节点`}
+        <View style={styles.splitContainer}>
+          <LegendList
+            data={visibleNodes}
+            extraData={activeSelectedNode}
+            keyExtractor={(item) => item.name}
+            estimatedItemSize={64}
+            recycleItems
+            contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
+            keyboardDismissMode="on-drag"
+            ListHeaderComponent={favoriteHeaderComponent}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: insets.bottom + spacing.xl },
+            ]}
+            refreshControl={refreshControl}
+            onEndReached={handleLoadMore}
+            onEndReachedThreshold={0.4}
+            ListFooterComponent={
+              <ListFooter
+                isLoadingMore={false}
+                hasMore={hasMoreNodes}
+                hasItems={visibleNodes.length > 0}
+                endLabel="已加载全部节点"
               />
-            ) : isFavoritesCategory ? (
-              <EmptyState
-                icon="star-outline"
-                title="暂无已关注节点"
-                description="进入任意节点详情页点击关注，即可在这里快速访问"
+            }
+            renderItem={({ item }) => (
+              <NodeRow
+                node={item}
+                selected={activeSelectedNode === item.name}
+                onPress={handleOpenNode}
               />
-            ) : (
-              <EmptyState
-                icon="search-outline"
-                title="未找到匹配的节点"
-                description="该分类下暂无节点"
-              />
-            )
-          }
-        />
+            )}
+            ListEmptyComponent={
+              trimmedQuery.length > 0 ? (
+                <EmptyState
+                  icon="search-outline"
+                  title="未找到匹配的节点"
+                  description={`没有找到包含「${searchQuery.trim()}」的节点`}
+                />
+              ) : isFavoritesCategory ? (
+                <EmptyState
+                  icon="star-outline"
+                  title="暂无已关注节点"
+                  description="进入任意节点详情页点击关注，即可在这里快速访问"
+                />
+              ) : (
+                <EmptyState
+                  icon="search-outline"
+                  title="未找到匹配的节点"
+                  description="该分类下暂无节点"
+                />
+              )
+            }
+          />
+          <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} />
+        </View>
       )}
     </>
   );

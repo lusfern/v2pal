@@ -9,6 +9,7 @@ import { useTopicsFeed, V2exApiError, v2exKeys, type TopicSummary } from '@/api'
 import { AdjacentFeedPrefetch } from '@/components/AdjacentFeedPrefetch';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
+import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
@@ -16,6 +17,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { extractQueryDataIds } from '@/utils/refreshResult';
 
 /** 非热门 Tab 下拉刷新时，联动刷新顶部「今日热议」的最小冷却间隔，避免连续下拉触发限流 */
 const HOT_PULL_REFRESH_COOLDOWN_MS = 30 * 1000;
@@ -69,11 +71,13 @@ export function FeedTabPanel({
       }
     }
 
-    await Promise.allSettled(tasks);
+    const [feedResult] = await Promise.allSettled(tasks);
+    return feedResult;
   }, [feedKey, queryClient, refetch]);
 
-  const { refreshControl, triggerRefresh } = usePullToRefresh({
+  const { refreshControl, triggerRefresh, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: handleRefresh,
+    getItemIds: () => extractQueryDataIds(data),
   });
 
   const latestRefreshRef = useRef(triggerRefresh);
@@ -172,9 +176,7 @@ export function FeedTabPanel({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
-          loadingComponent={
-            <TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />
-          }
+          loadingComponent={<TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />}
           actionLabel={
             error ? '加载失败，点击刷新' : onPressMoreLatest ? '查看更多新主题' : undefined
           }
@@ -187,6 +189,7 @@ export function FeedTabPanel({
   return (
     <>
       {list}
+      <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} followCollapsibleHeader />
       {ready && <AdjacentFeedPrefetch feedKey={feedKey} />}
     </>
   );
