@@ -1445,7 +1445,11 @@ export function TopicDetailContent({
         </Text>
 
         {hasBody ? (
-          <RichContent content={topic.content} contentRendered={topic.contentRendered} />
+          <RichContent
+            preferImgurPreviews
+            content={topic.content}
+            contentRendered={topic.contentRendered}
+          />
         ) : null}
 
         {isTopicPreview &&
@@ -1479,7 +1483,11 @@ export function TopicDetailContent({
                     ? ` • ${formatRelativeTime(sup.created) || sup.createdText}`
                     : null}
                 </Text>
-                <RichContent content={sup.content} contentRendered={sup.content_rendered} />
+                <RichContent
+                  preferImgurPreviews
+                  content={sup.content}
+                  contentRendered={sup.content_rendered}
+                />
               </View>
             ))}
           </View>

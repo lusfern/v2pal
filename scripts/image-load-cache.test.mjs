@@ -7,6 +7,12 @@ const prefetchCalls = [];
 
 const hooks = registerHooks({
   resolve(name, context, next) {
+    if (name === '@/utils/imgurPreview') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/utils/imgurPreview.ts', import.meta.url).href,
+      };
+    }
     if (name === 'expo-image') {
       return {
         shortCircuit: true,
@@ -34,6 +40,12 @@ const {
   prefetchImages,
   setCachedImageSize,
 } = await import('../src/components/rich-content/types.ts');
+const {
+  IMGUR_PREVIEW_CIRCUIT_THRESHOLD,
+  isImgurPreviewBypassed,
+  isPreviewUriKnownFailed,
+  recordPreviewFallbackSuccess,
+} = await import('../src/utils/imgurPreview.ts');
 hooks.deregister();
 
 test('setCachedImageSize enforces bounded LRU eviction and updates recency', () => {
@@ -102,4 +114,25 @@ test('prefetchImages skips local, already-loaded, and already-prefetched URIs', 
     urls: ['https://example.com/c.png'],
     options: { cachePolicy: 'memory-disk' },
   });
+});
+
+test('clearImageLoadCaches resets failed preview URIs and Imgur preview circuit breaker', () => {
+  clearImageLoadCaches();
+  const now = 1_000_000;
+
+  for (let i = 0; i < IMGUR_PREVIEW_CIRCUIT_THRESHOLD; i += 1) {
+    recordPreviewFallbackSuccess(
+      `https://i.imgur.com/test00${i}h.png`,
+      `https://i.imgur.com/test00${i}.png`,
+      now,
+    );
+  }
+
+  assert.equal(isPreviewUriKnownFailed('https://i.imgur.com/test000h.png'), true);
+  assert.equal(isImgurPreviewBypassed(now + 1), true);
+
+  clearImageLoadCaches();
+
+  assert.equal(isPreviewUriKnownFailed('https://i.imgur.com/test000h.png'), false);
+  assert.equal(isImgurPreviewBypassed(now + 1), false);
 });

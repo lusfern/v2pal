@@ -1,6 +1,8 @@
 import { Image } from 'expo-image';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 
+import { clearImgurPreviewFallbackCache } from '@/utils/imgurPreview';
+
 export interface ImageSize {
   width: number;
   height: number;
@@ -16,6 +18,7 @@ export interface OpenImageViewerParams {
 export interface RichContentProps {
   content?: string | null;
   contentRendered?: string | null;
+  preferImgurPreviews?: boolean;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   onOpenImageGallery?: (params: OpenImageViewerParams) => void;
@@ -81,6 +84,7 @@ export function clearImageLoadCaches(): void {
   imageSizeCache.clear();
   loadedImageUris.clear();
   prefetchedImageUris.clear();
+  clearImgurPreviewFallbackCache();
 }
 
 export function isSmallEmojiSize(size?: ImageSize): boolean {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+import { getImgurPreviewUri } from '../src/utils/imgurPreview.ts';
+
 const stubs = {
   '@/utils/format': 'export const normalizeAvatarUrl = (x) => x;',
 };
@@ -31,7 +33,8 @@ const hooks = registerHooks({
   },
 });
 
-const { prepareMarkdownSource } = await import('../src/components/rich-content/parser.ts');
+const { extractMarkdownImageUris, prepareMarkdownSource } =
+  await import('../src/components/rich-content/parser.ts');
 const { stripHtml } = await import('../src/api/parsers.ts');
 hooks.deregister();
 
@@ -136,13 +139,11 @@ test('preserves code segments, existing markdown links, angle autolinks, referen
 });
 
 test('converts raw HTML anchor tags pasted inside Markdown content', () => {
-  const input = '参考 <a href="https://example.com/guide" target="_blank">使用指南[v1]</a> 获取更多信息。';
+  const input =
+    '参考 <a href="https://example.com/guide" target="_blank">使用指南[v1]</a> 获取更多信息。';
   const result = prepareMarkdownSource(input);
 
-  assert.equal(
-    result,
-    '参考 [使用指南\\[v1\\]](<https://example.com/guide>) 获取更多信息。',
-  );
+  assert.equal(result, '参考 [使用指南\\[v1\\]](<https://example.com/guide>) 获取更多信息。');
 });
 
 test('HTML-only content (supplements / web-parsed topics & replies) preserves custom-label links, relative links, and linked images', () => {
@@ -158,9 +159,71 @@ test('HTML-only content (supplements / web-parsed topics & replies) preserves cu
   assert.ok(result.includes('[原帖地址](<https://www.v2ex.com/t/1263510>)'));
   assert.ok(result.includes('[tester](<https://www.v2ex.com/member/tester>)'));
   assert.ok(result.includes('[点击下载](<https://example.com/download?q=a&b=1>)'));
-  assert.ok(result.includes('[![banner](https://cdn.example.com/banner.png)](https://example.com/landing)'));
+  assert.ok(
+    result.includes('[![banner](https://cdn.example.com/banner.png)](https://example.com/landing)'),
+  );
 
   // When content is omitted (web-parsed or supplement fallback)
   const fallbackResult = prepareMarkdownSource(undefined, html);
   assert.equal(fallbackResult, result);
+});
+
+test('Imgur previews use official h (1024x1024) thumbnails while the gallery keeps original URLs in order', () => {
+  const originals = [
+    'https://i.imgur.com/OTMKXzH.png?source=topic#image',
+    'https://example.com/other.png',
+    'https://i.imgur.com/aB12Z.JPG',
+  ];
+  const markdown = prepareMarkdownSource(originals.join('\n'));
+  const gallery = extractMarkdownImageUris(markdown);
+  assert.deepEqual(
+    gallery.map((uri) => getImgurPreviewUri(uri)),
+    ['https://i.imgur.com/OTMKXzHh.png', originals[1], 'https://i.imgur.com/aB12Zh.jpg'],
+  );
+  assert.deepEqual(gallery, originals);
+});
+
+test('Imgur previews normalize existing variants, respect case-sensitive IDs, and skip GIFs/non-direct paths', () => {
+  const preview = 'https://i.imgur.com/AbC1234h.jpg';
+  for (const uri of [
+    'https://i.imgur.com/AbC1234',
+    'http://I.IMGUR.COM/AbC1234.jpeg',
+    'https://i.imgur.com/AbC1234_d.webp?maxwidth=640&shape=thumb',
+    'https://i.imgur.com/AbC1234l.jpg',
+    preview,
+  ]) {
+    assert.equal(getImgurPreviewUri(uri), preview);
+  }
+  // 7-char ID ending in lowercase `l` is not stripped; 6-char ID with `l` suffix replaces suffix
+  assert.equal(
+    getImgurPreviewUri('https://i.imgur.com/AbC123l.png'),
+    'https://i.imgur.com/AbC123lh.png',
+  );
+  assert.equal(
+    getImgurPreviewUri('https://i.imgur.com/aB12Zl.png'),
+    'https://i.imgur.com/aB12Zh.png',
+  );
+
+  for (const uri of [
+    'https://i.imgur.com/AbC1234.gif',
+    'https://imgur.com/AbC1234.png',
+    'https://i.imgur.com.example.org/AbC1234.png',
+    'https://i.imgur.com/album/AbC1234.png',
+    'https://i.imgur.com/AbC1234.mp4',
+    'https://example.org/?url=https://i.imgur.com/AbC1234.png',
+    'file:///AbC1234.png',
+  ]) {
+    assert.equal(getImgurPreviewUri(uri), uri);
+  }
+});
+
+test('uploaded gallery uses official l (640x640) thumbnails without changing local previews or post widths', () => {
+  const original = 'https://i.imgur.com/AbC1234.png?foo=1';
+  const tile = 'https://i.imgur.com/AbC1234l.png';
+  assert.equal(getImgurPreviewUri(original, 'l'), tile);
+  assert.equal(getImgurPreviewUri(getImgurPreviewUri(original), 'l'), tile);
+  assert.equal(getImgurPreviewUri(original), 'https://i.imgur.com/AbC1234h.png');
+  for (const uri of ['file:///tmp/AbC1234.png', 'https://example.com/AbC1234.png']) {
+    assert.equal(getImgurPreviewUri(uri, 'l'), uri);
+  }
 });

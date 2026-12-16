@@ -1,8 +1,13 @@
-import type { ImageProgressEventData, ImageSource } from 'expo-image';
+import type { ImageLoadEventData, ImageProgressEventData, ImageSource } from 'expo-image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { isImageKnownLoaded, markImageLoaded } from '@/components/rich-content/types';
+import {
+  recordPreviewFallbackSuccess,
+  recordPreviewLoadSuccess,
+  resolvePreviewImageCandidates,
+} from '@/utils/imgurPreview';
 
 export type ImageLoadStatus = 'loading' | 'loaded' | 'error';
 
@@ -230,6 +235,125 @@ export function useImageLoadState(uri: string, externalAttempt = 0) {
     attempt: effectiveAttempt,
     source,
     recyclingKey,
+    onLoadStart,
+    onProgress,
+    onLoad,
+    onDisplay,
+    onError,
+    retry,
+  };
+}
+
+export function usePreviewImageLoadState(candidates: readonly (string | null | undefined)[]) {
+  const trimmedCandidates: string[] = [];
+  for (const candidate of candidates) {
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    if (trimmed) {
+      trimmedCandidates.push(trimmed);
+    }
+  }
+  const rawCandidatesKey = trimmedCandidates.join('\0');
+
+  const resolvedCandidates = useMemo(
+    () => resolvePreviewImageCandidates(rawCandidatesKey ? rawCandidatesKey.split('\0') : []),
+    [rawCandidatesKey],
+  );
+
+  const [fallbackState, setFallbackState] = useState<{ key: string; index: number }>(() => ({
+    key: rawCandidatesKey,
+    index: 0,
+  }));
+
+  const fallbackIndex =
+    fallbackState.key === rawCandidatesKey
+      ? Math.min(fallbackState.index, Math.max(0, resolvedCandidates.length - 1))
+      : 0;
+  const displayUri = resolvedCandidates[fallbackIndex] ?? '';
+  const hasFallback = fallbackIndex < resolvedCandidates.length - 1;
+  const currentCandidateKey = `${rawCandidatesKey}#${fallbackIndex}`;
+
+  const {
+    status,
+    showIndicator,
+    progress,
+    attempt,
+    source,
+    recyclingKey,
+    onLoadStart,
+    onProgress,
+    onLoad: markLoaded,
+    onDisplay: markDisplayed,
+    onError: markLoadError,
+    retry,
+  } = useImageLoadState(displayUri);
+
+  const recordedSuccessKeyRef = useRef<string | null>(null);
+  const rejectedKeyRef = useRef<string | null>(null);
+
+  const fallbackToNext = useCallback(() => {
+    setFallbackState((prev) => {
+      const currentIndex = prev.key === rawCandidatesKey ? prev.index : 0;
+      const maxIndex = Math.max(0, resolvedCandidates.length - 1);
+      const nextIndex = Math.min(currentIndex + 1, maxIndex);
+      if (prev.key === rawCandidatesKey && prev.index === nextIndex) {
+        return prev;
+      }
+      return { key: rawCandidatesKey, index: nextIndex };
+    });
+  }, [rawCandidatesKey, resolvedCandidates.length]);
+
+  const recordSuccessIfNeeded = useCallback(() => {
+    if (recordedSuccessKeyRef.current === currentCandidateKey) return;
+    recordedSuccessKeyRef.current = currentCandidateKey;
+
+    if (fallbackIndex === 0) {
+      recordPreviewLoadSuccess(displayUri);
+    } else if (attempt === 0) {
+      for (let i = 0; i < fallbackIndex; i += 1) {
+        recordPreviewFallbackSuccess(resolvedCandidates[i], displayUri);
+      }
+    }
+  }, [attempt, currentCandidateKey, displayUri, fallbackIndex, resolvedCandidates]);
+
+  const onLoad = useCallback(
+    (event?: ImageLoadEventData): boolean => {
+      if (hasFallback && event?.source && (event.source.width <= 0 || event.source.height <= 0)) {
+        rejectedKeyRef.current = currentCandidateKey;
+        fallbackToNext();
+        return false;
+      }
+      markLoaded();
+      recordSuccessIfNeeded();
+      return true;
+    },
+    [currentCandidateKey, fallbackToNext, hasFallback, markLoaded, recordSuccessIfNeeded],
+  );
+
+  const onDisplay = useCallback(() => {
+    if (rejectedKeyRef.current === currentCandidateKey) return;
+    markDisplayed();
+    recordSuccessIfNeeded();
+  }, [currentCandidateKey, markDisplayed, recordSuccessIfNeeded]);
+
+  const onError = useCallback(() => {
+    if (hasFallback) {
+      fallbackToNext();
+      return;
+    }
+    markLoadError();
+  }, [fallbackToNext, hasFallback, markLoadError]);
+
+  const imageKey = `${fallbackIndex}-${attempt}`;
+
+  return {
+    status,
+    showIndicator,
+    progress,
+    attempt,
+    source,
+    recyclingKey,
+    imageKey,
+    displayUri,
     onLoadStart,
     onProgress,
     onLoad,

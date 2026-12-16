@@ -9,7 +9,7 @@ import {
   MAX_IMAGE_HEIGHT,
   type ImageSize,
 } from '@/components/rich-content/types';
-import { useImageLoadState } from '@/components/rich-content/useImageLoadState';
+import { usePreviewImageLoadState } from '@/components/rich-content/useImageLoadState';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
@@ -18,6 +18,7 @@ const BLOCK_IMAGE_TRANSITION = { duration: 180, skipOnCacheHit: 'all' } as const
 
 interface BlockImageProps {
   uri: string;
+  previewUri: string;
   alt?: string;
   maxWidth: number;
   cachedSize?: ImageSize;
@@ -27,6 +28,7 @@ interface BlockImageProps {
 
 export const BlockImage = memo(function BlockImage({
   uri,
+  previewUri,
   alt,
   maxWidth,
   cachedSize,
@@ -35,33 +37,34 @@ export const BlockImage = memo(function BlockImage({
 }: BlockImageProps) {
   const { colors, typography, fullWidthImages } = useAppTheme();
   const {
+    displayUri,
     status,
     showIndicator,
     progress,
-    attempt,
     source,
     recyclingKey,
+    imageKey,
     onLoadStart,
     onProgress,
     onLoad: markLoaded,
     onDisplay,
     onError,
     retry,
-  } = useImageLoadState(uri);
+  } = usePreviewImageLoadState([previewUri, uri]);
 
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {
-      markLoaded();
+      if (!markLoaded(event)) return;
       const { width, height } = event.source;
       if (
         width > 0 &&
         height > 0 &&
         (cachedSize?.width !== width || cachedSize.height !== height)
       ) {
-        onMeasure(uri, { width, height });
+        onMeasure(displayUri, { width, height });
       }
     },
-    [cachedSize?.height, cachedSize?.width, markLoaded, onMeasure, uri],
+    [cachedSize?.height, cachedSize?.width, markLoaded, onMeasure, displayUri],
   );
 
   if (status === 'error') {
@@ -152,7 +155,7 @@ export const BlockImage = memo(function BlockImage({
       ]}
     >
       <Image
-        key={attempt}
+        key={imageKey}
         source={source}
         recyclingKey={recyclingKey}
         cachePolicy="memory-disk"

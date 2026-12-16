@@ -23,6 +23,7 @@ import {
 } from '@/components/rich-content/types';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { getImgurPreviewUri } from '@/utils/imgurPreview';
 
 export type { RichContentProps };
 
@@ -172,6 +173,7 @@ function getCachedMarkdownStyle(
 export function RichContent({
   content,
   contentRendered,
+  preferImgurPreviews = false,
   style,
   onOpenImageGallery,
 }: RichContentProps) {
@@ -230,11 +232,17 @@ export function RichContent({
   const renderers = useMemo<MarkdownRenderers>(
     () => ({
       image: (block: MarkdownImageBlock) => {
-        const cached = knownSizes[block.url] ?? imageSizeCache.get(block.url);
+        const previewUri = preferImgurPreviews ? getImgurPreviewUri(block.url) : block.url;
+        const cached =
+          knownSizes[previewUri] ??
+          imageSizeCache.get(previewUri) ??
+          knownSizes[block.url] ??
+          imageSizeCache.get(block.url);
         return (
           <View key={block.id} style={styles.imageSlot}>
             <BlockImage
               uri={block.url}
+              previewUri={previewUri}
               alt={block.altText || undefined}
               maxWidth={containerWidth}
               cachedSize={cached}
@@ -245,7 +253,7 @@ export function RichContent({
         );
       },
     }),
-    [knownSizes, containerWidth, handleMeasureImage, handleOpenPreview],
+    [knownSizes, containerWidth, handleMeasureImage, handleOpenPreview, preferImgurPreviews],
   );
 
   if (!markdown) {

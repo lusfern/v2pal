@@ -189,6 +189,7 @@ export function ReplyPreviewModal({
           >
             {content || contentRendered ? (
               <RichContent
+                preferImgurPreviews
                 content={content}
                 contentRendered={contentRendered}
                 onOpenImageGallery={handleOpenImageGallery}

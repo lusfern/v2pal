@@ -501,7 +501,11 @@ export function ReplyItem({
         </View>
       ) : null}
 
-      <RichContent content={displayContent} contentRendered={displayContentRendered} />
+      <RichContent
+        preferImgurPreviews
+        content={displayContent}
+        contentRendered={displayContentRendered}
+      />
 
       {/* Style b 层下被回复角标列表（.reply-answered） */}
       {showAnsweredBy && reply.answeredBy ? (

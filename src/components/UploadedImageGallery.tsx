@@ -21,7 +21,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar, type ToolbarActionItem } from '@/components/HeaderToolbar';
 import { openImageViewer } from '@/components/rich-content/imageViewerSession';
 import type { ImageSize } from '@/components/rich-content/types';
-import { useImageLoadState } from '@/components/rich-content/useImageLoadState';
+import { usePreviewImageLoadState } from '@/components/rich-content/useImageLoadState';
 import { useImgurImageUpload } from '@/hooks/useImgurImageUpload';
 import {
   MAX_UPLOADED_IMAGES,
@@ -31,6 +31,7 @@ import {
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatUploadedTime } from '@/utils/format';
+import { getImgurPreviewUri } from '@/utils/imgurPreview';
 import { showActionMenu } from '@/utils/moderationActions';
 import { saveImageToGallery } from '@/utils/saveImageToGallery';
 import { toastError, toastSuccess } from '@/utils/toast';
@@ -52,6 +53,7 @@ export type UploadedImageGalleryProps =
 interface GalleryTileProps {
   item: UploadedImageRecord;
   index: number;
+  localPreviewUri?: string;
   previewUri: string;
   tileSize: number;
   mode: 'manage' | 'pick';
@@ -65,6 +67,7 @@ interface GalleryTileProps {
 const GalleryTile = memo(function GalleryTile({
   item,
   index,
+  localPreviewUri,
   previewUri,
   tileSize,
   mode,
@@ -75,8 +78,17 @@ const GalleryTile = memo(function GalleryTile({
   onLongPressTile,
 }: GalleryTileProps) {
   const { colors } = useAppTheme();
-  const { status, showIndicator, source, recyclingKey, onLoadStart, onLoad, onDisplay, onError } =
-    useImageLoadState(previewUri);
+  const {
+    status,
+    showIndicator,
+    source,
+    recyclingKey,
+    imageKey,
+    onLoadStart,
+    onLoad,
+    onDisplay,
+    onError,
+  } = usePreviewImageLoadState([localPreviewUri, previewUri, item.url]);
 
   const isSelected = selectionOrder > 0;
   const showSelectionBadge = !isExcluded && (mode === 'pick' || isSelecting);
@@ -109,6 +121,7 @@ const GalleryTile = memo(function GalleryTile({
       ]}
     >
       <Image
+        key={imageKey}
         source={source}
         recyclingKey={recyclingKey}
         cachePolicy="disk"
@@ -525,20 +538,26 @@ export function UploadedImageGallery(props: UploadedImageGalleryProps) {
             </View>
           ) : undefined
         }
-        renderItem={({ item, index }) => (
-          <GalleryTile
-            item={item}
-            index={index}
-            previewUri={getPreviewUri(item.url)}
-            tileSize={tileSize}
-            mode={mode}
-            isSelecting={isSelecting}
-            selectionOrder={selectionOrderMap.get(item.url) ?? 0}
-            isExcluded={excludedSet.has(item.url)}
-            onPressTile={handlePressTile}
-            onLongPressTile={handleLongPressTile}
-          />
-        )}
+        renderItem={({ item, index }) => {
+          const sessionPreviewUri = getPreviewUri(item.url);
+          const localPreviewUri = sessionPreviewUri !== item.url ? sessionPreviewUri : undefined;
+          const thumbnailPreviewUri = getImgurPreviewUri(item.url, 'l');
+          return (
+            <GalleryTile
+              item={item}
+              index={index}
+              localPreviewUri={localPreviewUri}
+              previewUri={thumbnailPreviewUri}
+              tileSize={tileSize}
+              mode={mode}
+              isSelecting={isSelecting}
+              selectionOrder={selectionOrderMap.get(item.url) ?? 0}
+              isExcluded={excludedSet.has(item.url)}
+              onPressTile={handlePressTile}
+              onLongPressTile={handleLongPressTile}
+            />
+          );
+        }}
         ListEmptyComponent={
           !isLoaded ? (
             <View style={styles.loadingWrap}>

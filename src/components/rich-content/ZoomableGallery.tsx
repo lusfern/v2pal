@@ -29,6 +29,7 @@ import {
   useImageLoadState,
   type ImageLoadStatus,
 } from '@/components/rich-content/useImageLoadState';
+import { getImgurPreviewUri } from '@/utils/imgurPreview';
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 6;
@@ -301,7 +302,9 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
 
     const getDisplaySize = useCallback(
       (uri: string): ImageSize => {
-        const cached = knownSizes[uri] ?? imageSizeCache.get(uri);
+        // Until the original loads, use the preview only for its aspect ratio.
+        const cached =
+          knownSizes[uri] ?? imageSizeCache.get(uri) ?? imageSizeCache.get(getImgurPreviewUri(uri));
         if (cached) {
           return fitImageToContainer(cached.width / cached.height, {
             width: windowWidth,
