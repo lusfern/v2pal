@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -212,12 +212,27 @@ export default function CreateTopicScreen() {
   const { eulaAccepted, acceptEula } = useModeration();
   const insets = useSafeAreaInsets();
 
+  const params = useLocalSearchParams<{
+    nodeName?: string | string[];
+    nodeTitle?: string | string[];
+  }>();
+  const rawInitialNodeName = Array.isArray(params.nodeName) ? params.nodeName[0] : params.nodeName;
+  const rawInitialNodeTitle = Array.isArray(params.nodeTitle)
+    ? params.nodeTitle[0]
+    : params.nodeTitle;
+  const initialNodeParam = useMemo<NodeOption | null>(() => {
+    const name = rawInitialNodeName?.trim() ?? '';
+    if (!name) return null;
+    const title = rawInitialNodeTitle?.trim() || name;
+    return { name, title };
+  }, [rawInitialNodeName, rawInitialNodeTitle]);
+
   const [mode, setMode] = useState<EditorMode>('edit');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
   const [recentNodes, setRecentNodes] = useState<NodeOption[]>([]);
-  const [selectedNode, setSelectedNode] = useState<NodeOption | null>(null);
+  const [selectedNodeState, setSelectedNode] = useState<NodeOption | null>(() => initialNodeParam);
   const [nodePickerVisible, setNodePickerVisible] = useState(false);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [linkModalOpen, setLinkModalOpen] = useState(false);
@@ -229,6 +244,20 @@ export default function CreateTopicScreen() {
 
   const { data: allNodes = [] } = useAllNodes();
   const createTopicMutation = useCreateTopic();
+
+  const selectedNode = useMemo<NodeOption | null>(() => {
+    if (!selectedNodeState) return null;
+    if (allNodes.length === 0) return selectedNodeState;
+    const matched = allNodes.find(
+      (item) => item.name.toLowerCase() === selectedNodeState.name.toLowerCase(),
+    );
+    if (!matched) return selectedNodeState;
+    const canonicalTitle = matched.title?.trim() || matched.name;
+    if (selectedNodeState.name === matched.name && selectedNodeState.title === canonicalTitle) {
+      return selectedNodeState;
+    }
+    return { name: matched.name, title: canonicalTitle };
+  }, [allNodes, selectedNodeState]);
   const isPublishing = isSubmitting || createTopicMutation.isPending;
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
 
@@ -335,7 +364,7 @@ export default function CreateTopicScreen() {
           );
           setTitle(parsed.title);
           setContent(parsed.content);
-          setSelectedNode(parsed.node);
+          setSelectedNode(initialNodeParam ?? parsed.node);
           setUploadedImages(draftUrlsToUploadedImages(parsed.images));
           resetHistory(parsed.content);
           setDraftBannerMode('restored');
@@ -354,7 +383,7 @@ export default function CreateTopicScreen() {
     return () => {
       active = false;
     };
-  }, [accountKey, hasWebSession, resetHistory]);
+  }, [accountKey, hasWebSession, initialNodeParam, resetHistory]);
 
   // Apply incoming iCloud draft updates if there are no unpersisted local edits
   useEffect(() => {
@@ -400,7 +429,7 @@ export default function CreateTopicScreen() {
       if (parsed) {
         setTitle(parsed.title);
         setContent(parsed.content);
-        setSelectedNode(parsed.node);
+        setSelectedNode(initialNodeParam ?? parsed.node);
         setUploadedImages(draftUrlsToUploadedImages(parsed.images));
         resetHistory(parsed.content);
         setDraftBannerMode('synced');
@@ -418,7 +447,7 @@ export default function CreateTopicScreen() {
     return () => {
       active = false;
     };
-  }, [accountKey, draftCloudRevision, hasWebSession, resetHistory]);
+  }, [accountKey, draftCloudRevision, hasWebSession, initialNodeParam, resetHistory]);
 
   // Debounced local auto-save of draft
   useEffect(() => {

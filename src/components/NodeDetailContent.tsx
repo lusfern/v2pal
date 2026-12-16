@@ -189,6 +189,20 @@ export function NodeDetailContent({
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
   };
 
+  const handleCreateTopic = useCallback(() => {
+    const trimmedName = nodeName.trim();
+    if (!trimmedName) return;
+    void Haptics.selectionAsync();
+    const trimmedTitle = node?.title?.trim();
+    router.push({
+      pathname: '/create-topic',
+      params: {
+        nodeName: trimmedName,
+        ...(trimmedTitle ? { nodeTitle: trimmedTitle } : {}),
+      },
+    });
+  }, [node?.title, nodeName]);
+
   const headerComponent = node ? (
     <View
       style={[
@@ -337,6 +351,19 @@ export function NodeDetailContent({
                 />
               )}
             </Pressable>
+            <Pressable
+              hitSlop={8}
+              disabled={!nodeName}
+              onPress={handleCreateTopic}
+              accessibilityRole="button"
+              accessibilityLabel="在当前节点发布新主题"
+              style={({ pressed }) => [
+                styles.headerIconBtn,
+                (pressed || !nodeName) && { opacity: 0.65 },
+              ]}
+            >
+              <Ionicons name="create-outline" size={20} color={colors.textPrimary} />
+            </Pressable>
             {!onEmbeddedBack ? (
               <Pressable
                 hitSlop={8}
@@ -371,6 +398,17 @@ export function NodeDetailContent({
             tintColor: isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined,
             accessibilityLabel: isFavorite ? '取消关注节点' : '关注节点',
             onPress: () => void handleToggleFavorite(),
+          },
+          {
+            key: 'create-topic',
+            label: '发帖',
+            sfIcon: 'square.and.pencil',
+            androidIcon: 'create-outline',
+            iconSize: 20,
+            tintColor: isDuo ? colors.textPrimary : undefined,
+            accessibilityLabel: '在当前节点发布新主题',
+            disabled: !nodeName,
+            onPress: handleCreateTopic,
           },
         ]}
       />
