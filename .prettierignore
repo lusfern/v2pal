@@ -7,3 +7,4 @@ android
 pnpm-lock.yaml
 expo-env.d.ts
 *.ipa
+coverage

@@ -11,6 +11,8 @@ const stubs = {
   '@/widgets/syncHotTopicsWidget':
     'export const syncHotTopicsToWidget = () => {}, syncLatestTopicsToWidget = () => {};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget = () => {};',
+  '../../modules/v2pal-html-parser':
+    'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
 };
 
 const hooks = registerHooks({

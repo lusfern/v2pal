@@ -19,6 +19,8 @@ const stubs = {
   '@/widgets/syncHotTopicsWidget':
     'export const syncHotTopicsToWidget=()=>{}, syncLatestTopicsToWidget=()=>{};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',
+  '../../modules/v2pal-html-parser':
+    'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
 };
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -132,13 +134,22 @@ test('timeout, 503 and broken JSON fall back; after three failures public reads 
   await nodes.get('test');
   assert.equal(requests.at(-1)[0], '/api/nodes/show.json');
 });
-test('authorization and missing topics do not trigger public fallback', async () => {
-  for (const status of [401, 403, 404]) {
+test('authorization errors do not trigger public fallback; missing topic falls back to V1 while missing node does not', async () => {
+  for (const status of [401, 403]) {
     responses.push(fail(status));
     await assert.rejects(topics.get(42), { status });
   }
+  responses.push(fail(404));
+  await assert.rejects(nodes.get('missing'), { status: 404 });
   assert.equal(unauthorized, 1);
   assert.equal(requests.length, 3);
+
+  responses.push(fail(404), Response.json([topic]));
+  assert.equal((await topics.get(42)).id, 42);
+  assert.deepEqual(
+    requests.slice(-2).map(([p]) => p),
+    ['/api/v2/topics/42', '/api/topics/show.json'],
+  );
 });
 test('a stale 401 cannot sign out a different Token', async () => {
   responses.push(fail(401));
