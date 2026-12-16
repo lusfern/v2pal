@@ -123,7 +123,7 @@ function normalizeWeeklyHotTopic(
 
 export const v2pal = {
   hot: {
-    /** GET /api/hot/weekly?page=:page&limit=:limit */
+    /** GET /api/hot/random?page=:page&limit=:limit */
     async weekly(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
       if (!V2PAL_API_HOST) {
         throw new V2exApiError('未配置热议服务地址', 0, 'API_ERROR');
@@ -131,7 +131,7 @@ export const v2pal = {
 
       const safePage = clampWeeklyHotPage(page);
       const safeLimit = clampWeeklyHotLimit(limit);
-      const url = `${V2PAL_API_HOST}/api/hot/weekly?page=${safePage}&limit=${safeLimit}`;
+      const url = `${V2PAL_API_HOST}/api/hot/random?page=${safePage}&limit=${safeLimit}`;
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
