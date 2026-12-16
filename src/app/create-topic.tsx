@@ -298,7 +298,10 @@ export default function CreateTopicScreen() {
   const draftCloudRevision = useCloudRevision('draft');
   const latestDraftCloudRevisionRef = useRef(draftCloudRevision);
   const appliedDraftCloudRevisionRef = useRef(draftCloudRevision);
-  latestDraftCloudRevisionRef.current = draftCloudRevision;
+
+  useEffect(() => {
+    latestDraftCloudRevisionRef.current = draftCloudRevision;
+  }, [draftCloudRevision]);
 
   // Load local draft once per account
   useEffect(() => {
@@ -729,10 +732,7 @@ export default function CreateTopicScreen() {
     [content, uploadedImages],
   );
 
-  const existingImageUrls = useMemo(
-    () => uploadedImages.map((item) => item.url),
-    [uploadedImages],
-  );
+  const existingImageUrls = useMemo(() => uploadedImages.map((item) => item.url), [uploadedImages]);
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleImageUploaded,

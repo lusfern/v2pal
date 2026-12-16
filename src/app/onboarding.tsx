@@ -108,15 +108,13 @@ export default function OnboardingScreen() {
   const isFirstStep = stepIndex === 0;
   const isLastStep = stepIndex === ONBOARDING_STEPS.length - 1;
   const [bellRingCount, setBellRingCount] = useState(0);
-  const [hexInput, setHexInput] = useState(colors.brand.toUpperCase());
+  const brandHex = colors.brand.toUpperCase();
+  const [hexDraft, setHexDraft] = useState<{ base: string; value: string } | null>(null);
+  const hexInput = hexDraft && hexDraft.base === brandHex ? hexDraft.value : brandHex;
   const [isFinishing, setIsFinishing] = useState(false);
   const masterNotifyUpdatingRef = useRef(false);
   const readyNotifiedRef = useRef(false);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-
-  useEffect(() => {
-    setHexInput(colors.brand.toUpperCase());
-  }, [colors.brand]);
 
   const parsedHexPreview = normalizeHexColor(hexInput);
   const canApplyHex = Boolean(parsedHexPreview && parsedHexPreview !== colors.brand.toUpperCase());
@@ -426,7 +424,7 @@ export default function OnboardingScreen() {
                         />
                         <TextInput
                           value={hexInput}
-                          onChangeText={setHexInput}
+                          onChangeText={(text) => setHexDraft({ base: brandHex, value: text })}
                           placeholder="#FF4500"
                           placeholderTextColor={colors.textTertiary}
                           autoCapitalize="characters"

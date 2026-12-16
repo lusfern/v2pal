@@ -103,7 +103,12 @@ export default function WeeklyHotRankingScreen() {
 
   const headerVisibility = useSharedValue(1);
   const headerBackdropVisibility = useSharedValue(0);
-  const [androidHeaderHidden, setAndroidHeaderHidden] = useState(false);
+  const [androidHeaderHiddenState, setAndroidHeaderHiddenState] = useState({
+    numColumns,
+    hidden: false,
+  });
+  const androidHeaderHidden =
+    androidHeaderHiddenState.numColumns === numColumns ? androidHeaderHiddenState.hidden : false;
 
   const isHeaderHiddenRef = useRef(false);
   const isScrolledPastTopRef = useRef(false);
@@ -117,10 +122,12 @@ export default function WeeklyHotRankingScreen() {
       useFrostedIosHeader && !isHeaderHiddenRef.current && isScrolledPastTopRef.current;
     if (isHeaderBackdropVisibleRef.current === shouldShow) return;
     isHeaderBackdropVisibleRef.current = shouldShow;
-    headerBackdropVisibility.value = withTiming(shouldShow ? 1 : 0, {
-      duration: HEADER_FADE_DURATION_MS,
-      easing: Easing.out(Easing.cubic),
-    });
+    headerBackdropVisibility.set(
+      withTiming(shouldShow ? 1 : 0, {
+        duration: HEADER_FADE_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
   }, [headerBackdropVisibility, useFrostedIosHeader]);
 
   const setHeaderHidden = useCallback(
@@ -128,16 +135,18 @@ export default function WeeklyHotRankingScreen() {
       if (isHeaderHiddenRef.current !== hidden) {
         isHeaderHiddenRef.current = hidden;
         if (isAndroidFloatingHeader) {
-          setAndroidHeaderHidden(hidden);
+          setAndroidHeaderHiddenState({ numColumns, hidden });
         }
-        headerVisibility.value = withTiming(hidden ? 0 : 1, {
-          duration: HEADER_FADE_DURATION_MS,
-          easing: Easing.out(Easing.cubic),
-        });
+        headerVisibility.set(
+          withTiming(hidden ? 0 : 1, {
+            duration: HEADER_FADE_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+          }),
+        );
       }
       syncHeaderBackdropVisibility();
     },
-    [headerVisibility, isAndroidFloatingHeader, syncHeaderBackdropVisibility],
+    [headerVisibility, isAndroidFloatingHeader, numColumns, syncHeaderBackdropVisibility],
   );
 
   useEffect(() => {
@@ -147,11 +156,10 @@ export default function WeeklyHotRankingScreen() {
     restScrollOffsetYRef.current = null;
     lastScrollYRef.current = null;
     scrollDeltaRef.current = 0;
-    setAndroidHeaderHidden(false);
     cancelAnimation(headerVisibility);
     cancelAnimation(headerBackdropVisibility);
-    headerVisibility.value = 1;
-    headerBackdropVisibility.value = 0;
+    headerVisibility.set(1);
+    headerBackdropVisibility.set(0);
 
     return () => {
       cancelAnimation(headerVisibility);

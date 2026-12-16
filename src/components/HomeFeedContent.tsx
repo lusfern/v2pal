@@ -13,11 +13,7 @@ import {
   type CollapsingTabsRef,
   type TabBarRenderProps,
 } from 'react-native-collapsible-tab';
-import Animated, {
-  Extrapolation,
-  interpolate,
-  useAnimatedStyle,
-} from 'react-native-reanimated';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
@@ -143,6 +139,7 @@ export function HomeFeedContent({
   }, []);
 
   const useCenteredHeaderTitle = !isSplitPrimary && !usesDuoRail && Platform.OS === 'ios';
+  const memberAvatar = member?.avatar;
 
   const homeHeaderRow = useMemo(
     () => (
@@ -162,9 +159,9 @@ export function HomeFeedContent({
           accessibilityLabel={isAuthenticated ? '打开用户菜单' : '登录和用户菜单'}
           style={({ pressed }) => [styles.headerActionButton, pressed && { opacity: 0.7 }]}
         >
-          {isAuthenticated && member?.avatar ? (
+          {isAuthenticated && memberAvatar ? (
             <Image
-              source={{ uri: member.avatar }}
+              source={{ uri: memberAvatar }}
               style={[
                 styles.avatarImage,
                 { backgroundColor: colors.surface2, borderColor: colors.divider },
@@ -223,7 +220,7 @@ export function HomeFeedContent({
       handleOpenDrawer,
       isAuthenticated,
       isSplitPrimary,
-      member?.avatar,
+      memberAvatar,
       rightSafeInset,
       typography.navTitle,
       useCenteredHeaderTitle,
@@ -306,7 +303,10 @@ export function HomeFeedContent({
     <View style={styles.loadingBody}>
       {homeHeaderRow}
       <View
-        style={[styles.loadingBody, { backgroundColor: colors.canvas, marginRight: rightSafeInset }]}
+        style={[
+          styles.loadingBody,
+          { backgroundColor: colors.canvas, marginRight: rightSafeInset },
+        ]}
       >
         <TopicListSkeleton
           count={6}

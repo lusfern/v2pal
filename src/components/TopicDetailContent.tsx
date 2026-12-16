@@ -419,10 +419,12 @@ export function TopicDetailContent({
       useFrostedIosHeader && !isHeaderTitleHiddenRef.current && isScrolledPastTopRef.current;
     if (isHeaderBackdropVisibleRef.current === shouldShow) return;
     isHeaderBackdropVisibleRef.current = shouldShow;
-    headerBackdropVisibility.value = withTiming(shouldShow ? 1 : 0, {
-      duration: HEADER_FADE_DURATION_MS,
-      easing: Easing.out(Easing.cubic),
-    });
+    headerBackdropVisibility.set(
+      withTiming(shouldShow ? 1 : 0, {
+        duration: HEADER_FADE_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
   }, [headerBackdropVisibility, useFrostedIosHeader]);
 
   const setHeaderTitleHidden = useCallback(
@@ -430,10 +432,12 @@ export function TopicDetailContent({
       const nextHidden = shouldAutoHideHeaderTitle ? hidden : false;
       if (isHeaderTitleHiddenRef.current !== nextHidden) {
         isHeaderTitleHiddenRef.current = nextHidden;
-        headerTitleVisibility.value = withTiming(nextHidden ? 0 : 1, {
-          duration: HEADER_FADE_DURATION_MS,
-          easing: Easing.out(Easing.cubic),
-        });
+        headerTitleVisibility.set(
+          withTiming(nextHidden ? 0 : 1, {
+            duration: HEADER_FADE_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+          }),
+        );
       }
       syncHeaderBackdropVisibility();
     },
@@ -458,8 +462,8 @@ export function TopicDetailContent({
     headerTitleModeStore.setShowTopicTitle(false);
     cancelAnimation(headerTitleVisibility);
     cancelAnimation(headerBackdropVisibility);
-    headerTitleVisibility.value = 1;
-    headerBackdropVisibility.value = 0;
+    headerTitleVisibility.set(1);
+    headerBackdropVisibility.set(0);
     return () => {
       cancelAnimation(headerTitleVisibility);
       cancelAnimation(headerBackdropVisibility);

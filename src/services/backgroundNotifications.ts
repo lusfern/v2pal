@@ -1,8 +1,20 @@
 import * as BackgroundTask from 'expo-background-task';
-import * as Notifications from 'expo-notifications';
+import {
+  addNotificationResponseReceivedListener,
+  AndroidImportance,
+  clearLastNotificationResponse,
+  getLastNotificationResponse,
+  getPermissionsAsync,
+  type NotificationResponse,
+  requestPermissionsAsync,
+  scheduleNotificationAsync,
+  setBadgeCountAsync,
+  setNotificationChannelAsync,
+  setNotificationHandler,
+} from 'expo-notifications';
 import { router } from 'expo-router';
 import * as TaskManager from 'expo-task-manager';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { configureApiClient } from '@/api/client';
@@ -129,21 +141,26 @@ export function clearTokenUnreadCount(): void {
   notifyTokenUnreadListeners();
 }
 
+function subscribeTokenUnreadCount(onStoreChange: () => void): () => void {
+  const listener: TokenUnreadListener = () => {
+    onStoreChange();
+  };
+  tokenUnreadListeners.add(listener);
+  return () => {
+    tokenUnreadListeners.delete(listener);
+  };
+}
+
+function getTokenUnreadCountSnapshot(): number {
+  return unseenTokenNotificationIds.size;
+}
+
 export function useTokenUnreadCount(): number {
-  const [count, setCount] = useState<number>(() => unseenTokenNotificationIds.size);
-
-  useEffect(() => {
-    const listener: TokenUnreadListener = (next) => {
-      setCount(next);
-    };
-    tokenUnreadListeners.add(listener);
-    setCount(unseenTokenNotificationIds.size);
-    return () => {
-      tokenUnreadListeners.delete(listener);
-    };
-  }, []);
-
-  return count;
+  return useSyncExternalStore(
+    subscribeTokenUnreadCount,
+    getTokenUnreadCountSnapshot,
+    getTokenUnreadCountSnapshot,
+  );
 }
 
 export function hasAnyNotificationEnabled(prefs: NotificationPreferences): boolean {
@@ -159,7 +176,7 @@ export function hasBackgroundPollingEnabled(prefs: NotificationPreferences): boo
 }
 
 if (Platform.OS !== 'web') {
-  Notifications.setNotificationHandler({
+  setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
@@ -174,9 +191,9 @@ async function ensureAndroidChannels(): Promise<void> {
   await Promise.all(
     Object.values(ANDROID_CHANNELS).map(async (channel) => {
       try {
-        await Notifications.setNotificationChannelAsync(channel.id, {
+        await setNotificationChannelAsync(channel.id, {
           name: channel.name,
-          importance: Notifications.AndroidImportance.DEFAULT,
+          importance: AndroidImportance.DEFAULT,
           vibrationPattern: [0, 200, 150, 200],
           ...(channel.showBadge !== undefined ? { showBadge: channel.showBadge } : {}),
         });
@@ -190,7 +207,7 @@ async function ensureAndroidChannels(): Promise<void> {
 export async function syncAppBadgeCount(count: number): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
-    await Notifications.setBadgeCountAsync(Math.max(0, Math.floor(count)));
+    await setBadgeCountAsync(Math.max(0, Math.floor(count)));
   } catch {
     // Ignore badge API errors on unsupported devices
   }
@@ -508,7 +525,7 @@ export async function handleWebUnreadCount(
     return false;
   }
 
-  const perm = await Notifications.getPermissionsAsync();
+  const perm = await getPermissionsAsync();
   if (perm.status !== 'granted') return false;
 
   await ensureAndroidChannels();
@@ -520,7 +537,7 @@ export async function handleWebUnreadCount(
         ? ANDROID_CHANNELS.collect.id
         : ANDROID_CHANNELS.messages.id;
 
-  await Notifications.scheduleNotificationAsync({
+  await scheduleNotificationAsync({
     content: {
       title: 'V2EX 新消息',
       body: `你有 ${safeUnread} 条未读提醒`,
@@ -622,7 +639,7 @@ export async function checkV2Notifications(
       return { hasNewItems: true, notified: false };
     }
 
-    const perm = await Notifications.getPermissionsAsync();
+    const perm = await getPermissionsAsync();
     if (perm.status !== 'granted') {
       return { hasNewItems: true, notified: false };
     }
@@ -631,7 +648,7 @@ export async function checkV2Notifications(
 
     const { title, body, route, channelId } = formatMessageNotification(matchedItems);
 
-    await Notifications.scheduleNotificationAsync({
+    await scheduleNotificationAsync({
       content: {
         title,
         body,
@@ -699,7 +716,7 @@ export async function sendCheckinSuccessNotification(result: {
     return false;
   }
 
-  const perm = await Notifications.getPermissionsAsync();
+  const perm = await getPermissionsAsync();
   if (perm.status !== 'granted') return false;
 
   await ensureAndroidChannels();
@@ -713,7 +730,7 @@ export async function sendCheckinSuccessNotification(result: {
   }
   const body = parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取';
 
-  await Notifications.scheduleNotificationAsync({
+  await scheduleNotificationAsync({
     content: {
       title: '每日签到成功',
       body,
@@ -836,7 +853,7 @@ export async function checkAndNotifyNewHotTopics(options?: {
       return { hasNewItems: false, notified: false };
     }
 
-    const perm = await Notifications.getPermissionsAsync();
+    const perm = await getPermissionsAsync();
     if (perm.status !== 'granted') {
       return { hasNewItems: true, notified: false };
     }
@@ -844,7 +861,7 @@ export async function checkAndNotifyNewHotTopics(options?: {
     await ensureAndroidChannels();
 
     const { title, body, route, homeTab } = decision.notification;
-    await Notifications.scheduleNotificationAsync({
+    await scheduleNotificationAsync({
       content: {
         title,
         body,
@@ -993,10 +1010,10 @@ export async function setNotificationPreference(
 
   return enqueuePreferenceMutation(async () => {
     if (enabled) {
-      const currentPerm = await Notifications.getPermissionsAsync();
+      const currentPerm = await getPermissionsAsync();
       let status = currentPerm.status;
       if (status !== 'granted') {
-        const requested = await Notifications.requestPermissionsAsync();
+        const requested = await requestPermissionsAsync();
         status = requested.status;
       }
 
@@ -1078,10 +1095,10 @@ export async function setAllNotificationPreferences(enabled: boolean): Promise<{
 
   return enqueuePreferenceMutation(async () => {
     const prevPrefs = cachedPreferences ?? (await getNotificationPreferences());
-    const currentPerm = await Notifications.getPermissionsAsync();
+    const currentPerm = await getPermissionsAsync();
     let status = currentPerm.status;
     if (status !== 'granted') {
-      const requested = await Notifications.requestPermissionsAsync();
+      const requested = await requestPermissionsAsync();
       status = requested.status;
     }
 
@@ -1155,7 +1172,7 @@ export async function sendTestLocalNotification(): Promise<void> {
       ? `当前已开启：${enabledNames.join('、')}通知。`
       : '当后台检测到 V2EX 新消息时，将会通过系统通知提醒你。';
 
-  await Notifications.scheduleNotificationAsync({
+  await scheduleNotificationAsync({
     content: {
       title: 'V2Pal 消息通知测试',
       body,
@@ -1188,7 +1205,7 @@ export async function sendTestHotTopicNotification(): Promise<void> {
   }
 
   const { title, body, route, homeTab } = formatHotTopicNotification([previewTopic]);
-  await Notifications.scheduleNotificationAsync({
+  await scheduleNotificationAsync({
     content: {
       title,
       body,
@@ -1208,7 +1225,7 @@ export function useNotificationResponseHandler(rootReady = true): void {
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+    const handleResponse = (response: NotificationResponse | null) => {
       if (!response) return;
       const identifier = response.notification.request.identifier;
       if (identifier) {
@@ -1231,13 +1248,13 @@ export function useNotificationResponseHandler(rootReady = true): void {
       }
     };
 
-    const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+    const subscription = addNotificationResponseReceivedListener(handleResponse);
 
     if (rootReady) {
-      const lastResponse = Notifications.getLastNotificationResponse();
+      const lastResponse = getLastNotificationResponse();
       if (lastResponse) {
         handleResponse(lastResponse);
-        Notifications.clearLastNotificationResponse();
+        clearLastNotificationResponse();
       }
     }
 

@@ -132,15 +132,15 @@ function DraggableTabRow({
         .onStart(() => {
           'worklet';
           const currentSlot = positions.value[tab.key] ?? 0;
-          activeKey.value = tab.key;
-          activeStartSlot.value = currentSlot;
-          activeTranslationY.value = 0;
+          activeKey.set(tab.key);
+          activeStartSlot.set(currentSlot);
+          activeTranslationY.set(0);
           runOnJS(onDragStart)();
         })
         .onUpdate((event) => {
           'worklet';
           if (activeKey.value !== tab.key) return;
-          activeTranslationY.value = event.translationY;
+          activeTranslationY.set(event.translationY);
 
           const startY = activeStartSlot.value * ROW_HEIGHT;
           const currentY = startY + event.translationY;
@@ -162,7 +162,7 @@ function DraggableTabRow({
                 nextMap[key] = slot + 1;
               }
             }
-            positions.value = nextMap;
+            positions.set(nextMap);
             runOnJS(onSwapHaptic)();
           }
         })
@@ -170,8 +170,8 @@ function DraggableTabRow({
           'worklet';
           if (activeKey.value !== tab.key) return;
           const finalMap = { ...positions.value };
-          activeKey.value = null;
-          activeTranslationY.value = 0;
+          activeKey.set(null);
+          activeTranslationY.set(0);
           runOnJS(onDragEnd)(finalMap);
         }),
     [
@@ -342,7 +342,7 @@ export default function EditTabsScreen() {
   const activeTranslationY = useSharedValue<number>(0);
 
   useEffect(() => {
-    positions.value = buildPositionsMap(draftTabs);
+    positions.set(buildPositionsMap(draftTabs));
   }, [draftTabs, positions]);
 
   const selectedKeys = useMemo(() => new Set(draftTabs.map((t) => t.key)), [draftTabs]);
@@ -550,7 +550,10 @@ export default function EditTabsScreen() {
       return;
     }
     try {
-      if (Platform.OS === 'ios' && (opened.tabs !== tabs || opened.defaultTabKey !== defaultTabKey)) {
+      if (
+        Platform.OS === 'ios' &&
+        (opened.tabs !== tabs || opened.defaultTabKey !== defaultTabKey)
+      ) {
         // A push may have updated the provider while the user was editing a draft.
         const [merged, selected] = mergeTabValues(
           [JSON.stringify(draftTabs), draftDefaultTabKey],

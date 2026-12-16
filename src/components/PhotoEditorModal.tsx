@@ -317,6 +317,7 @@ export function openPhotoEditor(uri: string): Promise<PhotoExportResult | null> 
 
 export function claimActivePhotoEditRequest(): { id: number; uri: string } | null {
   if (!activeRequest) return null;
+  resolvePhotoEditor();
   activeRequest.mounted = true;
   if (activeRequest.mountTimer) {
     clearTimeout(activeRequest.mountTimer);
@@ -340,7 +341,7 @@ interface PhotoEditorViewProps {
 
 export function PhotoEditorView({ uri, onCancel, onExport, onError }: PhotoEditorViewProps) {
   const { colors } = useAppTheme();
-  const NativePhotoEditor = resolvePhotoEditor();
+  const NativePhotoEditor = cachedPhotoEditor;
 
   if (!NativePhotoEditor) {
     return null;

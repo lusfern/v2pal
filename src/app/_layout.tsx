@@ -78,16 +78,20 @@ function RootNavigator() {
   const rootNavigationState = useRootNavigationState();
   const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
 
+  const hasSavedAccounts = savedTokenAccounts.length > 0;
   const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
   const authSnapshotRef = useRef({
     isAuthenticated,
-    hasSavedAccounts: savedTokenAccounts.length > 0,
+    hasSavedAccounts,
   });
-  authSnapshotRef.current = {
-    isAuthenticated,
-    hasSavedAccounts: savedTokenAccounts.length > 0,
-  };
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+    authSnapshotRef.current = {
+      isAuthenticated,
+      hasSavedAccounts,
+    };
+  }, [pathname, isAuthenticated, hasSavedAccounts]);
   const startupHandledRef = useRef(false);
   const rootReady = Boolean(rootNavigationState?.key);
 

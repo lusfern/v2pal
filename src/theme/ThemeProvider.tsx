@@ -167,9 +167,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
             ? savedTheme
             : 'system',
         );
-        setViewModeState(
-          savedView === 'card' || savedView === 'classic' ? savedView : null,
-        );
+        setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
         setShowHotTopicsState(savedShowHotTopics !== '0');
         setFullWidthImagesState(savedFullWidthImages === '1');
         setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
@@ -345,17 +343,15 @@ export function useAppTheme() {
  */
 export function useDeferredAccentColor(commitDelayMs = 220) {
   const { colors, accentColor, setAccentColor } = useAppTheme();
-  const [draftAccent, setDraftAccent] = useState<AccentColorValue>(accentColor);
+  const [pendingAccent, setPendingAccent] = useState<AccentColorValue | null>(null);
+  const draftAccent = pendingAccent ?? accentColor;
   const pendingRef = useRef<AccentColorValue | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setAccentColorRef = useRef(setAccentColor);
-  setAccentColorRef.current = setAccentColor;
 
   useEffect(() => {
-    if (pendingRef.current === null) {
-      setDraftAccent(accentColor);
-    }
-  }, [accentColor]);
+    setAccentColorRef.current = setAccentColor;
+  }, [setAccentColor]);
 
   const flushAccentColor = useCallback(() => {
     if (timerRef.current !== null) {
@@ -366,14 +362,25 @@ export function useDeferredAccentColor(commitDelayMs = 220) {
       const valueToCommit = pendingRef.current;
       pendingRef.current = null;
       setAccentColorRef.current(valueToCommit);
+      startTransition(() => {
+        setPendingAccent((curr) => (curr === valueToCommit ? null : curr));
+      });
     }
   }, []);
 
   useEffect(() => {
     return () => {
-      flushAccentColor();
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (pendingRef.current !== null) {
+        const valueToCommit = pendingRef.current;
+        pendingRef.current = null;
+        setAccentColorRef.current(valueToCommit);
+      }
     };
-  }, [flushAccentColor]);
+  }, []);
 
   const selectAccentColor = useCallback(
     (next: AccentColorValue) => {
@@ -382,7 +389,7 @@ export function useDeferredAccentColor(commitDelayMs = 220) {
         : normalizeHexColor(next);
       if (!resolvedNext) return;
 
-      setDraftAccent(resolvedNext);
+      setPendingAccent(resolvedNext);
       pendingRef.current = resolvedNext;
 
       if (timerRef.current !== null) {
@@ -394,6 +401,9 @@ export function useDeferredAccentColor(commitDelayMs = 220) {
           const valueToCommit = pendingRef.current;
           pendingRef.current = null;
           setAccentColorRef.current(valueToCommit);
+          startTransition(() => {
+            setPendingAccent((curr) => (curr === valueToCommit ? null : curr));
+          });
         }
       }, commitDelayMs);
     },

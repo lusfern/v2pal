@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,6 +17,41 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 
 type AppIconsModule = typeof import('expo-alternate-app-icons');
+
+let cachedAppIconsModule: AppIconsModule | null | undefined;
+
+function getAppIconsModule(): AppIconsModule | null {
+  if (cachedAppIconsModule !== undefined) {
+    return cachedAppIconsModule;
+  }
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    cachedAppIconsModule = null;
+    return null;
+  }
+  try {
+    // Delay loading so Expo Go and older development builds without the native module stay usable.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-alternate-app-icons') as AppIconsModule;
+    cachedAppIconsModule = mod.supportsAlternateIcons ? mod : null;
+  } catch {
+    cachedAppIconsModule = null;
+  }
+  return cachedAppIconsModule;
+}
+
+function readInitialAppIconState(mod: AppIconsModule | null): {
+  currentIcon: string | null | undefined;
+  readError: boolean;
+} {
+  if (!mod) {
+    return { currentIcon: undefined, readError: false };
+  }
+  try {
+    return { currentIcon: mod.getAppIconName(), readError: false };
+  } catch {
+    return { currentIcon: undefined, readError: true };
+  }
+}
 
 interface AppIconAsset {
   readonly name: string | null;
@@ -38,54 +73,41 @@ const ALL_APP_ICONS: readonly AppIconAsset[] = [
 
 export function AppIconPicker() {
   const { colors } = useAppTheme();
-  const appIcons = useRef<AppIconsModule | null>(null);
+  const [appIconsModule] = useState<AppIconsModule | null>(() => getAppIconsModule());
+  const available = appIconsModule !== null;
   const switching = useRef(false);
-  const [available, setAvailable] = useState(false);
-  const [currentIcon, setCurrentIcon] = useState<string | null>();
+  const [iconState, setIconState] = useState(() => readInitialAppIconState(appIconsModule));
+  const { currentIcon, readError } = iconState;
   const [pendingIcon, setPendingIcon] = useState<string | null>();
-  const [readError, setReadError] = useState(false);
 
-  const refreshIcon = () => {
+  const refreshIcon = useCallback(() => {
+    if (!appIconsModule) return;
     try {
-      if (appIcons.current) {
-        const iconName = appIcons.current.getAppIconName();
-        setCurrentIcon(iconName);
-        setReadError(false);
-      }
+      const iconName = appIconsModule.getAppIconName();
+      setIconState({ currentIcon: iconName, readError: false });
     } catch {
-      setReadError(true);
+      setIconState((prev) => ({ ...prev, readError: true }));
     }
-  };
+  }, [appIconsModule]);
 
   useEffect(() => {
-    if (Platform.OS !== 'ios' && Platform.OS !== 'android') return;
-
-    try {
-      // Delay loading so Expo Go and older development builds without the native module stay usable.
-      const module: AppIconsModule = require('expo-alternate-app-icons');
-      if (!module.supportsAlternateIcons) return;
-      appIcons.current = module;
-      setAvailable(true);
-      refreshIcon();
-    } catch {
-      return;
-    }
+    if (!appIconsModule) return;
 
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' && !switching.current) refreshIcon();
     });
     return () => subscription.remove();
-  }, []);
+  }, [appIconsModule, refreshIcon]);
 
   const changeIcon = async (name: string | null) => {
-    if (!appIcons.current || switching.current || currentIcon === name) return;
+    if (!appIconsModule || switching.current || currentIcon === name) return;
 
     switching.current = true;
     setPendingIcon(name);
     void Haptics.selectionAsync();
     try {
-      await appIcons.current.setAlternateAppIcon(name);
-      setCurrentIcon(name);
+      await appIconsModule.setAlternateAppIcon(name);
+      setIconState({ currentIcon: name, readError: false });
       refreshIcon();
     } catch (error) {
       Alert.alert('更换失败', error instanceof Error ? error.message : '暂时无法更换图标，请重试');

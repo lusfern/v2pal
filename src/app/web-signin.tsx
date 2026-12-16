@@ -277,9 +277,13 @@ export default function SigninScreen() {
   const signingOutStaleWebViewRef = useRef(false);
   const lastBlockedAlertAtRef = useRef(0);
   const signinInfoReqIdRef = useRef(0);
-  const bridgeSecretRef = useRef(
-    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
-  );
+  const bridgeSecretRef = useRef('');
+  const getBridgeSecret = useCallback(() => {
+    if (!bridgeSecretRef.current) {
+      bridgeSecretRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+    return bridgeSecretRef.current;
+  }, []);
   const currentWebUrlRef = useRef(`${host}/signin`);
   const canScanToken = useMemo(() => Platform.OS === 'ios' && isTokenScannerAvailable(), []);
 
@@ -392,11 +396,33 @@ export default function SigninScreen() {
     };
   }, []);
 
+  const shouldAutoLoadSigninInfo =
+    mode === 'web' && !showWebView && !twoStepOnce && !signinInfo && Platform.OS !== 'web';
+  const isLoadingSigninInfo = loadingSigninInfo || (shouldAutoLoadSigninInfo && !signinInfoError);
+
   useEffect(() => {
-    if (mode === 'web' && !showWebView && !twoStepOnce && !signinInfo && Platform.OS !== 'web') {
-      void loadSigninInfo();
-    }
-  }, [mode, showWebView, twoStepOnce, signinInfo, loadSigninInfo]);
+    if (!shouldAutoLoadSigninInfo) return;
+    let active = true;
+    const reqId = ++signinInfoReqIdRef.current;
+
+    void auth
+      .signinInfo()
+      .then((info) => {
+        if (!active || reqId !== signinInfoReqIdRef.current) return;
+        setSigninInfoError(null);
+        setSigninInfo(info);
+      })
+      .catch((err) => {
+        if (!active || reqId !== signinInfoReqIdRef.current) return;
+        setSigninInfoError(
+          err instanceof Error ? err.message : '加载登录验证码失败，请重试或使用底部网页登录',
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [shouldAutoLoadSigninInfo]);
 
   const handleOpenWebView = () => {
     void Haptics.selectionAsync();
@@ -414,18 +440,22 @@ export default function SigninScreen() {
 
   const handleBackToAccountForm = () => {
     void Haptics.selectionAsync();
+    if (!signinInfo) {
+      setSigninInfoError(null);
+      setAccountError(null);
+    }
     setShowWebView(false);
   };
 
   const handleRefreshCaptcha = () => {
-    if (loadingSigninInfo) return;
+    if (isLoadingSigninInfo) return;
     void Haptics.selectionAsync();
     setCaptchaCode('');
     void loadSigninInfo();
   };
 
   const handleSubmitAccount = async () => {
-    if (submittingAccount || loadingSigninInfo) return;
+    if (submittingAccount || isLoadingSigninInfo) return;
 
     const trimmedUser = username.trim();
     const trimmedCode = captchaCode.trim();
@@ -597,7 +627,7 @@ export default function SigninScreen() {
     if (manual) {
       manualCheckRef.current = true;
     }
-    webViewRef.current?.injectJavaScript(buildDetectLoginJs(bridgeSecretRef.current));
+    webViewRef.current?.injectJavaScript(buildDetectLoginJs(getBridgeSecret()));
   };
 
   const handleReloadWebView = () => {
@@ -699,7 +729,7 @@ export default function SigninScreen() {
         once?: string;
       };
 
-      if (payload.secret !== bridgeSecretRef.current) return;
+      if (!bridgeSecretRef.current || payload.secret !== bridgeSecretRef.current) return;
 
       const parsedUsername = typeof payload.username === 'string' ? payload.username.trim() : '';
       if (
@@ -1058,16 +1088,16 @@ export default function SigninScreen() {
                   void Haptics.selectionAsync();
                   void loadSigninInfo({ forceClearSession: true });
                 }}
-                disabled={loadingSigninInfo}
+                disabled={isLoadingSigninInfo}
                 style={({ pressed }) => [
                   styles.secondaryBtn,
                   {
                     borderColor: colors.divider,
-                    opacity: pressed || loadingSigninInfo ? 0.65 : 1,
+                    opacity: pressed || isLoadingSigninInfo ? 0.65 : 1,
                   },
                 ]}
               >
-                {loadingSigninInfo ? (
+                {isLoadingSigninInfo ? (
                   <ActivityIndicator size="small" color={colors.textSecondary} />
                 ) : (
                   <Text style={[typography.button, { color: colors.textSecondary }]}>
@@ -1110,16 +1140,16 @@ export default function SigninScreen() {
 
               <Pressable
                 onPress={() => void loadSigninInfo()}
-                disabled={loadingSigninInfo}
+                disabled={isLoadingSigninInfo}
                 style={({ pressed }) => [
                   styles.primaryBtn,
                   {
                     backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                    opacity: loadingSigninInfo ? 0.7 : 1,
+                    opacity: isLoadingSigninInfo ? 0.7 : 1,
                   },
                 ]}
               >
-                {loadingSigninInfo ? (
+                {isLoadingSigninInfo ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Text style={[typography.button, { color: '#FFFFFF' }]}>重试</Text>
@@ -1331,11 +1361,11 @@ export default function SigninScreen() {
                 </Text>
                 <Pressable
                   onPress={handleRefreshCaptcha}
-                  disabled={loadingSigninInfo}
+                  disabled={isLoadingSigninInfo}
                   hitSlop={8}
                   style={({ pressed }) => [
                     styles.captchaRefreshInline,
-                    { opacity: pressed || loadingSigninInfo ? 0.5 : 1 },
+                    { opacity: pressed || isLoadingSigninInfo ? 0.5 : 1 },
                   ]}
                 >
                   <Ionicons name="refresh-outline" size={14} color={colors.link} />
@@ -1345,7 +1375,7 @@ export default function SigninScreen() {
 
               <Pressable
                 onPress={handleRefreshCaptcha}
-                disabled={loadingSigninInfo}
+                disabled={isLoadingSigninInfo}
                 accessibilityRole="button"
                 accessibilityLabel="点击刷新验证码图片"
                 style={({ pressed }) => [
@@ -1365,7 +1395,7 @@ export default function SigninScreen() {
                       contentFit="contain"
                       cachePolicy="none"
                     />
-                    {loadingSigninInfo ? (
+                    {isLoadingSigninInfo ? (
                       <View
                         style={[
                           StyleSheet.absoluteFill,
@@ -1377,7 +1407,7 @@ export default function SigninScreen() {
                       </View>
                     ) : null}
                   </>
-                ) : loadingSigninInfo ? (
+                ) : isLoadingSigninInfo ? (
                   <View style={styles.captchaPlaceholder}>
                     <ActivityIndicator size="small" color={colors.brand} />
                     <Text style={[typography.metadata, { color: colors.textSecondary }]}>
@@ -1443,14 +1473,14 @@ export default function SigninScreen() {
             <Pressable
               onPress={() => void handleSubmitAccount()}
               disabled={
-                submittingAccount || loadingSigninInfo || !signinInfo || solanaStage !== null
+                submittingAccount || isLoadingSigninInfo || !signinInfo || solanaStage !== null
               }
               style={({ pressed }) => [
                 styles.primaryBtn,
                 {
                   backgroundColor: pressed ? colors.brandPressed : colors.brand,
                   opacity:
-                    submittingAccount || loadingSigninInfo || !signinInfo || solanaStage !== null
+                    submittingAccount || isLoadingSigninInfo || !signinInfo || solanaStage !== null
                       ? 0.7
                       : 1,
                 },
@@ -1635,6 +1665,10 @@ export default function SigninScreen() {
                     onPress={() => {
                       if (mode === item.key) return;
                       void Haptics.selectionAsync();
+                      if (item.key === 'web' && !signinInfo) {
+                        setSigninInfoError(null);
+                        setAccountError(null);
+                      }
                       setMode(item.key);
                     }}
                     accessibilityRole="tab"

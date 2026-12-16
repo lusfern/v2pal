@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { Stack } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -41,16 +41,14 @@ export default function ImageServiceSettingsScreen() {
     setUrlTemplate,
   } = useImageService();
 
-  const [draftTemplate, setDraftTemplate] = useState(urlTemplate);
+  const [templateDraft, setTemplateDraft] = useState<{ base: string; value: string } | null>(null);
+  const draftTemplate =
+    templateDraft && templateDraft.base === urlTemplate ? templateDraft.value : urlTemplate;
   const [sampleTopicId, setSampleTopicId] = useState(DEFAULT_SAMPLE_TOPIC_ID);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [previewStatus, setPreviewStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>(
     'idle',
   );
-
-  useEffect(() => {
-    setDraftTemplate(urlTemplate);
-  }, [urlTemplate]);
 
   const validation = validateImageServiceTemplate(draftTemplate);
   const effectiveSampleId = sampleTopicId.trim() || DEFAULT_SAMPLE_TOPIC_ID;
@@ -73,12 +71,15 @@ export default function ImageServiceSettingsScreen() {
 
   const handleInsertPlaceholder = () => {
     void Haptics.selectionAsync();
-    setDraftTemplate((prev) => `${prev}${TOPIC_ID_PLACEHOLDER}`);
+    setTemplateDraft({
+      base: urlTemplate,
+      value: `${draftTemplate}${TOPIC_ID_PLACEHOLDER}`,
+    });
   };
 
   const handleClearTemplate = () => {
     void Haptics.selectionAsync();
-    setDraftTemplate('');
+    setTemplateDraft({ base: urlTemplate, value: '' });
     setPreviewImageUrl(null);
     setPreviewStatus('idle');
   };
@@ -219,7 +220,7 @@ export default function ImageServiceSettingsScreen() {
               <TextInput
                 value={draftTemplate}
                 onChangeText={(text) => {
-                  setDraftTemplate(text);
+                  setTemplateDraft({ base: urlTemplate, value: text });
                   if (previewImageUrl) {
                     setPreviewImageUrl(null);
                     setPreviewStatus('idle');

@@ -32,7 +32,6 @@ import {
   parseTwoFactorOnceFromHtml,
   parseWebNotificationsHtml,
   parseWebBlacklistFromHtml,
-  parseWebTopicsHtml,
   parseWebUserFromHtml,
   type BalanceInfo,
   type DailyCheckinResult,

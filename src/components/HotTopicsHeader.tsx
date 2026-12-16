@@ -131,44 +131,41 @@ function HotTopicCard({
   onPress,
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
+  const [prevInputs, setPrevInputs] = useState({ bgUri, retrySignal });
   const [imageState, setImageState] = useState<CardImageState>({
     uri: bgUri,
     status: 'idle',
     attempt: 0,
     backoffCount: 0,
   });
+
+  if (prevInputs.bgUri !== bgUri || prevInputs.retrySignal !== retrySignal) {
+    const bgUriChanged = prevInputs.bgUri !== bgUri;
+    const retrySignalChanged = prevInputs.retrySignal !== retrySignal;
+    setPrevInputs({ bgUri, retrySignal });
+
+    if (bgUriChanged) {
+      setImageState({ uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 });
+    } else if (
+      retrySignalChanged &&
+      bgUri &&
+      imageState.uri === bgUri &&
+      imageState.status === 'error'
+    ) {
+      setImageState({
+        uri: bgUri,
+        status: 'idle',
+        attempt: imageState.attempt + 1,
+        backoffCount: 0,
+      });
+    }
+  }
+
   const effectiveImageState: CardImageState =
     imageState.uri === bgUri
       ? imageState
       : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 };
   const imageStatus = effectiveImageState.status;
-  const lastHandledRetrySignalRef = useRef(retrySignal);
-
-  useEffect(() => {
-    setImageState((prev) =>
-      prev.uri === bgUri ? prev : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 },
-    );
-  }, [bgUri]);
-
-  useEffect(() => {
-    if (lastHandledRetrySignalRef.current === retrySignal) {
-      return;
-    }
-    lastHandledRetrySignalRef.current = retrySignal;
-    if (!bgUri) return;
-
-    setImageState((prev) => {
-      if (prev.uri !== bgUri || prev.status !== 'error') {
-        return prev;
-      }
-      return {
-        uri: bgUri,
-        status: 'idle',
-        attempt: prev.attempt + 1,
-        backoffCount: 0,
-      };
-    });
-  }, [bgUri, retrySignal]);
 
   useEffect(() => {
     if (!bgUri || !isRetryActive || effectiveImageState.status !== 'error') {

@@ -346,9 +346,20 @@ export async function loadModerationSnapshot(): Promise<{
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
   const { accountKey, hasWebSession, webSession, isHydrated } = useAuth();
+  const activeSessionKey =
+    hasWebSession && accountKey !== 'guest' ? `${accountKey}:${webSession?.loggedInAt ?? 0}` : null;
   const [state, setState] = useState<ModerationState>(EMPTY_STATE);
-  const [syncedBlacklist, setSyncedBlacklist] =
-    useState<SyncedBlacklistState>(EMPTY_SYNCED_BLACKLIST);
+  const [syncedBlacklistState, setSyncedBlacklistState] = useState<{
+    sessionKey: string | null;
+    data: SyncedBlacklistState;
+  }>({
+    sessionKey: null,
+    data: EMPTY_SYNCED_BLACKLIST,
+  });
+  const syncedBlacklist =
+    activeSessionKey && syncedBlacklistState.sessionKey === activeSessionKey
+      ? syncedBlacklistState.data
+      : EMPTY_SYNCED_BLACKLIST;
   const [memberProfiles, setMemberProfiles] = useState<Record<number, SyncedBlockedMemberProfile>>(
     {},
   );
@@ -360,15 +371,19 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
   const syncedBlacklistRef = useRef(syncedBlacklist);
   const memberProfilesRef = useRef(memberProfiles);
   const accountKeyRef = useRef(accountKey);
+  const activeSessionKeyRef = useRef(activeSessionKey);
   const hasWebSessionRef = useRef(hasWebSession);
   const inFlightSyncRef = useRef<Promise<boolean> | null>(null);
   const lastRemoteSyncAtRef = useRef<number>(0);
 
-  stateRef.current = state;
-  syncedBlacklistRef.current = syncedBlacklist;
-  memberProfilesRef.current = memberProfiles;
-  accountKeyRef.current = accountKey;
-  hasWebSessionRef.current = hasWebSession;
+  useEffect(() => {
+    stateRef.current = state;
+    syncedBlacklistRef.current = syncedBlacklist;
+    memberProfilesRef.current = memberProfiles;
+    accountKeyRef.current = accountKey;
+    activeSessionKeyRef.current = activeSessionKey;
+    hasWebSessionRef.current = hasWebSession;
+  }, [state, syncedBlacklist, memberProfiles, accountKey, activeSessionKey, hasWebSession]);
 
   useEffect(() => {
     syncModerationSnapshot(state, syncedBlacklist, memberProfiles);
@@ -419,8 +434,13 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
 
   const persistSyncedBlacklist = useCallback(
     async (next: SyncedBlacklistState, targetAccountKey = accountKeyRef.current) => {
-      syncedBlacklistRef.current = next;
-      setSyncedBlacklist(next);
+      if (targetAccountKey === accountKeyRef.current) {
+        syncedBlacklistRef.current = next;
+        setSyncedBlacklistState({
+          sessionKey: activeSessionKeyRef.current,
+          data: next,
+        });
+      }
       if (targetAccountKey !== 'guest') {
         await setScopedPrefItem(
           STORAGE_KEYS.SYNCED_BLACKLIST,
@@ -544,10 +564,9 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     if (!isHydrated) return;
 
-    if (!hasWebSession || accountKey === 'guest') {
+    if (!activeSessionKey) {
       lastRemoteSyncAtRef.current = 0;
       syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
-      setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
       return;
     }
 
@@ -561,15 +580,15 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
         if (rawSynced) {
           const parsed = sanitizeSyncedBlacklist(JSON.parse(rawSynced));
           syncedBlacklistRef.current = parsed;
-          setSyncedBlacklist(parsed);
+          setSyncedBlacklistState({ sessionKey: activeSessionKey, data: parsed });
         } else {
           syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
-          setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
+          setSyncedBlacklistState({ sessionKey: activeSessionKey, data: EMPTY_SYNCED_BLACKLIST });
         }
       } catch {
         if (active) {
           syncedBlacklistRef.current = EMPTY_SYNCED_BLACKLIST;
-          setSyncedBlacklist(EMPTY_SYNCED_BLACKLIST);
+          setSyncedBlacklistState({ sessionKey: activeSessionKey, data: EMPTY_SYNCED_BLACKLIST });
         }
       }
 
@@ -581,7 +600,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     return () => {
       active = false;
     };
-  }, [isHydrated, hasWebSession, accountKey, webSession?.loggedInAt, syncRemoteBlacklist]);
+  }, [isHydrated, activeSessionKey, accountKey, syncRemoteBlacklist]);
 
   const syncedBlockedMemberIdSet = useMemo(
     () => new Set(syncedBlacklist.blockedMemberIds),

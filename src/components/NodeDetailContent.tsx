@@ -114,6 +114,8 @@ export function NodeDetailContent({
     return false;
   }, [actionState, favoriteNodes, hasWebSession, nodeName]);
 
+  const resolvedNodeId = actionState?.nodeId ?? node?.id;
+
   const handleToggleFavorite = useCallback(async () => {
     if (!nodeName || toggleFavoriteMutation.isPending) return;
     if (!hasWebSession) {
@@ -132,7 +134,7 @@ export function NodeDetailContent({
     try {
       await toggleFavoriteMutation.mutateAsync({
         currentlyFavorite: isFavorite,
-        nodeId: actionState?.nodeId ?? node?.id,
+        nodeId: resolvedNodeId,
       });
       toastSuccess(nextFavorite ? `已关注 ${nodeDisplayTitle}` : '已取消关注', {
         iosIcon: nextFavorite ? 'star.fill' : 'star.slash',
@@ -145,13 +147,12 @@ export function NodeDetailContent({
       );
     }
   }, [
-    actionState?.nodeId,
     colors.brand,
     hasWebSession,
     isFavorite,
-    node?.id,
     nodeDisplayTitle,
     nodeName,
+    resolvedNodeId,
     toggleFavoriteMutation,
   ]);
 
@@ -269,9 +270,7 @@ export function NodeDetailContent({
           isLoadingMore={isFetchingNextPage}
           hasMore={Boolean(hasNextPage) && !error}
           hasItems={topics.length > 0}
-          loadingComponent={
-            <TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />
-          }
+          loadingComponent={<TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />}
           actionLabel={error ? '加载失败，点击刷新' : undefined}
           onAction={() => void refetch()}
           endLabel="已加载全部主题"

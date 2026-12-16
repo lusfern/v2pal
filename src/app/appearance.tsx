@@ -1,7 +1,7 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppIconPicker } from '@/components/app-icon-picker';
@@ -23,11 +23,9 @@ export default function AppearanceSettingsScreen() {
   const { themeMode, setThemeMode } = useAppTheme();
   const { colors, accentColor, setAccentColor } = useDeferredAccentColor();
 
-  const [hexInput, setHexInput] = useState(colors.brand);
-
-  useEffect(() => {
-    setHexInput(colors.brand.toUpperCase());
-  }, [colors.brand]);
+  const brandHex = colors.brand.toUpperCase();
+  const [hexDraft, setHexDraft] = useState<{ base: string; value: string } | null>(null);
+  const hexInput = hexDraft && hexDraft.base === brandHex ? hexDraft.value : brandHex;
 
   const parsedHexPreview = normalizeHexColor(hexInput);
 
@@ -127,7 +125,7 @@ export default function AppearanceSettingsScreen() {
             />
             <TextInput
               value={hexInput}
-              onChangeText={setHexInput}
+              onChangeText={(text) => setHexDraft({ base: brandHex, value: text })}
               placeholder="#FF4500"
               placeholderTextColor={colors.textTertiary}
               autoCapitalize="characters"
