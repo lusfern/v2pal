@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
-import { Alert, Platform, StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -179,25 +179,23 @@ export default function NotificationsScreen() {
     [colors.brand, colors.textSecondary, colors.card, colors.divider],
   );
 
-  const toolbar =
-    Platform.OS !== 'web' ? (
-      <HeaderToolbar
-        placement="right"
-        items={[
-          {
-            key: 'notification-settings',
-            label: '通知设置',
-            sfIcon: 'gearshape',
-            androidIcon: 'settings-outline',
-            accessibilityLabel: '消息通知设置',
-            onPress: () => {
-              void Haptics.selectionAsync();
-              router.push('/notification-settings');
-            },
+  const toolbar = (
+    <HeaderToolbar
+      placement="right"
+      items={[
+        {
+          key: 'settings',
+          label: '设置',
+          sfIcon: 'gearshape',
+          androidIcon: 'settings-outline',
+          onPress: () => {
+            void Haptics.selectionAsync();
+            router.push('/settings');
           },
-        ]}
-      />
-    ) : null;
+        },
+      ]}
+    />
+  );
 
   if (!isAuthenticated) {
     return (
