@@ -1,10 +1,19 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD, type Reply } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
+import { ReplyMentionModal } from '@/components/ReplyMentionModal';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import {
   composeContentWithAttachments,
@@ -13,6 +22,11 @@ import {
 } from '@/hooks/useImgurImageUpload';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
+import {
+  collectReplyMentionCandidates,
+  extractMentionedUsernames,
+  insertMentionIntoText,
+} from '@/utils/replyMentions';
 
 interface ReplyParentMeta {
   id: number;
@@ -28,8 +42,7 @@ interface ReplyDraft {
 }
 
 export type ReplyComposerIntent =
-  | { type: 'mention'; username: string }
-  | { type: 'reply'; target: Reply };
+  { type: 'mention'; username: string } | { type: 'reply'; target: Reply };
 
 export interface ReplyComposerHandle {
   apply: (intent: ReplyComposerIntent) => void;
@@ -83,6 +96,11 @@ export interface ReplyComposerProps {
   ref?: React.Ref<ReplyComposerHandle>;
   /** Applied once on mount (e.g. opening the composer via a reply button). */
   initialIntent?: ReplyComposerIntent | null;
+  replies?: readonly Reply[];
+  opUsername?: string;
+  hasMoreReplies?: boolean;
+  isLoadingMoreReplies?: boolean;
+  onLoadMoreReplies?: () => void;
   isSubmitting: boolean;
   onClose: () => void;
   onSubmit: (payload: string, parentReplyId?: number) => void;
@@ -95,6 +113,11 @@ export interface ReplyComposerProps {
 export function ReplyComposer({
   ref,
   initialIntent,
+  replies,
+  opUsername,
+  hasMoreReplies = false,
+  isLoadingMoreReplies = false,
+  onLoadMoreReplies,
   isSubmitting,
   onClose,
   onSubmit,
@@ -105,12 +128,16 @@ export function ReplyComposer({
   );
   const [images, setImages] = useState<UploadedImageItem[]>([]);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
+  const [mentionModalOpen, setMentionModalOpen] = useState(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const selectionRef = useRef<{ start: number; end: number } | null>(null);
+  const pendingMentionFocusRef = useRef(false);
 
   useImperativeHandle(
     ref,
     () => ({
       apply: (intent) => {
+        selectionRef.current = null;
         setDraft((prev) => applyIntent(prev, intent));
         inputRef.current?.focus();
       },
@@ -150,6 +177,47 @@ export function ReplyComposer({
     if (!payload) return;
     onSubmit(payload, draft.parent?.id);
   };
+
+  const mentionCandidates = useMemo(
+    () => (mentionModalOpen ? collectReplyMentionCandidates(replies ?? [], { opUsername }) : []),
+    [mentionModalOpen, opUsername, replies],
+  );
+  const mentionedUsernames = useMemo(
+    () => (mentionModalOpen ? extractMentionedUsernames(draft.text) : new Set<string>()),
+    [draft.text, mentionModalOpen],
+  );
+
+  const handleSelectMention = (username: string) => {
+    setDraft((prev) => {
+      const result = insertMentionIntoText(prev.text, username, selectionRef.current);
+      if (!result.inserted) {
+        return prev;
+      }
+      selectionRef.current = { start: result.cursor, end: result.cursor };
+      if (prev.severalCount > 1) {
+        const several = countReplyMentions(result.text);
+        return { ...prev, text: result.text, severalCount: several > 1 ? several : 0 };
+      }
+      return { ...prev, text: result.text };
+    });
+    pendingMentionFocusRef.current = true;
+    setMentionModalOpen(false);
+    if (Platform.OS !== 'ios') {
+      pendingMentionFocusRef.current = false;
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  };
+
+  const handleCloseMentionModal = useCallback(() => {
+    pendingMentionFocusRef.current = false;
+    setMentionModalOpen(false);
+  }, []);
+
+  const handleMentionModalDismiss = useCallback(() => {
+    if (!pendingMentionFocusRef.current) return;
+    pendingMentionFocusRef.current = false;
+    inputRef.current?.focus();
+  }, []);
 
   const hasPayload = Boolean(draft.text.trim() || images.length > 0);
   const toolNeutralBg = colors.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
@@ -202,6 +270,9 @@ export function ReplyComposer({
         autoFocus
         value={draft.text}
         onChangeText={handleTextChange}
+        onSelectionChange={(e) => {
+          selectionRef.current = e.nativeEvent.selection;
+        }}
         placeholder="添加回复..."
         placeholderTextColor={colors.textTertiary}
         multiline
@@ -248,6 +319,26 @@ export function ReplyComposer({
               )}
             </Pressable>
           ) : null}
+
+          <Pressable
+            hitSlop={6}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              pendingMentionFocusRef.current = false;
+              setMentionModalOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="提及回复用户"
+            style={({ pressed }) => [
+              styles.toolBtn,
+              {
+                backgroundColor: `${colors.brand}16`,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="at-outline" size={18} color={colors.brand} />
+          </Pressable>
 
           <Pressable
             hitSlop={6}
@@ -310,6 +401,17 @@ export function ReplyComposer({
           }));
           setTimeout(() => inputRef.current?.focus(), 60);
         }}
+      />
+      <ReplyMentionModal
+        visible={mentionModalOpen}
+        candidates={mentionCandidates}
+        mentionedUsernames={mentionedUsernames}
+        hasMoreReplies={hasMoreReplies}
+        isLoadingMoreReplies={isLoadingMoreReplies}
+        onLoadMoreReplies={onLoadMoreReplies}
+        onSelect={handleSelectMention}
+        onClose={handleCloseMentionModal}
+        onDismiss={handleMentionModalDismiss}
       />
     </>
   );

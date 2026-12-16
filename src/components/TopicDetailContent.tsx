@@ -1620,12 +1620,27 @@ export function TopicDetailContent({
     </View>
   ) : null;
 
+  const composerReplies = useMemo(
+    () =>
+      visibleJustPostedReplies.length === 0 ? replies : [...replies, ...visibleJustPostedReplies],
+    [replies, visibleJustPostedReplies],
+  );
+  const handleLoadMoreMentionReplies = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [fetchNextPage, hasNextPage, isFetchingNextPage, isRefetchingReplies]);
   const showInlineBottomBar = !isTopicModerated && (!isDuo || embedded || composerOpen);
   const bannerBottomOffset = showInlineBottomBar ? bottomSafeInset + 58 : bottomSafeInset + 12;
   const expandedComposerContent = (
     <ReplyComposer
       ref={composerRef}
       initialIntent={composerSeed}
+      replies={composerReplies}
+      opUsername={topic?.member?.username}
+      hasMoreReplies={Boolean(hasNextPage) && !repliesError}
+      isLoadingMoreReplies={isFetchingNextPage}
+      onLoadMoreReplies={handleLoadMoreMentionReplies}
       isSubmitting={createReplyMutation.isPending}
       onClose={handleCloseComposer}
       onSubmit={handleSubmitReply}
