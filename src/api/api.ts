@@ -99,7 +99,7 @@ export const auth = {
   },
 
   /** 获取原生表单登录所需的动态字段与验证码 */
-  signinInfo(options?: { forceClearSession?: boolean }): Promise<SigninInfo> {
+  signinInfo(options?: { forceClearSession?: boolean; signal?: AbortSignal }): Promise<SigninInfo> {
     return web.auth.signinInfo(options);
   },
 

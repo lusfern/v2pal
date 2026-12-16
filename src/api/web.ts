@@ -681,6 +681,35 @@ function isNonRetryableThankError(err: unknown): boolean {
   return /(?:已经感谢|不能感谢|余额不足|铜币不足|too young|权限)/i.test(err.message);
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  throw err;
+}
+
+async function runWithSolanaNetworkRetry<T>(
+  operation: (attempt: number) => Promise<T>,
+  retryDelaysMs: readonly number[] = [250, 600],
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await operation(attempt);
+    } catch (err) {
+      if (!(err instanceof V2exApiError) || err.code !== 'NETWORK_ERROR') {
+        throw err;
+      }
+      if (attempt >= retryDelaysMs.length) {
+        throw err;
+      }
+      const delayMs = retryDelaysMs[attempt];
+      attempt += 1;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 export type WebBlacklistListener = (snapshot: {
   blockedMemberIds: number[];
   ignoredTopicIds: number[];
@@ -795,19 +824,27 @@ export const web = {
      * GET /signin 获取登录表单动态字段名、once 与同会话验证码图片（Data URI）
      * （参考 liaoliao666/v2ex servicies/auth.ts signinInfo）
      */
-    async signinInfo(options?: { forceClearSession?: boolean }): Promise<SigninInfo> {
+    async signinInfo(options?: {
+      forceClearSession?: boolean;
+      signal?: AbortSignal;
+    }): Promise<SigninInfo> {
+      const signal = options?.signal;
+      throwIfAborted(signal);
       const shouldClearExisting =
         Boolean(options?.forceClearSession) || !hasWebSession() || isWebSessionExpired();
       // 仅在显式重置、未登录或会话已失效时清理原生 Cookie，避免误进登录页清空有效登录态
       if (shouldClearExisting) {
         await clearNativeCookies();
+        throwIfAborted(signal);
       }
 
       let { html, finalOrigin } = await requestWebWithMeta('/signin', {
         method: 'GET',
         refererPath: '/',
         skipStoredCookie: shouldClearExisting,
+        signal,
       });
+      throwIfAborted(signal);
       assertNotCloudflare(
         html,
         '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
@@ -831,11 +868,14 @@ export const web = {
 
         // 若原生 Cookie 池中残留旧登录态导致 /signin 重定向到首页，清理后再拉一次干净的登录表单
         await clearNativeCookies();
+        throwIfAborted(signal);
         ({ html, finalOrigin } = await requestWebWithMeta('/signin', {
           method: 'GET',
           refererPath: '/',
           skipStoredCookie: true,
+          signal,
         }));
+        throwIfAborted(signal);
         assertNotCloudflare(
           html,
           '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
@@ -858,7 +898,9 @@ export const web = {
       const captchaDataUri = await requestWebImageDataUri(captchaUrl, {
         refererPath: '/signin',
         hostOverride: finalOrigin,
+        signal,
       });
+      throwIfAborted(signal);
 
       return {
         isRateLimited: false,
@@ -1161,31 +1203,44 @@ export const web = {
       forceClearSession?: boolean;
     }): Promise<SolanaNonceResponse> {
       let targetHost = options?.signinHost;
-      if (!targetHost) {
-        const shouldClearExisting =
-          Boolean(options?.forceClearSession) || !hasWebSession() || isWebSessionExpired();
-        if (shouldClearExisting) {
+      const shouldClearExisting =
+        Boolean(options?.forceClearSession) || !hasWebSession() || isWebSessionExpired();
+
+      const refreshSigninSession = async (clearCookiesFirst: boolean) => {
+        if (clearCookiesFirst) {
           await clearNativeCookies();
         }
         const signinRes = await requestWebWithMeta('/signin', {
           method: 'GET',
           refererPath: '/',
           skipStoredCookie: true,
+          hostOverride: targetHost,
         });
         assertNotCloudflare(
           signinRes.html,
           '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
         );
         targetHost = signinRes.finalOrigin;
+      };
+
+      if (!targetHost) {
+        await runWithSolanaNetworkRetry((attempt) =>
+          refreshSigninSession(attempt === 0 && shouldClearExisting),
+        );
       }
 
-      const { html, finalOrigin } = await requestWebWithMeta('/auth/solana/nonce', {
-        method: 'POST',
-        isAjax: true,
-        includeOrigin: true,
-        refererPath: '/signin',
-        skipStoredCookie: true,
-        hostOverride: targetHost,
+      const { html, finalOrigin } = await runWithSolanaNetworkRetry(async (attempt) => {
+        if (attempt > 0) {
+          await refreshSigninSession(false);
+        }
+        return requestWebWithMeta('/auth/solana/nonce', {
+          method: 'POST',
+          isAjax: true,
+          includeOrigin: true,
+          refererPath: '/signin',
+          skipStoredCookie: true,
+          hostOverride: targetHost,
+        });
       });
 
       assertNotCloudflare(html, '获取 Solana 登录凭证触发了 Cloudflare 验证，请稍后重试');
@@ -1226,20 +1281,22 @@ export const web = {
 
     /** POST /auth/solana 提交 SIWS 签名并确认网页会话（支持 2FA 检测） */
     async solanaSignin(params: SolanaSigninParams): Promise<SigninResult> {
-      const { html: resText, finalOrigin } = await requestWebWithMeta('/auth/solana', {
-        method: 'POST',
-        isAjax: true,
-        includeOrigin: true,
-        refererPath: '/signin',
-        skipStoredCookie: true,
-        hostOverride: params.signinHost,
-        jsonBody: {
-          signature: params.signatureHex,
-          message: params.message,
-          public_key: params.publicKey,
-          mode: 'siws',
-        },
-      });
+      const { html: resText, finalOrigin } = await runWithSolanaNetworkRetry(() =>
+        requestWebWithMeta('/auth/solana', {
+          method: 'POST',
+          isAjax: true,
+          includeOrigin: true,
+          refererPath: '/signin',
+          skipStoredCookie: true,
+          hostOverride: params.signinHost,
+          jsonBody: {
+            signature: params.signatureHex,
+            message: params.message,
+            public_key: params.publicKey,
+            mode: 'siws',
+          },
+        }),
+      );
 
       assertNotCloudflare(resText, 'Solana 登录验证触发了 Cloudflare 验证，请稍后重试');
 
@@ -1271,12 +1328,16 @@ export const web = {
       }
 
       const fetchHome = async () =>
-        requestWebWithMeta('/', {
-          method: 'GET',
-          refererPath: '/signin',
-          skipStoredCookie: true,
-          hostOverride: finalOrigin,
-        });
+        runWithSolanaNetworkRetry(
+          () =>
+            requestWebWithMeta('/', {
+              method: 'GET',
+              refererPath: '/signin',
+              skipStoredCookie: true,
+              hostOverride: finalOrigin,
+            }),
+          [250],
+        );
 
       let homeRes = await fetchHome();
       assertNotCloudflare(homeRes.html, '读取登录态触发了 Cloudflare 验证，请稍后重试');
@@ -1367,19 +1428,24 @@ export const web = {
     /** GET /signout?once=:once 退出网页登录态并清理原生 Cookie（短超时不阻塞登出） */
     async signout(onceFallback?: string): Promise<void> {
       const REMOTE_SIGNOUT_TIMEOUT_MS = 3_500;
+      const controller = new AbortController();
+
       const remoteSignout = async () => {
         let once: string | undefined;
         try {
-          const html = await requestWeb('/', { timeoutMs: 2_000 });
+          const html = await requestWeb('/', { timeoutMs: 1_500, signal: controller.signal });
           once = parseOnceFromHtml(html);
         } catch {
+          if (controller.signal.aborted) return;
           once = onceFallback ?? getWebSession()?.once;
         }
+        if (controller.signal.aborted) return;
         if (once) {
           await requestWeb(`/signout?once=${encodeURIComponent(once)}`, {
             method: 'GET',
             refererPath: '/',
-            timeoutMs: 2_000,
+            timeoutMs: 1_500,
+            signal: controller.signal,
           });
         }
       };
@@ -1389,7 +1455,10 @@ export const web = {
         await Promise.race([
           remoteSignout(),
           new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, REMOTE_SIGNOUT_TIMEOUT_MS);
+            timer = setTimeout(() => {
+              controller.abort();
+              resolve();
+            }, REMOTE_SIGNOUT_TIMEOUT_MS);
           }),
         ]);
       } catch {
@@ -1398,6 +1467,7 @@ export const web = {
         if (timer) {
           clearTimeout(timer);
         }
+        controller.abort();
         invalidateTopicPageCache();
         await clearNativeCookies();
       }
@@ -1909,7 +1979,9 @@ export const web = {
       return withWebMutationLock(async () => {
         const sessionRef = getWebSession();
         const expectedCollected = !currentlyCollected;
-        const actionType: 'unfavorite' | 'favorite' = currentlyCollected ? 'unfavorite' : 'favorite';
+        const actionType: 'unfavorite' | 'favorite' = currentlyCollected
+          ? 'unfavorite'
+          : 'favorite';
         const unfavoriteRegex = new RegExp(`\\/unfavorite\\/topic\\/${topicId}\\b`, 'i');
         const favoriteRegex = new RegExp(`\\/favorite\\/topic\\/${topicId}\\b`, 'i');
 
@@ -2023,11 +2095,14 @@ export const web = {
     async thank(topicId: number, onceOverride?: string): Promise<void> {
       return withWebMutationLock(async () => {
         const sendThank = async (once: string) => {
-          const resText = await requestWeb(`/thank/topic/${topicId}?once=${encodeURIComponent(once)}`, {
-            method: 'POST',
-            refererPath: `/t/${topicId}`,
-            isAjax: true,
-          });
+          const resText = await requestWeb(
+            `/thank/topic/${topicId}?once=${encodeURIComponent(once)}`,
+            {
+              method: 'POST',
+              refererPath: `/t/${topicId}`,
+              isAjax: true,
+            },
+          );
           assertNotCloudflare(resText);
           assertWebLoggedIn(resText);
           const { once: nextOnce } = parseAjaxSuccessJson(resText, '感谢操作未生效，请刷新后重试');

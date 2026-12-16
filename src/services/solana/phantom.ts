@@ -1,7 +1,7 @@
 import bs58 from 'bs58';
 import * as Crypto from 'expo-crypto';
 import * as Linking from 'expo-linking';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import nacl from 'tweetnacl';
 
 const PHANTOM_SCHEME_BASE = 'phantom://v1';
@@ -10,6 +10,8 @@ const PHANTOM_APP_URL = 'https://www.v2ex.com';
 const APP_CALLBACK_SCHEME = 'v2pal';
 const SOLANA_CALLBACK_PATH = 'solana-callback';
 const PHANTOM_REQUEST_TIMEOUT_MS = 120_000;
+const PHANTOM_RESUME_SETTLE_MS = 150;
+const PHANTOM_RESUME_MAX_WAIT_MS = 1_500;
 
 export const PHANTOM_APP_STORE_URL =
   'https://apps.apple.com/app/phantom-crypto-wallet/id1598432977';
@@ -152,6 +154,56 @@ export function cancelPendingPhantomRequest(reason = '已取消 Phantom 钱包�
   pendingRequest = null;
   active.cleanup();
   active.reject(new PhantomWalletError(reason, true));
+}
+
+/**
+ * iOS 从 Phantom 回调跳回时，URL 事件往往在 `applicationDidBecomeActive:` 之前触发，
+ * 此时 `AppState.currentState` 仍为 `background`/`inactive`，底层网络路径与连接池尚未恢复。
+ * 等待应用回到前台 `active` 并短暂稳定后再发起后续 HTTP POST，避免被挂起的连接立即报网络错误。
+ */
+export async function waitForAppActiveAfterCallback(options?: {
+  settleMs?: number;
+  maxWaitMs?: number;
+}): Promise<void> {
+  if (Platform.OS === 'web') return;
+
+  const settleMs = options?.settleMs ?? PHANTOM_RESUME_SETTLE_MS;
+  const maxWaitMs = options?.maxWaitMs ?? PHANTOM_RESUME_MAX_WAIT_MS;
+
+  if (AppState.currentState !== 'active') {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let sub: { remove: () => void } | undefined;
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) {
+          clearTimeout(timer);
+        }
+        sub?.remove();
+        resolve();
+      };
+
+      sub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          finish();
+        }
+      });
+
+      if (AppState.currentState === 'active') {
+        finish();
+        return;
+      }
+
+      timer = setTimeout(finish, maxWaitMs);
+    });
+  }
+
+  if (settleMs > 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, settleMs));
+  }
 }
 
 function waitForPhantomCallback(step: PhantomCallbackStep): Promise<Record<string, string>> {
@@ -342,6 +394,8 @@ export async function connectPhantom(options?: {
     throw new PhantomWalletError('Phantom 未返回钱包公钥或会话令牌，请重试');
   }
 
+  await waitForAppActiveAfterCallback();
+
   return {
     dappPublicKeyBase58,
     sharedSecret,
@@ -407,6 +461,8 @@ export async function signMessageWithPhantom(
   if (signatureBytes.length !== 64) {
     throw new PhantomWalletError('Phantom 返回的签名长度无效，请重试');
   }
+
+  await waitForAppActiveAfterCallback();
 
   return {
     signatureBase58: decrypted.signature,

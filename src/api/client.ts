@@ -51,17 +51,30 @@ export class V2exApiError extends Error {
   status: number;
   fallbackExhausted = false;
   code: 'UNAUTHORIZED' | 'RATE_LIMITED' | 'API_ERROR' | 'NETWORK_ERROR';
+  nativeDetail?: string;
 
   constructor(
     message: string,
     status: number,
     code: 'UNAUTHORIZED' | 'RATE_LIMITED' | 'API_ERROR' | 'NETWORK_ERROR',
+    nativeDetail?: string,
   ) {
     super(message);
     this.name = 'V2exApiError';
     this.status = status;
     this.code = code;
+    this.nativeDetail = nativeDetail;
   }
+}
+
+function createAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
 }
 
 export function shouldRetryQuery(failureCount: number, error: Error): boolean {
@@ -225,22 +238,42 @@ async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  externalSignal?: AbortSignal,
 ): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw createAbortError();
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (timedOut && err instanceof Error && err.name === 'AbortError') {
       throw new V2exApiError(
         `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
         0,
         'NETWORK_ERROR',
       );
     }
+    if (externalSignal?.aborted || isAbortError(err)) {
+      throw createAbortError();
+    }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -426,6 +459,7 @@ export interface WebRequestOptions {
   includeOrigin?: boolean;
   skipStoredCookie?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
   /** 仅允许同属 v2ex.com 的 https origin（如登录页被 302 到 edge.v2ex.com 时保持同域提交） */
   hostOverride?: string;
 }
@@ -483,10 +517,38 @@ function nativeXhrRequest<T extends string | Blob>(options: {
   body?: string;
   responseType: 'text' | 'blob';
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<NativeXhrResponse<T>> {
+  if (options.signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return new Promise<NativeXhrResponse<T>>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanup = () => {
+      if (options.signal) {
+        options.signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort?.();
+      } catch {
+        // ignore abort errors on mock/native XHR
+      }
+      reject(createAbortError());
+    };
+
+    if (options.signal) {
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     xhr.open(options.method, options.url, true);
     xhr.withCredentials = true;
     xhr.timeout = timeoutMs;
@@ -501,6 +563,9 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     }
 
     xhr.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       const contentType = xhr.getResponseHeader('content-type') ?? '';
       if (xhr.status === 429) {
         publicPrefetchGuard.limit(
@@ -518,6 +583,9 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     };
 
     xhr.ontimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(
         new V2exApiError(
           `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
@@ -528,7 +596,23 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     };
 
     xhr.onerror = () => {
-      reject(new V2exApiError('网页请求失败，请检查网络连接', 0, 'NETWORK_ERROR'));
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const rawDetail = (xhr as XMLHttpRequest & { _response?: unknown })._response;
+      const nativeDetail =
+        typeof rawDetail === 'string' && rawDetail.trim() ? rawDetail.trim() : undefined;
+      if (__DEV__ && nativeDetail) {
+        console.warn(`[V2EX XHR] ${options.method} ${options.url} error:`, nativeDetail);
+      }
+      reject(new V2exApiError('网页请求失败，请检查网络连接', 0, 'NETWORK_ERROR', nativeDetail));
+    };
+
+    xhr.onabort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createAbortError());
     };
 
     xhr.send(options.body ?? null);
@@ -592,6 +676,7 @@ export async function requestWebWithMeta(
         body,
         responseType: 'text',
         timeoutMs: options.timeoutMs,
+        signal: options.signal,
       });
       status = xhrRes.status;
       finalUrl = xhrRes.url;
@@ -606,6 +691,7 @@ export async function requestWebWithMeta(
           credentials: 'include',
         },
         options.timeoutMs,
+        options.signal,
       );
       status = res.status;
       if (status === 429) publicPrefetchGuard.limit(res.headers);
@@ -613,6 +699,9 @@ export async function requestWebWithMeta(
       responseText = await res.text();
     }
   } catch (err) {
+    if (options.signal?.aborted && isAbortError(err)) {
+      throw err;
+    }
     if (__DEV__) {
       console.warn(`[V2EX Web] ${method} ${url} failed:`, err);
     }
@@ -682,7 +771,7 @@ export async function requestWeb(path: string, options: WebRequestOptions = {}):
  */
 export async function requestWebImageDataUri(
   pathOrUrl: string,
-  options: { refererPath?: string; hostOverride?: string } = {},
+  options: { refererPath?: string; hostOverride?: string; signal?: AbortSignal } = {},
 ): Promise<string> {
   const origin = resolveTrustedV2exOrigin(options.hostOverride);
   const url = /^https?:\/\//i.test(pathOrUrl)
@@ -707,21 +796,30 @@ export async function requestWebImageDataUri(
         method: 'GET',
         headers,
         responseType: 'blob',
+        signal: options.signal,
       });
       status = xhrRes.status;
       contentType = xhrRes.contentType;
       blob = xhrRes.data;
     } else {
-      const res = await fetchWithTimeout(url, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        },
+        DEFAULT_TIMEOUT_MS,
+        options.signal,
+      );
       status = res.status;
       contentType = res.headers.get('content-type') || '';
       blob = await res.blob();
     }
   } catch (err) {
+    if (options.signal?.aborted && isAbortError(err)) {
+      throw err;
+    }
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
       err instanceof Error ? `验证码加载失败：${err.message}` : '验证码加载失败，请检查网络连接',
