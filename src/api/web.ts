@@ -98,6 +98,44 @@ export interface TwoStepSigninParams {
 export type TwoStepSigninResult =
   { ok: true; session: WebSessionIdentity } | { ok: false; message: string; nextOnce?: string };
 
+export interface SolanaNonceResponse {
+  domain: string;
+  uri: string;
+  statement: string;
+  version: string;
+  chainId: string;
+  nonce: string;
+  issuedAt: string;
+  expirationTime: string;
+  signinHost: string;
+}
+
+export interface SolanaSigninParams {
+  publicKey: string;
+  message: string;
+  signatureHex: string;
+  signinHost?: string;
+}
+
+export function buildSolanaSiwsMessage(
+  nonceData: Omit<SolanaNonceResponse, 'signinHost'>,
+  publicKey: string,
+): string {
+  return [
+    `${nonceData.domain} wants you to sign in with your Solana account:`,
+    publicKey,
+    '',
+    nonceData.statement,
+    '',
+    `URI: ${nonceData.uri}`,
+    `Version: ${nonceData.version}`,
+    `Chain ID: ${nonceData.chainId}`,
+    `Nonce: ${nonceData.nonce}`,
+    `Issued At: ${nonceData.issuedAt}`,
+    `Expiration Time: ${nonceData.expirationTime}`,
+  ].join('\n');
+}
+
 export interface TopicActionState {
   supplements?: TopicSupplement[];
   canAppend?: boolean;
@@ -844,6 +882,215 @@ export const web = {
         message: '两步验证失败，请重试',
         nextOnce: parseTwoFactorOnceFromHtml(html),
       };
+    },
+
+    /** POST /auth/solana/nonce 获取 SIWS 签名挑战 */
+    async solanaNonce(options?: {
+      signinHost?: string;
+      forceClearSession?: boolean;
+    }): Promise<SolanaNonceResponse> {
+      let targetHost = options?.signinHost;
+      if (!targetHost) {
+        const shouldClearExisting =
+          Boolean(options?.forceClearSession) || !hasWebSession() || isWebSessionExpired();
+        if (shouldClearExisting) {
+          await clearNativeCookies();
+        }
+        const signinRes = await requestWebWithMeta('/signin', {
+          method: 'GET',
+          refererPath: '/',
+          skipStoredCookie: true,
+        });
+        assertNotCloudflare(
+          signinRes.html,
+          '获取登录页触发了 Cloudflare 验证，请稍后重试或点击底部「网页登录」',
+        );
+        targetHost = signinRes.finalOrigin;
+      }
+
+      const { html, finalOrigin } = await requestWebWithMeta('/auth/solana/nonce', {
+        method: 'POST',
+        isAjax: true,
+        includeOrigin: true,
+        refererPath: '/signin',
+        skipStoredCookie: true,
+        hostOverride: targetHost,
+      });
+
+      assertNotCloudflare(html, '获取 Solana 登录凭证触发了 Cloudflare 验证，请稍后重试');
+
+      let parsed: Partial<Omit<SolanaNonceResponse, 'signinHost'>> | null = null;
+      try {
+        parsed = JSON.parse(html) as Partial<Omit<SolanaNonceResponse, 'signinHost'>>;
+      } catch {
+        parsed = null;
+      }
+
+      if (
+        !parsed ||
+        typeof parsed.domain !== 'string' ||
+        typeof parsed.uri !== 'string' ||
+        typeof parsed.statement !== 'string' ||
+        typeof parsed.version !== 'string' ||
+        typeof parsed.chainId !== 'string' ||
+        typeof parsed.nonce !== 'string' ||
+        typeof parsed.issuedAt !== 'string' ||
+        typeof parsed.expirationTime !== 'string'
+      ) {
+        throw new V2exApiError('未能获取有效的 Solana 登录凭证，请稍后重试', 502, 'API_ERROR');
+      }
+
+      return {
+        domain: parsed.domain,
+        uri: parsed.uri,
+        statement: parsed.statement,
+        version: parsed.version,
+        chainId: parsed.chainId,
+        nonce: parsed.nonce,
+        issuedAt: parsed.issuedAt,
+        expirationTime: parsed.expirationTime,
+        signinHost: finalOrigin,
+      };
+    },
+
+    /** POST /auth/solana 提交 SIWS 签名并确认网页会话（支持 2FA 检测） */
+    async solanaSignin(params: SolanaSigninParams): Promise<SigninResult> {
+      const { html: resText, finalOrigin } = await requestWebWithMeta('/auth/solana', {
+        method: 'POST',
+        isAjax: true,
+        includeOrigin: true,
+        refererPath: '/signin',
+        skipStoredCookie: true,
+        hostOverride: params.signinHost,
+        jsonBody: {
+          signature: params.signatureHex,
+          message: params.message,
+          public_key: params.publicKey,
+          mode: 'siws',
+        },
+      });
+
+      assertNotCloudflare(resText, 'Solana 登录验证触发了 Cloudflare 验证，请稍后重试');
+
+      let parsed: {
+        success?: boolean;
+        member_id?: number;
+        auth_mode?: string;
+        message?: string;
+        error?: string;
+      } | null = null;
+      try {
+        parsed = JSON.parse(resText) as {
+          success?: boolean;
+          member_id?: number;
+          auth_mode?: string;
+          message?: string;
+          error?: string;
+        };
+      } catch {
+        parsed = null;
+      }
+
+      if (!parsed || parsed.success !== true) {
+        throw new V2exApiError(
+          parsed?.message || parsed?.error || 'Solana 钱包登录失败，请确认该钱包已绑定 V2EX 账号',
+          400,
+          'API_ERROR',
+        );
+      }
+
+      const fetchHome = async () =>
+        requestWebWithMeta('/', {
+          method: 'GET',
+          refererPath: '/signin',
+          skipStoredCookie: true,
+          hostOverride: finalOrigin,
+        });
+
+      let homeRes = await fetchHome();
+      assertNotCloudflare(homeRes.html, '读取登录态触发了 Cloudflare 验证，请稍后重试');
+
+      if (!isTwoFactorPage(homeRes.html) && !isSignedInHtml(homeRes.html)) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        homeRes = await fetchHome();
+        assertNotCloudflare(homeRes.html, '读取登录态触发了 Cloudflare 验证，请稍后重试');
+      }
+
+      if (isTwoFactorPage(homeRes.html)) {
+        let twoFaHtml = homeRes.html;
+        let twoFaOrigin = homeRes.finalOrigin;
+        try {
+          const fresh2fa = await requestWebWithMeta('/2fa', {
+            method: 'GET',
+            refererPath: '/signin',
+            skipStoredCookie: true,
+            hostOverride: homeRes.finalOrigin,
+          });
+          if (!isCloudflareChallenge(fresh2fa.html)) {
+            twoFaHtml = fresh2fa.html;
+            twoFaOrigin = fresh2fa.finalOrigin;
+          }
+        } catch {
+          // keep homeRes.html
+        }
+
+        const twoStepOnce = parseTwoFactorOnceFromHtml(twoFaHtml);
+        if (!twoStepOnce) {
+          throw new V2exApiError(
+            '需要两步验证但未能解析凭证，请点击底部「网页登录」',
+            400,
+            'API_ERROR',
+          );
+        }
+        return {
+          requires2fa: true,
+          once: twoStepOnce,
+          signinHost: twoFaOrigin,
+        };
+      }
+
+      if (isSignedInHtml(homeRes.html)) {
+        let user = parseWebUserFromHtml(homeRes.html);
+        if (!user.username) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 250));
+          try {
+            const retryHome = await fetchHome();
+            if (!isCloudflareChallenge(retryHome.html)) {
+              const fresh = parseWebUserFromHtml(retryHome.html);
+              user = {
+                username: fresh.username ?? user.username,
+                avatar: fresh.avatar ?? user.avatar,
+                once: fresh.once ?? user.once,
+              };
+            }
+          } catch {
+            // ignore fallback failure
+          }
+        }
+
+        if (!user.username) {
+          throw new V2exApiError(
+            'Solana 钱包验证已通过，但未能识别用户名，请点击底部「网页登录」重试',
+            400,
+            'API_ERROR',
+          );
+        }
+
+        return {
+          requires2fa: false,
+          session: {
+            username: user.username,
+            avatar: user.avatar,
+            once: user.once,
+          },
+        };
+      }
+
+      throw new V2exApiError(
+        'Solana 验证通过但未能同步登录会话，请稍后重试或点击底部「网页登录」',
+        400,
+        'API_ERROR',
+      );
     },
 
     /** GET /signout?once=:once 退出网页登录态并清理原生 Cookie（短超时不阻塞登出） */

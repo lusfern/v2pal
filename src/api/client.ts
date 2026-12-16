@@ -420,6 +420,7 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
 export interface WebRequestOptions {
   method?: 'GET' | 'POST';
   formBody?: Record<string, string> | [string, string][];
+  jsonBody?: Record<string, unknown>;
   refererPath?: string;
   isAjax?: boolean;
   includeOrigin?: boolean;
@@ -566,7 +567,11 @@ export async function requestWebWithMeta(
   }
 
   let body: string | undefined;
-  if (options.formBody) {
+  if (options.jsonBody) {
+    headers['Content-Type'] = 'application/json';
+    headers.Origin = origin;
+    body = JSON.stringify(options.jsonBody);
+  } else if (options.formBody) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
     const entries = Array.isArray(options.formBody)
       ? options.formBody
@@ -639,6 +644,21 @@ export async function requestWebWithMeta(
         403,
         'API_ERROR',
       );
+    }
+    if ((options.isAjax || options.jsonBody) && responseText.trimStart().startsWith('{')) {
+      try {
+        const errJson = JSON.parse(responseText) as {
+          message?: string;
+          error?: string;
+          detail?: string;
+        };
+        const apiMessage = errJson.message || errJson.error || errJson.detail;
+        if (apiMessage) {
+          throw new V2exApiError(apiMessage, status, 'API_ERROR');
+        }
+      } catch (err) {
+        if (err instanceof V2exApiError) throw err;
+      }
     }
     throw new V2exApiError(`网页请求失败 (${status})`, status, 'API_ERROR');
   }

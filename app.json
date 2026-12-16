@@ -39,6 +39,9 @@
           "zh-Hans"
         ],
         "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": [
+          "phantom"
+        ],
         "NSCameraUsageDescription": "允许 V2Pal 使用相机拍照上传图片，以及实时识别屏幕上的 V2EX Personal Access Token。"
       },
       "privacyManifests": {
@@ -290,6 +293,7 @@
       "./plugins/withProductionCompliance",
       "./plugins/withAndroidWidgetPreviews",
       "./plugins/withAndroidLargeScreenOrientation",
+      "./plugins/withAndroidPhantomQueries",
       "@dahab-tech/react-native-media-editor"
     ],
     "experiments": {

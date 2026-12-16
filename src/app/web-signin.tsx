@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,9 +20,24 @@ import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-nati
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { auth, ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL, type SigninInfo } from '@/api';
+import {
+  auth,
+  buildSolanaSiwsMessage,
+  ENABLE_MULTI_ACCOUNT,
+  V2EX_TOKEN_SETTINGS_URL,
+  type SigninInfo,
+} from '@/api';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
+import {
+  cancelPendingPhantomRequest,
+  connectPhantom,
+  isPhantomInstalled,
+  PHANTOM_APP_STORE_URL,
+  PHANTOM_PLAY_STORE_URL,
+  PhantomWalletError,
+  signMessageWithPhantom,
+} from '@/services/solana/phantom';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -31,6 +47,14 @@ import { isTokenScannerAvailable, scanTokenWithCamera } from '@/utils/tokenScann
 
 type SigninMode = 'web' | 'token';
 type SigninNavigationDecision = 'allow' | 'block_signup' | 'block_google' | 'block_other';
+type SolanaLoginStage = 'connecting' | 'nonce' | 'signing' | 'verifying';
+
+const SOLANA_STAGE_LABELS: Record<SolanaLoginStage, string> = {
+  connecting: '正在连接 Phantom 钱包...',
+  nonce: '正在获取签名凭证...',
+  signing: '请在 Phantom 中确认签名...',
+  verifying: '正在验证钱包登录...',
+};
 
 const WEBVIEW_ORIGIN_WHITELIST = ['https://*', 'about:*', 'blob:*', 'data:*'];
 
@@ -77,7 +101,7 @@ function classifySigninRequest(rawUrl: string, isTopFrame: boolean): SigninNavig
   if (
     hostname === 'accounts.google.com' ||
     hostname.endsWith('.google.com') ||
-    pathname.startsWith('/auth/') ||
+    (pathname.startsWith('/auth/') && !pathname.startsWith('/auth/solana')) ||
     pathname.startsWith('/oauth/') ||
     pathname.startsWith('/google')
   ) {
@@ -274,6 +298,11 @@ export default function SigninScreen() {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [submittingAccount, setSubmittingAccount] = useState(false);
 
+  // Solana (Phantom) SIWS login state
+  const [phantomInstalled, setPhantomInstalled] = useState(false);
+  const [solanaStage, setSolanaStage] = useState<SolanaLoginStage | null>(null);
+  const [solanaError, setSolanaError] = useState<string | null>(null);
+
   // 2FA state
   const [twoStepOnce, setTwoStepOnce] = useState('');
   const [twoStepHost, setTwoStepHost] = useState<string | undefined>(undefined);
@@ -334,6 +363,32 @@ export default function SigninScreen() {
   useEffect(() => {
     return () => {
       isMountedRef.current = false;
+      cancelPendingPhantomRequest();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let active = true;
+
+    const refreshPhantomInstalled = () => {
+      void isPhantomInstalled().then((installed) => {
+        if (active) {
+          setPhantomInstalled(installed);
+        }
+      });
+    };
+
+    refreshPhantomInstalled();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        refreshPhantomInstalled();
+      }
+    });
+
+    return () => {
+      active = false;
+      sub.remove();
     };
   }, []);
 
@@ -401,6 +456,7 @@ export default function SigninScreen() {
     }
 
     setAccountError(null);
+    setSolanaError(null);
     setSubmittingAccount(true);
     try {
       const result = await auth.signin({
@@ -774,6 +830,167 @@ export default function SigninScreen() {
     }
   };
 
+  const handlePhantomLogin = async (options?: { preferUniversalLink?: boolean }) => {
+    if (solanaStage !== null || submittingAccount || Platform.OS === 'web') return;
+    void Haptics.selectionAsync();
+
+    setSolanaError(null);
+    setAccountError(null);
+    setSolanaStage('connecting');
+
+    try {
+      const phantomSession = await connectPhantom({
+        preferUniversalLink: options?.preferUniversalLink,
+      });
+      if (!isMountedRef.current) return;
+
+      setSolanaStage('nonce');
+      const nonceData = await auth.solanaNonce({
+        signinHost: signinInfo?.signinHost,
+      });
+      if (!isMountedRef.current) return;
+
+      const siwsMessage = buildSolanaSiwsMessage(nonceData, phantomSession.publicKey);
+
+      setSolanaStage('signing');
+      const { signatureHex } = await signMessageWithPhantom(phantomSession, siwsMessage, {
+        preferUniversalLink: options?.preferUniversalLink,
+      });
+      if (!isMountedRef.current) return;
+
+      setSolanaStage('verifying');
+      const result = await auth.solanaSignin({
+        publicKey: phantomSession.publicKey,
+        message: siwsMessage,
+        signatureHex,
+        signinHost: nonceData.signinHost,
+      });
+      if (!isMountedRef.current) return;
+
+      if (result.requires2fa) {
+        void Haptics.selectionAsync();
+        setTwoStepOnce(result.once);
+        setTwoStepHost(result.signinHost);
+        setTwoStepCode('');
+        setTwoStepError(null);
+        return;
+      }
+
+      await loginWithWebSession({
+        username: result.session.username,
+        avatar: result.session.avatar,
+        once: result.session.once,
+      });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.back();
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      if (err instanceof PhantomWalletError && err.cancelled) {
+        return;
+      }
+      if (
+        err instanceof PhantomWalletError &&
+        err.code === 'NOT_INSTALLED' &&
+        !options?.preferUniversalLink
+      ) {
+        Alert.alert(
+          '未能唤起 Phantom 钱包',
+          '请确认已安装 Phantom 并导入已绑定 V2EX 账号的 Solana 钱包。',
+          [
+            { text: '取消', style: 'cancel' },
+            {
+              text: '通过网页链接尝试',
+              onPress: () => void handlePhantomLogin({ preferUniversalLink: true }),
+            },
+            {
+              text: '下载 Phantom',
+              onPress: () =>
+                void openExternalUrl(
+                  Platform.OS === 'ios' ? PHANTOM_APP_STORE_URL : PHANTOM_PLAY_STORE_URL,
+                ),
+            },
+          ],
+        );
+        return;
+      }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setSolanaError(err instanceof Error ? err.message : 'Phantom 钱包登录失败，请重试');
+    } finally {
+      if (isMountedRef.current) {
+        setSolanaStage(null);
+      }
+    }
+  };
+
+  const renderPhantomLoginSection = () => {
+    if (Platform.OS === 'web' || !phantomInstalled) return null;
+    const solanaBusy = solanaStage !== null;
+    const canCancelWait = solanaStage === 'connecting' || solanaStage === 'signing';
+
+    return (
+      <View style={styles.solanaSection}>
+        {solanaError ? (
+          <View
+            style={[
+              styles.errorBox,
+              {
+                backgroundColor: `${colors.alert}14`,
+                borderColor: `${colors.alert}40`,
+              },
+            ]}
+          >
+            <Text style={[typography.metadata, styles.errorText, { color: colors.alert }]}>
+              {solanaError}
+            </Text>
+          </View>
+        ) : null}
+
+        <Pressable
+          onPress={() => void handlePhantomLogin()}
+          disabled={solanaBusy || submittingAccount}
+          accessibilityRole="button"
+          accessibilityLabel="使用 Phantom 钱包登录"
+          style={({ pressed }) => [
+            styles.secondaryBtn,
+            {
+              borderColor: colors.divider,
+              opacity: pressed || solanaBusy || submittingAccount ? 0.7 : 1,
+            },
+          ]}
+        >
+          {solanaBusy ? (
+            <>
+              <ActivityIndicator size="small" color={colors.textPrimary} />
+              <Text style={[typography.button, { color: colors.textPrimary }]}>
+                {SOLANA_STAGE_LABELS[solanaStage]}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Ionicons name="wallet-outline" size={16} color={colors.textPrimary} />
+              <Text style={[typography.button, { color: colors.textPrimary }]}>
+                使用 Phantom 钱包登录
+              </Text>
+            </>
+          )}
+        </Pressable>
+
+        {canCancelWait ? (
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              cancelPendingPhantomRequest();
+            }}
+            hitSlop={8}
+            style={({ pressed }) => [styles.solanaCancelBtn, { opacity: pressed ? 0.65 : 1 }]}
+          >
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>取消等待</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderWebSigninButton = () => {
     if (Platform.OS === 'web') return null;
     return (
@@ -908,6 +1125,8 @@ export default function SigninScreen() {
                   <Text style={[typography.button, { color: '#FFFFFF' }]}>重试</Text>
                 )}
               </Pressable>
+
+              {renderPhantomLoginSection()}
             </View>
 
             {renderWebSigninButton()}
@@ -1223,12 +1442,17 @@ export default function SigninScreen() {
 
             <Pressable
               onPress={() => void handleSubmitAccount()}
-              disabled={submittingAccount || loadingSigninInfo || !signinInfo}
+              disabled={
+                submittingAccount || loadingSigninInfo || !signinInfo || solanaStage !== null
+              }
               style={({ pressed }) => [
                 styles.primaryBtn,
                 {
                   backgroundColor: pressed ? colors.brandPressed : colors.brand,
-                  opacity: submittingAccount || loadingSigninInfo || !signinInfo ? 0.7 : 1,
+                  opacity:
+                    submittingAccount || loadingSigninInfo || !signinInfo || solanaStage !== null
+                      ? 0.7
+                      : 1,
                 },
               ]}
             >
@@ -1238,6 +1462,8 @@ export default function SigninScreen() {
                 <Text style={[typography.button, { color: '#FFFFFF' }]}>登录</Text>
               )}
             </Pressable>
+
+            {renderPhantomLoginSection()}
           </View>
 
           {renderWebSigninButton()}
@@ -1812,6 +2038,14 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: radius.pill,
     borderWidth: 1,
+  },
+  solanaSection: {
+    gap: spacing.sm,
+  },
+  solanaCancelBtn: {
+    alignSelf: 'center',
+    paddingVertical: 2,
+    paddingHorizontal: spacing.sm,
   },
   savedList: {
     gap: spacing.xs,

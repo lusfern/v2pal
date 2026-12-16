@@ -43,6 +43,8 @@ import {
   type SigninInfo,
   type SigninParams,
   type SigninResult,
+  type SolanaNonceResponse,
+  type SolanaSigninParams,
   type ToggleBlockParams,
   type TopicActionState,
   type TwoStepSigninParams,
@@ -109,6 +111,19 @@ export const auth = {
   /** 两步验证提交 */
   twoStepSignin(params: TwoStepSigninParams): Promise<TwoStepSigninResult> {
     return web.auth.twoStepSignin(params);
+  },
+
+  /** 获取 Solana SIWS 登录 nonce */
+  solanaNonce(options?: {
+    signinHost?: string;
+    forceClearSession?: boolean;
+  }): Promise<SolanaNonceResponse> {
+    return web.auth.solanaNonce(options);
+  },
+
+  /** 提交 Solana SIWS 签名登录 */
+  solanaSignin(params: SolanaSigninParams): Promise<SigninResult> {
+    return web.auth.solanaSignin(params);
   },
 
   /** 退出网页登录态 */
