@@ -819,3 +819,31 @@ test('已上传图库默认开启同步，跨账号共享并双向合并，支�
   assert.deepEqual(JSON.parse(c.raw.get(galleryKey)), [img4]);
   assert.deepEqual(JSON.parse(cloud.field(galleryKey)), [img4]);
 });
+
+test('已登录账号默认包含关注标签，一端移除关注且另一端新增节点后合并保持移除', async (t) => {
+  const cloud = server();
+  const userTabsKey = 'v2ex_home_tabs::user:example';
+  const defaultTabs = load('api/config.ts').getDefaultHomeTabs('user:example');
+  const a = await device(t, cloud, {}, user('tokenA'));
+  const b = await device(t, cloud, {}, user('tokenB'));
+
+  // 设备 A 从未自定义过的默认列表出发，手动移除「关注」
+  const withoutFollowing = defaultTabs.filter((tab) => tab.key !== 'tab:members');
+  await a.store.saveHomeTabs('user:example', JSON.stringify(withoutFollowing), 'tab:all');
+  await a.synchronize();
+
+  // 设备 B 在同一默认基线（含「关注」）上新增节点 python，再同步
+  const withPython = [
+    ...defaultTabs,
+    { key: 'node:python', label: 'Python', type: 'node', nodeName: 'python' },
+  ];
+  await b.store.saveHomeTabs('user:example', JSON.stringify(withPython), 'tab:all');
+  await b.synchronize();
+  await a.synchronize();
+
+  const mergedA = JSON.parse(a.raw.get(userTabsKey)).map((tab) => tab.key);
+  const mergedB = JSON.parse(b.raw.get(userTabsKey)).map((tab) => tab.key);
+  assert.equal(mergedA.includes('tab:members'), false);
+  assert.equal(mergedA.includes('node:python'), true);
+  assert.deepEqual(mergedA, mergedB);
+});

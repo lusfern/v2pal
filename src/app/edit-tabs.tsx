@@ -27,6 +27,7 @@ import Animated, {
 
 import {
   DEFAULT_HOME_TAB_KEY,
+  getDefaultHomeTabs,
   HOME_FEED_TABS,
   LATEST_FEED_TAB,
   V2EX_SECTION_TABS,
@@ -537,7 +538,7 @@ export default function EditTabsScreen() {
         style: 'destructive',
         onPress: () => {
           void Haptics.selectionAsync();
-          setDraftTabs(HOME_FEED_TABS);
+          setDraftTabs(getDefaultHomeTabs(accountKey));
           setDraftDefaultTabKey(DEFAULT_HOME_TAB_KEY);
         },
       },

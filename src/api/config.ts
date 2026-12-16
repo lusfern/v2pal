@@ -59,6 +59,13 @@ export const LATEST_FEED_TAB: FeedTabConfig = {
   type: 'latest',
 };
 
+export const FOLLOWING_FEED_TAB: FeedTabConfig = {
+  key: 'tab:members',
+  label: '关注',
+  type: 'tab',
+  tabName: 'members',
+};
+
 export const DEFAULT_HOME_TAB_KEY = 'tab:all';
 
 /** V2EX 网页端首页板块（通过 HTML /?tab=<tabName> 获取；最热优先合并 API v1） */
@@ -74,7 +81,7 @@ export const V2EX_SECTION_TABS: FeedTabConfig[] = [
   { key: 'tab:city', label: '城市', type: 'tab', tabName: 'city' },
   { key: 'tab:r2', label: 'R2', type: 'tab', tabName: 'r2' },
   { key: 'tab:nodes', label: '节点', type: 'tab', tabName: 'nodes' },
-  { key: 'tab:members', label: '关注', type: 'tab', tabName: 'members' },
+  FOLLOWING_FEED_TAB,
 ];
 
 export const HOME_FEED_TABS: FeedTabConfig[] = [
@@ -90,6 +97,15 @@ export const HOME_FEED_TABS: FeedTabConfig[] = [
   { key: 'tab:city', label: '城市', type: 'tab', tabName: 'city' },
   { key: 'node:qna', label: '问与答', type: 'node', nodeName: 'qna' },
 ];
+
+export const AUTHENTICATED_HOME_FEED_TABS: FeedTabConfig[] = [
+  ...HOME_FEED_TABS,
+  FOLLOWING_FEED_TAB,
+];
+
+export function getDefaultHomeTabs(accountKey?: string | null): FeedTabConfig[] {
+  return accountKey && accountKey !== 'guest' ? AUTHENTICATED_HOME_FEED_TABS : HOME_FEED_TABS;
+}
 
 export const QUERY_STALE_TIME = {
   FEED: 2 * 60 * 1000,

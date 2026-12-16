@@ -3,7 +3,7 @@ import { requireOptionalNativeModule } from 'expo';
 import { useSyncExternalStore } from 'react';
 import { Alert, AppState } from 'react-native';
 
-import { HOME_FEED_TABS, DEFAULT_HOME_TAB_KEY } from '@/api/config';
+import { getDefaultHomeTabs, DEFAULT_HOME_TAB_KEY } from '@/api/config';
 import type { SavedTokenAccount } from '@/store/AuthProvider';
 import { cloudEvents, refreshGroups, type Group } from '@/store/cloudEvents';
 import { scopedPrefKey, STORAGE_KEYS as K } from '@/store/storage';
@@ -683,7 +683,7 @@ export async function synchronize(action: Action = 'sync') {
           const remote = doc.fields[id];
           original.set(id, values);
           if (group === 'tabs' && !values[0] && !remote) {
-            base[id] = [JSON.stringify(HOME_FEED_TABS), DEFAULT_HOME_TAB_KEY];
+            base[id] = [JSON.stringify(getDefaultHomeTabs(scope)), DEFAULT_HOME_TAB_KEY];
           }
           if (!remote && values.every((v) => v === null) && mode !== 'replace') continue;
           let stamp = stamps[id];

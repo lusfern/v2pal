@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 
 import {
   DEFAULT_HOME_TAB_KEY,
+  getDefaultHomeTabs,
   HOME_FEED_TABS,
   LATEST_FEED_TAB,
   V2EX_SECTION_TAB_NAMES,
@@ -156,9 +157,19 @@ function sanitizeTabs(raw: unknown): FeedTabConfig[] | null {
   return valid.length > 0 ? ensurePinnedLatestTab(valid) : null;
 }
 
+export function resolveHomeTabs(saved: string | null, accountKey?: string | null): FeedTabConfig[] {
+  const fallback = getDefaultHomeTabs(accountKey);
+  if (!saved) return fallback;
+  try {
+    return sanitizeTabs(JSON.parse(saved)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   const { accountKey, isHydrated } = useAuth();
-  const [tabs, setTabs] = useState<FeedTabConfig[]>(HOME_FEED_TABS);
+  const [tabs, setTabs] = useState<FeedTabConfig[]>(() => getDefaultHomeTabs(accountKey));
   const [defaultTabKey, setDefaultTabKey] = useState<string>(DEFAULT_HOME_TAB_KEY);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -173,13 +184,12 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
           getScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey),
         ]);
         if (!active) return;
-        const parsed = saved ? sanitizeTabs(JSON.parse(saved)) : null;
-        const nextTabs = parsed ?? HOME_FEED_TABS;
+        const nextTabs = resolveHomeTabs(saved, accountKey);
         setTabs(nextTabs);
         setDefaultTabKey(resolveDefaultTabKey(nextTabs, savedDefault));
       } catch {
         if (active) {
-          setTabs(HOME_FEED_TABS);
+          setTabs(getDefaultHomeTabs(accountKey));
           setDefaultTabKey(DEFAULT_HOME_TAB_KEY);
         }
       } finally {
@@ -195,7 +205,7 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
 
   const saveTabs = useCallback(
     async (nextTabs: FeedTabConfig[], nextDefaultTabKey?: string) => {
-      const sanitized = sanitizeTabs(nextTabs) ?? HOME_FEED_TABS;
+      const sanitized = sanitizeTabs(nextTabs) ?? getDefaultHomeTabs(accountKey);
       const resolvedDefault = resolveDefaultTabKey(sanitized, nextDefaultTabKey ?? defaultTabKey);
       await saveHomeTabs(accountKey, JSON.stringify(sanitized), resolvedDefault);
       setTabs(sanitized);
@@ -205,9 +215,10 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetTabs = useCallback(async () => {
-    setTabs(HOME_FEED_TABS);
+    const nextTabs = getDefaultHomeTabs(accountKey);
+    setTabs(nextTabs);
     setDefaultTabKey(DEFAULT_HOME_TAB_KEY);
-    await saveHomeTabs(accountKey, JSON.stringify(HOME_FEED_TABS), DEFAULT_HOME_TAB_KEY);
+    await saveHomeTabs(accountKey, JSON.stringify(nextTabs), DEFAULT_HOME_TAB_KEY);
   }, [accountKey]);
 
   const value = useMemo<HomeTabsContextValue>(
