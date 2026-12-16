@@ -15,7 +15,7 @@ const MD_DEST_PATTERN = '(?:<[^<>\\n]+>|(?:[^()\\n]|\\([^()\\n]*\\))+)';
 // Matches fenced code blocks, inline code, HTML <a><img></a>, raw HTML <img>,
 // HTML <a ...>...</a>, other raw HTML tags, linked markdown images [![alt](img)](link),
 // markdown images ![alt](img), markdown links [text](url), angle autolinks <https://...>,
-// bare http(s) URLs, or /go/<node> paths
+// bare http(s) URLs, /go/<node> paths, or /t/<id> topic paths
 const PREPROCESS_REGEX = new RegExp(
   [
     '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
@@ -29,6 +29,7 @@ const PREPROCESS_REGEX = new RegExp(
     '(<https?:\\/\\/[^\\s<>]+>)',
     '(https?:\\/\\/[^\\s<>"{}|\\\\^`[\\]，。；：、！？（）【】《》「」『』“”‘’]+)',
     '(\\/go\\/[a-zA-Z0-9_-]+)',
+    '(\\/t\\/\\d+(?:\\?p=\\d+)?(?:#(?:r_\\d+|reply\\d+))?)',
   ].join('|'),
   'gi',
 );
@@ -586,7 +587,7 @@ export function prepareMarkdownSource(
     ? HTML_ANCHOR_HREF_TEST_REGEX.test(contentRendered)
     : false;
 
-  let source = content?.trim() ?? '';
+  let source = (content?.trim() ?? '').replace(/\r\n/g, '\n');
   if (contentRendered) {
     if (!source) {
       source = htmlToMarkdown(contentRendered);
@@ -624,6 +625,7 @@ export function prepareMarkdownSource(
       angleAutolink?: string,
       bareUrl?: string,
       goPath?: string,
+      topicPath?: string,
       offset?: number,
       fullStr?: string,
     ) => {
@@ -684,6 +686,20 @@ export function prepareMarkdownSource(
           return fullMatch;
         }
         return `[${goPath}](https://www.v2ex.com${goPath})`;
+      }
+
+      if (topicPath) {
+        const prevChar =
+          typeof offset === 'number' && offset > 0 && fullStr ? fullStr[offset - 1] : '';
+        const nextChar =
+          typeof offset === 'number' && fullStr ? (fullStr[offset + fullMatch.length] ?? '') : '';
+        if (
+          (prevChar && /[a-zA-Z0-9_./:-]/.test(prevChar)) ||
+          (nextChar && /[a-zA-Z0-9_/.-]/.test(nextChar))
+        ) {
+          return fullMatch;
+        }
+        return `[${topicPath}](<https://www.v2ex.com${topicPath}>)`;
       }
 
       return fullMatch;

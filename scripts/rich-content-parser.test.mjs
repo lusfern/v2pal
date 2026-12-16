@@ -35,6 +35,7 @@ const hooks = registerHooks({
 
 const { extractMarkdownImageUris, prepareMarkdownSource } =
   await import('../src/components/rich-content/parser.ts');
+const { parseV2exInternalLink } = await import('../src/components/rich-content/v2exLink.ts');
 const { stripHtml } = await import('../src/api/parsers.ts');
 hooks.deregister();
 
@@ -226,4 +227,146 @@ test('uploaded gallery uses official l (640x640) thumbnails without changing loc
   for (const uri of ['file:///tmp/AbC1234.png', 'https://example.com/AbC1234.png']) {
     assert.equal(getImgurPreviewUri(uri, 'l'), uri);
   }
+});
+
+test('parseV2exInternalLink parses V2EX topic, reply anchor, node, and member URLs across hosts and formats', () => {
+  assert.deepEqual(parseV2exInternalLink('https://v2ex.com/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('http://v2ex.com/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('https://www.v2ex.com/t/1222945?p=2#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+    page: 2,
+  });
+  assert.deepEqual(parseV2exInternalLink('https://v2ex.com/t/1222945/?p=2#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+    page: 2,
+  });
+  assert.deepEqual(parseV2exInternalLink('https://v2ex.com/t/1222945#reply38'), {
+    type: 'topic',
+    topicId: '1222945',
+  });
+  assert.deepEqual(parseV2exInternalLink('https://m.v2ex.com/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('https://v2ex.co/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('https://global.v2ex.co/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('//v2ex.com/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('v2ex.com/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('<https://v2ex.com/t/1222945#r_17799736>'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+
+  // Relative paths with query/hash
+  assert.deepEqual(parseV2exInternalLink('/t/1222945#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+  });
+  assert.deepEqual(parseV2exInternalLink('/t/1222945?p=2#r_17799736'), {
+    type: 'topic',
+    topicId: '1222945',
+    replyId: 17799736,
+    page: 2,
+  });
+  assert.deepEqual(parseV2exInternalLink('/t/1222945#reply10'), {
+    type: 'topic',
+    topicId: '1222945',
+  });
+  assert.deepEqual(parseV2exInternalLink('/go/apple?p=2'), {
+    type: 'node',
+    name: 'apple',
+  });
+  assert.deepEqual(parseV2exInternalLink('/member/alice#replies'), {
+    type: 'member',
+    username: 'alice',
+  });
+  assert.deepEqual(parseV2exInternalLink('/u/alice?tab=topics'), {
+    type: 'member',
+    username: 'alice',
+  });
+
+  // Negative cases
+  for (const invalid of [
+    '',
+    'https://notv2ex.com/t/1222945#r_17799736',
+    'https://v2ex.com.evil.com/t/1222945',
+    'https://v2ex.com/settings/tokens',
+    'https://github.com/lusfern/v2pal',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(parseV2exInternalLink(invalid), null, `Expected null for ${invalid}`);
+  }
+});
+
+test('prepareMarkdownSource preserves V2EX topic reply links from bare URLs, CRLF HTML pairs, and standalone /t/ paths', () => {
+  assert.equal(
+    prepareMarkdownSource('https://v2ex.com/t/1222945#r_17799736'),
+    '<https://v2ex.com/t/1222945#r_17799736>',
+  );
+  assert.equal(
+    prepareMarkdownSource('参考：https://v2ex.com/t/1222945#r_17799736。'),
+    '参考：<https://v2ex.com/t/1222945#r_17799736>。',
+  );
+
+  // CRLF in API content paired with rendered HTML anchors
+  const crlfHtml =
+    '<p>第一行<br/>看这条回复 <a href="/t/1222945#r_17799736">https://v2ex.com/t/1222945#r_17799736</a></p>';
+  const crlfContent = stripHtml(crlfHtml).replace(/\n/g, '\r\n');
+  assert.equal(
+    prepareMarkdownSource(crlfContent, crlfHtml),
+    '第一行\n看这条回复 [https://v2ex.com/t/1222945#r_17799736](<https://www.v2ex.com/t/1222945#r_17799736>)',
+  );
+
+  const absHtml =
+    '<p>见 <a href="https://v2ex.com/t/1222945#r_17799736">https://v2ex.com/t/1222945#r_17799736</a></p>';
+  assert.equal(
+    prepareMarkdownSource(stripHtml(absHtml), absHtml),
+    '见 <https://v2ex.com/t/1222945#r_17799736>',
+  );
+
+  // Standalone /t/ paths auto-link, while non-standalone paths and inline code stay untouched
+  const pathInput = [
+    '见 /t/1222945#r_17799736 回复',
+    '跳过 /foo/t/1222945 和 /t/1222945/bar',
+    '代码 `/t/1222945#r_17799736` 不转换',
+  ].join('\n');
+  const pathResult = prepareMarkdownSource(pathInput);
+  assert.ok(
+    pathResult.includes(
+      '见 [/t/1222945#r_17799736](<https://www.v2ex.com/t/1222945#r_17799736>) 回复',
+    ),
+  );
+  assert.ok(pathResult.includes('跳过 /foo/t/1222945 和 /t/1222945/bar'));
+  assert.ok(pathResult.includes('代码 `/t/1222945#r_17799736` 不转换'));
 });

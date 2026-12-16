@@ -113,6 +113,8 @@ function countReplyMentions(text: string): number {
 
 export interface TopicDetailContentProps {
   topicId: number;
+  initialReplyId?: number;
+  initialReplyPage?: number;
   /** Render inside a split pane (no Stack.Screen / outer SafeScreen). */
   embedded?: boolean;
   /** Optional back handler when drilled down inside an embedded split pane (e.g. Nodes -> Node -> Topic). */
@@ -125,6 +127,8 @@ export interface TopicDetailContentProps {
 
 export function TopicDetailContent({
   topicId,
+  initialReplyId,
+  initialReplyPage,
   embedded = false,
   onEmbeddedBack,
   embeddedBackLabel,
@@ -222,6 +226,10 @@ export function TopicDetailContent({
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingScrollReplyIdRef = useRef<number | null>(null);
+  const pendingInitialReplyRef = useRef<{ replyId: number; page?: number } | null>(
+    initialReplyId ? { replyId: initialReplyId, page: initialReplyPage } : null,
+  );
+  const initialScrollRafRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
   const replySelectionRef = useRef<TextSelection | null>(null);
@@ -238,10 +246,7 @@ export function TopicDetailContent({
   }, []);
 
   const hasReplyPayload = Boolean(replyText.trim() || replyImages.length > 0);
-  const existingReplyImageUrls = useMemo(
-    () => replyImages.map((item) => item.url),
-    [replyImages],
-  );
+  const existingReplyImageUrls = useMemo(() => replyImages.map((item) => item.url), [replyImages]);
 
   const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
     onUploaded: handleReplyImageUploaded,
@@ -250,6 +255,10 @@ export function TopicDetailContent({
 
   useEffect(() => {
     pendingScrollReplyIdRef.current = null;
+    if (initialScrollRafRef.current !== null) {
+      cancelAnimationFrame(initialScrollRafRef.current);
+      initialScrollRafRef.current = null;
+    }
     if (highlightTimerRef.current) {
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -262,7 +271,16 @@ export function TopicDetailContent({
   }, [topicId]);
 
   useEffect(() => {
+    pendingInitialReplyRef.current = initialReplyId
+      ? { replyId: initialReplyId, page: initialReplyPage }
+      : null;
+  }, [topicId, initialReplyId, initialReplyPage]);
+
+  useEffect(() => {
     return () => {
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+      }
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
       }
@@ -918,6 +936,82 @@ export function TopicDetailContent({
     ],
   );
 
+  useEffect(() => {
+    const pending = pendingInitialReplyRef.current;
+    if (!pending) return;
+    if (isPendingReplies || isLoadingReplies) return;
+    if (repliesError) {
+      pendingInitialReplyRef.current = null;
+      return;
+    }
+    if (!repliesData) return;
+
+    if (pageThreadStyle === 'tree') {
+      const toUnfold = findAncestorsToUnfold(replies, pending.replyId, collapsedTreeIds);
+      if (toUnfold.length > 0) {
+        setCollapsedTreeIds((prev) => {
+          const next = new Set(prev);
+          for (const id of toUnfold) next.delete(id);
+          return next;
+        });
+        return;
+      }
+    }
+
+    const idx = displayReplies.findIndex((item) => item.id === pending.replyId);
+    if (idx !== -1) {
+      pendingInitialReplyRef.current = null;
+      triggerReplyHighlight(pending.replyId, 1800);
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+      }
+      initialScrollRafRef.current = requestAnimationFrame(() => {
+        initialScrollRafRef.current = null;
+        try {
+          listRef.current?.scrollToIndex({
+            index: idx,
+            animated: true,
+            viewPosition: 0.25,
+          });
+        } catch {
+          listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        }
+      });
+      return;
+    }
+
+    const loadedPagesCount = repliesData.pages.length;
+    const maxAutoPages = pending.page ? Math.min(pending.page, 5) : 3;
+    if (loadedPagesCount < maxAutoPages && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+
+    if (!isFetchingNextPage && (!hasNextPage || loadedPagesCount >= maxAutoPages)) {
+      pendingInitialReplyRef.current = null;
+      toastInfo(
+        pending.page ? `目标回复位于第 ${pending.page} 页` : '目标回复暂未找到',
+        hasNextPage ? '请向下翻页加载更多回复后查看' : undefined,
+      );
+    }
+  }, [
+    collapsedTreeIds,
+    displayReplies,
+    fetchNextPage,
+    hasNextPage,
+    initialReplyId,
+    initialReplyPage,
+    isFetchingNextPage,
+    isLoadingReplies,
+    isPendingReplies,
+    pageThreadStyle,
+    replies,
+    repliesData,
+    repliesError,
+    topicId,
+    triggerReplyHighlight,
+  ]);
+
   const handlePressPreviewChip = useCallback((chip: ReplyChipRef) => {
     setPreviewChipTarget({
       replyId: chip.targetReplyId,
@@ -1449,6 +1543,8 @@ export function TopicDetailContent({
             preferImgurPreviews
             content={topic.content}
             contentRendered={topic.contentRendered}
+            currentTopicId={topicId}
+            onJumpToReply={handleJumpToReply}
           />
         ) : null}
 
@@ -1487,6 +1583,8 @@ export function TopicDetailContent({
                   preferImgurPreviews
                   content={sup.content}
                   contentRendered={sup.content_rendered}
+                  currentTopicId={topicId}
+                  onJumpToReply={handleJumpToReply}
                 />
               </View>
             ))}
@@ -1602,6 +1700,7 @@ export function TopicDetailContent({
           {visibleJustPostedReplies.map((item) => (
             <ReplyItem
               key={`just-posted-${item.id}`}
+              topicId={topicId}
               reply={item}
               floor={item.floor}
               badgeLabel="刚刚发表"
@@ -1609,6 +1708,7 @@ export function TopicDetailContent({
                 topic.member?.username && item.member.username === topic.member.username,
               )}
               isHighlighted={highlightedReplyId === item.id}
+              onPressReplyJump={handleJumpToReply}
               onPressMember={handleOpenMember}
               onReplyToUser={handleReplyToUser}
               onReplyToReply={handleReplyToReply}
@@ -1848,6 +1948,7 @@ export function TopicDetailContent({
           refreshControl={refreshControl}
           renderItem={({ item, index }) => (
             <ReplyItem
+              topicId={topicId}
               reply={item}
               floor={item.floor ?? index + 1}
               isOp={Boolean(

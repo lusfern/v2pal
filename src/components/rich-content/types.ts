@@ -19,6 +19,8 @@ export interface RichContentProps {
   content?: string | null;
   contentRendered?: string | null;
   preferImgurPreviews?: boolean;
+  currentTopicId?: number;
+  onJumpToReply?: (replyId?: number, page?: number, floor?: number) => void;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   onOpenImageGallery?: (params: OpenImageViewerParams) => void;

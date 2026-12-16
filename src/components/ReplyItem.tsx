@@ -22,6 +22,7 @@ const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
 const QUOTED_AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
 
 interface ReplyItemProps {
+  topicId?: number;
   reply: Reply;
   floor?: number;
   isOp: boolean;
@@ -62,6 +63,7 @@ const TREE_AVATAR_SIZE = 20;
 const TREE_AVATAR_GAP = 8;
 
 export function ReplyItem({
+  topicId,
   reply,
   floor,
   isOp,
@@ -505,6 +507,8 @@ export function ReplyItem({
         preferImgurPreviews
         content={displayContent}
         contentRendered={displayContentRendered}
+        currentTopicId={topicId}
+        onJumpToReply={onPressReplyJump}
       />
 
       {/* Style b 层下被回复角标列表（.reply-answered） */}

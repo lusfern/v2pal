@@ -174,6 +174,8 @@ export function RichContent({
   content,
   contentRendered,
   preferImgurPreviews = false,
+  currentTopicId,
+  onJumpToReply,
   style,
   onOpenImageGallery,
 }: RichContentProps) {
@@ -270,7 +272,12 @@ export function RichContent({
         contextMenuItems={RICH_CONTENT_CONTEXT_MENU_ITEMS}
         allowTrailingMargin={false}
         md4cFlags={{ hardSoftBreaks: true, latexMath: false }}
-        onLinkPress={({ url }) => openRichContentLink(url)}
+        onLinkPress={({ url }) =>
+          openRichContentLink(url, {
+            currentTopicId,
+            onJumpToReply,
+          })
+        }
         onImagePress={({ url }) => handleOpenPreview(url)}
         renderers={hasImages ? renderers : undefined}
       />
