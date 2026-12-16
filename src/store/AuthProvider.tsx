@@ -13,15 +13,18 @@ import React, {
 import {
   auth,
   clearNativeCookies,
+  clearWebRuntimeCaches,
   configureApiClient,
   DEFAULT_API_HOST,
   getApiToken,
   getWebSession,
   isWebSessionExpired,
   members,
+  subscribeWebBalance,
   v2exKeys,
   type ApiHost,
   type AuthMode,
+  type BalanceInfo,
   type Member,
   type RateLimitInfo,
   type WebSession,
@@ -276,6 +279,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setWebSessionExpired(false);
         setRateLimitStore(null);
         configureApiClient({ token: null, webSession: null });
+        clearWebRuntimeCaches();
         queryClient.clear();
         loggingOutRef.current = null;
       }
@@ -521,6 +525,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSavedTokenAccounts([]);
         setHostState(DEFAULT_API_HOST);
         setRateLimitStore(null);
+        clearWebRuntimeCaches();
         queryClient.clear();
         loggingOutRef.current = null;
       }
@@ -543,6 +548,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hasWeb = Boolean(webSession?.username);
   const authMode: AuthMode =
     hasToken && hasWeb ? 'hybrid' : hasToken ? 'token' : hasWeb ? 'web' : 'guest';
+
+  useEffect(() => {
+    if (!hasWeb) return;
+    return subscribeWebBalance((next) => {
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) => {
+        if (
+          prev &&
+          prev.gold === next.gold &&
+          prev.silver === next.silver &&
+          prev.bronze === next.bronze &&
+          prev.unreadNotifications === next.unreadNotifications
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    });
+  }, [hasWeb, queryClient]);
 
   const activeTokenAccount = token
     ? savedTokenAccounts.find((acc) => acc.token === token)

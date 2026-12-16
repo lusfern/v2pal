@@ -902,6 +902,24 @@ export function parseBalanceFromHtml(html: string): BalanceInfo | null {
   };
 }
 
+/**
+ * 按 V2EX 1 金 = 100 银 = 10000 铜的汇率本地扣减铜币余额，避免感谢等操作后额外拉取整页首页。
+ */
+export function deductBalanceBronze(
+  balance: BalanceInfo | null | undefined,
+  bronzeCost: number,
+): BalanceInfo | null | undefined {
+  if (!balance || bronzeCost <= 0) return balance;
+  const total = balance.gold * 10_000 + balance.silver * 100 + balance.bronze;
+  const next = Math.max(0, total - bronzeCost);
+  return {
+    ...balance,
+    gold: Math.floor(next / 10_000),
+    silver: Math.floor((next % 10_000) / 100),
+    bronze: next % 100,
+  };
+}
+
 function parseV2exTimestamp(titleText?: string): number {
   if (!titleText) return 0;
   const normalized = titleText.trim().replace(' ', 'T').replace(' +', '+').replace(' -', '-');

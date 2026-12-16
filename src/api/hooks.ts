@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   useInfiniteQuery,
   useMutation,
@@ -20,7 +20,7 @@ import {
   type ReadPage,
 } from '@/api/api';
 import { QUERY_STALE_TIME, WEEKLY_HOT_DEFAULT_LIMIT } from '@/api/config';
-import type { DailyCheckinStatus } from '@/api/parsers';
+import { deductBalanceBronze, type BalanceInfo, type DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import {
   feedOptions,
@@ -40,13 +40,15 @@ import type {
   TopicSummary,
 } from '@/api/types';
 import { clampWeeklyHotLimit, v2pal } from '@/api/v2pal';
-import type {
-  AppendTopicParams,
-  CreateTopicParams,
-  MemberActionState,
-  NodeActionState,
-  SearchSortMode,
-  TopicActionState,
+import {
+  consumeTopicReplySubmission,
+  getCachedWebOnce,
+  type AppendTopicParams,
+  type CreateTopicParams,
+  type MemberActionState,
+  type NodeActionState,
+  type SearchSortMode,
+  type TopicActionState,
 } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
 
@@ -244,8 +246,10 @@ export function useToggleFavoriteNode(nodeName: string) {
   const nodeKey = v2exKeys.nodeDetail(nodeName, hasToken, accountKey);
 
   return useMutation({
-    mutationFn: (params: { currentlyFavorite: boolean; nodeId?: number }) =>
-      nodes.toggleFavorite(nodeName, params.currentlyFavorite, params.nodeId),
+    mutationFn: (params: { currentlyFavorite: boolean; nodeId?: number; once?: string }) => {
+      const cachedOnce = params.once ?? queryClient.getQueryData<NodeActionState>(actionKey)?.once;
+      return nodes.toggleFavorite(nodeName, params.currentlyFavorite, params.nodeId, cachedOnce);
+    },
     onMutate: async ({ currentlyFavorite, nodeId }) => {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: actionKey }),
@@ -269,15 +273,22 @@ export function useToggleFavoriteNode(nodeName: string) {
 
       return { previousActionState, previousNode };
     },
+    onSuccess: (isFavorite, vars) => {
+      queryClient.setQueryData<NodeActionState>(actionKey, (prev) => ({
+        nodeId: prev?.nodeId ?? vars.nodeId,
+        once: getCachedWebOnce() ?? prev?.once,
+        isFavorite,
+      }));
+    },
     onError: (_err, _vars, ctx) => {
       queryClient.setQueryData(actionKey, ctx?.previousActionState);
       if (ctx?.previousNode) {
         queryClient.setQueryData(nodeKey, ctx.previousNode);
       }
-    },
-    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: actionKey });
       void queryClient.invalidateQueries({ queryKey: nodeKey });
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteNodes() });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTab('nodes') });
     },
@@ -331,11 +342,21 @@ export function useToggleFavoriteTopic(topicId: number) {
       }));
       return { previous };
     },
+    onSuccess: (collected) => {
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        isCollected: collected,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+    },
     onError: (_err, _vars, ctx) => {
       queryClient.setQueryData(key, ctx?.previous);
+      void queryClient.invalidateQueries({ queryKey: key });
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: key });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteTopics() });
     },
   });
@@ -361,12 +382,22 @@ export function useThankTopic(topicId: number) {
       }));
       return { previous };
     },
+    onSuccess: () => {
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        isCollected: prev?.isCollected ?? false,
+        isThanked: true,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
+        prev ? (deductBalanceBronze(prev, 10) ?? prev) : prev,
+      );
+    },
     onError: (_err, _vars, ctx) => {
       queryClient.setQueryData(key, ctx?.previous);
-    },
-    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: key });
-      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
     },
   });
 }
@@ -457,6 +488,16 @@ export function useThankReply(topicId: number) {
         prevReplyThanks,
       };
     },
+    onSuccess: () => {
+      queryClient.setQueryData<TopicActionState>(actionStateKey, (prev) => {
+        if (!prev) return prev;
+        const nextOnce = getCachedWebOnce();
+        return nextOnce && nextOnce !== prev.once ? { ...prev, once: nextOnce } : prev;
+      });
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
+        prev ? (deductBalanceBronze(prev, 10) ?? prev) : prev,
+      );
+    },
     onError: (_err, _vars, ctx) => {
       if (!ctx) return;
 
@@ -507,11 +548,9 @@ export function useThankReply(topicId: number) {
           }),
         };
       });
-    },
-    onSettled: () => {
+
       if (queryClient.isMutating({ mutationKey: ['thankReply', topicId] }) <= 1) {
         void queryClient.invalidateQueries({ queryKey: actionStateKey });
-        void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
       }
     },
   });
@@ -557,16 +596,22 @@ export function useCreateReply(topicId: number) {
     mutationFn: async (input: CreateReplyInput): Promise<CreateReplyResult> => {
       const content = typeof input === 'string' ? input : input.content;
       const parentReplyId = typeof input === 'string' ? undefined : input.parentReplyId;
-      const rawReply = await topics.reply(
-        topicId,
-        content,
-        parentReplyId ? { parentReplyId } : undefined,
-      );
+      const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
+      const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
+      const actionStateKey = v2exKeys.topicActionState(topicId, webSession?.username);
+      const preReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+
+      const rawReply = await topics.reply(topicId, content, {
+        ...(parentReplyId ? { parentReplyId } : {}),
+        ...(preReplies?.pages[0]?.replyParentFieldName
+          ? { replyParentFieldName: preReplies.pages[0].replyParentFieldName }
+          : {}),
+      });
+      const submission = consumeTopicReplySubmission(topicId);
       const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
       const nowSec = Math.floor(Date.now() / 1000);
 
-      const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
-      const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
       const prevReplies =
         queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
       const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
@@ -614,6 +659,61 @@ export function useCreateReply(topicId: number) {
             lastReplyBy: enrichedReply.member.username,
           };
         });
+      }
+
+      if (submission) {
+        queryClient.setQueryData<TopicActionState>(actionStateKey, (prev) => {
+          if (submission.page === 1 || !prev) {
+            return submission.bundle.actionState;
+          }
+          return {
+            ...prev,
+            once: submission.bundle.actionState.once ?? prev.once,
+            isCollected: submission.bundle.actionState.isCollected,
+            isThanked: submission.bundle.actionState.isThanked,
+            supplements: submission.bundle.actionState.supplements,
+            canAppend: submission.bundle.actionState.canAppend,
+            thankedReplyIds: Array.from(
+              new Set([
+                ...prev.thankedReplyIds,
+                ...submission.bundle.actionState.thankedReplyIds,
+              ]),
+            ),
+            replyThanksMap: {
+              ...prev.replyThanksMap,
+              ...submission.bundle.actionState.replyThanksMap,
+            },
+          };
+        });
+
+        if (submission.page === 1 && prevReplies && prevReplies.pages.length <= 1) {
+          queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, {
+            pages: [submission.bundle.replies],
+            pageParams: [1],
+          });
+          return { reply: enrichedReply, insertedIntoList: true };
+        }
+
+        if (submission.page > 1 && prevReplies) {
+          const matchedIdx = prevReplies.pages.findIndex(
+            (p) => p.source === 'web' && p.page === submission.page,
+          );
+          if (matchedIdx >= 0) {
+            queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, (prev) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                pages: prev.pages.map((page, idx) =>
+                  idx === matchedIdx ? submission.bundle.replies : page,
+                ),
+              };
+            });
+            return { reply: enrichedReply, insertedIntoList: true };
+          }
+          if (!isAtEnd) {
+            return { reply: enrichedReply, insertedIntoList: false };
+          }
+        }
       }
 
       const activeThreadStyle = pages[0]?.replyThreadStyle;
@@ -750,6 +850,7 @@ export function useAppendTopic(topicId: number) {
         thankedReplyIds: prev?.thankedReplyIds ?? [],
         replyThanksMap: prev?.replyThanksMap ?? {},
         ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
         supplements: nextSupplements,
         canAppend: result.canAppend,
       }));
@@ -761,10 +862,6 @@ export function useAppendTopic(topicId: number) {
           supplements: nextSupplements,
         };
       });
-
-      void queryClient.invalidateQueries({ queryKey: topicKey });
-      void queryClient.invalidateQueries({ queryKey: actionKey });
-      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
     },
   });
 }
@@ -817,8 +914,6 @@ export function useDeleteNotification() {
       if (context?.previous) {
         queryClient.setQueryData(v2exKeys.notifications(), context.previous);
       }
-    },
-    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: v2exKeys.notifications() });
     },
   });
@@ -878,12 +973,26 @@ export function useFavoriteNodes(enabled = true) {
   });
 }
 
+const BALANCE_COLD_START_DEFER_MS = 250;
+let balanceColdStartReady = false;
+
 export function useMyBalance(enabled = true) {
   const { isHydrated, hasWebSession } = useAuth();
+  const [coldStartReady, setColdStartReady] = useState(() => balanceColdStartReady);
+
+  useEffect(() => {
+    if (coldStartReady || !isHydrated || !hasWebSession || !enabled) return;
+    const timer = setTimeout(() => {
+      balanceColdStartReady = true;
+      setColdStartReady(true);
+    }, BALANCE_COLD_START_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [coldStartReady, enabled, hasWebSession, isHydrated]);
+
   return useQuery({
     queryKey: v2exKeys.balance(),
     queryFn: () => members.balance(),
-    enabled: isHydrated && hasWebSession && enabled,
+    enabled: isHydrated && hasWebSession && enabled && coldStartReady,
     staleTime: 60 * 1000,
     refetchInterval: 2 * 60 * 1000,
     refetchIntervalInBackground: false,
@@ -935,8 +1044,15 @@ export function useToggleFollowMember(username: string) {
   const key = v2exKeys.memberActionState(username);
 
   return useMutation({
-    mutationFn: (params: { currentlyFollowing: boolean; memberId?: number }) =>
-      members.toggleFollow(username, params.currentlyFollowing, params.memberId),
+    mutationFn: (params: { currentlyFollowing: boolean; memberId?: number; once?: string }) => {
+      const cachedOnce = params.once ?? queryClient.getQueryData<MemberActionState>(key)?.once;
+      return members.toggleFollow(
+        username,
+        params.currentlyFollowing,
+        params.memberId,
+        cachedOnce,
+      );
+    },
     onMutate: async ({ currentlyFollowing }) => {
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<MemberActionState>(key);
@@ -948,12 +1064,18 @@ export function useToggleFollowMember(username: string) {
       }));
       return { previous };
     },
+    onSuccess: (isFollowing) => {
+      queryClient.setQueryData<MemberActionState>(key, (prev) => ({
+        memberId: prev?.memberId,
+        once: getCachedWebOnce() ?? prev?.once,
+        isFollowing,
+        isBlocked: prev?.isBlocked ?? false,
+      }));
+    },
     onError: (_err, _vars, ctx) => {
       if (ctx?.previous) {
         queryClient.setQueryData(key, ctx.previous);
       }
-    },
-    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: key });
     },
   });

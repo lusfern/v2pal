@@ -49,7 +49,7 @@ const hooks = registerHooks({
 
 const { configureApiClient, isWebSessionExpired, notifyWebSessionExpired, requestWebWithMeta } =
   await import('../src/api/client.ts');
-const { web } = await import('../src/api/web.ts');
+const { clearWebRuntimeCaches, web } = await import('../src/api/web.ts');
 hooks.deregister();
 
 const originalFetch = globalThis.fetch;
@@ -234,7 +234,6 @@ test('topics with 2FA or 两步验证 in title do not trigger 2FA session expiry
   responses.push(
     new Response(topicHtmlWith2faTitle, { status: 200 }),
     new Response(topicHtmlWith2faTitle, { status: 200 }),
-    new Response(topicHtmlWith2faTitle, { status: 200 }),
     new Response(topicAfterReplyHtml, { status: 200 }),
   );
 
@@ -326,6 +325,7 @@ test('transient unauthenticated GET retries once and recovers without expiring s
   assert.equal(isWebSessionExpired(), false);
 
   // 2. Transient logged-out response on reply's initial GET /t/:id recovers on single retry
+  clearWebRuntimeCaches();
   requests.length = 0;
   responses.push(
     new Response(loggedOutHtml, { status: 200 }),

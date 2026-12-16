@@ -239,11 +239,16 @@ export const nodes = {
   },
 
   /** 关注/取消关注节点（网页登录） */
-  toggleFavorite(nodeName: string, currentlyFavorite: boolean, nodeId?: number): Promise<boolean> {
+  toggleFavorite(
+    nodeName: string,
+    currentlyFavorite: boolean,
+    nodeId?: number,
+    onceOverride?: string,
+  ): Promise<boolean> {
     if (!hasWebSession()) {
       throw new V2exApiError('关注节点需要先完成 V2EX 网页登录', 401, 'UNAUTHORIZED');
     }
-    return web.nodes.toggleFavorite(nodeName, currentlyFavorite, nodeId);
+    return web.nodes.toggleFavorite(nodeName, currentlyFavorite, nodeId, onceOverride);
   },
 } as const;
 
@@ -474,7 +479,7 @@ export const topics = {
   async reply(
     topicId: number,
     content: string,
-    options?: { parentReplyId?: number },
+    options?: { parentReplyId?: number; replyParentFieldName?: string },
   ): Promise<Reply> {
     if (hasWebSession()) {
       try {
@@ -625,9 +630,9 @@ export const members = {
   },
 
   /** 获取当前登录账号的屏蔽用户与忽略主题 ID 列表（仅 Web 会话） */
-  blacklist(): Promise<WebBlacklistSnapshot> {
+  blacklist(options?: { force?: boolean }): Promise<WebBlacklistSnapshot> {
     if (hasWebSession()) {
-      return web.members.blacklist();
+      return web.members.blacklist(options);
     }
     return Promise.resolve({
       hasBlacklistMarker: false,
@@ -665,17 +670,18 @@ export const members = {
     username: string,
     currentlyFollowing: boolean,
     memberIdOverride?: number,
+    onceOverride?: string,
   ): Promise<boolean> {
     if (hasWebSession()) {
-      return web.members.toggleFollow(username, currentlyFollowing, memberIdOverride);
+      return web.members.toggleFollow(username, currentlyFollowing, memberIdOverride, onceOverride);
     }
     throw new V2exApiError('关注用户需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
   },
 
   /** 获取当前登录用户的金/银/铜币余额（仅 Web 会话） */
-  balance(): Promise<BalanceInfo | null> {
+  balance(options?: { force?: boolean }): Promise<BalanceInfo | null> {
     if (hasWebSession()) {
-      return web.members.balance();
+      return web.members.balance(options);
     }
     return Promise.resolve(null);
   },

@@ -122,6 +122,7 @@ const EMPTY_SYNCED_BLACKLIST: SyncedBlacklistState = {
 };
 
 const REMOTE_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
+const COLD_START_BLACKLIST_SYNC_DELAY_MS = 1_500;
 
 // Module-level snapshot so non-React consumers (e.g., widget sync) can respect moderation filters.
 let blockedUserSnapshot = new Set<string>();
@@ -502,7 +503,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       const task = (async () => {
         setIsSyncingRemote(true);
         try {
-          const snapshot = await members.blacklist();
+          const snapshot = await members.blacklist({ force });
           if (!hasWebSessionRef.current || accountKeyRef.current !== targetAccountKey) {
             return false;
           }
@@ -571,6 +572,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     }
 
     let active = true;
+    let delayTimer: ReturnType<typeof setTimeout> | null = null;
     lastRemoteSyncAtRef.current = 0;
 
     (async () => {
@@ -593,12 +595,19 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       }
 
       if (active) {
-        void syncRemoteBlacklist({ force: true });
+        delayTimer = setTimeout(() => {
+          if (active) {
+            void syncRemoteBlacklist({ force: false });
+          }
+        }, COLD_START_BLACKLIST_SYNC_DELAY_MS);
       }
     })();
 
     return () => {
       active = false;
+      if (delayTimer) {
+        clearTimeout(delayTimer);
+      }
     };
   }, [isHydrated, activeSessionKey, accountKey, syncRemoteBlacklist]);
 
