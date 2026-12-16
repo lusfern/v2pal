@@ -176,3 +176,28 @@ test('已上传图库清空后仅合入更晚上传的图片', () => {
     imgItem('https://i.imgur.com/new.png', 50),
   ]);
 });
+
+const nodeItem = (name, title, viewedAt) => ({ name, title, viewedAt });
+test('历史节点按节点名去重、支持单条删除与清空同步', () => {
+  const a = list([nodeItem('python', 'Python', 20), nodeItem('ios', 'iOS', 10)], 20);
+  const b = list([nodeItem('ios', 'iOS', 30), nodeItem('swift', 'Swift', 15)], 30);
+  const merged = merge(a, b, 'history');
+  assert.deepEqual(values(merged), [
+    nodeItem('ios', 'iOS', 30),
+    nodeItem('python', 'Python', 20),
+    nodeItem('swift', 'Swift', 15),
+  ]);
+  assert.deepEqual(merge(merged, a, 'history'), merged);
+
+  const removed = list([], 40, list([nodeItem('python', 'Python', 20)], 20), 'n:python');
+  assert.deepEqual(values(merge(a, removed, 'history')), [nodeItem('ios', 'iOS', 10)]);
+  assert.deepEqual(values(merge(removed, list([nodeItem('python', 'Python', 60)], 60), 'history')), [
+    nodeItem('python', 'Python', 60),
+  ]);
+
+  const cleared = list([], 40, a);
+  assert.deepEqual(
+    values(merge(cleared, list([nodeItem('rust', 'Rust', 50), nodeItem('python', 'Python', 20)], 50), 'history')),
+    [nodeItem('rust', 'Rust', 50)],
+  );
+});

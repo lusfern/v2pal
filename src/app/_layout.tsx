@@ -41,6 +41,7 @@ import { HomeTabsProvider } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
 import { ImgurProvider } from '@/store/ImgurProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
+import { NodeHistoryProvider } from '@/store/NodeHistoryProvider';
 import { UploadedImagesProvider } from '@/store/UploadedImagesProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 import { useHotTopicsWidgetSync, useNodeTopicsWidgetSync } from '@/widgets';
@@ -350,20 +351,22 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <AuthProvider>
             <BrowsingHistoryProvider>
-              <UploadedImagesProvider>
-                <HomeTabsProvider>
-                  <ImageServiceProvider>
-                    <ImgurProvider>
-                      <ModerationProvider>
-                        <AppThemeProvider>
-                          {Platform.OS === 'ios' && <CloudStartup />}
-                          <RootNavigator />
-                        </AppThemeProvider>
-                      </ModerationProvider>
-                    </ImgurProvider>
-                  </ImageServiceProvider>
-                </HomeTabsProvider>
-              </UploadedImagesProvider>
+              <NodeHistoryProvider>
+                <UploadedImagesProvider>
+                  <HomeTabsProvider>
+                    <ImageServiceProvider>
+                      <ImgurProvider>
+                        <ModerationProvider>
+                          <AppThemeProvider>
+                            {Platform.OS === 'ios' && <CloudStartup />}
+                            <RootNavigator />
+                          </AppThemeProvider>
+                        </ModerationProvider>
+                      </ImgurProvider>
+                    </ImageServiceProvider>
+                  </HomeTabsProvider>
+                </UploadedImagesProvider>
+              </NodeHistoryProvider>
             </BrowsingHistoryProvider>
           </AuthProvider>
         </QueryClientProvider>

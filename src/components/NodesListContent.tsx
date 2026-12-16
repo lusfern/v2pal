@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAllNodes, useFavoriteNodes, type NodeSummary } from '@/api';
@@ -16,11 +16,14 @@ import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
+import { useNodeHistory } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { showActionMenu } from '@/utils/moderationActions';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
+import { toastSuccess } from '@/utils/toast';
 
 type NodeCategoryKey =
   'hot' | 'favorites' | 'tech' | 'creative' | 'apple' | 'play' | 'life' | 'city' | 'all';
@@ -230,6 +233,7 @@ export function NodesListContent({
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography } = useAppTheme();
   const { hasWebSession } = useAuth();
+  const { items: nodeHistoryItems, removeNodeHistoryItem, clearNodeHistory } = useNodeHistory();
   const insets = useSafeAreaInsets();
   const [category, setCategory] = useState<NodeCategoryKey>('hot');
   const [searchQuery, setSearchQuery] = useState('');
@@ -267,6 +271,25 @@ export function NodesListContent({
     });
   }, [hasWebSession, favoriteNodes, allNodesByName]);
 
+  const enrichedHistoryNodes = useMemo<NodeSummary[]>(() => {
+    if (nodeHistoryItems.length === 0) return [];
+    return nodeHistoryItems.map((item) => {
+      const matched = allNodesByName.get(item.name.toLowerCase());
+      if (!matched) {
+        return {
+          name: item.name,
+          title: item.title || item.name,
+          avatar: item.avatar,
+        };
+      }
+      return {
+        ...matched,
+        title: matched.title || item.title || item.name,
+        avatar: matched.avatar ?? item.avatar,
+      };
+    });
+  }, [nodeHistoryItems, allNodesByName]);
+
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
   const handleSearchChange = useCallback((text: string) => {
@@ -292,17 +315,17 @@ export function NodesListContent({
           node.title.toLowerCase().includes(trimmedQuery) ||
           node.name.toLowerCase().includes(trimmedQuery),
       );
-      if (enrichedFavoriteNodes.length === 0) {
-        return matchedFromAll;
-      }
       const seen = new Set(matchedFromAll.map((n) => n.name.toLowerCase()));
-      const extraFavorites = enrichedFavoriteNodes.filter(
-        (node) =>
-          !seen.has(node.name.toLowerCase()) &&
-          (node.title.toLowerCase().includes(trimmedQuery) ||
-            node.name.toLowerCase().includes(trimmedQuery)),
-      );
-      return extraFavorites.length > 0 ? [...matchedFromAll, ...extraFavorites] : matchedFromAll;
+      const extras: NodeSummary[] = [];
+      for (const node of [...enrichedFavoriteNodes, ...enrichedHistoryNodes]) {
+        const lower = node.name.toLowerCase();
+        if (seen.has(lower)) continue;
+        if (node.title.toLowerCase().includes(trimmedQuery) || lower.includes(trimmedQuery)) {
+          seen.add(lower);
+          extras.push(node);
+        }
+      }
+      return extras.length > 0 ? [...matchedFromAll, ...extras] : matchedFromAll;
     }
 
     if (category === 'favorites') {
@@ -323,7 +346,7 @@ export function NodesListContent({
         curatedSet.has(node.name.toLowerCase()) ||
         (node.parentNodeName && curatedSet.has(node.parentNodeName.toLowerCase())),
     );
-  }, [allNodes, category, enrichedFavoriteNodes, trimmedQuery]);
+  }, [allNodes, category, enrichedFavoriteNodes, enrichedHistoryNodes, trimmedQuery]);
 
   const visibleNodes = useMemo(
     () => displayedNodes.slice(0, visibleCount),
@@ -381,6 +404,43 @@ export function NodesListContent({
     [isSplitPrimary, onSelectNode],
   );
 
+  const handleLongPressHistoryNode = useCallback(
+    (node: NodeSummary) => {
+      void Haptics.selectionAsync();
+      showActionMenu(node.title || node.name, `/${node.name}`, [
+        {
+          label: '打开节点',
+          onPress: () => handleOpenNode(node),
+        },
+        {
+          label: '从历史中移除',
+          destructive: true,
+          onPress: () => {
+            removeNodeHistoryItem(node.name);
+            toastSuccess('已移除该历史节点');
+          },
+        },
+      ]);
+    },
+    [handleOpenNode, removeNodeHistoryItem],
+  );
+
+  const handleConfirmClearNodeHistory = useCallback(() => {
+    if (enrichedHistoryNodes.length === 0) return;
+    void Haptics.selectionAsync();
+    Alert.alert('清空历史节点', `确定要清空全部 ${enrichedHistoryNodes.length} 个历史节点吗？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确认清空',
+        style: 'destructive',
+        onPress: () => {
+          void clearNodeHistory();
+          toastSuccess('已清空历史节点');
+        },
+      },
+    ]);
+  }, [clearNodeHistory, enrichedHistoryNodes.length]);
+
   const activeSelectedNode = isSplitPrimary ? selectedNodeName : null;
   const isFavoritesCategory = trimmedQuery.length === 0 && category === 'favorites';
   const showHotFavoritesHeader =
@@ -388,100 +448,158 @@ export function NodesListContent({
     category === 'hot' &&
     hasWebSession &&
     enrichedFavoriteNodes.length > 0;
+  const showHotHistoryHeader =
+    trimmedQuery.length === 0 && category === 'hot' && enrichedHistoryNodes.length > 0;
 
-  const favoriteHeaderComponent = showHotFavoritesHeader ? (
-    <View
-      style={[
-        styles.favStripSection,
-        { backgroundColor: colors.card, borderBottomColor: colors.divider },
-      ]}
-    >
-      <View style={styles.favStripHeader}>
-        <View style={styles.favStripTitleRow}>
-          <Ionicons name="star" size={14} color={colors.brand} />
-          <Text style={[typography.sectionHeader, { color: colors.textPrimary }]}>已关注节点</Text>
-          <Text
-            style={[typography.metadata, { color: colors.textTertiary }]}
-            allowFontScaling={false}
-          >
-            {enrichedFavoriteNodes.length}
-          </Text>
-        </View>
-        <Pressable
-          hitSlop={8}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            handleSelectCategory('favorites');
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="查看全部已关注节点"
-          style={({ pressed }) => [styles.favStripMoreBtn, pressed && { opacity: 0.65 }]}
-        >
-          <Text style={[styles.favStripMoreText, { color: colors.brand }]} allowFontScaling={false}>
-            全部
-          </Text>
-          <Ionicons name="chevron-forward" size={13} color={colors.brand} />
-        </Pressable>
-      </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.favStripScroll}
+  const renderNodeChip = (node: NodeSummary, onLongPress?: (target: NodeSummary) => void) => {
+    const selected = activeSelectedNode === node.name;
+    return (
+      <Pressable
+        key={node.name}
+        onPress={() => handleOpenNode(node)}
+        onLongPress={onLongPress ? () => onLongPress(node) : undefined}
+        style={({ pressed }) => [
+          styles.favChip,
+          {
+            backgroundColor: selected ? `${colors.brand}16` : colors.surface2,
+            borderColor: selected ? colors.brand : colors.divider,
+            opacity: pressed ? 0.72 : 1,
+          },
+        ]}
       >
-        {enrichedFavoriteNodes.map((node) => {
-          const selected = activeSelectedNode === node.name;
-          return (
-            <Pressable
-              key={node.name}
-              onPress={() => handleOpenNode(node)}
-              style={({ pressed }) => [
-                styles.favChip,
-                {
-                  backgroundColor: selected ? `${colors.brand}16` : colors.surface2,
-                  borderColor: selected ? colors.brand : colors.divider,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
+        {node.avatar ? (
+          <Image
+            source={{ uri: node.avatar }}
+            style={[styles.favChipAvatar, { backgroundColor: colors.card }]}
+            contentFit="cover"
+            transition={100}
+          />
+        ) : (
+          <View
+            style={[
+              styles.favChipAvatar,
+              styles.favChipAvatarPlaceholder,
+              { backgroundColor: colors.card },
+            ]}
+          >
+            <Text
+              style={[styles.favChipAvatarLetter, { color: colors.textSecondary }]}
+              allowFontScaling={false}
             >
-              {node.avatar ? (
-                <Image
-                  source={{ uri: node.avatar }}
-                  style={[styles.favChipAvatar, { backgroundColor: colors.card }]}
-                  contentFit="cover"
-                  transition={100}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.favChipAvatar,
-                    styles.favChipAvatarPlaceholder,
-                    { backgroundColor: colors.card },
-                  ]}
+              {(node.title || node.name).slice(0, 1).toUpperCase()}
+            </Text>
+          </View>
+        )}
+        <Text
+          style={[styles.favChipLabel, { color: selected ? colors.brand : colors.textPrimary }]}
+          numberOfLines={1}
+        >
+          {node.title || node.name}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  const listHeaderComponent =
+    showHotHistoryHeader || showHotFavoritesHeader ? (
+      <View>
+        {showHotHistoryHeader ? (
+          <View
+            style={[
+              styles.favStripSection,
+              { backgroundColor: colors.card, borderBottomColor: colors.divider },
+            ]}
+          >
+            <View style={styles.favStripHeader}>
+              <View style={styles.favStripTitleRow}>
+                <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
+                <Text style={[typography.sectionHeader, { color: colors.textPrimary }]}>
+                  历史节点
+                </Text>
+                <Text
+                  style={[typography.metadata, { color: colors.textTertiary }]}
+                  allowFontScaling={false}
                 >
-                  <Text
-                    style={[styles.favChipAvatarLetter, { color: colors.textSecondary }]}
-                    allowFontScaling={false}
-                  >
-                    {(node.title || node.name).slice(0, 1).toUpperCase()}
-                  </Text>
-                </View>
-              )}
-              <Text
-                style={[
-                  styles.favChipLabel,
-                  { color: selected ? colors.brand : colors.textPrimary },
-                ]}
-                numberOfLines={1}
+                  {enrichedHistoryNodes.length}
+                </Text>
+              </View>
+              <Pressable
+                hitSlop={8}
+                onPress={handleConfirmClearNodeHistory}
+                accessibilityRole="button"
+                accessibilityLabel="清空历史节点"
+                style={({ pressed }) => [styles.favStripClearBtn, pressed && { opacity: 0.65 }]}
               >
-                {node.title || node.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  ) : null;
+                <Text
+                  style={[typography.metadata, { color: colors.textTertiary }]}
+                  allowFontScaling={false}
+                >
+                  清空
+                </Text>
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.favStripScroll}
+            >
+              {enrichedHistoryNodes.map((node) => renderNodeChip(node, handleLongPressHistoryNode))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {showHotFavoritesHeader ? (
+          <View
+            style={[
+              styles.favStripSection,
+              { backgroundColor: colors.card, borderBottomColor: colors.divider },
+            ]}
+          >
+            <View style={styles.favStripHeader}>
+              <View style={styles.favStripTitleRow}>
+                <Ionicons name="star" size={14} color={colors.brand} />
+                <Text style={[typography.sectionHeader, { color: colors.textPrimary }]}>
+                  已关注节点
+                </Text>
+                <Text
+                  style={[typography.metadata, { color: colors.textTertiary }]}
+                  allowFontScaling={false}
+                >
+                  {enrichedFavoriteNodes.length}
+                </Text>
+              </View>
+              <Pressable
+                hitSlop={8}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  handleSelectCategory('favorites');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="查看全部已关注节点"
+                style={({ pressed }) => [styles.favStripMoreBtn, pressed && { opacity: 0.65 }]}
+              >
+                <Text
+                  style={[styles.favStripMoreText, { color: colors.brand }]}
+                  allowFontScaling={false}
+                >
+                  全部
+                </Text>
+                <Ionicons name="chevron-forward" size={13} color={colors.brand} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.favStripScroll}
+            >
+              {enrichedFavoriteNodes.map((node) => renderNodeChip(node))}
+            </ScrollView>
+          </View>
+        ) : null}
+      </View>
+    ) : null;
 
   const body = (
     <>
@@ -561,7 +679,7 @@ export function NodesListContent({
             recycleItems
             contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
             keyboardDismissMode="on-drag"
-            ListHeaderComponent={favoriteHeaderComponent}
+            ListHeaderComponent={listHeaderComponent}
             contentContainerStyle={[
               styles.listContent,
               { paddingBottom: insets.bottom + spacing.xl },
@@ -704,6 +822,10 @@ const styles = StyleSheet.create({
     gap: 2,
     paddingVertical: 2,
     paddingLeft: 6,
+  },
+  favStripClearBtn: {
+    paddingVertical: 2,
+    paddingHorizontal: 4,
   },
   favStripMoreText: {
     fontSize: 12,

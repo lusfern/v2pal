@@ -34,6 +34,7 @@ export const STORAGE_KEYS = {
   HOT_TOPICS_LAST_NOTIFIED_AT: 'v2ex_hot_topics_last_notified_at',
   SEARCH_HISTORY: 'v2ex_search_history',
   RECENT_PUBLISH_NODES: 'v2ex_recent_publish_nodes_v1',
+  RECENT_VISITED_NODES: 'v2ex_recent_visited_nodes_v1',
   CREATE_TOPIC_DRAFT: 'v2ex_create_topic_draft_v1',
   BROWSING_HISTORY: 'v2ex_browsing_history_v1',
   HOME_TABS: 'v2ex_home_tabs',

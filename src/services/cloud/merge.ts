@@ -21,7 +21,7 @@ export interface Snapshot {
 type Item =
   | string
   | { id: number; viewedAt: number }
-  | { name: string }
+  | { name: string; viewedAt?: number }
   | { url: string; uploadedAt: number };
 function entries(raw: string | null) {
   const items: Item[] = JSON.parse(raw ?? '[]');
@@ -51,7 +51,7 @@ function normalizeRemovedKeys(removed?: RemovedListKeys): string[] {
     return removed ? ['t:' + removed] : [];
   }
   if (typeof removed === 'string') {
-    return removed ? ['u:' + removed] : [];
+    return removed ? [removed.startsWith('n:') ? removed : 'u:' + removed] : [];
   }
   if (Array.isArray(removed)) {
     return removed.filter(Boolean).map((u) => 'u:' + u);
@@ -82,7 +82,8 @@ export function stampList(
   const times: Record<string, number> = {};
   for (const [index, { key, stampedAt }] of rows.entries()) {
     const prior = previous?.times?.[key] ?? 0;
-    const isNewTopEntry = previous && removedKeys.length === 0 && index === 0 && stampedAt && !prior;
+    const isNewTopEntry =
+      previous && removedKeys.length === 0 && index === 0 && stampedAt && !prior;
     times[key] = stampedAt
       ? Math.max(stampedAt, prior, isNewTopEntry ? at : 0)
       : index === 0

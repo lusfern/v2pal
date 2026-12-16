@@ -26,6 +26,7 @@ import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { useNodeHistoryActions } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
@@ -56,7 +57,9 @@ export function NodeDetailContent({
   const { isDuo } = useDuo();
   const { hasWebSession } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
+  const { recordNodeVisit, enrichNodeVisit } = useNodeHistoryActions();
   const listRef = useRef<LegendListRef>(null);
+  const recordedNodeNameRef = useRef<string | null>(null);
 
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -66,6 +69,28 @@ export function NodeDetailContent({
   const { data: actionState, refetch: refetchActionState } = useNodeActionState(nodeName);
   const { data: favoriteNodes } = useFavoriteNodes(hasWebSession);
   const toggleFavoriteMutation = useToggleFavoriteNode(nodeName);
+
+  useEffect(() => {
+    const trimmedName = nodeName.trim();
+    if (!trimmedName) return;
+    const lower = trimmedName.toLowerCase();
+    const matchedNode = node && node.name.toLowerCase() === lower ? node : undefined;
+
+    if (recordedNodeNameRef.current !== lower) {
+      recordedNodeNameRef.current = lower;
+      recordNodeVisit({
+        name: trimmedName,
+        title: matchedNode?.title,
+        avatar: matchedNode?.avatar,
+      });
+    } else if (matchedNode && (matchedNode.title || matchedNode.avatar)) {
+      enrichNodeVisit({
+        name: trimmedName,
+        title: matchedNode.title,
+        avatar: matchedNode.avatar,
+      });
+    }
+  }, [nodeName, node, recordNodeVisit, enrichNodeVisit]);
 
   useEffect(() => {
     if (!nodeName) {

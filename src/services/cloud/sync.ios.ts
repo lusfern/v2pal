@@ -195,6 +195,7 @@ function fields(scope: string): Spec[] {
     ].map((key) => ({ group: 'appearance' as const, keys: [key] })),
     { group: 'font', keys: [K.FONT_SIZE] },
     { group: 'history', keys: [K.BROWSING_HISTORY], kind: 'history' },
+    { group: 'history', keys: [K.RECENT_VISITED_NODES], kind: 'history' },
     { group: 'uploadedImages', keys: [K.UPLOADED_IMAGES], kind: 'images' },
     { group: 'tabs', keys: [scoped(K.HOME_TABS), scoped(K.HOME_DEFAULT_TAB)] },
     { group: 'nodes', keys: [scoped(K.RECENT_PUBLISH_NODES)], kind: 'nodes' },
