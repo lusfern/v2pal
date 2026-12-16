@@ -19,7 +19,8 @@ import { toastError } from '@/utils/toast';
 type PhotoEditorComponent = typeof PhotoEditor;
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
-let cachedPhotoEditor: PhotoEditorComponent | null | undefined;
+// PascalCase required so React Compiler does not lower-case the JSX tag into a string literal.
+let CachedPhotoEditor: PhotoEditorComponent | null | undefined;
 
 export function isPhotoEditorAvailable(): boolean {
   if (Platform.OS === 'web') return false;
@@ -31,20 +32,20 @@ export function isPhotoEditorAvailable(): boolean {
 }
 
 function getPhotoEditorComponent(): PhotoEditorComponent | null {
-  if (cachedPhotoEditor !== undefined) {
-    return cachedPhotoEditor;
+  if (CachedPhotoEditor !== undefined) {
+    return CachedPhotoEditor;
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('@dahab-tech/react-native-media-editor/photoEditor') as {
       PhotoEditor?: PhotoEditorComponent;
     };
-    cachedPhotoEditor = typeof mod?.PhotoEditor === 'function' ? mod.PhotoEditor : null;
+    CachedPhotoEditor = typeof mod?.PhotoEditor === 'function' ? mod.PhotoEditor : null;
   } catch (err) {
     console.warn('[PhotoEditor] Failed to load module:', err);
-    cachedPhotoEditor = null;
+    CachedPhotoEditor = null;
   }
-  return cachedPhotoEditor;
+  return CachedPhotoEditor;
 }
 
 function resolvePhotoEditor(): PhotoEditorComponent | null {
@@ -341,14 +342,13 @@ interface PhotoEditorViewProps {
 
 export function PhotoEditorView({ uri, onCancel, onExport, onError }: PhotoEditorViewProps) {
   const { colors } = useAppTheme();
-  const NativePhotoEditor = cachedPhotoEditor;
 
-  if (!NativePhotoEditor) {
+  if (!CachedPhotoEditor) {
     return null;
   }
 
   return (
-    <NativePhotoEditor
+    <CachedPhotoEditor
       source={uri}
       colorScheme={colors.isDark ? 'dark' : 'light'}
       theme={{
