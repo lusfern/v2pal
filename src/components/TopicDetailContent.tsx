@@ -15,7 +15,6 @@ import {
   Share,
   StyleSheet,
   Text,
-  TextInput,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -32,7 +31,6 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  ENABLE_IMAGE_UPLOAD,
   useCreateReply,
   useCurrentMember,
   useThankReply,
@@ -48,11 +46,15 @@ import {
   type ReplyPreviewData,
   type ReplyThreadStyle,
 } from '@/api';
-import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
+import {
+  ReplyComposer,
+  type ReplyComposerHandle,
+  type ReplyComposerIntent,
+} from '@/components/ReplyComposer';
 import { ReplyItem } from '@/components/ReplyItem';
 import { ReplyListSkeleton } from '@/components/ReplyListSkeleton';
 import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
@@ -61,15 +63,8 @@ import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
 import { createHeaderTitleModeStore, TopicHeaderTitle } from '@/components/TopicHeaderTitle';
-import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import {
-  composeContentWithAttachments,
-  type TextSelection,
-  type UploadedImageItem,
-  useImgurImageUpload,
-} from '@/hooks/useImgurImageUpload';
 import { useTopicMenu } from '@/hooks/useTopicMenu';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
@@ -106,10 +101,6 @@ const HEADER_TITLE_SWITCH_HYSTERESIS = 16;
 const HEADER_BACKDROP_SHOW_OFFSET = 16;
 const HEADER_BACKDROP_HIDE_OFFSET = 8;
 const HEADER_BACKDROP_FEATHER_TAIL = 36;
-
-function countReplyMentions(text: string): number {
-  return new Set((text.match(/@[\w-]+/g) || []).map((at) => at.toLowerCase())).size;
-}
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -178,10 +169,8 @@ export function TopicDetailContent({
   const scrollDeltaRef = useRef(0);
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
-  const [replyText, setReplyText] = useState('');
-  const [replyImages, setReplyImages] = useState<UploadedImageItem[]>([]);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [encodeModalOpen, setEncodeModalOpen] = useState(false);
+  const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
   const [justPostedReplies, setJustPostedReplies] = useState<Reply[]>([]);
   const [justPostedBanner, setJustPostedBanner] = useState<{
@@ -199,29 +188,19 @@ export function TopicDetailContent({
     page?: number;
     floor?: number;
   } | null>(null);
-  const [replyParent, setReplyParent] = useState<{
-    id: number;
-    username: string;
-    floor?: number;
-    text: string;
-  } | null>(null);
-  const [replySeveralCount, setReplySeveralCount] = useState(0);
 
   if (prevTopicId !== topicId) {
     setPrevTopicId(topicId);
-    setReplyText('');
-    setReplyImages([]);
     setComposerOpen(false);
+    setComposerSeed(null);
     setHighlightedReplyId(null);
     setJustPostedReplies([]);
     setJustPostedBanner(null);
     setCollapsedTreeIds(new Set());
     setPinnedLine(null);
     setPreviewChipTarget(null);
-    setReplyParent(null);
-    setReplySeveralCount(0);
   }
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const composerRef = useRef<ReplyComposerHandle>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -232,26 +211,6 @@ export function TopicDetailContent({
   const initialScrollRafRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
-  const replySelectionRef = useRef<TextSelection | null>(null);
-
-  const handleReplyImageUploaded = useCallback((image: UploadedImageItem) => {
-    setReplyImages((prev) =>
-      prev.some((item) => item.url === image.url) ? prev : [...prev, image],
-    );
-    setTimeout(() => inputRef.current?.focus(), 60);
-  }, []);
-
-  const handleRemoveReplyImage = useCallback((id: string) => {
-    setReplyImages((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const hasReplyPayload = Boolean(replyText.trim() || replyImages.length > 0);
-  const existingReplyImageUrls = useMemo(() => replyImages.map((item) => item.url), [replyImages]);
-
-  const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
-    onUploaded: handleReplyImageUploaded,
-    existingUrls: existingReplyImageUrls,
-  });
 
   useEffect(() => {
     pendingScrollReplyIdRef.current = null;
@@ -1036,112 +995,51 @@ export function TopicDetailContent({
     ]);
   };
 
-  const handleOpenComposer = () => {
+  /** Opens the composer, or forwards the intent to it when it is already open. */
+  const openComposerWith = (intent: ReplyComposerIntent | null) => {
     if (!hasWebSession) {
       promptWebLoginForAction('发表回复');
       return;
     }
+    const composer = composerRef.current;
+    if (composerOpen && composer) {
+      if (intent) {
+        composer.apply(intent);
+      } else {
+        composer.focus();
+      }
+      return;
+    }
+    setComposerSeed(intent);
     setComposerOpen(true);
   };
 
+  const handleOpenComposer = () => openComposerWith(null);
+
   const handleCloseComposer = () => {
-    setReplyText('');
-    setReplyImages([]);
-    setReplyParent(null);
-    setReplySeveralCount(0);
-    replySelectionRef.current = null;
     setComposerOpen(false);
+    setComposerSeed(null);
     Keyboard.dismiss();
   };
 
   const handleReplyToUser = (username: string) => {
-    if (!hasWebSession) {
-      promptWebLoginForAction('发表回复');
-      return;
-    }
-    const mention = `@${username} `;
-    setReplyText((prev) => (prev.includes(mention) ? prev : `${prev}${mention}`));
-    if (!composerOpen) {
-      setComposerOpen(true);
-    } else {
-      inputRef.current?.focus();
-    }
+    openComposerWith({ type: 'mention', username });
   };
 
   const handleReplyToReply = (target: Reply) => {
-    if (!hasWebSession) {
-      promptWebLoginForAction('发表回复');
-      return;
-    }
-    const prefix = `@${target.member.username} `;
-    const summaryText = target.content
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^@[\w-]+\s+/, '');
-    const nextParentMeta = {
-      id: target.id,
-      username: target.member.username,
-      floor: target.floor,
-      text: summaryText,
-    };
-
-    if (replyText.length > 0) {
-      if (replyText !== prefix) {
-        const nextText = `${replyText}\n${prefix}`;
-        setReplyText(nextText);
-        if (/^\s*(@[\w-]+\s*)+$/.test(replyText)) {
-          const several = countReplyMentions(nextText);
-          if (several > 1) {
-            setReplyParent(null);
-            setReplySeveralCount(several);
-          } else {
-            setReplyParent(nextParentMeta);
-            setReplySeveralCount(0);
-          }
-        }
-      } else if (replyParent?.id === target.id) {
-        setReplyText('');
-        setReplyParent(null);
-        setReplySeveralCount(0);
-      } else {
-        setReplyParent(nextParentMeta);
-        setReplySeveralCount(0);
-      }
-    } else {
-      setReplyText(prefix);
-      setReplyParent(nextParentMeta);
-      setReplySeveralCount(0);
-    }
-
-    if (!composerOpen) {
-      setComposerOpen(true);
-    } else {
-      inputRef.current?.focus();
-    }
+    openComposerWith({ type: 'reply', target });
   };
 
-  const handleReplyTextChange = (nextText: string) => {
-    setReplyText(nextText);
-    if (replySeveralCount > 1) {
-      const several = countReplyMentions(nextText);
-      setReplySeveralCount(several > 1 ? several : 0);
-    }
-  };
-
-  const submitReplyNow = async (trimmed: string) => {
+  const submitReplyNow = async (trimmed: string, parentReplyId?: number) => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
     submittingReplyRef.current = true;
     try {
       const { reply, insertedIntoList } = await createReplyMutation.mutateAsync({
         content: trimmed,
-        parentReplyId: replyParent?.id,
+        parentReplyId,
       });
-      setReplyText('');
-      setReplyImages([]);
-      setReplyParent(null);
-      setReplySeveralCount(0);
-      replySelectionRef.current = null;
       setComposerOpen(false);
+      setComposerSeed(null);
       Keyboard.dismiss();
 
       if (insertedIntoList) {
@@ -1173,9 +1071,8 @@ export function TopicDetailContent({
     }
   };
 
-  const handleSubmitReply = async () => {
+  const handleSubmitReply = (payload: string, parentReplyId?: number) => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
-    const payload = composeContentWithAttachments(replyText, replyImages, 'default').trim();
     if (!payload) return;
     if (!hasWebSession) {
       promptWebLoginForAction('发表回复');
@@ -1185,7 +1082,7 @@ export function TopicDetailContent({
     if (!eulaAccepted) {
       promptEulaConsent(
         () => {
-          void acceptEula().then(() => submitReplyNow(payload));
+          void acceptEula().then(() => submitReplyNow(payload, parentReplyId));
         },
         () => {
           router.push({ pathname: '/legal', params: { tab: 'terms' } });
@@ -1194,7 +1091,7 @@ export function TopicDetailContent({
       return;
     }
 
-    await submitReplyNow(payload);
+    void submitReplyNow(payload, parentReplyId);
   };
 
   const handleOpenAppendTopic = () => {
@@ -1725,155 +1622,14 @@ export function TopicDetailContent({
 
   const showInlineBottomBar = !isTopicModerated && (!isDuo || embedded || composerOpen);
   const bannerBottomOffset = showInlineBottomBar ? bottomSafeInset + 58 : bottomSafeInset + 12;
-  const toolNeutralBg = colors.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
   const expandedComposerContent = (
-    <>
-      {replyParent ? (
-        <View style={[styles.replyParentBar, { backgroundColor: `${colors.brand}14` }]}>
-          <Ionicons name="return-down-forward-outline" size={14} color={colors.brand} />
-          <Text
-            style={[styles.replyParentBarText, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
-              @{replyParent.username}
-            </Text>
-            {replyParent.floor ? ` #${replyParent.floor}` : ''}
-            {replyParent.text ? ` · ${replyParent.text}` : ''}
-          </Text>
-          <Pressable
-            hitSlop={8}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setReplyParent(null);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="取消回复指定楼层"
-            style={({ pressed }) => [styles.replyParentCancelBtn, pressed && { opacity: 0.65 }]}
-          >
-            <Ionicons name="close" size={15} color={colors.textSecondary} />
-          </Pressable>
-        </View>
-      ) : replySeveralCount > 1 ? (
-        <View style={[styles.replyParentBar, { backgroundColor: `${colors.brand}10` }]}>
-          <Ionicons name="people-outline" size={14} color={colors.brand} />
-          <Text
-            style={[styles.replyParentBarText, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            正在回复 {replySeveralCount} 位用户（将作为主题回复发表）
-          </Text>
-        </View>
-      ) : null}
-      {replyImages.length > 0 ? (
-        <View style={styles.composerAttachmentWrap}>
-          <UploadedImageStrip images={replyImages} onRemove={handleRemoveReplyImage} compact />
-        </View>
-      ) : null}
-      <TextInput
-        ref={inputRef}
-        autoFocus
-        value={replyText}
-        onChangeText={handleReplyTextChange}
-        onSelectionChange={(e) => {
-          replySelectionRef.current = e.nativeEvent.selection;
-        }}
-        placeholder="添加回复..."
-        placeholderTextColor={colors.textTertiary}
-        multiline
-        maxLength={2000}
-        style={[styles.composerCardInput, { color: colors.textPrimary }]}
-      />
-      <View style={styles.composerToolbar}>
-        <View style={styles.composerToolbarLeft}>
-          <Pressable
-            hitSlop={6}
-            onPress={handleCloseComposer}
-            accessibilityRole="button"
-            accessibilityLabel="关闭回复框"
-            style={({ pressed }) => [
-              styles.composerToolBtn,
-              {
-                backgroundColor: toolNeutralBg,
-                opacity: pressed ? 0.65 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="close" size={18} color={colors.textSecondary} />
-          </Pressable>
-
-          {ENABLE_IMAGE_UPLOAD ? (
-            <Pressable
-              hitSlop={6}
-              disabled={isUploadingImage}
-              onPress={() => void pickAndUploadImage()}
-              accessibilityRole="button"
-              accessibilityLabel="上传图片"
-              style={({ pressed }) => [
-                styles.composerToolBtn,
-                {
-                  backgroundColor: `${colors.brand}16`,
-                  opacity: isUploadingImage ? 0.6 : pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              {isUploadingImage ? (
-                <ActivityIndicator size="small" color={colors.brand} />
-              ) : (
-                <Ionicons name="image-outline" size={18} color={colors.brand} />
-              )}
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            hitSlop={6}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setEncodeModalOpen(true);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Base64 编码插入"
-            style={({ pressed }) => [
-              styles.composerToolBtn,
-              {
-                backgroundColor: `${colors.brand}16`,
-                opacity: pressed ? 0.7 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="lock-closed-outline" size={18} color={colors.brand} />
-          </Pressable>
-        </View>
-
-        <Pressable
-          onPress={() => void handleSubmitReply()}
-          disabled={!hasReplyPayload || createReplyMutation.isPending}
-          accessibilityRole="button"
-          accessibilityLabel="发送回复"
-          style={({ pressed }) => [
-            styles.composerSendBtn,
-            {
-              backgroundColor:
-                hasReplyPayload && !createReplyMutation.isPending
-                  ? pressed
-                    ? colors.brandPressed
-                    : colors.brand
-                  : toolNeutralBg,
-            },
-          ]}
-        >
-          {createReplyMutation.isPending ? (
-            <ActivityIndicator size="small" color={colors.brand} />
-          ) : (
-            <Ionicons
-              name="arrow-up"
-              size={18}
-              color={hasReplyPayload ? '#FFFFFF' : colors.textTertiary}
-            />
-          )}
-        </Pressable>
-      </View>
-    </>
+    <ReplyComposer
+      ref={composerRef}
+      initialIntent={composerSeed}
+      isSubmitting={createReplyMutation.isPending}
+      onClose={handleCloseComposer}
+      onSubmit={handleSubmitReply}
+    />
   );
   const justPostedBannerContent = justPostedBanner ? (
     <>
@@ -2220,16 +1976,6 @@ export function TopicDetailContent({
           )}
         </View>
       ) : null}
-      <Base64EncodeModal
-        visible={encodeModalOpen}
-        onClose={() => setEncodeModalOpen(false)}
-        onConfirm={(encoded) => {
-          setReplyText((prev) =>
-            prev && !/\s$/.test(prev) ? `${prev} ${encoded}` : `${prev}${encoded}`,
-          );
-          setTimeout(() => inputRef.current?.focus(), 60);
-        }}
-      />
       <ReplyPreviewModal
         visible={Boolean(previewChipTarget)}
         reply={previewChipTarget ? repliesById.get(previewChipTarget.replyId) : undefined}
@@ -2572,61 +2318,6 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     paddingHorizontal: 10,
     gap: 6,
-  },
-  composerAttachmentWrap: {
-    paddingHorizontal: 2,
-  },
-  replyParentBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.md,
-  },
-  replyParentBarText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  replyParentCancelBtn: {
-    padding: 2,
-  },
-  composerCardInput: {
-    width: '100%',
-    minHeight: 38,
-    maxHeight: 128,
-    paddingHorizontal: 6,
-    paddingTop: 4,
-    paddingBottom: 4,
-    fontSize: 15,
-    lineHeight: 21,
-    textAlignVertical: 'top',
-  },
-  composerToolbar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 2,
-  },
-  composerToolbarLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  composerToolBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  composerSendBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   glassIdleRow: {
     flexDirection: 'row',
