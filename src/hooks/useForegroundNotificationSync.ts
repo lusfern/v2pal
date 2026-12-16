@@ -33,7 +33,7 @@ export function useForegroundNotificationSync(): void {
   const { preferences: notifyPrefs, isLoaded: prefsLoaded } = useNotificationPreferences();
   const { data: myBalance } = useMyBalance();
   const queryClient = useQueryClient();
-  const segments = useSegments();
+  const segments: readonly string[] = useSegments();
 
   const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
   const isOnNotificationsScreen =

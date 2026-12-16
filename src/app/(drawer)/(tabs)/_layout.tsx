@@ -46,7 +46,7 @@ export default function TabsLayout() {
   const collapsedDetail = useCollapsedDetail();
   const { isAuthenticated, hasWebSession } = useAuth();
   const { data: myBalance } = useMyBalance();
-  const segments = useSegments();
+  const segments: readonly string[] = useSegments();
   const [routeHidesTabs, setIsTabBarHidden] = useState(false);
   const splitTabBar = useSplitTabBar(segments);
   const isTabBarHidden = routeHidesTabs || collapsedDetail || splitTabBar;

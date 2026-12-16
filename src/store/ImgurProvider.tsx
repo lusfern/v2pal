@@ -19,7 +19,7 @@ const IMGUR_CLIENT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
  */
 const DEFAULT_IMGUR_CLIENT_IDS: string[] = Array.from(
   new Set(
-    (process.env.EXPO_PUBLIC_IMGUR_CLIENT_IDS ?? '')
+    String(process.env.EXPO_PUBLIC_IMGUR_CLIENT_IDS ?? '')
       .split(',')
       .map((item) => item.trim())
       .filter((item) => item.length > 0),
