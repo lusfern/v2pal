@@ -8,7 +8,7 @@
 # 下载
 
 - iOS：[App Store](https://apps.apple.com/us/app/v2pal/id6843578318)
-- Android：[GitHub Releases](https://github.com/lusfern/v2pal/releases)
+- Android：[GitHub Releases](https://github.com/lusfern/v2pal/releases) google play 上架遇到点问题，各位先用apk吧 https://github.com/lusfern/v2pal/issues/22
 
 
 # 反馈
