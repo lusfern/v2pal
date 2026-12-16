@@ -534,6 +534,14 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
         ]}
       >
         <DrawerMenuRow
+          icon="chatbubbles-outline"
+          label="App 讨论"
+          style={styles.footerMenuRow}
+          onPress={() =>
+            closeAndRun(() => router.push({ pathname: '/node/[name]', params: { name: 'v2pal' } }))
+          }
+        />
+        <DrawerMenuRow
           icon="settings-outline"
           label="设置"
           style={styles.footerMenuRow}
@@ -722,6 +730,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   footerSection: {
+    gap: 2,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.xs,
     borderTopWidth: StyleSheet.hairlineWidth,
