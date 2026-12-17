@@ -270,4 +270,90 @@ test('takePhotoForUpload and pickImageForUpload handle permissions, simulator er
   const selected = { uri: 'file:///lib.png', width: 100, height: 100 };
   pickerState.libraryResult = { canceled: false, assets: [selected] };
   assert.deepEqual(await pickImageForUpload('library'), selected);
+
+  pickerState.libraryResult = { canceled: true, assets: [] };
+  assert.equal(await pickImageForUpload('library'), null);
+
+  const camAsset = { uri: 'file:///cam.jpg', width: 100, height: 100 };
+  pickerState.cameraResult = { canceled: false, assets: [camAsset] };
+  assert.deepEqual(await pickImageForUpload('camera'), camAsset);
+
+  pickerState.cameraError = new Error('hardware fault');
+  await assert.rejects(() => takePhotoForUpload(), /hardware fault/);
+});
+
+test('imgurUpload covers web FormData, file without mime, 413/429 header variants, and fallback edge branches', async () => {
+  // Web asset with File object & fetch(uri) blob fallback
+  platformState.OS = 'web';
+  const postedBodies = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('blob:')) {
+      return new Response('BLOBDATA', { status: 200 });
+    }
+    postedBodies.push(init.body);
+    return new Response(JSON.stringify({ success: true, data: { link: 'https://i.imgur.com/web.webp' } }), {
+      status: 200,
+    });
+  };
+  const webFile = new Blob(['x'], { type: 'image/webp' });
+  assert.equal(
+    await uploadImageToImgur({ uri: 'blob:1', file: webFile, mimeType: 'image/webp', fileName: 'w.webp' }, 'cid'),
+    'https://i.imgur.com/web.webp',
+  );
+  assert.equal(
+    await uploadImageToImgur({ uri: 'blob:2' }, 'cid'),
+    'https://i.imgur.com/web.webp',
+  );
+
+  // Native File with empty file.type uses fallback object with bytes()
+  platformState.OS = 'ios';
+  fileState.type = '';
+  fileState.name = 'clip.gif';
+  assert.equal(
+    await uploadImageToImgur({ uri: 'file:///clip.gif', fileName: 'clip.gif' }, 'cid'),
+    'https://i.imgur.com/web.webp',
+  );
+  assert.ok(postedBodies[2] instanceof FormData);
+
+  // 413 Payload Too Large & { data: { error: { message } } } & clientremaining=0
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ success: false, data: { error: { message: 'Too big' } } }), { status: 413 });
+  await assert.rejects(() => uploadImageToImgur({ uri: '', base64: 'AA' }, 'cid'), /图片体积过大/);
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ success: false }), {
+      status: 400,
+      headers: { 'x-ratelimit-clientremaining': '0', 'x-ratelimit-userreset': String(Math.floor(Date.now() / 1000) + 120) },
+    });
+  await assert.rejects(
+    () => uploadImageWithFallback({ uri: '', base64: 'AA' }, { customClientId: 'rl-only', defaultClientIds: [] }),
+    /频率受限/,
+  );
+
+  // Custom ID edge block retries once & succeeds
+  let customEdgeCount = 0;
+  globalThis.fetch = async () => {
+    customEdgeCount += 1;
+    if (customEdgeCount === 1) {
+      return new Response(JSON.stringify({ success: false, status: 403, data: { error: 'over capacity' } }), { status: 429 });
+    }
+    return new Response(JSON.stringify({ success: true, data: { link: 'https://i.imgur.com/ok2.png' } }), { status: 200 });
+  };
+  assert.equal(
+    await uploadImageWithFallback({ uri: '', base64: 'AA' }, { customClientId: 'edge-custom', defaultClientIds: [] }),
+    'https://i.imgur.com/ok2.png',
+  );
+
+  // Custom ID non-ImgurUploadError (network failure) & empty defaults error
+  globalThis.fetch = async () => {
+    throw new Error('socket hang up');
+  };
+  await assert.rejects(
+    () => uploadImageWithFallback({ uri: '', base64: 'AA' }, { customClientId: 'net-err', defaultClientIds: ['d1'] }),
+    /socket hang up/,
+  );
+  await assert.rejects(
+    () => uploadImageWithFallback({ uri: '', base64: 'AA' }, { defaultClientIds: [] }),
+    /请先配置 Imgur Client-ID/,
+  );
 });

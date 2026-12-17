@@ -1,0 +1,369 @@
+// Run with node --test scripts/web-topics-and-runtime.test.mjs (Node 24).
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { after, beforeEach, test } from 'node:test';
+
+const platformState = { OS: 'ios' };
+const stubs = {
+  'react-native': `
+    export const Platform = globalThis.__WT2_PLATFORM__;
+    export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };
+    export const TurboModuleRegistry = { get: () => null };
+    export const NativeModules = { Networking: { clearCookies: (cb) => cb(true) } };
+  `,
+  '@/utils/format':
+    'export const normalizeAvatarUrl = (url) => (!url ? undefined : url.startsWith("//") ? "https:" + url : url);',
+  '@/widgets/syncHotTopicsWidget':
+    'export const syncHotTopicsToWidget=()=>{}, syncLatestTopicsToWidget=()=>{};',
+  '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',
+  '../../modules/v2pal-html-parser':
+    'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
+};
+
+globalThis.__WT2_PLATFORM__ = platformState;
+globalThis.__DEV__ = false;
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    if (Object.hasOwn(stubs, name)) {
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stubs[name]) };
+    }
+    if (name.startsWith('@/api/')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+      };
+    }
+    return next(name, context);
+  },
+});
+
+const { configureApiClient } = await import('../src/api/client.ts');
+const { web } = await import('../src/api/web.ts');
+const runtime = await import('../src/api/web/runtime.ts');
+hooks.deregister();
+
+const originalFetch = globalThis.fetch;
+const originalXhr = globalThis.XMLHttpRequest;
+const requests = [];
+const responses = [];
+
+function createMockXhrClass() {
+  return class MockXMLHttpRequest {
+    headers = {};
+    status = 200;
+    responseURL = '';
+    responseText = '';
+    timeout = 0;
+    withCredentials = false;
+    onload = null;
+    onerror = null;
+    ontimeout = null;
+    onabort = null;
+    _method = 'GET';
+    _url = '';
+    _resHeaders = new Headers();
+
+    open(method, url) {
+      this._method = method;
+      this._url = url;
+    }
+    setRequestHeader(key, value) {
+      this.headers[key] = value;
+    }
+    getResponseHeader(name) {
+      return this._resHeaders.get(name);
+    }
+    abort() {
+      this.onabort?.();
+    }
+    async send(body) {
+      requests.push([new URL(this._url).pathname + new URL(this._url).search, { method: this._method, body }]);
+      const entry = responses.shift();
+      assert(entry, `Unexpected XHR request: ${this._url}`);
+      const resolved = typeof entry === 'function' ? await entry(this) : entry;
+      if (resolved instanceof Error) {
+        this.onerror?.();
+        return;
+      }
+      this.status = resolved.status;
+      this.responseURL = resolved.responseURL || resolved.url || this._url;
+      this._resHeaders = resolved.headers;
+      this.responseText = await resolved.text();
+      this.onload?.();
+    }
+  };
+}
+
+const signedInWrap = (inner) => `<html><body><a href="/signout?once=10001">登出</a>${inner}</body></html>`;
+const topicHtml = (id, title = 'Topic Title', extra = '') =>
+  signedInWrap(
+    `<div class="header"><a href="/go/qna">问与答</a><h1>${title}</h1>` +
+      `<small class="gray"><a href="/member/alice">alice</a></small></div>` +
+      `<div class="topic_content">Body ${id}</div>${extra}`,
+  );
+
+beforeEach(() => {
+  platformState.OS = 'ios';
+  requests.length = 0;
+  responses.length = 0;
+  runtime.clearWebRuntimeCaches();
+  configureApiClient({
+    token: null,
+    webSession: { username: 'me', once: '10001' },
+    webSessionExpired: false,
+  });
+  globalThis.fetch = async (url, init) => {
+    requests.push([url, init]);
+    const entry = responses.shift();
+    assert(entry, `Unexpected fetch request: ${url}`);
+    const resolved = typeof entry === 'function' ? await entry(init) : entry;
+    if (resolved instanceof Error) throw resolved;
+    return resolved;
+  };
+  globalThis.XMLHttpRequest = createMockXhrClass();
+});
+
+after(() => {
+  globalThis.fetch = originalFetch;
+  globalThis.XMLHttpRequest = originalXhr;
+});
+
+test('web.topics covers hot, all, tab auth guard, byUsername, get auth gates, and create', async () => {
+  // Auth-required tab without session -> 401
+  configureApiClient({ webSession: null });
+  await assert.rejects(() => web.topics.tab('nodes'), /网页登录/);
+
+  // Auth-required tab with session
+  configureApiClient({ webSession: { username: 'me', once: '10001' } });
+  responses.push(
+    new Response(signedInWrap('<div class="cell item"><span class="item_title"><a href="/t/1">T1</a></span></div>'), {
+      status: 200,
+    }),
+    new Response('<div class="cell item"><span class="item_title"><a href="/t/2">T2</a></span></div>', { status: 200 }),
+    new Response('<div class="cell item"><span class="item_title"><a href="/t/3">T3</a></span></div>', { status: 200 }),
+    new Response('<div class="cell item"><span class="item_title"><a href="/t/4">T4</a></span></div>', { status: 200 }),
+  );
+  assert.equal((await web.topics.tab('nodes')).items[0].id, 1);
+  assert.equal((await web.topics.hot()).items[0].id, 2);
+  assert.equal((await web.topics.all()).items[0].id, 3);
+  assert.equal((await web.topics.byUsername('alice', 2)).items[0].id, 4);
+
+  // web.topics.get signin-page gate with and without webSession
+  responses.push(new Response('<a href="/signin">登录</a>', { status: 200 }));
+  await assert.rejects(() => web.topics.get(100), /登录态已过期/);
+  configureApiClient({ webSession: null });
+  responses.push(new Response('<a href="/signin">登录</a>', { status: 200 }));
+  await assert.rejects(() => web.topics.get(100), /需要登录 V2EX/);
+
+  // web.topics.get caches replyParentFieldName & parses topic
+  configureApiClient({ webSession: { username: 'me', once: '10001' } });
+  const topicWithReplyForm = topicHtml(
+    101,
+    'Hello',
+    '<form action="/t/101"><textarea name="content"></textarea><input type="hidden" name="parent_reply_id" value=""></form>',
+  );
+  responses.push(new Response(topicWithReplyForm, { status: 200 }));
+  const detail = await web.topics.get(101);
+  assert.equal(detail.id, 101);
+
+  // web.topics.replies gate checks (Cloudflare, 2FA, signin)
+  responses.push(new Response('<title>Just a moment...</title>', { status: 200 }));
+  await assert.rejects(() => web.topics.replies(102, 2), /Cloudflare/);
+  responses.push(new Response('<form action="/2fa"></form>', { status: 200 }));
+  await assert.rejects(() => web.topics.replies(102, 2), /两步验证/);
+  responses.push(new Response('<a href="/signin">signin</a>', { status: 200 }));
+  await assert.rejects(() => web.topics.replies(102, 2), /登录态已过期/);
+
+  configureApiClient({ webSession: null });
+  responses.push(new Response('<form action="/2fa"></form>', { status: 200 }));
+  await assert.rejects(() => web.topics.replies(102, 2), /完成两步验证/);
+  responses.push(new Response('<a href="/signin">signin</a>', { status: 200 }));
+  await assert.rejects(() => web.topics.replies(102, 2), /需要登录 V2EX/);
+
+  // web.topics.create: happy path, problem error, missing once
+  configureApiClient({ webSession: { username: 'me', once: '10001' } });
+  const createdRes = new Response(topicHtml(98765, 'Created Topic'), { status: 200 });
+  createdRes.responseURL = 'https://www.v2ex.com/t/98765';
+  responses.push(
+    new Response(signedInWrap('<form action="/new/qna"><input type="hidden" name="once" value="20001"></form>'), {
+      status: 200,
+    }),
+    createdRes,
+  );
+  const created = await web.topics.create({
+    title: ' My Title ',
+    content: ' My Body ',
+    nodeName: 'qna',
+    syntax: 'default',
+  });
+  assert.equal(created.topicId, 98765);
+  assert.equal(created.topic?.title, 'Created Topic');
+
+  responses.push(
+    new Response(signedInWrap('<form action="/new/qna"><input type="hidden" name="once" value="20002"></form>'), {
+      status: 200,
+    }),
+    new Response(signedInWrap('<div class="problem"><ul><li>标题太短</li></ul></div>'), { status: 200 }),
+  );
+  await assert.rejects(
+    () => web.topics.create({ title: 'x', content: 'y', nodeName: 'qna' }),
+    /标题太短/,
+  );
+
+  // web.topics.append empty content throws
+  await assert.rejects(() => web.topics.append(101, { content: '   ' }), /请输入附言内容/);
+});
+
+test('web.topics toggleFavorite, thank, thankReply, and actionState cover retry and edge paths', async () => {
+  // actionState
+  responses.push(new Response(topicHtml(201, 'State Test', '<a href="/unfavorite/topic/201?once=30001">取消收藏</a>'), { status: 200 }));
+  const act = await web.topics.actionState(201);
+  assert.equal(act.isCollected, true);
+
+  // toggleFavorite fast path returns HTML without topic action hint -> triggers fresh GET /t/201
+  responses.push(
+    new Response(signedInWrap('<div>neutral page</div>'), { status: 200 }),
+    new Response(signedInWrap('<a href="/unfavorite/topic/201?once=30002">取消收藏</a>'), { status: 200 }),
+  );
+  assert.equal(await web.topics.toggleFavorite(201, false, '30001'), true);
+
+  // toggleFavorite fast path: response still has opposite link -> executeFromPageHtml executes & succeeds without once (invalidates session once)
+  responses.push(
+    new Response(signedInWrap('<a href="/unfavorite/topic/201?once=30003">取消收藏</a>'), { status: 200 }),
+    new Response('<html><body><a href="/signout">登出</a><a href="/favorite/topic/201">加入收藏</a></body></html>', { status: 200 }),
+  );
+  assert.equal(await web.topics.toggleFavorite(201, true, '30002'), false);
+
+  // toggleFavorite when candidateOnce is cleared: fetches /t/201, already collected short-circuit
+  runtime.invalidateSessionOnce();
+  responses.push(
+    new Response(signedInWrap('<a href="/unfavorite/topic/201?once=30004">取消收藏</a>'), { status: 200 }),
+  );
+  assert.equal(await web.topics.toggleFavorite(201, false), true);
+
+  // toggleFavorite verification failure throws
+  responses.push(
+    new Response(signedInWrap('<a href="/favorite/topic/201?once=30005">加入收藏</a>'), { status: 200 }),
+    new Response(signedInWrap('<a href="/favorite/topic/201?once=30006">加入收藏</a>'), { status: 200 }),
+  );
+  await assert.rejects(() => web.topics.toggleFavorite(201, false), /收藏操作未生效/);
+
+  // thank: non-retryable 403 error rethrows immediately
+  runtime.recordSessionOnce('30006');
+  responses.push(new Response('forbidden', { status: 403 }));
+  await assert.rejects(() => web.topics.thank(201, '30006'), (err) => err.status === 403);
+
+  // thank: retryable error falls back to GET /t/201; sees topic_thanked and returns early
+  responses.push(
+    new Response(JSON.stringify({ success: false, message: 'once expired' }), { status: 200 }),
+    new Response(signedInWrap('<div id="topic_thank" class="topic_thanked">感谢已发送</div>'), { status: 200 }),
+  );
+  await web.topics.thank(201, '30006');
+
+  // thank: success without once invalidates once
+  responses.push(new Response(JSON.stringify({ success: true }), { status: 200 }));
+  await web.topics.thank(201, '30006');
+
+  // thankReply: retryable failure falls back to GET /t/201 and retries POST
+  responses.push(
+    new Response(signedInWrap('<a href="/signout?once=30007">登出</a>'), { status: 200 }),
+    new Response(JSON.stringify({ success: true }), { status: 200 }),
+  );
+  await web.topics.thankReply(201, 555);
+});
+
+test('web runtime helpers cover extractCreatedTopicId, extractSubmittedReplyFromHtml, cache eviction, and listeners', async () => {
+  // extractCreatedTopicId across all patterns
+  assert.equal(runtime.extractCreatedTopicId('https://www.v2ex.com/t/11', ''), 11);
+  assert.equal(runtime.extractCreatedTopicId('https://www.v2ex.com/new', '<link rel="canonical" href="https://www.v2ex.com/t/22">'), 22);
+  assert.equal(runtime.extractCreatedTopicId('', '<link href="https://www.v2ex.com/t/33" rel="canonical">'), 33);
+  assert.equal(runtime.extractCreatedTopicId('', '<meta property="og:url" content="https://www.v2ex.com/t/44">'), 44);
+  assert.equal(runtime.extractCreatedTopicId('', '<meta content="https://www.v2ex.com/t/55" property="og:url">'), 55);
+  assert.equal(runtime.extractCreatedTopicId('', '<form action="/t/66#reply"></form>'), 66);
+  assert.equal(runtime.extractCreatedTopicId('', '<div id="topic_77_votes"></div>'), 77);
+  assert.equal(runtime.extractCreatedTopicId('', '<a href="/favorite/topic/88">fav</a>'), 88);
+  assert.equal(runtime.extractCreatedTopicId('', '<div>none</div>'), undefined);
+
+  // extractSubmittedReplyFromHtml
+  assert.equal(runtime.extractSubmittedReplyFromHtml([], 'hi', 'alice'), undefined);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const recentByTime = runtime.extractSubmittedReplyFromHtml(
+    [
+      { id: 1, content: 'other', created: nowSec - 10, member: { username: 'bob' } },
+      { id: 2, content: 'server normalized', created: nowSec - 10, member: { username: 'alice' } },
+    ],
+    'different text',
+    'alice',
+    'fallback.png',
+  );
+  assert.equal(recentByTime?.id, 2);
+  assert.equal(recentByTime?.member.avatar, 'fallback.png');
+
+  const recentByText = runtime.extractSubmittedReplyFromHtml(
+    [{ id: 3, content: '', created: 0, createdText: '刚刚', member: { username: 'alice' } }],
+    'typed body',
+    'alice',
+  );
+  assert.equal(recentByText?.content, 'typed body');
+  assert.ok(recentByText?.created > 0);
+
+  const highestFallback = runtime.extractSubmittedReplyFromHtml(
+    [
+      { id: 4, content: 'old 1', created: 100, member: { username: 'alice' } },
+      { id: 9, content: 'old 2', created: 100, member: { username: 'alice' } },
+    ],
+    'something else',
+    'alice',
+  );
+  assert.equal(highestFallback?.id, 9);
+  assert.equal(
+    runtime.extractSubmittedReplyFromHtml([{ id: 4, content: 'x', created: 100, member: { username: 'bob' } }], 'y', 'alice'),
+    undefined,
+  );
+
+  // Cache eviction (> MAX_TOPIC_PAGE_CACHE_SIZE = 4) and expired purge
+  const sessionRef = null;
+  runtime.setTopicPageCache(1, { html: '1', fetchedAt: Date.now() - 10_000, sessionRef });
+  for (let i = 2; i <= 7; i += 1) {
+    runtime.setTopicPageCache(i, { html: String(i), fetchedAt: Date.now(), sessionRef });
+  }
+  assert.equal(runtime.topicPageCache.size, 4);
+  assert.equal(runtime.topicPageCache.has(1), false);
+
+  // parseAjaxSuccessJson invalid JSON & success: false
+  assert.throws(() => runtime.parseAjaxSuccessJson('{bad', 'fallback'), /fallback/);
+  assert.throws(() => runtime.parseAjaxSuccessJson(JSON.stringify({ success: false, message: 'nope' }), 'fallback'), /nope/);
+
+  // assertActionOnce signed-in problem & fallback
+  assert.throws(() => runtime.assertActionOnce(signedInWrap('<div class="problem">bad</div>'), undefined, 'fb'), /bad/);
+  assert.throws(() => runtime.assertActionOnce(signedInWrap('<div>ok</div>'), undefined, 'fb'), /fb/);
+
+  // Listener error isolation
+  const unsubBl = runtime.subscribeWebBlacklist(() => {
+    throw new Error('listener err');
+  });
+  const unsubBal = runtime.subscribeWebBalance(() => {
+    throw new Error('balance listener err');
+  });
+  runtime.captureWebPageMeta(
+    signedInWrap(
+      '<div class="balance_area">1 <img src="/static/img/gold.png"></div><script>let blocked = [1];</script>',
+    ),
+  );
+  unsubBl();
+  unsubBal();
+
+  // runWithSolanaNetworkRetry exhaustion
+  const { V2exApiError } = await import('../src/api/client.ts');
+  await assert.rejects(
+    () =>
+      runtime.runWithSolanaNetworkRetry(
+        async () => {
+          throw new V2exApiError('net', 0, 'NETWORK_ERROR');
+        },
+        [1],
+      ),
+    /net/,
+  );
+});

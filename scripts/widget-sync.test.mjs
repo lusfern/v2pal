@@ -10,7 +10,13 @@ const prefStore = new Map();
 const moderatedSet = new Set();
 const fsFiles = new Map(); // uri -> { uri }
 
-const dailyCalls = { snapshots: [], timelines: [] };
+const dailyCalls = {
+  snapshots: [],
+  timelines: [],
+  throwOnUpdate: false,
+  downloadHandler: null,
+  downloadCalls: 0,
+};
 const hotCalls = { snapshots: [], timeline: [], v1HotCalls: 0, v1HotResolvers: [], posterCalls: [] };
 const nodeCalls = { snapshots: [], pickerEnums: [] };
 
@@ -42,6 +48,10 @@ const hooks = registerHooks({
                 return globalThis.__WT_FS__.has(this.uri);
               }
               static async downloadFileAsync(url, targetFile) {
+                globalThis.__WT_DAILY__.downloadCalls += 1;
+                if (globalThis.__WT_DAILY__.downloadHandler) {
+                  return globalThis.__WT_DAILY__.downloadHandler(url, targetFile);
+                }
                 globalThis.__WT_FS__.set(targetFile.uri, { uri: targetFile.uri, url });
                 return targetFile;
               }
@@ -56,8 +66,14 @@ const hooks = registerHooks({
           'data:text/javascript,' +
           encodeURIComponent(`
             export const DailyCheckinWidget = {
-              updateSnapshot(props) { globalThis.__WT_DAILY__.snapshots.push(props); },
-              updateTimeline(entries) { globalThis.__WT_DAILY__.timelines.push(entries); },
+              updateSnapshot(props) {
+                if (globalThis.__WT_DAILY__.throwOnUpdate) throw new Error('widget update failed');
+                globalThis.__WT_DAILY__.snapshots.push(props);
+              },
+              updateTimeline(entries) {
+                if (globalThis.__WT_DAILY__.throwOnUpdate) throw new Error('widget timeline failed');
+                globalThis.__WT_DAILY__.timelines.push(entries);
+              },
             };
           `),
       };
@@ -204,6 +220,9 @@ beforeEach(() => {
   fsFiles.clear();
   dailyCalls.snapshots.length = 0;
   dailyCalls.timelines.length = 0;
+  dailyCalls.throwOnUpdate = false;
+  dailyCalls.downloadHandler = null;
+  dailyCalls.downloadCalls = 0;
   hotCalls.snapshots.length = 0;
   hotCalls.timeline = [];
   hotCalls.v1HotCalls = 0;
@@ -265,6 +284,74 @@ test('syncDailyCheckinWidget deduplicates signatures, formats iOS timeline vs An
   assert.equal(dailyCalls.snapshots.length, 2);
   assert.equal(dailyCalls.snapshots[1].balance, undefined);
   assert.equal(dailyCalls.snapshots[1].avatarUri, undefined);
+});
+
+test('syncDailyCheckinWidget handles avatar URL normalization, download dedupe, disk cache, and failure fallback', async () => {
+  platformState.OS = 'android';
+
+  // Invalid / blank URLs skip download
+  syncDailyCheckinWidget({ status: 'not_checked_in', avatarUrl: '   ', username: 'u1' });
+  syncDailyCheckinWidget({ status: 'not_checked_in', avatarUrl: 'ftp://bad/a.png', username: 'u1' });
+  assert.equal(dailyCalls.downloadCalls, 0);
+
+  // Protocol-relative URL downloads once even across concurrent syncs (inFlightAvatarDownload dedupe)
+  let resolveDl;
+  dailyCalls.downloadHandler = (_url, targetFile) =>
+    new Promise((resolve) => {
+      resolveDl = () => {
+        fsFiles.set(targetFile.uri, { uri: targetFile.uri });
+        resolve(targetFile);
+      };
+    });
+
+  syncDailyCheckinWidget({
+    status: 'not_checked_in',
+    avatarUrl: '//cdn.example.com/avatar.jpeg?v=1',
+    username: 'User Name!',
+  });
+  syncDailyCheckinWidget({
+    status: 'checked_in',
+    avatarUrl: '//cdn.example.com/avatar.jpeg?v=1',
+    username: 'User Name!',
+  });
+  assert.equal(dailyCalls.downloadCalls, 1);
+  resolveDl();
+  await new Promise((r) => setTimeout(r, 10));
+
+  const lastWithAvatar = dailyCalls.snapshots[dailyCalls.snapshots.length - 1];
+  assert.equal(lastWithAvatar.avatarUri, 'file:///widgets/checkin-avatar-user_name_.jpg');
+
+  // Subsequent sync with same cached URL reuses memory cache without re-downloading
+  syncDailyCheckinWidget({
+    status: 'not_checked_in',
+    avatarUrl: 'https://cdn.example.com/avatar.jpeg?v=1',
+    username: 'User Name!',
+  });
+  assert.equal(dailyCalls.downloadCalls, 1);
+
+  // Pre-existing file on disk for another URL is picked up immediately, and download failure falls back to it
+  fsFiles.set('file:///widgets/checkin-avatar-bob.webp', { uri: 'file:///widgets/checkin-avatar-bob.webp' });
+  dailyCalls.downloadHandler = async () => {
+    throw new Error('download failed');
+  };
+  syncDailyCheckinWidget({
+    status: 'not_checked_in',
+    avatarUrl: 'http://cdn.example.com/bob.webp',
+    username: 'Bob',
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(
+    dailyCalls.snapshots[dailyCalls.snapshots.length - 1].avatarUri,
+    'file:///widgets/checkin-avatar-bob.webp',
+  );
+
+  // Download failure with no local file resolves undefined cleanly, and updateSnapshot throw is swallowed
+  dailyCalls.throwOnUpdate = true;
+  syncDailyCheckinWidget({
+    status: 'not_checked_in',
+    avatarUrl: 'https://cdn.example.com/missing.gif',
+  });
+  await new Promise((r) => setTimeout(r, 10));
 });
 
 test('syncHotTopicsWidget filters moderated items, preserves iOS timeline tab, handles background skip & fetch throttle', async () => {

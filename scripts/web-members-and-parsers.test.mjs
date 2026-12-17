@@ -331,6 +331,50 @@ test('web.members covers replies, favorites, actionState, toggleBlock, resetBloc
   const redeemedNoBal = await web.members.checkin();
   assert.equal(redeemedNoBal.checkedIn, true);
   assert.equal(redeemedNoBal.amount, 0);
+
+  // checkin: redeem response still not checked in throws
+  responses.push(
+    new Response(signedInWrap('<a href="/mission/daily/redeem?once=77778">go</a>'), { status: 200 }),
+    new Response(signedInWrap('<div>not redeemed</div>'), { status: 200 }),
+  );
+  await assert.rejects(() => web.members.checkin(), /签到失败/);
+
+  // toggleFollow: fast-path falls back to executeFromPageHtml, and no-override fetches member page
+  responses.push(
+    new Response(signedInWrap('<a href="/follow/99?once=11112">follow</a>'), { status: 200 }),
+    new Response(signedInWrap('<a href="/unfollow/99?once=11113">unfollow</a>'), { status: 200 }),
+  );
+  assert.equal(await web.members.toggleFollow('carol', false, 99, '11111'), true);
+
+  responses.push(
+    new Response(signedInWrap('<a href="/unfollow/99?once=11114">unfollow</a>'), { status: 200 }),
+    new Response(signedInWrap('<a href="/follow/99?once=11115">follow</a>'), { status: 200 }),
+  );
+  assert.equal(await web.members.toggleFollow('carol', true), false);
+
+  // blacklist: home lacks marker -> falls back to /recent, then passive cache hits without extra requests
+  responses.push(
+    new Response(signedInWrap('<div>home no marker</div>'), { status: 200 }),
+    new Response(signedInWrap('<script>let blocked = [1, 2]; let ignored_topics = [9];</script>'), {
+      status: 200,
+    }),
+  );
+  const bl = await web.members.blacklist({ force: true });
+  assert.deepEqual(bl.blockedMemberIds, [1, 2]);
+  const blCached = await web.members.blacklist();
+  assert.deepEqual(blCached.ignoredTopicIds, [9]);
+
+  // balance: home lacks balance -> falls back to /balance, then passive cache hits
+  responses.push(
+    new Response(signedInWrap('<div>home no balance</div>'), { status: 200 }),
+    new Response(signedInWrap('<div class="balance_area">2 <img src="/static/img/silver.png"></div>'), {
+      status: 200,
+    }),
+  );
+  const bal = await web.members.balance({ force: true });
+  assert.equal(bal?.silver, 2);
+  const balCached = await web.members.balance();
+  assert.equal(balCached?.silver, 2);
 });
 
 test('web.nodes, web.notifications, and web.search cover all primary and fallback paths', async () => {
@@ -354,6 +398,21 @@ test('web.nodes, web.notifications, and web.search cover all primary and fallbac
     new Response(signedInWrap('<a href="/unfavorite/node/12?once=88891">取消收藏</a>'), { status: 200 }),
   );
   assert.equal(await web.nodes.toggleFavorite('python', false), true);
+
+  // toggleFavorite: already favorite short-circuit, verification error, and missing nodeId error
+  responses.push(
+    new Response(signedInWrap('<a href="/unfavorite/node/12?once=88892">取消收藏</a>'), { status: 200 }),
+  );
+  assert.equal(await web.nodes.toggleFavorite('python', false), true);
+
+  responses.push(
+    new Response(signedInWrap('<a href="/favorite/node/12?once=88893">加入收藏</a>'), { status: 200 }),
+    new Response(signedInWrap('<a href="/favorite/node/12?once=88894">加入收藏</a>'), { status: 200 }),
+  );
+  await assert.rejects(() => web.nodes.toggleFavorite('python', false), /关注节点未生效/);
+
+  responses.push(new Response(signedInWrap('<div>no node id</div>'), { status: 200 }));
+  await assert.rejects(() => web.nodes.toggleFavorite('python', false), /无法解析节点信息/);
 
   // web.notifications.list (success + cloudflare)
   responses.push(

@@ -1,12 +1,36 @@
 // Run with node --test scripts/app-updates.test.mjs (Node 24).
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { after, test } from 'node:test';
+import { after, beforeEach, test } from 'node:test';
+
+const platformState = { OS: 'ios' };
+const updatesState = {
+  isEnabled: true,
+  isEmbeddedLaunch: true,
+  updateId: undefined,
+  checkResult: { isAvailable: false },
+  fetchResult: { isNew: false },
+  reloadCalls: 0,
+};
+
+globalThis.__AU_PLATFORM__ = platformState;
+globalThis.__AU_UPDATES__ = updatesState;
 
 const stubs = {
-  'react-native': 'export const Platform = { OS: "ios" };',
-  'expo-updates':
-    'export const isEnabled = true, isEmbeddedLaunch = true, updateId = undefined; export async function checkForUpdateAsync() { return { isAvailable: false }; } export async function fetchUpdateAsync() { return { isNew: false }; } export async function reloadAsync() {}',
+  'react-native': 'export const Platform = globalThis.__AU_PLATFORM__;',
+  'expo-updates': `
+    export let isEnabled = true;
+    export let isEmbeddedLaunch = true;
+    export let updateId = undefined;
+    export function __syncUpdates() {
+      isEnabled = globalThis.__AU_UPDATES__.isEnabled;
+      isEmbeddedLaunch = globalThis.__AU_UPDATES__.isEmbeddedLaunch;
+      updateId = globalThis.__AU_UPDATES__.updateId;
+    }
+    export async function checkForUpdateAsync() { return globalThis.__AU_UPDATES__.checkResult; }
+    export async function fetchUpdateAsync() { return globalThis.__AU_UPDATES__.fetchResult; }
+    export async function reloadAsync() { globalThis.__AU_UPDATES__.reloadCalls += 1; }
+  `,
 };
 
 const hooks = registerHooks({
@@ -20,17 +44,40 @@ const hooks = registerHooks({
 
 globalThis.__DEV__ = false;
 
+const UpdatesMock = await import('expo-updates');
 const {
   OTA_AUTO_RELOAD_MIN_BACKGROUND_MS,
   OTA_FOREGROUND_CHECK_COOLDOWN_MS,
   acquireOtaReloadBlocker,
+  checkAndFetchOtaUpdate,
+  checkAndFetchSilentOtaUpdate,
+  getCurrentUpdateLabel,
   isHomeRootSegments,
   isOtaAutoReloadBlocked,
+  reloadToApplyUpdate,
   shouldAutoReloadOtaUpdate,
   shouldRunSilentOtaCheck,
 } = await import('../src/services/appUpdates.ts');
 
 hooks.deregister();
+
+function syncUpdatesMock(patch) {
+  Object.assign(updatesState, patch);
+  UpdatesMock.__syncUpdates();
+}
+
+beforeEach(() => {
+  globalThis.__DEV__ = false;
+  platformState.OS = 'ios';
+  syncUpdatesMock({
+    isEnabled: true,
+    isEmbeddedLaunch: true,
+    updateId: undefined,
+    checkResult: { isAvailable: false },
+    fetchResult: { isNew: false },
+    reloadCalls: 0,
+  });
+});
 
 after(() => {
   delete globalThis.__DEV__;
@@ -141,4 +188,66 @@ test('acquireOtaReloadBlocker tracks active blockers with idempotent release', (
 
   releaseB();
   assert.equal(isOtaAutoReloadBlocked(), false);
+});
+
+test('getCurrentUpdateLabel, checkAndFetchSilentOtaUpdate, checkAndFetchOtaUpdate, and reloadToApplyUpdate work across modes', async () => {
+  // getCurrentUpdateLabel
+  globalThis.__DEV__ = true;
+  assert.equal(getCurrentUpdateLabel(), null);
+  globalThis.__DEV__ = false;
+
+  syncUpdatesMock({ isEnabled: false });
+  assert.equal(getCurrentUpdateLabel(), null);
+
+  syncUpdatesMock({ isEnabled: true, isEmbeddedLaunch: true, updateId: 'abcdef123456' });
+  assert.equal(getCurrentUpdateLabel(), null);
+
+  syncUpdatesMock({ isEmbeddedLaunch: false, updateId: 'abcdef123456' });
+  platformState.OS = 'ios';
+  assert.equal(getCurrentUpdateLabel(), 'abcdef1');
+  platformState.OS = 'android';
+  assert.equal(getCurrentUpdateLabel(), '补丁 abcdef1');
+
+  // checkAndFetchSilentOtaUpdate
+  platformState.OS = 'web';
+  assert.equal(await checkAndFetchSilentOtaUpdate(), false);
+  platformState.OS = 'ios';
+  globalThis.__DEV__ = true;
+  assert.equal(await checkAndFetchSilentOtaUpdate(), false);
+  globalThis.__DEV__ = false;
+  syncUpdatesMock({ isEnabled: false });
+  assert.equal(await checkAndFetchSilentOtaUpdate(), false);
+
+  syncUpdatesMock({ isEnabled: true, checkResult: { isAvailable: false } });
+  assert.equal(await checkAndFetchSilentOtaUpdate(), false);
+
+  syncUpdatesMock({ checkResult: { isAvailable: true }, fetchResult: { isNew: true } });
+  assert.equal(await checkAndFetchSilentOtaUpdate(), true);
+  syncUpdatesMock({ fetchResult: { isNew: false } });
+  assert.equal(await checkAndFetchSilentOtaUpdate(), false);
+
+  // checkAndFetchOtaUpdate
+  platformState.OS = 'ios';
+  assert.equal((await checkAndFetchOtaUpdate()).status, 'unsupported');
+
+  platformState.OS = 'android';
+  globalThis.__DEV__ = true;
+  assert.equal((await checkAndFetchOtaUpdate()).status, 'unsupported');
+  globalThis.__DEV__ = false;
+
+  syncUpdatesMock({ isEnabled: false });
+  assert.equal((await checkAndFetchOtaUpdate()).status, 'unsupported');
+
+  syncUpdatesMock({ isEnabled: true, checkResult: { isAvailable: false } });
+  assert.deepEqual(await checkAndFetchOtaUpdate(), { status: 'up_to_date' });
+
+  syncUpdatesMock({ checkResult: { isAvailable: true }, fetchResult: { isNew: true } });
+  assert.deepEqual(await checkAndFetchOtaUpdate(), { status: 'downloaded' });
+
+  syncUpdatesMock({ fetchResult: { isNew: false } });
+  assert.deepEqual(await checkAndFetchOtaUpdate(), { status: 'up_to_date' });
+
+  // reloadToApplyUpdate
+  await reloadToApplyUpdate();
+  assert.equal(updatesState.reloadCalls, 1);
 });

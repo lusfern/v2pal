@@ -57,8 +57,26 @@ hooks.deregister();
 
 const originalFetch = globalThis.fetch;
 const originalXhr = globalThis.XMLHttpRequest;
+const originalFileReader = globalThis.FileReader;
 const requests = [];
 const responses = [];
+
+class MockFileReader {
+  result = null;
+  onloadend = null;
+  onerror = null;
+
+  readAsDataURL(blob) {
+    Promise.resolve(blob.text())
+      .then((text) => {
+        this.result = `data:image/png;base64,${Buffer.from(text).toString('base64')}`;
+        this.onloadend?.();
+      })
+      .catch((err) => {
+        this.onerror?.(err);
+      });
+  }
+}
 
 function createMockXhrClass() {
   return class MockXMLHttpRequest {
@@ -106,7 +124,11 @@ function createMockXhrClass() {
       this.status = resolved.status;
       this.responseURL = resolved.url || this._url;
       this._resHeaders = resolved.headers;
-      this.responseText = await resolved.text();
+      if (this.responseType === 'blob') {
+        this.response = await resolved.blob();
+      } else {
+        this.responseText = await resolved.text();
+      }
       this.onload?.();
     }
   };
@@ -127,11 +149,13 @@ beforeEach(() => {
     return resolved;
   };
   globalThis.XMLHttpRequest = createMockXhrClass();
+  globalThis.FileReader = MockFileReader;
 });
 
 after(() => {
   globalThis.fetch = originalFetch;
   globalThis.XMLHttpRequest = originalXhr;
+  globalThis.FileReader = originalFileReader;
 });
 
 const SIGNED_IN_HTML =
@@ -356,4 +380,111 @@ test('web.auth.signout calls remote /signout with parsed or fallback once and cl
   await web.auth.signout();
   assert.equal(requests.length, 1);
   assert.equal(clearCookiesCalls, 3);
+});
+
+test('web.auth.signinInfo handles alreadyLoggedIn, forceClearSession retry, rate-limit, and captcha fetch', async () => {
+  // Active session + alreadyLoggedIn without forceClearSession
+  configureApiClient({ webSession: { username: 'alice' } });
+  responses.push(new Response(SIGNED_IN_HTML, { status: 200 }));
+  const already = await web.auth.signinInfo();
+  assert.equal(already.alreadyLoggedIn, true);
+  assert.equal(already.alreadyLoggedInUsername, 'alice');
+
+  // forceClearSession: first GET /signin returns alreadyLoggedIn -> clears cookies and retries -> loads captcha
+  const signinFormHtml = `
+    <form action="/signin">
+      <input type="text" name="u_field">
+      <input type="password" name="p_field">
+      <input type="text" name="c_field">
+      <img id="captcha-image" src="/_captcha?once=999">
+      <input type="hidden" name="once" value="999">
+      <input type="hidden" name="next" value="/go/qna">
+    </form>
+  `;
+  responses.push(
+    new Response(SIGNED_IN_HTML, { status: 200 }),
+    new Response(signinFormHtml, { status: 200 }),
+    new Response('PNG_BYTES', { status: 200 }),
+  );
+  const info = await web.auth.signinInfo({ forceClearSession: true });
+  assert.equal(info.formUnavailable, false);
+  assert.equal(info.usernameField, 'u_field');
+  assert.equal(info.passwordField, 'p_field');
+  assert.equal(info.codeField, 'c_field');
+  assert.equal(info.once, '999');
+  assert.equal(info.next, '/go/qna');
+  assert.match(info.captchaDataUri, /^data:image\/png;base64,/);
+
+  // Rate limited / form unavailable
+  responses.push(new Response('<div>登录尝试次数太多，请稍后再试</div>', { status: 200 }));
+  const limited = await web.auth.signinInfo();
+  assert.equal(limited.formUnavailable, true);
+  assert.equal(limited.isRateLimited, true);
+});
+
+test('web.auth.solanaNonce and solanaSignin cover host bootstrap, validation, 2FA, and cookie-lag retries', async () => {
+  const noncePayload = {
+    domain: 'www.v2ex.com',
+    uri: 'https://www.v2ex.com',
+    statement: 'Sign in',
+    version: '1',
+    chainId: 'mainnet',
+    nonce: 'n_1',
+    issuedAt: '2026-12-17T00:00:00Z',
+    expirationTime: '2026-12-17T00:05:00Z',
+  };
+
+  // solanaNonce without signinHost -> fetches GET /signin first
+  responses.push(
+    new Response('<html><form action="/signin"></form></html>', { status: 200 }),
+    new Response(JSON.stringify(noncePayload), { status: 200 }),
+  );
+  const nonceRes = await web.auth.solanaNonce();
+  assert.equal(nonceRes.nonce, 'n_1');
+
+  // solanaNonce invalid payload throws
+  responses.push(new Response('{"nonce":123}', { status: 200 }));
+  await assert.rejects(
+    () => web.auth.solanaNonce({ signinHost: 'https://www.v2ex.com' }),
+    /未能获取有效的 Solana 登录凭证/,
+  );
+
+  // solanaSignin failed JSON throws
+  responses.push(new Response(JSON.stringify({ success: false, message: '钱包未绑定' }), { status: 200 }));
+  await assert.rejects(
+    () => web.auth.solanaSignin({ signatureHex: 'aa', message: 'm', publicKey: 'pk' }),
+    /钱包未绑定/,
+  );
+
+  // solanaSignin -> 2FA page -> fresh GET /2fa
+  responses.push(
+    new Response(JSON.stringify({ success: true }), { status: 200 }),
+    new Response(TWO_FA_HTML, { status: 200 }),
+    new Response(TWO_FA_HTML, { status: 200 }),
+  );
+  const sol2fa = await web.auth.solanaSignin({ signatureHex: 'aa', message: 'm', publicKey: 'pk' });
+  assert.equal(sol2fa.requires2fa, true);
+  assert.equal(sol2fa.once, '22222');
+
+  // solanaSignin -> cookie lag unsigned home -> retry GET / -> signed in without username -> retry resolves username
+  responses.push(
+    new Response(JSON.stringify({ success: true }), { status: 200 }),
+    new Response('<html><body>unsigned</body></html>', { status: 200 }),
+    new Response(SIGNED_IN_NO_USERNAME_HTML, { status: 200 }),
+    new Response(SIGNED_IN_HTML, { status: 200 }),
+  );
+  const solOk = await web.auth.solanaSignin({ signatureHex: 'aa', message: 'm', publicKey: 'pk' });
+  assert.equal(solOk.requires2fa, false);
+  assert.equal(solOk.session.username, 'alice');
+
+  // solanaSignin -> persistent unsigned -> throws
+  responses.push(
+    new Response(JSON.stringify({ success: true }), { status: 200 }),
+    new Response('<html><body>unsigned</body></html>', { status: 200 }),
+    new Response('<html><body>still unsigned</body></html>', { status: 200 }),
+  );
+  await assert.rejects(
+    () => web.auth.solanaSignin({ signatureHex: 'aa', message: 'm', publicKey: 'pk' }),
+    /未能同步登录会话/,
+  );
 });
