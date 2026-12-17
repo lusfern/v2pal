@@ -416,11 +416,13 @@ function utcDayStr(now = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-beforeEach(async () => {
+beforeEach(async (t) => {
+  // Use local noon so quiet-hours tests are independent of the runner's clock and time zone.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 17, 12, 15).getTime() });
   platformState.OS = 'ios';
   appState.currentState = 'background';
-  await setQuietHoursSettings({ enabled: false, startMinutes: 1380, endMinutes: 420 });
   prefStore.clear();
+  await setQuietHoursSettings({ enabled: false, startMinutes: 1380, endMinutes: 420 });
   secureStore.clear();
   moderated.blockedUsers.clear();
   moderated.blockedMemberIds.clear();
@@ -555,6 +557,9 @@ test('notification preferences and quiet hours support legacy fallback and norma
   });
 
   // Quiet hours legacy fallback + normalization wrap-around
+  prefStore.delete('v2ex_notify_quiet_hours_enabled');
+  prefStore.delete('v2ex_notify_quiet_hours_start_minutes');
+  prefStore.delete('v2ex_notify_quiet_hours_end_minutes');
   prefStore.set('v2ex_notify_hot_topics_quiet_hours_enabled', '1');
   prefStore.set('v2ex_notify_hot_topics_quiet_start_minutes', '1380');
   prefStore.set('v2ex_notify_hot_topics_quiet_end_minutes', '420');

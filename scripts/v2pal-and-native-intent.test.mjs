@@ -282,3 +282,28 @@ test('redirectSystemPath routes Phantom solana callbacks cleanly and never requi
   });
   assert.equal(throwingRedirect({ path: cbUrl, initial: false }), cbUrl);
 });
+
+test('非法主题链接返回首页，正常链接保留回复定位参数', () => {
+  const file = 'app/(drawer)/(tabs)/(home,nodes,notifications,me,search)/topic/[id].tsx';
+  const { outputText } = ts.transpileModule(
+    readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'),
+    { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } },
+  );
+  const params = { replyId: '9', page: '2' };
+  const imports = {
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'expo-router': { Redirect: 'redirect', useLocalSearchParams: () => params },
+    '@/components/TopicDetailContent': { TopicDetailContent: 'topic' },
+  };
+  const route = {};
+  new Function('require', 'exports', outputText)((id) => imports[id], route);
+  for (const id of [undefined, '', 'abc', '0', '-1', '1.5', '1e2', '9007199254740992', ['2']]) {
+    params.id = id;
+    assert.deepEqual(route.default(), { type: 'redirect', props: { href: '/' } });
+  }
+  params.id = '42';
+  assert.deepEqual(route.default(), {
+    type: 'topic',
+    props: { topicId: 42, initialReplyId: 9, initialReplyPage: 2 },
+  });
+});

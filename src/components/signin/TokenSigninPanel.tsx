@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -33,72 +33,75 @@ export function TokenSigninPanel() {
 
   const [tokenInput, setTokenInput] = useState('');
   const [tokenError, setTokenError] = useState<string | null>(null);
-  const [submittingToken, setSubmittingToken] = useState(false);
-  const [switchingToken, setSwitchingToken] = useState<string | null>(null);
+  const [pending, setPending] = useState<'manual' | 'scan' | SavedTokenAccount | null>(null);
+  const attemptRef = useRef<symbol | null>(null);
+
+  useLayoutEffect(() => {
+    return () => {
+      attemptRef.current = null;
+    };
+  }, []);
 
   const loginAccounts = ENABLE_MULTI_ACCOUNT
     ? savedTokenAccounts
     : quickLoginAccount
       ? [quickLoginAccount]
       : [];
-  const tokenBusy = submittingToken || Boolean(switchingToken);
+  const tokenBusy = pending !== null;
+  const submittingToken = pending === 'manual' || pending === 'scan';
 
-  const verifyAndLoginToken = async (rawToken: string, fromScan = false) => {
-    if (tokenBusy) return;
-    const trimmed = rawToken.trim();
-    if (!trimmed) {
-      setTokenError('请先粘贴或扫描 Personal Access Token');
-      return;
-    }
-
+  const submitToken = async (source: 'manual' | 'scan' | SavedTokenAccount) => {
+    if (attemptRef.current) return;
+    const attempt = Symbol();
+    attemptRef.current = attempt;
+    const isActive = () => attemptRef.current === attempt;
+    setPending(source);
     setTokenError(null);
-    setSubmittingToken(true);
+    let scanning = source === 'scan';
     try {
-      await loginWithToken(trimmed);
+      if (source !== 'manual') void Haptics.selectionAsync();
+      if (typeof source === 'object') {
+        await switchTokenAccount(source, isActive);
+      } else {
+        let value = tokenInput;
+        if (source === 'scan') {
+          const scanned = await scanTokenWithCamera();
+          if (!isActive() || !scanned) return;
+          scanning = false;
+          value = scanned;
+          setTokenInput(scanned);
+          void Haptics.selectionAsync();
+        }
+        if (!value.trim()) {
+          setTokenError('请先粘贴或扫描 Personal Access Token');
+          return;
+        }
+        await loginWithToken(value.trim(), undefined, undefined, isActive);
+      }
+      if (!isActive()) return;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
     } catch (err) {
+      if (!isActive()) return;
+      if (scanning) {
+        setTokenError(err instanceof Error ? err.message : '当前设备暂不支持相机文字识别');
+        return;
+      }
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (typeof source === 'object') {
+        Alert.alert('登录失败', err instanceof Error ? err.message : '该 Token 可能已失效');
+        return;
+      }
       const reason = err instanceof Error ? err.message : '请检查 Token 是否正确';
-      setTokenError(fromScan ? `自动验证失败（${reason}），可直接修改上方明文后重试` : reason);
+      setTokenError(
+        source === 'scan' ? `自动验证失败（${reason}），可直接修改上方明文后重试` : reason,
+      );
       setTimeout(() => tokenInputRef.current?.focus(), 80);
     } finally {
-      setSubmittingToken(false);
-    }
-  };
-
-  const handleScanToken = async () => {
-    void Haptics.selectionAsync();
-    setTokenError(null);
-    try {
-      const scanned = await scanTokenWithCamera();
-      if (scanned) {
-        setTokenInput(scanned);
-        void Haptics.selectionAsync();
-        await verifyAndLoginToken(scanned, true);
+      if (isActive()) {
+        attemptRef.current = null;
+        setPending(null);
       }
-    } catch (err) {
-      setTokenError(err instanceof Error ? err.message : '当前设备暂不支持相机文字识别');
-    }
-  };
-
-  const handleSubmitToken = async () => {
-    await verifyAndLoginToken(tokenInput, false);
-  };
-
-  const handleQuickTokenLogin = async (account: SavedTokenAccount) => {
-    if (tokenBusy) return;
-    void Haptics.selectionAsync();
-    setSwitchingToken(account.token);
-    try {
-      await switchTokenAccount(account);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.back();
-    } catch (err) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Alert.alert('登录失败', err instanceof Error ? err.message : '该 Token 可能已失效');
-    } finally {
-      setSwitchingToken(null);
     }
   };
 
@@ -125,14 +128,14 @@ export function TokenSigninPanel() {
             </Text>
             <View style={styles.savedList}>
               {loginAccounts.map((acc) => {
-                const isBusy = switchingToken === acc.token;
+                const isBusy = pending === acc;
                 return (
                   <Pressable
                     key={acc.username}
                     accessibilityRole="button"
                     accessibilityLabel={`使用 ${acc.username} 的 Token 一键登录`}
                     disabled={tokenBusy}
-                    onPress={() => void handleQuickTokenLogin(acc)}
+                    onPress={() => void submitToken(acc)}
                     style={({ pressed }) => [
                       styles.savedRow,
                       {
@@ -205,7 +208,7 @@ export function TokenSigninPanel() {
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="done"
-              onSubmitEditing={() => void handleSubmitToken()}
+              onSubmitEditing={() => void submitToken('manual')}
               style={[
                 signinSharedStyles.input,
                 styles.tokenInputFlex,
@@ -218,7 +221,7 @@ export function TokenSigninPanel() {
             />
             {canScanToken ? (
               <Pressable
-                onPress={() => void handleScanToken()}
+                onPress={() => void submitToken('scan')}
                 disabled={tokenBusy}
                 accessibilityRole="button"
                 accessibilityLabel="相机扫描识别 Token"
@@ -241,7 +244,7 @@ export function TokenSigninPanel() {
           ) : null}
 
           <Pressable
-            onPress={() => void handleSubmitToken()}
+            onPress={() => void submitToken('manual')}
             disabled={tokenBusy}
             style={({ pressed }) => [
               signinSharedStyles.primaryBtn,

@@ -156,7 +156,7 @@ export function TopicDetailContent({
   const [committedThreadStyle, setCommittedThreadStyle] = useState<ReplyThreadStyle | null>(null);
   const [listStyleEpoch, setListStyleEpoch] = useState(0);
 
-  if (prevTopicId !== topicId) {
+  if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
     setComposerOpen(false);
     setComposerSeed(null);

@@ -252,7 +252,7 @@ export function NodesListContent({
       allNodes.map((node) => ({
         node,
         nameLower: node.name.toLowerCase(),
-        titleLower: node.title.toLowerCase(),
+        titleLower: (node.title || node.name).toLowerCase(),
         parentLower: node.parentNodeName?.toLowerCase() ?? '',
       })),
     [allNodes],
@@ -334,7 +334,7 @@ export function NodesListContent({
       for (const node of [...enrichedFavoriteNodes, ...enrichedHistoryNodes]) {
         const lower = node.name.toLowerCase();
         if (seen.has(lower)) continue;
-        if (node.title.toLowerCase().includes(trimmedQuery) || lower.includes(trimmedQuery)) {
+        if (node.title?.toLowerCase().includes(trimmedQuery) || lower.includes(trimmedQuery)) {
           seen.add(lower);
           extras.push(node);
         }

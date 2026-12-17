@@ -388,6 +388,82 @@ test('已退出账号的不同 Token 需要确认，选保留不登录、不覆�
   assert.match(cloud.protected.apiTokens, /dummyCloud/);
 });
 
+async function tokenLoginFixture(t) {
+  const d = await device(t, server(), {}, undefined, false);
+  const pending = new Map();
+  const configured = [];
+  const cache = new Map();
+  const { loginWithToken, logout } = load('store/AuthProvider.tsx', {
+    ...d.sources,
+    '@/api': {
+      clearNativeCookies() {},
+      clearWebRuntimeCaches() {},
+      auth: {
+        tokenInfo: async (token) => ({ token }),
+        me: (token) => new Promise((resolve) => pending.set(token, resolve)),
+      },
+      configureApiClient: ({ token }) => configured.push(token),
+      v2exKeys: load('api/queryKeys.ts').v2exKeys,
+    },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({
+        setQueryData: (key, value) => cache.set(key.at(-1), value),
+        invalidateQueries() {},
+        cancelQueries() {},
+        clear: () => cache.clear(),
+      }),
+    },
+    '@/services/backgroundNotifications': { clearNotificationTrackingState() {} },
+  }).AuthProvider({});
+  return { d, pending, configured, cache, loginWithToken, logout };
+}
+
+test('切换登录方式或新 Token 验证成功后，迟到的结果不能修改凭证或缓存', async (t) => {
+  const { d, pending, configured, cache, loginWithToken } = await tokenLoginFixture(t);
+  const { TOKEN, SAVED_TOKEN_ACCOUNTS } = d.store.STORAGE_KEYS;
+  let mounted = true;
+  const abandoned = loginWithToken('closed', undefined, undefined, () => mounted);
+  mounted = false;
+  pending.get('closed')({ username: 'closed' });
+  await assert.rejects(abandoned, /账号已切换/);
+  assert.equal(d.secure.has(TOKEN), false);
+  assert.equal(d.secure.has(SAVED_TOKEN_ACCOUNTS), false);
+
+  const first = loginWithToken('first');
+  const second = loginWithToken('second');
+  pending.get('second')({ username: 'bob' });
+  await second;
+  pending.get('first')({ username: 'alice' });
+  await assert.rejects(first, /账号已切换/);
+  assert.deepEqual(configured, ['second']);
+  assert.equal(d.secure.get(TOKEN), 'second');
+  assert.deepEqual(JSON.parse(d.secure.get(SAVED_TOKEN_ACCOUNTS)).map((a) => a.token), ['second']);
+  assert.equal(cache.get('me').username, 'bob');
+  assert.equal(cache.get('token').token, 'second');
+});
+
+test('Keychain 写入期间退出登录，完成后不会残留活动 Token 或发布已退出的账号', async (t) => {
+  const { d, pending, configured, cache, loginWithToken, logout } = await tokenLoginFixture(t);
+  const { TOKEN } = d.store.STORAGE_KEYS;
+  const set = d.keychain.setItemAsync;
+  let release;
+  d.keychain.setItemAsync = async (key, value) => {
+    if (key === TOKEN) await new Promise((resolve) => (release = resolve));
+    await set(key, value);
+  };
+  const login = loginWithToken('first');
+  pending.get('first')({ username: 'alice' });
+  await tick();
+  const leaving = logout();
+  await tick();
+  release();
+  await assert.rejects(login, /账号已切换/);
+  await leaving;
+  assert.equal(d.secure.has(TOKEN), false);
+  assert.deepEqual(configured, [null]);
+  assert.equal(cache.size, 0);
+});
+
 test('恢复 Token 时第二次 Keychain 写入失败，保留原账号并且不报告登录成功', async (t) => {
   const cloud = server(),
     a = await device(t, cloud, {}, user('dummyCloud'));

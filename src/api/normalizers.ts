@@ -94,14 +94,14 @@ export function normalizeNode(raw: RawNode): NodeSummary {
   return {
     id: raw.id,
     name: raw.name,
-    title: raw.title,
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : raw.name,
     header: raw.header ? stripHtml(raw.header) : undefined,
     footer: raw.footer ? stripHtml(raw.footer) : undefined,
     avatar: pickAvatar(raw),
     topics: raw.topics,
     stars: raw.stars,
     url: raw.url,
-    parentNodeName: raw.parent_node_name,
+    parentNodeName: typeof raw.parent_node_name === 'string' ? raw.parent_node_name : undefined,
   };
 }
 

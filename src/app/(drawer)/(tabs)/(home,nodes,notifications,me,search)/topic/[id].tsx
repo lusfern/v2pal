@@ -1,10 +1,10 @@
-import { useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import React from 'react';
 
 import { TopicDetailContent } from '@/components/TopicDetailContent';
 
 function parsePositiveParam(value?: string): number | undefined {
-  if (!value) return undefined;
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return undefined;
   const num = Number(value);
   return Number.isSafeInteger(num) && num > 0 ? num : undefined;
 }
@@ -15,9 +15,12 @@ export default function TopicDetailScreen() {
     replyId?: string;
     page?: string;
   }>();
+  const topicId = parsePositiveParam(id);
+  if (topicId === undefined) return <Redirect href="/" />;
+
   return (
     <TopicDetailContent
-      topicId={Number(id ?? 0)}
+      topicId={topicId}
       initialReplyId={parsePositiveParam(replyId)}
       initialReplyPage={parsePositiveParam(page)}
     />

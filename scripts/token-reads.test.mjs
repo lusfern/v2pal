@@ -76,6 +76,20 @@ after(() => {
   delete globalThis.__DEV__;
 });
 
+test('node list keeps searchable titles and skips rows without a usable node name', async () => {
+  responses.push(Response.json([
+    null,
+    { name: '  ' },
+    { name: 'apple', title: null, topics: 5 },
+    { name: 'tech', topics: 10, parent_node_name: 123 },
+    { name: 'qna', title: '问与答', topics: 1, parent_node_name: 'life' },
+  ]));
+  const list = await nodes.list();
+  assert.deepEqual(list.map((node) => node.title.toLowerCase()), ['tech', 'apple', '问与答']);
+  assert.equal(list[0].parentNodeName, undefined);
+  assert.equal(list[2].parentNodeName, 'life');
+});
+
 test('429 obeys server cooldown, V1 does not inherit Authorization or overwrite V2 quota', async () => {
   responses.push(
     new Response('', {

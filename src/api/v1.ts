@@ -104,7 +104,10 @@ export const v1 = {
     /** GET /api/nodes/all.json */
     async list(): Promise<NodeSummary[]> {
       const rawList = await requestV1<RawNode[]>('/nodes/all.json');
-      return (rawList ?? []).map(normalizeNode).sort((a, b) => (b.topics ?? 0) - (a.topics ?? 0));
+      return (rawList ?? [])
+        .filter((node) => typeof node?.name === 'string' && node.name.trim().length > 0)
+        .map(normalizeNode)
+        .sort((a, b) => (b.topics ?? 0) - (a.topics ?? 0));
     },
 
     /** GET /api/nodes/show.json?name=:nodeName */

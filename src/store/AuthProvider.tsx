@@ -105,8 +105,9 @@ interface AuthContextValue {
     rawToken: string,
     expectedAccount?: string,
     isCurrent?: () => boolean,
+    isActive?: () => boolean,
   ) => Promise<Member>;
-  switchTokenAccount: (account: SavedTokenAccount) => Promise<Member>;
+  switchTokenAccount: (account: SavedTokenAccount, isActive?: () => boolean) => Promise<Member>;
   removeSavedTokenAccount: (targetToken: string) => Promise<void>;
   loginWithWebSession: (session: Omit<WebSession, 'loggedInAt'>) => Promise<Member>;
   logout: () => Promise<void>;
@@ -193,6 +194,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [webSessionExpired, setWebSessionExpired] = useState(false);
   const [savedTokenAccounts, setSavedTokenAccounts] = useState<SavedTokenAccount[]>([]);
   const savedTokenAccountsRef = useRef<SavedTokenAccount[]>([]);
+  const tokenLoginVersion = useRef(0);
+  const tokenWriteRef = useRef<Promise<void> | null>(null);
   const loggingOutRef = useRef<Promise<void> | null>(null);
   const [host, setHostState] = useState<ApiHost>(DEFAULT_API_HOST);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -216,6 +219,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!token || token !== getApiToken() || loggingOutRef.current) {
         throw new Error('账号已切换');
       }
+      if (tokenWriteRef.current) throw new Error('正在切换账号，请稍后重试');
+      tokenLoginVersion.current += 1;
       const current = token;
       const task = (async () => {
         let account = savedTokenAccountsRef.current.find((item) => item.token === current);
@@ -257,10 +262,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const hadWebSession = Boolean(webSession);
+    tokenLoginVersion.current += 1;
     const cachedOnce = webSession?.once;
 
     const task = (async () => {
       try {
+        await tokenWriteRef.current?.catch(() => {});
         await queryClient.cancelQueries();
         if (hadWebSession) {
           await auth.signout(cachedOnce);
@@ -371,6 +378,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       rawToken: string,
       expectedAccount?: string,
       isCurrent?: () => boolean,
+      isActive?: () => boolean,
     ): Promise<Member> => {
       if (loggingOutRef.current) {
         await loggingOutRef.current;
@@ -381,7 +389,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error('请输入有效的 Personal Access Token');
       }
 
+      const version = ++tokenLoginVersion.current;
       const [tokenInfo, member] = await Promise.all([auth.tokenInfo(trimmed), auth.me(trimmed)]);
+
+      // A newer attempt may supersede verification, but credential writes must not overlap.
+      if (tokenWriteRef.current) await tokenWriteRef.current.catch(() => {});
+      if (
+        version !== tokenLoginVersion.current ||
+        loggingOutRef.current ||
+        isActive?.() === false ||
+        isCurrent?.() === false
+      ) {
+        throw new Error('账号已切换');
+      }
 
       if (expectedAccount && member.username.toLowerCase() !== expectedAccount.toLowerCase()) {
         throw new Error('Token 与所选账号不匹配');
@@ -393,24 +413,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         avatar: member.avatar,
         addedAt: Date.now(),
       };
-      if (expectedAccount) {
-        const previous = savedTokenAccountsRef.current;
-        const updated = withAccount(previous, entry);
-        const valid = () =>
-          !loggingOutRef.current &&
-          previous === savedTokenAccountsRef.current &&
-          (isCurrent?.() ?? true);
-        await persistTokenSession(trimmed, JSON.stringify(updated), valid);
-        if (!valid()) throw new Error('账号已切换');
-        savedTokenAccountsRef.current = updated;
-        setSavedTokenAccounts(updated);
-      } else {
-        await setSecureItem(STORAGE_KEYS.TOKEN, trimmed);
+      const previous = savedTokenAccountsRef.current;
+      const updated = withAccount(previous, entry);
+      // Finish both writes even if the panel closes. Logout waits for this write.
+      const valid = () => previous === savedTokenAccountsRef.current && (isCurrent?.() ?? true);
+      const write = persistTokenSession(trimmed, JSON.stringify(updated), valid);
+      tokenWriteRef.current = write;
+      try {
+        await write;
+      } finally {
+        tokenWriteRef.current = null;
       }
+      if (!valid()) throw new Error('账号已切换');
+      savedTokenAccountsRef.current = updated;
+      setSavedTokenAccounts(updated);
+      if (loggingOutRef.current) throw new Error('账号已切换');
       setRateLimitStore(null);
       configureApiClient({ token: trimmed });
       setToken(trimmed);
-      if (!expectedAccount) await upsertSavedAccount(entry);
 
       queryClient.setQueryData(v2exKeys.token(), tokenInfo);
       queryClient.setQueryData(v2exKeys.me(), member);
@@ -419,12 +439,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       return member;
     },
-    [queryClient, upsertSavedAccount],
+    [queryClient],
   );
 
   const switchTokenAccount = useCallback(
-    async (account: SavedTokenAccount): Promise<Member> => {
-      if (!account.quickLogin) return loginWithToken(account.token);
+    async (account: SavedTokenAccount, isActive?: () => boolean): Promise<Member> => {
+      if (!account.quickLogin) return loginWithToken(account.token, undefined, undefined, isActive);
       const isCurrent = () => {
         const username = getWebSession()?.username;
         return (
@@ -434,7 +454,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
       };
       if (!isCurrent()) throw new Error('账号已切换');
-      return loginWithToken(account.token, account.username, isCurrent);
+      return loginWithToken(account.token, account.username, isCurrent, isActive);
     },
     [loginWithToken],
   );
@@ -442,6 +462,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const removeSavedTokenAccount = useCallback(
     async (targetToken: string) => {
       if (token === targetToken) return logoutToken('remove');
+      if (tokenWriteRef.current || loggingOutRef.current)
+        throw new Error('正在切换账号，请稍后重试');
       const next = savedTokenAccountsRef.current.filter((item) => item.token !== targetToken);
       await writeSavedTokenAccounts(next.length ? JSON.stringify(next) : null);
       savedTokenAccountsRef.current = next;
@@ -498,9 +520,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await loggingOutRef.current;
     }
 
+    tokenLoginVersion.current += 1;
     const cachedOnce = webSession?.once;
     const task = (async () => {
       try {
+        await tokenWriteRef.current?.catch(() => {});
         await queryClient.cancelQueries();
         await auth.signout(cachedOnce);
       } catch {
