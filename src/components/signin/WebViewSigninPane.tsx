@@ -1,6 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -26,6 +25,7 @@ import {
   WEBVIEW_ORIGIN_WHITELIST,
 } from '@/components/signin/webViewPolicy';
 import { useAuth } from '@/store/AuthProvider';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { normalizeAvatarUrl } from '@/utils/format';
@@ -35,6 +35,7 @@ interface WebViewSigninPaneProps {
 }
 
 export function WebViewSigninPane({ onBackToAccountForm }: WebViewSigninPaneProps) {
+  const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
   const { host, loginWithWebSession } = useAuth();
   const signinUrl = `${host}/signin`;
@@ -168,7 +169,7 @@ export function WebViewSigninPane({ onBackToAccountForm }: WebViewSigninPaneProp
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (isMountedRef.current) {
-        router.back();
+        closeSignin();
       }
     } catch {
       completedRef.current = false;

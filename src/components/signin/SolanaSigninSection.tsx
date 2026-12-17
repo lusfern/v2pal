@@ -1,6 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -25,6 +24,7 @@ import {
   signMessageWithPhantom,
 } from '@/services/solana/phantom';
 import { useAuth } from '@/store/AuthProvider';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
@@ -51,6 +51,7 @@ export function useSolanaSignin({
   onBeforeStart,
   onRequire2fa,
 }: UseSolanaSigninParams) {
+  const closeSignin = useCloseSignin();
   const { loginWithWebSession } = useAuth();
   const isMountedRef = useRef(true);
   const [phantomInstalled, setPhantomInstalled] = useState(false);
@@ -167,7 +168,7 @@ export function useSolanaSignin({
           once: result.session.once,
         });
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        router.back();
+        closeSignin();
       } catch (err) {
         if (!isMountedRef.current) return;
         if (err instanceof PhantomWalletError && err.cancelled) {
@@ -206,7 +207,7 @@ export function useSolanaSignin({
         }
       }
     },
-    [loginWithWebSession, updateSolanaStage],
+    [closeSignin, loginWithWebSession, updateSolanaStage],
   );
 
   useEffect(() => {

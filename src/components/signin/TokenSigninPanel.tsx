@@ -1,7 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,12 +18,14 @@ import {
 import { ENABLE_MULTI_ACCOUNT, V2EX_TOKEN_SETTINGS_URL } from '@/api';
 import { SigninLegalFooter, signinSharedStyles } from '@/components/signin/SigninSharedUi';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 import { isTokenScannerAvailable, scanTokenWithCamera } from '@/utils/tokenScanner';
 
 export function TokenSigninPanel() {
+  const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
   const { savedTokenAccounts, quickLoginAccount, loginWithToken, switchTokenAccount } = useAuth();
 
@@ -80,7 +81,7 @@ export function TokenSigninPanel() {
       }
       if (!isActive()) return;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.back();
+      closeSignin();
     } catch (err) {
       if (!isActive()) return;
       if (scanning) {

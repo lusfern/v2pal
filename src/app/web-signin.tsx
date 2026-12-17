@@ -4,11 +4,13 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { AccountSigninForm } from '@/components/signin/AccountSigninForm';
 import { SolanaSigninSection, useSolanaSignin } from '@/components/signin/SolanaSigninSection';
 import { TokenSigninPanel } from '@/components/signin/TokenSigninPanel';
 import { TwoStepSigninForm } from '@/components/signin/TwoStepSigninForm';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useSigninInfo } from '@/components/signin/useSigninInfo';
 import { WebViewSigninPane } from '@/components/signin/WebViewSigninPane';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -18,6 +20,7 @@ type SigninMode = 'web' | 'token';
 
 export default function SigninScreen() {
   const { colors } = useAppTheme();
+  const closeSignin = useCloseSignin();
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
 
   const [mode, setMode] = useState<SigninMode>(initialMode === 'token' ? 'token' : 'web');
@@ -109,6 +112,20 @@ export default function SigninScreen() {
   return (
     <SafeScreen fullWidth={showWebView}>
       <Stack.Screen options={{ title: showWebView ? '网页登录' : '登录 V2EX' }} />
+
+      <HeaderToolbar
+        placement="right"
+        items={[
+          {
+            key: 'close',
+            label: '关闭',
+            sfIcon: 'xmark',
+            androidIcon: 'close',
+            accessibilityLabel: '关闭登录页',
+            onPress: closeSignin,
+          },
+        ]}
+      />
 
       {showWebView ? (
         <WebViewSigninPane onBackToAccountForm={handleBackToAccountForm} />

@@ -1,7 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,6 +21,7 @@ import {
   WebSigninEntryButton,
 } from '@/components/signin/SigninSharedUi';
 import { useAuth } from '@/store/AuthProvider';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 
@@ -68,6 +68,7 @@ export function AccountSigninForm({
   onRequire2fa,
   onOpenWebView,
 }: AccountSigninFormProps) {
+  const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
   const { loginWithWebSession } = useAuth();
 
@@ -141,7 +142,7 @@ export function AccountSigninForm({
         once: result.session.once,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.back();
+      closeSignin();
     } catch (err) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       onChangeAccountError(err instanceof Error ? err.message : '登录失败，请重试');
@@ -187,7 +188,7 @@ export function AccountSigninForm({
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
-                router.back();
+                closeSignin();
               }}
               style={({ pressed }) => [
                 signinSharedStyles.primaryBtn,

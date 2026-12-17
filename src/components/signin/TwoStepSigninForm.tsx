@@ -1,5 +1,4 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,6 +18,7 @@ import {
   WebSigninEntryButton,
 } from '@/components/signin/SigninSharedUi';
 import { useAuth } from '@/store/AuthProvider';
+import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { typography } from '@/theme/tokens';
 
@@ -35,6 +35,7 @@ export function TwoStepSigninForm({
   onBackToAccount,
   onOpenWebView,
 }: TwoStepSigninFormProps) {
+  const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
   const { loginWithWebSession } = useAuth();
 
@@ -76,7 +77,7 @@ export function TwoStepSigninForm({
         once: result.session.once,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      router.back();
+      closeSignin();
     } catch (err) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setTwoStepError(err instanceof Error ? err.message : '两步验证失败，请重试');
