@@ -43,6 +43,13 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatCount } from '@/utils/format';
+import {
+  HOT_TOPICS_CAROUSEL_MAX_ITEMS,
+  HOT_TOPICS_IMAGE_PRELOAD_BEHIND,
+  buildCarouselImageMask,
+  computeCarouselPreloadAhead,
+  isCarouselImageEnabled,
+} from '@/utils/hotTopicsCarousel';
 
 export const HOT_HEADER_HEIGHT = 190;
 
@@ -117,6 +124,7 @@ interface HotTopicCardProps {
   scrollX: SharedValue<number>;
   retrySignal: number;
   isRetryActive: boolean;
+  shouldLoadImage: boolean;
   onPress: (topic: TopicSummary) => void;
 }
 
@@ -130,6 +138,7 @@ function HotTopicCard({
   scrollX,
   retrySignal,
   isRetryActive,
+  shouldLoadImage,
   onPress,
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
@@ -170,7 +179,7 @@ function HotTopicCard({
   const imageStatus = effectiveImageState.status;
 
   useEffect(() => {
-    if (!bgUri || !isRetryActive || effectiveImageState.status !== 'error') {
+    if (!shouldLoadImage || !bgUri || !isRetryActive || effectiveImageState.status !== 'error') {
       return;
     }
     const delayMs = IMAGE_RETRY_BACKOFF_MS[effectiveImageState.backoffCount];
@@ -195,7 +204,13 @@ function HotTopicCard({
     return () => {
       clearTimeout(timer);
     };
-  }, [bgUri, effectiveImageState.backoffCount, effectiveImageState.status, isRetryActive]);
+  }, [
+    bgUri,
+    effectiveImageState.backoffCount,
+    effectiveImageState.status,
+    isRetryActive,
+    shouldLoadImage,
+  ]);
 
   const imageSource = useMemo(() => {
     if (!bgUri) return undefined;
@@ -223,8 +238,8 @@ function HotTopicCard({
   }, [targetOffset, snapInterval]);
 
   const isTopThree = rank <= 3;
-  const shouldRenderImage = Boolean(imageSource) && imageStatus !== 'error';
-  const showImageBg = Boolean(imageSource) && imageStatus === 'loaded';
+  const shouldRenderImage = shouldLoadImage && Boolean(imageSource) && imageStatus !== 'error';
+  const showImageBg = shouldLoadImage && Boolean(imageSource) && imageStatus === 'loaded';
   const nodeLabel = topic.node?.title || topic.node?.name || 'V2EX';
 
   return (
@@ -492,7 +507,7 @@ export function HotTopicsHeader({
       .filter(
         (item) => !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
       )
-      .slice(0, 10)
+      .slice(0, HOT_TOPICS_CAROUSEL_MAX_ITEMS)
       .map((topic, index) => ({ topic, rank: index + 1 }));
   }, [data, isTopicHidden, isUserBlocked]);
 
@@ -505,6 +520,34 @@ export function HotTopicsHeader({
     ),
   );
   const snapInterval = cardWidth + CARD_GAP;
+  const preloadAhead = computeCarouselPreloadAhead(
+    effectiveWidth,
+    HORIZONTAL_PADDING,
+    snapInterval,
+  );
+  const preloadAheadRef = useRef(preloadAhead);
+  const [carouselWindow, setCarouselWindow] = useState({ activeIndex: 0, visitedMask: 0 });
+
+  useEffect(() => {
+    preloadAheadRef.current = preloadAhead;
+  }, [preloadAhead]);
+
+  const activateCarouselIndex = useCallback((nextIndex: number) => {
+    activeIndexRef.current = nextIndex;
+    const nextMask = buildCarouselImageMask(
+      nextIndex,
+      HOT_TOPICS_IMAGE_PRELOAD_BEHIND,
+      preloadAheadRef.current,
+      HOT_TOPICS_CAROUSEL_MAX_ITEMS,
+    );
+    setCarouselWindow((prev) => {
+      const mergedMask = prev.visitedMask | nextMask;
+      if (prev.activeIndex === nextIndex && mergedMask === prev.visitedMask) {
+        return prev;
+      }
+      return { activeIndex: nextIndex, visitedMask: mergedMask };
+    });
+  }, []);
 
   const snapOffsets = useMemo(() => {
     const count = hotTopics.length;
@@ -518,9 +561,12 @@ export function HotTopicsHeader({
     return hotTopics.map((_, index) => Math.min(index * snapInterval, maxScrollX));
   }, [hotTopics, cardWidth, effectiveWidth, rightSafeInset, snapInterval]);
 
-  const syncActiveIndex = useCallback((nextIndex: number) => {
-    activeIndexRef.current = nextIndex;
-  }, []);
+  const syncActiveIndex = useCallback(
+    (nextIndex: number) => {
+      activateCarouselIndex(nextIndex);
+    },
+    [activateCarouselIndex],
+  );
 
   useEffect(() => {
     if (
@@ -609,14 +655,14 @@ export function HotTopicsHeader({
 
       const nextOffset = snapOffsets[nextIdx] ?? 0;
       lastInteractionAtRef.current = Date.now();
-      activeIndexRef.current = nextIdx;
+      activateCarouselIndex(nextIdx);
       scrollRef.current?.scrollTo({ x: nextOffset, animated: true });
     }, AUTO_SCROLL_TICK_MS);
 
     return () => {
       clearInterval(timer);
     };
-  }, [snapOffsets, scrollRef, isFocused, isAppActive, isHeaderVisible]);
+  }, [snapOffsets, scrollRef, isFocused, isAppActive, isHeaderVisible, activateCarouselIndex]);
 
   const scrollHandler = useAnimatedScrollHandler(
     {
@@ -672,10 +718,10 @@ export function HotTopicsHeader({
       if (offset === undefined) return;
       void Haptics.selectionAsync();
       lastInteractionAtRef.current = Date.now();
-      activeIndexRef.current = index;
+      activateCarouselIndex(index);
       scrollRef.current?.scrollTo({ x: offset, animated: true });
     },
-    [snapOffsets, scrollRef],
+    [snapOffsets, scrollRef, activateCarouselIndex],
   );
 
   const handleOpenHotRanking = useCallback(() => {
@@ -690,6 +736,15 @@ export function HotTopicsHeader({
       `linear-gradient(to right, ${hexToRgba(colors.card, 0)} 0%, ${hexToRgba(colors.card, 0.14)} 42%, ${hexToRgba(colors.card, 0.46)} 78%, ${hexToRgba(colors.card, 0.72)} 100%)`,
     [colors.card],
   );
+
+  const activeImageMask =
+    carouselWindow.visitedMask |
+    buildCarouselImageMask(
+      carouselWindow.activeIndex,
+      HOT_TOPICS_IMAGE_PRELOAD_BEHIND,
+      preloadAhead,
+      hotTopics.length,
+    );
 
   const scrollView = (
     <Animated.ScrollView
@@ -741,6 +796,7 @@ export function HotTopicsHeader({
             const bgUri =
               getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
             const targetOffset = snapOffsets[index] ?? index * snapInterval;
+            const shouldLoadImage = isCarouselImageEnabled(activeImageMask, index);
             return (
               <HotTopicCard
                 key={topic.id}
@@ -752,7 +808,8 @@ export function HotTopicsHeader({
                 snapInterval={snapInterval}
                 scrollX={scrollX}
                 retrySignal={retrySignal}
-                isRetryActive={isRetryActive}
+                isRetryActive={isRetryActive && shouldLoadImage}
+                shouldLoadImage={shouldLoadImage}
                 onPress={handlePressTopic}
               />
             );
