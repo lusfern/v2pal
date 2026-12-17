@@ -15,11 +15,7 @@ import { ENABLE_IMAGE_UPLOAD, type Reply } from '@/api';
 import { Base64EncodeModal } from '@/components/Base64EncodeModal';
 import { ReplyMentionModal } from '@/components/ReplyMentionModal';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
-import {
-  composeContentWithAttachments,
-  type UploadedImageItem,
-  useImgurImageUpload,
-} from '@/hooks/useImgurImageUpload';
+import { useComposerAttachments } from '@/hooks/useComposerAttachments';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius } from '@/theme/tokens';
 import {
@@ -126,7 +122,6 @@ export function ReplyComposer({
   const [draft, setDraft] = useState<ReplyDraft>(() =>
     initialIntent ? applyIntent(EMPTY_DRAFT, initialIntent) : EMPTY_DRAFT,
   );
-  const [images, setImages] = useState<UploadedImageItem[]>([]);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [mentionModalOpen, setMentionModalOpen] = useState(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -146,19 +141,16 @@ export function ReplyComposer({
     [],
   );
 
-  const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    setImages((prev) => (prev.some((item) => item.url === image.url) ? prev : [...prev, image]));
-    setTimeout(() => inputRef.current?.focus(), 60);
-  }, []);
-
-  const handleRemoveImage = useCallback((id: string) => {
-    setImages((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const existingImageUrls = useMemo(() => images.map((item) => item.url), [images]);
-  const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
-    onUploaded: handleImageUploaded,
-    existingUrls: existingImageUrls,
+  const {
+    images,
+    isUploading: isUploadingImage,
+    pickAndUpload: pickAndUploadImage,
+    removeImage: handleRemoveImage,
+    composePayload,
+  } = useComposerAttachments({
+    onAfterUpload: () => {
+      setTimeout(() => inputRef.current?.focus(), 60);
+    },
   });
 
   const handleTextChange = (text: string) => {
@@ -173,7 +165,7 @@ export function ReplyComposer({
 
   const handleSubmit = () => {
     if (isSubmitting) return;
-    const payload = composeContentWithAttachments(draft.text, images, 'default').trim();
+    const payload = composePayload(draft.text, 'default').trim();
     if (!payload) return;
     onSubmit(payload, draft.parent?.id);
   };

@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,12 +22,8 @@ import { EmptyState } from '@/components/EmptyState';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
-import {
-  composeContentWithAttachments,
-  type TextSelection,
-  type UploadedImageItem,
-  useImgurImageUpload,
-} from '@/hooks/useImgurImageUpload';
+import { useComposerAttachments } from '@/hooks/useComposerAttachments';
+import type { TextSelection } from '@/hooks/useImgurImageUpload';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -58,7 +54,6 @@ export default function AppendTopicScreen() {
   const insets = useSafeAreaInsets();
 
   const [content, setContent] = useState('');
-  const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
 
   const appendTopicMutation = useAppendTopic(
@@ -67,25 +62,13 @@ export default function AppendTopicScreen() {
   const submittingRef = useRef(false);
   const bodySelectionRef = useRef<TextSelection | null>(null);
 
-  const handleImageUploaded = useCallback((image: UploadedImageItem) => {
-    setUploadedImages((prev) =>
-      prev.some((item) => item.url === image.url) ? prev : [...prev, image],
-    );
-  }, []);
-
-  const handleRemoveUploadedImage = useCallback((id: string) => {
-    setUploadedImages((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const existingImageUrls = useMemo(
-    () => uploadedImages.map((item) => item.url),
-    [uploadedImages],
-  );
-
-  const { isUploading: isUploadingImage, pickAndUpload: pickAndUploadImage } = useImgurImageUpload({
-    onUploaded: handleImageUploaded,
-    existingUrls: existingImageUrls,
-  });
+  const {
+    images: uploadedImages,
+    isUploading: isUploadingImage,
+    pickAndUpload: pickAndUploadImage,
+    removeImage: handleRemoveUploadedImage,
+    composePayload,
+  } = useComposerAttachments();
 
   const hasValidTopicId = Number.isInteger(topicId) && topicId > 0;
   const hasUnsavedDraft = content.trim().length > 0 || uploadedImages.length > 0;
@@ -115,7 +98,7 @@ export default function AppendTopicScreen() {
     if (submittingRef.current || appendTopicMutation.isPending) return;
     submittingRef.current = true;
     try {
-      const finalContent = composeContentWithAttachments(content, uploadedImages, 'markdown');
+      const finalContent = composePayload(content, 'markdown');
       await appendTopicMutation.mutateAsync({
         content: finalContent,
         syntax: 'markdown',
