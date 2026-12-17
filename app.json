@@ -19,7 +19,7 @@
     "ios": {
       "icon": "./assets/app-icons/dark-1.png",
       "bundleIdentifier": "com.lusitong.v2pal",
-      "buildNumber": "23",
+      "buildNumber": "24",
       "supportsTablet": true,
       "entitlements": {
         "com.apple.developer.icloud-container-identifiers": [
@@ -59,7 +59,7 @@
       }
     },
     "android": {
-      "versionCode": 20,
+      "versionCode": 21,
       "adaptiveIcon": {
         "backgroundColor": "#000000",
         "foregroundImage": "./assets/app-icons/android/dark-1-foreground.png"
