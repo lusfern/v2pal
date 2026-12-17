@@ -172,7 +172,7 @@ export function TopicCard({
             style={[typography.metadata, { color: colors.textSecondary }]}
             allowFontScaling={false}
           >
-            {formatCount(topic.replies)} 回复
+            {formatCount(topic.replies)}
           </Text>
         </View>
 

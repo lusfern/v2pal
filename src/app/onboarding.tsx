@@ -603,7 +603,7 @@ export default function OnboardingScreen() {
                             <Text
                               style={[scaledTypography.metadata, { color: colors.textTertiary }]}
                             >
-                              {item.replies} 回复
+                              {item.replies}
                             </Text>
                           </View>
                         </View>
