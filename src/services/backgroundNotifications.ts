@@ -12,7 +12,7 @@ import {
   setNotificationChannelAsync,
   setNotificationHandler,
 } from 'expo-notifications';
-import { router } from 'expo-router';
+import { router, useNavigationContainerRef } from 'expo-router';
 import * as TaskManager from 'expo-task-manager';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -40,6 +40,7 @@ import {
   parseQuietMinutes,
   type QuietHoursSettings,
 } from '@/services/quietHours';
+import { dispatchNotificationNavigation } from '@/services/notificationNavigation';
 import { loadModerationSnapshot } from '@/store/ModerationProvider';
 import {
   deletePrefItem,
@@ -1221,9 +1222,18 @@ export async function sendTestHotTopicNotification(): Promise<void> {
  */
 export function useNotificationResponseHandler(rootReady = true): void {
   const handledIdsRef = useRef(new Set<string>());
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navigationRef = useNavigationContainerRef();
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
+
+    const clearPendingTimer = () => {
+      if (pendingTimerRef.current !== null) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
 
     const handleResponse = (response: NotificationResponse | null) => {
       if (!response) return;
@@ -1234,18 +1244,36 @@ export function useNotificationResponseHandler(rootReady = true): void {
       }
 
       const data = response.notification.request.content.data as
-        { route?: string; homeTab?: string } | undefined;
-      const route = data?.route;
-      if (typeof route === 'string' && route.startsWith('/')) {
-        if (route === '/' && typeof data?.homeTab === 'string' && data.homeTab) {
-          emitHomeTabSelect(data.homeTab);
-          router.navigate('/');
-        } else if (route === '/notifications' || route === '/') {
-          router.navigate(route);
-        } else {
-          router.push(route as `/topic/${string}`);
-        }
+        | { route?: string; homeTab?: string }
+        | undefined;
+      if (typeof data?.route === 'string' && data.route.startsWith('/')) {
+        clearPendingTimer();
       }
+
+      let rootState;
+      try {
+        rootState = navigationRef.isReady() ? navigationRef.getRootState() : undefined;
+      } catch {
+        rootState = undefined;
+      }
+
+      dispatchNotificationNavigation(data, {
+        rootState,
+        dismissDelayMs: Platform.OS === 'ios' ? 400 : 140,
+        navigator: {
+          dismissAll: () => router.dismissAll(),
+          navigate: (route) => router.navigate(route),
+          push: (route) => router.push(route as `/topic/${string}`),
+          selectHomeTab: emitHomeTabSelect,
+        },
+        schedule: (fn, delayMs) => {
+          clearPendingTimer();
+          pendingTimerRef.current = setTimeout(() => {
+            pendingTimerRef.current = null;
+            fn();
+          }, delayMs);
+        },
+      });
     };
 
     const subscription = addNotificationResponseReceivedListener(handleResponse);
@@ -1259,7 +1287,8 @@ export function useNotificationResponseHandler(rootReady = true): void {
     }
 
     return () => {
+      clearPendingTimer();
       subscription.remove();
     };
-  }, [rootReady]);
+  }, [navigationRef, rootReady]);
 }
