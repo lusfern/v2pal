@@ -9,29 +9,38 @@ function isNetworkOnline(state: Network.NetworkState): boolean {
   return Boolean(state.isConnected) && state.isInternetReachable !== false;
 }
 
+let onlineListenerRegistered = false;
+
 /**
  * 将 expo-network 接入 TanStack Query 的 onlineManager：
  * - 断网时查询会自动暂停（paused），避免无意义报错；
  * - 网络恢复（含首次安装授予无线数据权限、信号/Wi-Fi 恢复）时，
  *   TanStack Query 会自动恢复暂停的请求并触发 refetchOnReconnect。
  */
-onlineManager.setEventListener((setOnline) => {
-  void Network.getNetworkStateAsync()
-    .then((state) => {
+export function ensureNetworkOnlineListener(): void {
+  if (onlineListenerRegistered) return;
+  onlineListenerRegistered = true;
+
+  onlineManager.setEventListener((setOnline) => {
+    void Network.getNetworkStateAsync()
+      .then((state) => {
+        setOnline(isNetworkOnline(state));
+      })
+      .catch(() => {
+        // 获取失败时保持默认在线状态，避免误拦截请求
+      });
+
+    const subscription = Network.addNetworkStateListener((state) => {
       setOnline(isNetworkOnline(state));
-    })
-    .catch(() => {
-      // 获取失败时保持默认在线状态，避免误拦截请求
     });
 
-  const subscription = Network.addNetworkStateListener((state) => {
-    setOnline(isNetworkOnline(state));
+    return () => {
+      subscription.remove();
+    };
   });
+}
 
-  return () => {
-    subscription.remove();
-  };
-});
+ensureNetworkOnlineListener();
 
 /**
  * 判断某个查询是否属于可自动恢复的失败状态。

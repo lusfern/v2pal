@@ -1,10 +1,15 @@
-import React, { useCallback, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useState } from 'react';
 
 import type { TopicSummary } from '@/api';
 import { FoldableBrowser } from '@/components/FoldableBrowser.android';
 import { HomeFeedContent } from '@/components/HomeFeedContent';
-import { TopicDetailContent } from '@/components/TopicDetailContent';
 import { useAndroidSplitLayout } from '@/hooks/useAndroidSplitLayout.android';
+
+const LazyTopicDetailContent = lazy(() =>
+  import('@/components/TopicDetailContent').then((mod) => ({
+    default: mod.TopicDetailContent,
+  })),
+);
 
 export default function HomeScreen() {
   const [topicId, setTopicId] = useState<number | null>(null);
@@ -23,15 +28,17 @@ export default function HomeScreen() {
       }
     >
       {topicId !== null ? (
-        <TopicDetailContent
-          key={topicId}
-          topicId={topicId}
-          embedded
-          embeddedSinglePane={!layout.split}
-          onEmbeddedBack={back}
-          showEmbeddedBack={!layout.split}
-          embeddedBackLabel="首页"
-        />
+        <Suspense fallback={null}>
+          <LazyTopicDetailContent
+            key={topicId}
+            topicId={topicId}
+            embedded
+            embeddedSinglePane={!layout.split}
+            onEmbeddedBack={back}
+            showEmbeddedBack={!layout.split}
+            embeddedBackLabel="首页"
+          />
+        </Suspense>
       ) : null}
     </FoldableBrowser>
   );

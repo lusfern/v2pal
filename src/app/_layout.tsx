@@ -1,3 +1,8 @@
+// Ensure top-level TaskManager.defineTask and setNotificationHandler run eagerly under Metro inlineRequires.
+import '@/services/checkin/core';
+import '@/services/notifications/polling';
+import '@/services/notifications/preferences';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import {
@@ -23,7 +28,7 @@ import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
 import { useDuo } from '@/hooks/useDuo';
 import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
-import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
+import { ensureNetworkOnlineListener, useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useSilentOtaUpdates } from '@/hooks/useSilentOtaUpdates';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import {
@@ -55,6 +60,7 @@ configureReanimatedLogger({
 });
 
 configureImageCache();
+ensureNetworkOnlineListener();
 void preloadHomeSnapshot();
 
 void SplashScreen.preventAutoHideAsync();

@@ -1,11 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 
 import type { TopicSummary } from '@/api';
 import { HomeFeedContent } from '@/components/HomeFeedContent';
 import { SplitBrowser } from '@/components/SplitBrowser';
-import { TopicDetailContent } from '@/components/TopicDetailContent';
 import { useBrowserLayout } from '@/hooks/useBrowserLayout';
 import { acquireOtaReloadBlocker } from '@/services/appUpdates';
+
+const LazyTopicDetailContent = lazy(() =>
+  import('@/components/TopicDetailContent').then((mod) => ({
+    default: mod.TopicDetailContent,
+  })),
+);
 
 export default function HomeScreen() {
   const { isPad, split, showBrowser, primaryWidth } = useBrowserLayout('home');
@@ -41,14 +46,16 @@ export default function HomeScreen() {
       }
     >
       {selectedTopicId !== null ? (
-        <TopicDetailContent
-          topicId={selectedTopicId}
-          embedded
-          embeddedSinglePane={!split}
-          onEmbeddedBack={isPad ? closeTopic : undefined}
-          showEmbeddedBack={!split}
-          embeddedBackLabel="首页"
-        />
+        <Suspense fallback={null}>
+          <LazyTopicDetailContent
+            topicId={selectedTopicId}
+            embedded
+            embeddedSinglePane={!split}
+            onEmbeddedBack={isPad ? closeTopic : undefined}
+            showEmbeddedBack={!split}
+            embeddedBackLabel="首页"
+          />
+        </Suspense>
       ) : null}
     </SplitBrowser>
   );
