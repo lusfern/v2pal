@@ -28,6 +28,7 @@ import {
 /** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议与最新（同时更新首页与桌面小组件） */
 const HOT_FOREGROUND_REFRESH_MS = 5 * 60 * 1000;
 const HISTORY_WIDGET_SYNC_DEBOUNCE_MS = 800;
+const INITIAL_HOT_WIDGET_SYNC_DEFER_MS = 3_000;
 
 function parseTabTarget(target: string): HotTopicsWidgetTab | null {
   if (target === 'tab_hot') return 'hot';
@@ -152,8 +153,12 @@ export function useHotTopicsWidgetSync(): void {
       );
     };
 
-    // 启动时兜底（例如深链直达详情页、尚未挂载首页时仍能预热缓存并同步小组件）
-    refreshAllIfStale();
+    // 启动时延迟兜底（避免与首屏默认 Tab / 热议请求争抢，同时兼顾深链直达详情页时的预热）
+    const initialTimer = setTimeout(() => {
+      if (AppState.currentState === 'active') {
+        refreshAllIfStale();
+      }
+    }, INITIAL_HOT_WIDGET_SYNC_DEFER_MS);
 
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       const prevState = prevAppStateRef.current;
@@ -165,6 +170,7 @@ export function useHotTopicsWidgetSync(): void {
     });
 
     return () => {
+      clearTimeout(initialTimer);
       subscription.remove();
     };
   }, [accountKey, hasToken, isHydrated, queryClient]);

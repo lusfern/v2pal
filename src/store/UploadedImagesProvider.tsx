@@ -1,16 +1,10 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import { useCloudRevision } from '@/store/cloudEvents';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export const MAX_UPLOADED_IMAGES = 200;
+const COLD_START_HYDRATE_DEFER_MS = 400;
 
 export interface UploadedImageRecord {
   url: string;
@@ -152,7 +146,7 @@ export function UploadedImagesProvider({ children }: { children: React.ReactNode
   const cloudRevision = useCloudRevision('uploadedImages');
   useEffect(() => {
     let active = true;
-    (async () => {
+    const runHydrate = async () => {
       try {
         const raw = await getPrefItem(STORAGE_KEYS.UPLOADED_IMAGES);
         const loadedItems = sanitizeUploadedImages(parseRawUploadedImages(raw));
@@ -178,9 +172,21 @@ export function UploadedImagesProvider({ children }: { children: React.ReactNode
           setIsLoaded(true);
         }
       }
-    })();
+    };
+
+    if (cloudRevision > 0) {
+      void runHydrate();
+      return () => {
+        active = false;
+      };
+    }
+
+    const timer = setTimeout(() => {
+      void runHydrate();
+    }, COLD_START_HYDRATE_DEFER_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [cloudRevision]);
 

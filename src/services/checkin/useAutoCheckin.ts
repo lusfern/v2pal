@@ -48,8 +48,10 @@ import { getUtcDateKey } from '@/utils/date';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
+const COLD_START_AUTO_CHECKIN_DEFER_MS = 2_500;
 let inFlightStatusSync: Promise<void> | null = null;
 let hasHandledInitialUrl = false;
+let hasCompletedColdStartCheckinDefer = false;
 
 function navigateToHomeForWidgetCheckin(): void {
   try {
@@ -637,6 +639,15 @@ export function useAutoCheckin(): void {
       return;
     }
     if (AppState.currentState === 'active') {
+      if (!hasCompletedColdStartCheckinDefer) {
+        const timer = setTimeout(() => {
+          hasCompletedColdStartCheckinDefer = true;
+          if (AppState.currentState === 'active') {
+            void tryAutoCheckin({ ignoreCooldown: true });
+          }
+        }, COLD_START_AUTO_CHECKIN_DEFER_MS);
+        return () => clearTimeout(timer);
+      }
       void tryAutoCheckin({ ignoreCooldown: true });
     }
   }, [

@@ -10,6 +10,7 @@ const localMap = new Map();
 
 const state = {
   throwAsyncGet: false,
+  throwAsyncMultiGet: false,
   throwAsyncSet: false,
   throwAsyncRemove: false,
   throwAsyncClear: false,
@@ -46,7 +47,9 @@ const hooks = registerHooks({
     if (name === 'react-native') {
       return {
         shortCircuit: true,
-        url: 'data:text/javascript,' + encodeURIComponent('export const Platform = globalThis.__ST_PLATFORM__;'),
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent('export const Platform = globalThis.__ST_PLATFORM__;'),
       };
     }
     if (name === '@react-native-async-storage/async-storage') {
@@ -59,6 +62,10 @@ const hooks = registerHooks({
               async getItem(k) {
                 if (globalThis.__ST_STATE__.throwAsyncGet) throw new Error('get fail');
                 return globalThis.__ST_ASYNC__.get(k) ?? null;
+              },
+              async multiGet(keys) {
+                if (globalThis.__ST_STATE__.throwAsyncMultiGet) throw new Error('multiGet fail');
+                return keys.map((k) => [k, globalThis.__ST_ASYNC__.get(k) ?? null]);
               },
               async setItem(k, v) {
                 if (globalThis.__ST_STATE__.throwAsyncSet) throw new Error('set fail');
@@ -139,6 +146,7 @@ beforeEach(() => {
   secureMap.clear();
   localMap.clear();
   state.throwAsyncGet = false;
+  state.throwAsyncMultiGet = false;
   state.throwAsyncSet = false;
   state.throwAsyncRemove = false;
   state.throwAsyncClear = false;
@@ -238,6 +246,7 @@ test('pref items, scoped keys, saveHomeTabs, and clearAllStorage cover all paths
   state.throwAsyncRemove = true;
   await storage.deletePrefItem('p1');
   state.throwAsyncGet = false;
+  state.throwAsyncMultiGet = false;
   state.throwAsyncSet = false;
   state.throwAsyncRemove = false;
 
@@ -265,4 +274,21 @@ test('pref items, scoped keys, saveHomeTabs, and clearAllStorage cover all paths
 
   state.throwAsyncClear = true;
   await storage.clearAllStorage();
+});
+
+test('getPrefItems supports empty arrays, batch multiGet, and fallback to getPrefItem', async () => {
+  assert.equal((await storage.getPrefItems([])).size, 0);
+
+  asyncMap.set('kA', '1');
+  asyncMap.set('kB', '2');
+
+  const batch = await storage.getPrefItems(['kA', 'kB', 'kMissing']);
+  assert.equal(batch.get('kA'), '1');
+  assert.equal(batch.get('kB'), '2');
+  assert.equal(batch.get('kMissing'), null);
+
+  state.throwAsyncMultiGet = true;
+  const fallback = await storage.getPrefItems(['kA', 'kMissing']);
+  assert.equal(fallback.get('kA'), '1');
+  assert.equal(fallback.get('kMissing'), null);
 });

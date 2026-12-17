@@ -1,11 +1,18 @@
-import { hashKey, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import {
+  hashKey,
+  onlineManager,
+  useQueryClient,
+  type InfiniteData,
+  type QueryKey,
+} from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
-import { feedOptions, hotWebOptions } from '@/api/readingQueries';
+import { QUERY_STALE_TIME, v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
+import { feedOptions, hotApiOptions, hotWebOptions } from '@/api/readingQueries';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
 import {
   buildHomeSnapshot,
   clearHomeSnapshot,
@@ -29,8 +36,10 @@ export function HomeSnapshotSync() {
   const queryClient = useQueryClient();
   const { isHydrated, accountKey, hasToken, webSession } = useAuth();
   const { defaultTabKey, isLoaded: isTabsLoaded } = useHomeTabs();
+  const { showHotTopics } = useAppTheme();
   const webUsername = webSession?.username;
   const prevAccountKeyRef = useRef<string | null>(null);
+  const prefetchedSignatureRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isHydrated) return;
@@ -68,6 +77,55 @@ export function HomeSnapshotSync() {
       active = false;
     };
   }, [accountKey, hasToken, isHydrated, queryClient, webUsername]);
+
+  useEffect(() => {
+    if (!isHydrated || !isTabsLoaded || !onlineManager.isOnline()) return;
+
+    const signature = `${accountKey}|${hasToken}|${webUsername ?? ''}|${defaultTabKey}|${showHotTopics}`;
+    if (prefetchedSignatureRef.current === signature) return;
+    prefetchedSignatureRef.current = signature;
+
+    const shouldPrefetch = (key: QueryKey) => {
+      const state = queryClient.getQueryState(key);
+      return (
+        state?.fetchStatus !== 'fetching' &&
+        (!state ||
+          state.dataUpdatedAt <= SNAPSHOT_STALE_UPDATED_AT ||
+          Date.now() - state.dataUpdatedAt >= QUERY_STALE_TIME.FEED)
+      );
+    };
+
+    if (defaultTabKey === 'hot' || defaultTabKey === 'tab:hot') {
+      if (shouldPrefetch(hotApiOptions.queryKey)) {
+        void queryClient.prefetchQuery(hotApiOptions);
+      }
+      const hw = hotWebOptions(webUsername);
+      if (shouldPrefetch(hw.queryKey)) {
+        void queryClient.prefetchQuery(hw);
+      }
+      return;
+    }
+
+    if (!((defaultTabKey === 'tab:members' || defaultTabKey === 'tab:nodes') && !webUsername)) {
+      const opts = feedOptions(defaultTabKey, { hasToken, accountKey }, webUsername);
+      if (shouldPrefetch(opts.queryKey)) {
+        void queryClient.prefetchInfiniteQuery({ ...opts, pages: 1 });
+      }
+    }
+
+    if (showHotTopics && shouldPrefetch(hotApiOptions.queryKey)) {
+      void queryClient.prefetchQuery(hotApiOptions);
+    }
+  }, [
+    accountKey,
+    defaultTabKey,
+    hasToken,
+    isHydrated,
+    isTabsLoaded,
+    queryClient,
+    showHotTopics,
+    webUsername,
+  ]);
 
   useEffect(() => {
     if (!isHydrated || !isTabsLoaded) return;

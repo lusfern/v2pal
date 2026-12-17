@@ -29,6 +29,7 @@ import {
 import { parseStoredWebSession, resolveWebSessionAccountKey } from '@/store/sessionStorage';
 import {
   getPrefItem,
+  getPrefItems,
   getScopedPrefItem,
   getSecureItem,
   setPrefItem,
@@ -226,12 +227,16 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     let active = true;
     (async () => {
       try {
-        const [rawMod, rawEula, rawProfiles] = await Promise.all([
-          getPrefItem(STORAGE_KEYS.MODERATION),
-          getPrefItem(STORAGE_KEYS.EULA_ACCEPTED),
-          getPrefItem(STORAGE_KEYS.BLOCKED_MEMBER_PROFILES),
+        const prefs = await getPrefItems([
+          STORAGE_KEYS.MODERATION,
+          STORAGE_KEYS.EULA_ACCEPTED,
+          STORAGE_KEYS.BLOCKED_MEMBER_PROFILES,
         ]);
         if (!active) return;
+
+        const rawMod = prefs.get(STORAGE_KEYS.MODERATION) ?? null;
+        const rawEula = prefs.get(STORAGE_KEYS.EULA_ACCEPTED) ?? null;
+        const rawProfiles = prefs.get(STORAGE_KEYS.BLOCKED_MEMBER_PROFILES) ?? null;
 
         const parsedMod = rawMod ? sanitizeState(JSON.parse(rawMod)) : EMPTY_STATE;
         const parsedProfiles = rawProfiles ? sanitizeMemberProfiles(JSON.parse(rawProfiles)) : {};

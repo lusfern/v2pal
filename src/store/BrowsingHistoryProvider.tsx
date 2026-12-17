@@ -39,6 +39,7 @@ type BrowsingHistoryActionsContextValue = Pick<
 
 const LEGACY_SCOPED_PREFIX = `${STORAGE_KEYS.BROWSING_HISTORY}::`;
 const LEGACY_MIGRATED_KEY = 'v2pal_meta_browsing_history_legacy_migrated_v1';
+const COLD_START_HYDRATE_DEFER_MS = 350;
 
 function parseRawHistory(raw: string | null): unknown[] {
   if (!raw) return [];
@@ -245,24 +246,36 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   const cloudRevision = useCloudRevision('history');
   useEffect(() => {
     let active = true;
-    void loadBrowsingHistorySnapshot(cloudRevision)
-      .then(({ items: loadedItems, replaceDirect }) => {
-        if (!active) return;
-        const applied = coordinator.applyLoadedSnapshot(loadedItems, replaceDirect);
-        setItems(applied.items);
-      })
-      .catch(() => {
-        if (active) {
-          setItems((prev) => prev);
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoaded(true);
-        }
-      });
+    const runHydrate = () => {
+      void loadBrowsingHistorySnapshot(cloudRevision)
+        .then(({ items: loadedItems, replaceDirect }) => {
+          if (!active) return;
+          const applied = coordinator.applyLoadedSnapshot(loadedItems, replaceDirect);
+          setItems(applied.items);
+        })
+        .catch(() => {
+          if (active) {
+            setItems((prev) => prev);
+          }
+        })
+        .finally(() => {
+          if (active) {
+            setIsLoaded(true);
+          }
+        });
+    };
+
+    if (cloudRevision > 0) {
+      runHydrate();
+      return () => {
+        active = false;
+      };
+    }
+
+    const timer = setTimeout(runHydrate, COLD_START_HYDRATE_DEFER_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [cloudRevision, coordinator]);
 

@@ -16,7 +16,7 @@ import {
   parseQuietMinutes,
   type QuietHoursSettings,
 } from '@/services/quietHours';
-import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { getPrefItems, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export const V2EX_NOTIFICATION_TASK = 'V2EX_BACKGROUND_NOTIFICATIONS_TASK';
 
@@ -65,6 +65,8 @@ const tokenUnreadListeners = new Set<TokenUnreadListener>();
 export const unseenTokenNotificationIds = new Set<number>();
 
 let preferenceMutationQueue: Promise<void> = Promise.resolve();
+let inFlightPreferencesRead: Promise<NotificationPreferences> | null = null;
+let preferencesWriteEpoch = 0;
 
 export function getCachedNotificationPreferences(): NotificationPreferences | null {
   return cachedPreferences;
@@ -80,6 +82,8 @@ export function enqueuePreferenceMutation<T>(task: () => Promise<T>): Promise<T>
 }
 
 export function notifyPreferenceListeners(prefs: NotificationPreferences): void {
+  preferencesWriteEpoch += 1;
+  inFlightPreferencesRead = null;
   cachedPreferences = prefs;
   for (const listener of preferenceListeners) {
     listener(prefs);
@@ -178,6 +182,8 @@ export async function syncAppBadgeCount(count: number): Promise<void> {
 export async function persistNotificationPreferences(
   prefs: NotificationPreferences,
 ): Promise<void> {
+  preferencesWriteEpoch += 1;
+  inFlightPreferencesRead = null;
   await Promise.all([
     setPrefItem(STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED, prefs.checkin ? '1' : '0'),
     setPrefItem(STORAGE_KEYS.NOTIFY_REPLY_ENABLED, prefs.reply ? '1' : '0'),
@@ -191,34 +197,58 @@ export async function persistNotificationPreferences(
 }
 
 export async function getNotificationPreferences(): Promise<NotificationPreferences> {
-  const [checkinRaw, replyRaw, collectRaw, hotTopicsRaw, legacyRaw] = await Promise.all([
-    getPrefItem(STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED),
-    getPrefItem(STORAGE_KEYS.NOTIFY_REPLY_ENABLED),
-    getPrefItem(STORAGE_KEYS.NOTIFY_COLLECT_ENABLED),
-    getPrefItem(STORAGE_KEYS.NOTIFY_HOT_TOPICS_ENABLED),
-    getPrefItem(STORAGE_KEYS.BG_NOTIFICATIONS_ENABLED),
-  ]);
+  if (inFlightPreferencesRead) {
+    return inFlightPreferencesRead;
+  }
 
-  const hasGranularConfig =
-    checkinRaw !== null || replyRaw !== null || collectRaw !== null || hotTopicsRaw !== null;
-  const legacyEnabled = legacyRaw === '1';
+  const readEpoch = preferencesWriteEpoch;
+  let task!: Promise<NotificationPreferences>;
+  task = (async () => {
+    try {
+      const values = await getPrefItems([
+        STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED,
+        STORAGE_KEYS.NOTIFY_REPLY_ENABLED,
+        STORAGE_KEYS.NOTIFY_COLLECT_ENABLED,
+        STORAGE_KEYS.NOTIFY_HOT_TOPICS_ENABLED,
+        STORAGE_KEYS.BG_NOTIFICATIONS_ENABLED,
+      ]);
+      const checkinRaw = values.get(STORAGE_KEYS.NOTIFY_CHECKIN_ENABLED) ?? null;
+      const replyRaw = values.get(STORAGE_KEYS.NOTIFY_REPLY_ENABLED) ?? null;
+      const collectRaw = values.get(STORAGE_KEYS.NOTIFY_COLLECT_ENABLED) ?? null;
+      const hotTopicsRaw = values.get(STORAGE_KEYS.NOTIFY_HOT_TOPICS_ENABLED) ?? null;
+      const legacyRaw = values.get(STORAGE_KEYS.BG_NOTIFICATIONS_ENABLED) ?? null;
 
-  const prefs: NotificationPreferences = hasGranularConfig
-    ? {
-        checkin: checkinRaw === '1',
-        reply: replyRaw === '1',
-        collect: collectRaw === '1',
-        hotTopics: hotTopicsRaw === '1',
+      const hasGranularConfig =
+        checkinRaw !== null || replyRaw !== null || collectRaw !== null || hotTopicsRaw !== null;
+      const legacyEnabled = legacyRaw === '1';
+
+      const prefs: NotificationPreferences = hasGranularConfig
+        ? {
+            checkin: checkinRaw === '1',
+            reply: replyRaw === '1',
+            collect: collectRaw === '1',
+            hotTopics: hotTopicsRaw === '1',
+          }
+        : {
+            checkin: legacyEnabled,
+            reply: legacyEnabled,
+            collect: legacyEnabled,
+            hotTopics: false,
+          };
+
+      if (preferencesWriteEpoch === readEpoch) {
+        cachedPreferences = prefs;
       }
-    : {
-        checkin: legacyEnabled,
-        reply: legacyEnabled,
-        collect: legacyEnabled,
-        hotTopics: false,
-      };
+      return prefs;
+    } finally {
+      if (inFlightPreferencesRead === task) {
+        inFlightPreferencesRead = null;
+      }
+    }
+  })();
 
-  cachedPreferences = prefs;
-  return prefs;
+  inFlightPreferencesRead = task;
+  return task;
 }
 
 function notifyQuietHoursListeners(settings: QuietHoursSettings): void {
@@ -229,15 +259,20 @@ function notifyQuietHoursListeners(settings: QuietHoursSettings): void {
 }
 
 export async function getQuietHoursSettings(): Promise<QuietHoursSettings> {
-  const [quietRaw, startRaw, endRaw, legacyQuietRaw, legacyStartRaw, legacyEndRaw] =
-    await Promise.all([
-      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_ENABLED),
-      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_START_MINUTES),
-      getPrefItem(STORAGE_KEYS.NOTIFY_QUIET_HOURS_END_MINUTES),
-      getPrefItem(LEGACY_QUIET_HOURS_ENABLED_KEY),
-      getPrefItem(LEGACY_QUIET_HOURS_START_KEY),
-      getPrefItem(LEGACY_QUIET_HOURS_END_KEY),
-    ]);
+  const values = await getPrefItems([
+    STORAGE_KEYS.NOTIFY_QUIET_HOURS_ENABLED,
+    STORAGE_KEYS.NOTIFY_QUIET_HOURS_START_MINUTES,
+    STORAGE_KEYS.NOTIFY_QUIET_HOURS_END_MINUTES,
+    LEGACY_QUIET_HOURS_ENABLED_KEY,
+    LEGACY_QUIET_HOURS_START_KEY,
+    LEGACY_QUIET_HOURS_END_KEY,
+  ]);
+  const quietRaw = values.get(STORAGE_KEYS.NOTIFY_QUIET_HOURS_ENABLED) ?? null;
+  const startRaw = values.get(STORAGE_KEYS.NOTIFY_QUIET_HOURS_START_MINUTES) ?? null;
+  const endRaw = values.get(STORAGE_KEYS.NOTIFY_QUIET_HOURS_END_MINUTES) ?? null;
+  const legacyQuietRaw = values.get(LEGACY_QUIET_HOURS_ENABLED_KEY) ?? null;
+  const legacyStartRaw = values.get(LEGACY_QUIET_HOURS_START_KEY) ?? null;
+  const legacyEndRaw = values.get(LEGACY_QUIET_HOURS_END_KEY) ?? null;
 
   const effectiveQuietRaw = quietRaw ?? legacyQuietRaw;
   const effectiveStartRaw = startRaw ?? legacyStartRaw;

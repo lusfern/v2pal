@@ -48,6 +48,7 @@ const notifyState = {
 
 const dailyWidgetCalls = [];
 const hotWidgetBgCalls = [];
+const prefBatchCalls = { count: 0 };
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -144,7 +145,10 @@ const hooks = registerHooks({
       };
     }
     if (name === 'expo-network') {
-      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('export {};') };
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent('export {};'),
+      };
     }
     if (name === 'expo-router') {
       return {
@@ -185,7 +189,13 @@ const hooks = registerHooks({
           `),
       };
     }
-    if (name === '@/api' || name === '@/api/client' || name === '@/api/v1' || name === '@/api/v2' || name === '@/api/web') {
+    if (
+      name === '@/api' ||
+      name === '@/api/client' ||
+      name === '@/api/v1' ||
+      name === '@/api/v2' ||
+      name === '@/api/web'
+    ) {
       return {
         shortCircuit: true,
         url:
@@ -243,7 +253,9 @@ const hooks = registerHooks({
         shortCircuit: true,
         url:
           'data:text/javascript,' +
-          encodeURIComponent('export function useAuth() { return { isHydrated: true, hasWebSession: false, webSession: null, accountKey: "guest" }; }'),
+          encodeURIComponent(
+            'export function useAuth() { return { isHydrated: true, hasWebSession: false, webSession: null, accountKey: "guest" }; }',
+          ),
       };
     }
     if (name === '@/store/ModerationProvider') {
@@ -251,7 +263,9 @@ const hooks = registerHooks({
         shortCircuit: true,
         url:
           'data:text/javascript,' +
-          encodeURIComponent('export async function loadModerationSnapshot() { return globalThis.__AN_MOD__; }'),
+          encodeURIComponent(
+            'export async function loadModerationSnapshot() { return globalThis.__AN_MOD__; }',
+          ),
       };
     }
     if (name === '@/store/storage') {
@@ -280,6 +294,14 @@ const hooks = registerHooks({
               HOT_TOPICS_LAST_NOTIFIED_AT: 'v2ex_hot_topics_last_notified_at',
             };
             export async function getPrefItem(k) { return globalThis.__AN_PREF__.get(k) ?? null; }
+            export async function getPrefItems(keys) {
+              globalThis.__AN_PREF_BATCH_CALLS__.count += 1;
+              const map = new Map();
+              for (const k of keys) {
+                map.set(k, globalThis.__AN_PREF__.get(k) ?? null);
+              }
+              return map;
+            }
             export async function setPrefItem(k, v) { globalThis.__AN_PREF__.set(k, v); }
             export async function deletePrefItem(k) { globalThis.__AN_PREF__.delete(k); }
             export async function getSecureItem(k) { return globalThis.__AN_SECURE__.get(k) ?? null; }
@@ -295,13 +317,21 @@ const hooks = registerHooks({
     if (name === '@/theme/ThemeProvider') {
       return {
         shortCircuit: true,
-        url: 'data:text/javascript,' + encodeURIComponent("export function useAppTheme() { return { colors: { success: '#0a0' } }; }"),
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            "export function useAppTheme() { return { colors: { success: '#0a0' } }; }",
+          ),
       };
     }
     if (name === '@/utils/toast') {
       return {
         shortCircuit: true,
-        url: 'data:text/javascript,' + encodeURIComponent('export function toastError() {} export function toastInfo() {} export function toastSuccess() {}'),
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            'export function toastError() {} export function toastInfo() {} export function toastSuccess() {}',
+          ),
       };
     }
     if (name === '@/utils/homeRefreshEvent') {
@@ -315,7 +345,9 @@ const hooks = registerHooks({
         shortCircuit: true,
         url:
           'data:text/javascript,' +
-          encodeURIComponent('export function syncDailyCheckinWidget(p) { globalThis.__AN_DAILY_WIDGET__.push(p); }'),
+          encodeURIComponent(
+            'export function syncDailyCheckinWidget(p) { globalThis.__AN_DAILY_WIDGET__.push(p); }',
+          ),
       };
     }
     if (name === '@/widgets/syncHotTopicsWidget') {
@@ -354,6 +386,7 @@ globalThis.__AN_BG__ = bgTaskState;
 globalThis.__AN_NOTIFY__ = notifyState;
 globalThis.__AN_DAILY_WIDGET__ = dailyWidgetCalls;
 globalThis.__AN_HOT_WIDGET__ = hotWidgetBgCalls;
+globalThis.__AN_PREF_BATCH_CALLS__ = prefBatchCalls;
 
 const {
   V2EX_AUTO_CHECKIN_TASK,
@@ -402,6 +435,7 @@ const {
   getTokenUnreadCount,
   hasAnyNotificationEnabled,
   hasBackgroundPollingEnabled,
+  persistNotificationPreferences,
   setQuietHoursSettings,
   syncAppBadgeCount,
   useNotificationPreferences,
@@ -450,6 +484,7 @@ beforeEach(async (t) => {
   notifyState.throwOnBadge = false;
   dailyWidgetCalls.length = 0;
   hotWidgetBgCalls.length = 0;
+  prefBatchCalls.count = 0;
   resetAutoCheckinSessionState();
   setInFlightCheckin(null);
   clearTokenUnreadCount();
@@ -507,7 +542,10 @@ test('runBackgroundAutoCheckin handles disabled, logged_out, persisted UTC dedup
   assert.equal(dailyWidgetCalls[dailyWidgetCalls.length - 1]?.status, 'logged_out');
 
   // Logged-in web session, already completed in persisted storage today -> 0 network calls
-  secureStore.set('v2ex_web_session', JSON.stringify({ username: 'Alice', avatar: 'https://a.png' }));
+  secureStore.set(
+    'v2ex_web_session',
+    JSON.stringify({ username: 'Alice', avatar: 'https://a.png' }),
+  );
   prefStore.set('v2ex_auto_checkin_last_utc_date::user:alice', utcDayStr());
   assert.equal(await runBackgroundAutoCheckin(), false);
   assert.equal(apiState.checkinCalls, 0);
@@ -621,7 +659,14 @@ test('checkV2Notifications seeds baseline, filters moderation, tracks token unre
   prefStore.set('v2ex_notify_quiet_hours_enabled', '0');
 
   apiState.v2Notifications = [
-    { id: 100, kind: 'reply', actorUsername: 'alice', topicId: 10, topicTitle: 'T1', payload: 'hi' },
+    {
+      id: 100,
+      kind: 'reply',
+      actorUsername: 'alice',
+      topicId: 10,
+      topicTitle: 'T1',
+      payload: 'hi',
+    },
   ];
 
   // First call records baseline ID 100 without pushing
@@ -696,8 +741,20 @@ test('checkAndNotifyNewMessages covers web, disabled, missing creds, token, and 
 });
 
 test('recordSeenHotTopics and checkAndNotifyNewHotTopics cover guards, baseline, absorb, notify, and dedupe', async () => {
-  const hot1 = { id: 201, title: 'Hot One', replies: 30, member: { username: 'bob' }, node: { name: 'qna', title: '问与答' } };
-  const hot2 = { id: 202, title: 'Hot Two', replies: 50, member: { username: 'carol' }, node: { name: 'share', title: '分享' } };
+  const hot1 = {
+    id: 201,
+    title: 'Hot One',
+    replies: 30,
+    member: { username: 'bob' },
+    node: { name: 'qna', title: '问与答' },
+  };
+  const hot2 = {
+    id: 202,
+    title: 'Hot Two',
+    replies: 50,
+    member: { username: 'carol' },
+    node: { name: 'share', title: '分享' },
+  };
 
   // recordSeenHotTopics guards
   platformState.OS = 'web';
@@ -746,27 +803,33 @@ test('recordSeenHotTopics and checkAndNotifyNewHotTopics cover guards, baseline,
   // Foreground absorb (ignoreAppState: true while active without ignoreRateLimits)
   appState.currentState = 'active';
   apiState.hotTopics = [hot1, hot2];
-  assert.deepEqual(
-    await checkAndNotifyNewHotTopics({ ignoreAppState: true }),
-    { hasNewItems: false, notified: false },
-  );
+  assert.deepEqual(await checkAndNotifyNewHotTopics({ ignoreAppState: true }), {
+    hasNewItems: false,
+    notified: false,
+  });
   assert.deepEqual(JSON.parse(prefStore.get('v2ex_hot_topics_seen_ids_v1')), [201, 202]);
 
   // no_new_topics
   appState.currentState = 'background';
-  assert.deepEqual(
-    await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }),
-    { hasNewItems: false, notified: false },
-  );
+  assert.deepEqual(await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }), {
+    hasNewItems: false,
+    notified: false,
+  });
 
   // notify when permission denied vs granted (on Android to also exercise ensureAndroidChannels)
-  const hot3 = { id: 203, title: 'Hot Three', replies: 99, member: { username: 'dave' }, node: { name: 'tech', title: '科技' } };
+  const hot3 = {
+    id: 203,
+    title: 'Hot Three',
+    replies: 99,
+    member: { username: 'dave' },
+    node: { name: 'tech', title: '科技' },
+  };
   apiState.hotTopics = [hot3];
   notifyState.permissionStatus = 'denied';
-  assert.deepEqual(
-    await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }),
-    { hasNewItems: true, notified: false },
-  );
+  assert.deepEqual(await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }), {
+    hasNewItems: true,
+    notified: false,
+  });
 
   platformState.OS = 'android';
   notifyState.permissionStatus = 'granted';
@@ -798,7 +861,12 @@ test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, prefer
   platformState.OS = 'ios';
   bgTaskState.registeredTasks.add(V2EX_NOTIFICATION_TASK);
   assert.equal(
-    await syncBackgroundNotificationTasks({ checkin: false, reply: false, collect: false, hotTopics: false }),
+    await syncBackgroundNotificationTasks({
+      checkin: false,
+      reply: false,
+      collect: false,
+      hotTopics: false,
+    }),
     false,
   );
   assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), false);
@@ -806,21 +874,36 @@ test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, prefer
 
   bgTaskState.available = false;
   assert.equal(
-    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    await syncBackgroundNotificationTasks({
+      checkin: false,
+      reply: true,
+      collect: false,
+      hotTopics: false,
+    }),
     false,
   );
   assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), false);
 
   bgTaskState.available = true;
   assert.equal(
-    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    await syncBackgroundNotificationTasks({
+      checkin: false,
+      reply: true,
+      collect: false,
+      hotTopics: false,
+    }),
     true,
   );
   assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), true);
 
   bgTaskState.getStatusError = new Error('bg fail');
   assert.equal(
-    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    await syncBackgroundNotificationTasks({
+      checkin: false,
+      reply: true,
+      collect: false,
+      hotTopics: false,
+    }),
     false,
   );
   bgTaskState.getStatusError = null;
@@ -861,7 +944,12 @@ test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, prefer
   notifyState.requestPermissionStatus = null;
   const onAll = await setAllNotificationPreferences(true);
   assert.equal(onAll.granted, true);
-  assert.deepEqual(onAll.preferences, { checkin: true, reply: true, collect: true, hotTopics: true });
+  assert.deepEqual(onAll.preferences, {
+    checkin: true,
+    reply: true,
+    collect: true,
+    hotTopics: true,
+  });
 
   // sendTestLocalNotification & sendTestHotTopicNotification
   platformState.OS = 'web';
@@ -877,7 +965,15 @@ test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, prefer
   await sendTestLocalNotification();
   assert.match(notifyState.scheduled[1].content.body, /当后台检测到 V2EX 新消息时/);
 
-  apiState.hotTopics = [{ id: 401, title: 'Sample Hot', replies: 10, created: 1700000000, node: { name: 'v2ex', title: 'V2EX' } }];
+  apiState.hotTopics = [
+    {
+      id: 401,
+      title: 'Sample Hot',
+      replies: 10,
+      created: 1700000000,
+      node: { name: 'v2ex', title: 'V2EX' },
+    },
+  ];
   await sendTestHotTopicNotification();
   assert.equal(notifyState.scheduled[2].content.data.route, '/topic/401');
 
@@ -900,10 +996,22 @@ test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, prefer
 });
 
 test('preferences helpers, hooks, and checkin core background task & utilities work', async () => {
-  assert.equal(hasAnyNotificationEnabled({ checkin: false, reply: false, collect: false, hotTopics: false }), false);
-  assert.equal(hasAnyNotificationEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }), true);
-  assert.equal(hasBackgroundPollingEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }), false);
-  assert.equal(hasBackgroundPollingEnabled({ checkin: false, reply: false, collect: true, hotTopics: false }), true);
+  assert.equal(
+    hasAnyNotificationEnabled({ checkin: false, reply: false, collect: false, hotTopics: false }),
+    false,
+  );
+  assert.equal(
+    hasAnyNotificationEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }),
+    true,
+  );
+  assert.equal(
+    hasBackgroundPollingEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }),
+    false,
+  );
+  assert.equal(
+    hasBackgroundPollingEnabled({ checkin: false, reply: false, collect: true, hotTopics: false }),
+    true,
+  );
   assert.equal(await getBackgroundNotificationsEnabled(), false);
   prefStore.set('v2ex_notify_collect_enabled', '1');
   assert.equal(await getBackgroundNotificationsEnabled(), true);
@@ -932,13 +1040,27 @@ test('preferences helpers, hooks, and checkin core background task & utilities w
   prefStore.set('v2ex_auto_checkin_enabled', '0');
   assert.equal(await getAutoCheckinEnabled(), false);
 
-  assert.equal(classifyCheckinError(new V2exApiError('unauth', 401, 'UNAUTHORIZED')), 'unauthorized');
+  assert.equal(
+    classifyCheckinError(new V2exApiError('unauth', 401, 'UNAUTHORIZED')),
+    'unauthorized',
+  );
   assert.equal(classifyCheckinError(new V2exApiError('cf', 403, 'API_ERROR')), 'cloudflare');
   assert.equal(classifyCheckinError(new Error('net')), 'transient');
   assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: true }), true);
   assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: false }), false);
-  assert.equal(buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 0 }), '今日登录奖励已领取');
-  assert.equal(buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 20, streakDays: 5 }), '已领取 20 铜币 · 已连续登录 5 天');
+  assert.equal(
+    buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 0 }),
+    '今日登录奖励已领取',
+  );
+  assert.equal(
+    buildCheckinSuccessMessage({
+      checkedIn: true,
+      alreadyCheckedIn: false,
+      amount: 20,
+      streakDays: 5,
+    }),
+    '已领取 20 铜币 · 已连续登录 5 天',
+  );
   assert.equal(getInFlightCheckin(), null);
   assert.equal(getInFlightBackgroundCheckin(), null);
 
@@ -970,4 +1092,30 @@ test('preferences helpers, hooks, and checkin core background task & utilities w
 
   apiState.checkinError = new Error('network error');
   assert.equal(await checkinTask(), 2); // Failed on transient error
+});
+
+test('getNotificationPreferences deduplicates concurrent in-flight reads and respects subsequent writes', async () => {
+  prefStore.set('v2ex_notify_reply_enabled', '1');
+  prefBatchCalls.count = 0;
+
+  const [p1, p2, p3] = await Promise.all([
+    getNotificationPreferences(),
+    getNotificationPreferences(),
+    getNotificationPreferences(),
+  ]);
+
+  assert.equal(prefBatchCalls.count, 1);
+  assert.deepEqual(p1, { checkin: false, reply: true, collect: false, hotTopics: false });
+  assert.deepEqual(p2, p1);
+  assert.deepEqual(p3, p1);
+
+  await persistNotificationPreferences({
+    checkin: true,
+    reply: true,
+    collect: false,
+    hotTopics: true,
+  });
+  const afterWrite = await getNotificationPreferences();
+  assert.equal(prefBatchCalls.count, 2);
+  assert.deepEqual(afterWrite, { checkin: true, reply: true, collect: false, hotTopics: true });
 });

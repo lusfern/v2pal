@@ -12,6 +12,7 @@ import { cloudEvents, useCloudRevision } from '@/store/cloudEvents';
 import { deleteSecureItem, getSecureItem, setSecureItem, STORAGE_KEYS } from '@/store/storage';
 
 const IMGUR_CLIENT_ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/;
+const COLD_START_HYDRATE_DEFER_MS = 450;
 
 /**
  * 默认 Imgur Client-ID 列表，通过环境变量注入（本地写在 .env.local，构建时在 EAS 环境变量配置），
@@ -78,7 +79,7 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const version = savedVersion.current;
-    (async () => {
+    const runHydrate = async () => {
       try {
         const saved = await getSecureItem(STORAGE_KEYS.IMGUR_CLIENT_ID);
         if (!active || version !== savedVersion.current) return;
@@ -88,9 +89,21 @@ export function ImgurProvider({ children }: { children: React.ReactNode }) {
           setIsLoaded(true);
         }
       }
-    })();
+    };
+
+    if (cloudRevision > 0) {
+      void runHydrate();
+      return () => {
+        active = false;
+      };
+    }
+
+    const timer = setTimeout(() => {
+      void runHydrate();
+    }, COLD_START_HYDRATE_DEFER_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [cloudRevision]);
 

@@ -107,17 +107,24 @@ const DEVICE_THEME_KEYS = [
 ] as const;
 
 /**
- * 批量读取设备级外观偏好；若尚未为当前 accountKey 完成迁移，则按需检查旧版按账号隔离的键并一次性迁移到设备级键。
+ * 批量读取设备级外观偏好（不依赖账号水合状态，首帧即可与 Keychain 并行启动）。
  */
-async function loadAllDevicePrefsWithLegacyMigration(
-  accountKey: string,
-): Promise<Map<string, string | null>> {
-  const migratedFlagKey = `${THEME_LEGACY_MIGRATED_PREFIX}::${accountKey}`;
-  const pairs = await AsyncStorage.multiGet([...DEVICE_THEME_KEYS, migratedFlagKey]);
-  const result = new Map<string, string | null>(pairs);
+async function loadDeviceThemePrefs(): Promise<Map<string, string | null>> {
+  const pairs = await AsyncStorage.multiGet([...DEVICE_THEME_KEYS]);
+  return new Map<string, string | null>(pairs);
+}
 
-  if (result.get(migratedFlagKey) === '1') {
-    return result;
+/**
+ * 若当前 accountKey 尚未完成旧版按账号隔离的外观键迁移，则在 Auth 水合后异步补偿迁移到设备级键。
+ * 若实际迁移了数据则返回刷新后的设备级偏好 Map；无需迁移或无旧数据时返回 null。
+ */
+async function migrateLegacyAccountThemePrefs(
+  accountKey: string,
+): Promise<Map<string, string | null> | null> {
+  const migratedFlagKey = `${THEME_LEGACY_MIGRATED_PREFIX}::${accountKey}`;
+  const migratedFlag = await AsyncStorage.getItem(migratedFlagKey);
+  if (migratedFlag === '1') {
+    return null;
   }
 
   const legacyKeyGroups = MIGRATABLE_THEME_KEYS.map((baseKey) => ({
@@ -147,7 +154,6 @@ async function loadAllDevicePrefsWithLegacyMigration(
       }
     }
     if (migratedValue !== null) {
-      result.set(baseKey, migratedValue);
       migrations.push(setPrefItem(baseKey, migratedValue));
     }
   }
@@ -167,7 +173,7 @@ async function loadAllDevicePrefsWithLegacyMigration(
     await AsyncStorage.setItem(migratedFlagKey, '1').catch(() => {});
   }
 
-  return result;
+  return migrations.length > 0 ? loadDeviceThemePrefs() : null;
 }
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
@@ -189,52 +195,55 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
 
+  const applyDeviceThemePrefs = useCallback((prefs: Map<string, string | null>) => {
+    const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
+    const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
+    const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
+    const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
+    const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
+    const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
+    const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
+    const savedExternalLink = prefs.get(STORAGE_KEYS.EXTERNAL_LINK_MODE) ?? null;
+
+    setThemeModeState(
+      savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'
+        ? savedTheme
+        : 'system',
+    );
+    setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
+    setShowHotTopicsState(savedShowHotTopics !== '0');
+    setFullWidthImagesState(savedFullWidthImages === '1');
+    setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
+    setFontSizeModeState(
+      savedFontSize === 'small' ||
+        savedFontSize === 'standard' ||
+        savedFontSize === 'large' ||
+        savedFontSize === 'xlarge'
+        ? savedFontSize
+        : 'standard',
+    );
+
+    if (savedAccent && isPresetAccentKey(savedAccent)) {
+      setAccentColorState(savedAccent);
+    } else if (savedAccent) {
+      setAccentColorState(normalizeHexColor(savedAccent) ?? 'v2ex');
+    } else {
+      setAccentColorState('v2ex');
+    }
+
+    const resolvedLinkMode: ExternalLinkMode =
+      savedExternalLink === 'external' ? 'external' : 'in_app';
+    setExternalLinkModeState(resolvedLinkMode);
+    setRuntimeExternalLinkMode(resolvedLinkMode);
+  }, []);
+
   useEffect(() => {
-    if (!isAuthHydrated || hydratedRevision.current === revision) return;
+    if (hydratedRevision.current === revision) return;
     let active = true;
-    void loadAllDevicePrefsWithLegacyMigration(accountKey)
+    void loadDeviceThemePrefs()
       .then((prefs) => {
         if (!active) return;
-
-        const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
-        const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
-        const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
-        const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
-        const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
-        const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
-        const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
-        const savedExternalLink = prefs.get(STORAGE_KEYS.EXTERNAL_LINK_MODE) ?? null;
-
-        setThemeModeState(
-          savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'
-            ? savedTheme
-            : 'system',
-        );
-        setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
-        setShowHotTopicsState(savedShowHotTopics !== '0');
-        setFullWidthImagesState(savedFullWidthImages === '1');
-        setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
-        setFontSizeModeState(
-          savedFontSize === 'small' ||
-            savedFontSize === 'standard' ||
-            savedFontSize === 'large' ||
-            savedFontSize === 'xlarge'
-            ? savedFontSize
-            : 'standard',
-        );
-
-        if (savedAccent && isPresetAccentKey(savedAccent)) {
-          setAccentColorState(savedAccent);
-        } else if (savedAccent) {
-          setAccentColorState(normalizeHexColor(savedAccent) ?? 'v2ex');
-        } else {
-          setAccentColorState('v2ex');
-        }
-
-        const resolvedLinkMode: ExternalLinkMode =
-          savedExternalLink === 'external' ? 'external' : 'in_app';
-        setExternalLinkModeState(resolvedLinkMode);
-        setRuntimeExternalLinkMode(resolvedLinkMode);
+        applyDeviceThemePrefs(prefs);
       })
       .catch(() => {
         // Hydrate with default theme values if storage read fails.
@@ -248,7 +257,23 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [accountKey, isAuthHydrated, revision]);
+  }, [applyDeviceThemePrefs, revision]);
+
+  useEffect(() => {
+    if (!isAuthHydrated || !isThemeHydrated) return;
+    let active = true;
+    void migrateLegacyAccountThemePrefs(accountKey)
+      .then((migratedPrefs) => {
+        if (!active || !migratedPrefs) return;
+        applyDeviceThemePrefs(migratedPrefs);
+      })
+      .catch(() => {
+        // Best-effort legacy migration; keep current device theme values on failure.
+      });
+    return () => {
+      active = false;
+    };
+  }, [accountKey, applyDeviceThemePrefs, isAuthHydrated, isThemeHydrated]);
 
   const setThemeMode = useCallback((mode: ThemeMode) => {
     setThemeModeState(mode);

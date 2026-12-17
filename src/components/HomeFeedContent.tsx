@@ -69,9 +69,9 @@ export function HomeFeedContent({
   const usesDuoRail = !isSplitPrimary && isDuo && verticalBarEdge !== null;
   const extendHotTopicsRight = !isSplitPrimary && isDuo && insets.right > 0;
   const rightSafeInset = extendHotTopicsRight ? insets.right : 0;
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, token, savedTokenAccounts, webSession } = useAuth();
   const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
-  const { data: member } = useCurrentMember();
+  const { data: member } = useCurrentMember({ deferOnColdStart: true });
   const navigation = useNavigation();
 
   const tabsSignature = useMemo(() => tabs.map((t) => t.key).join('|'), [tabs]);
@@ -139,7 +139,10 @@ export function HomeFeedContent({
   }, []);
 
   const useCenteredHeaderTitle = !isSplitPrimary && !usesDuoRail && Platform.OS === 'ios';
-  const memberAvatar = member?.avatar;
+  const cachedTokenAvatar = token
+    ? savedTokenAccounts.find((account) => account.token === token)?.avatar
+    : undefined;
+  const memberAvatar = member?.avatar ?? cachedTokenAvatar ?? webSession?.avatar;
 
   const homeHeaderRow = useMemo(
     () => (

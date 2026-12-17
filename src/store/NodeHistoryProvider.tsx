@@ -12,6 +12,8 @@ import {
 
 export type { NodeHistoryItem };
 
+const COLD_START_HYDRATE_DEFER_MS = 350;
+
 export interface NodeVisitInput {
   name: string;
   title?: string;
@@ -56,7 +58,7 @@ export function NodeHistoryProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => {
     let active = true;
-    (async () => {
+    const runHydrate = async () => {
       try {
         const raw = await getPrefItem(STORAGE_KEYS.RECENT_VISITED_NODES);
         const loadedItems = sanitizeNodeHistory(parseRawNodeHistory(raw));
@@ -82,10 +84,21 @@ export function NodeHistoryProvider({ children }: { children: React.ReactNode })
           setIsLoaded(true);
         }
       }
-    })();
+    };
 
+    if (cloudRevision > 0) {
+      void runHydrate();
+      return () => {
+        active = false;
+      };
+    }
+
+    const timer = setTimeout(() => {
+      void runHydrate();
+    }, COLD_START_HYDRATE_DEFER_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [cloudRevision]);
 

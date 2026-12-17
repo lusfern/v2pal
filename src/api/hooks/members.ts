@@ -18,12 +18,27 @@ export function useTokenInfo() {
   });
 }
 
-export function useCurrentMember() {
-  const { isAuthenticated } = useAuth();
+const MEMBER_COLD_START_DEFER_MS = 1_500;
+let memberColdStartReady = false;
+
+export function useCurrentMember(options?: { deferOnColdStart?: boolean }) {
+  const { isHydrated, isAuthenticated } = useAuth();
+  const shouldDefer = Boolean(options?.deferOnColdStart);
+  const [coldStartReady, setColdStartReady] = useState(() => !shouldDefer || memberColdStartReady);
+
+  useEffect(() => {
+    if (!shouldDefer || coldStartReady || !isHydrated || !isAuthenticated) return;
+    const timer = setTimeout(() => {
+      memberColdStartReady = true;
+      setColdStartReady(true);
+    }, MEMBER_COLD_START_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [coldStartReady, isAuthenticated, isHydrated, shouldDefer]);
+
   return useQuery({
     queryKey: v2exKeys.me(),
     queryFn: () => auth.me(),
-    enabled: isAuthenticated,
+    enabled: isAuthenticated && (!shouldDefer || coldStartReady),
     staleTime: QUERY_STALE_TIME.MEMBER,
   });
 }
@@ -82,7 +97,7 @@ export function useFavoriteNodes(enabled = true) {
   });
 }
 
-const BALANCE_COLD_START_DEFER_MS = 250;
+const BALANCE_COLD_START_DEFER_MS = 1_000;
 let balanceColdStartReady = false;
 
 export function useMyBalance(enabled = true) {

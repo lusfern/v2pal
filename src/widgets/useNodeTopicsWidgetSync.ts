@@ -26,6 +26,8 @@ import {
 const FOREGROUND_NODE_SYNC_LIMIT = 5;
 const NODE_QUERY_STALE_MS = 5 * 60 * 1000;
 const INITIAL_WIDGET_SYNC_DEFER_MS = 4_000;
+const FAVORITE_NODES_COLD_START_DEFER_MS = 3_500;
+let favoriteNodesColdStartReady = false;
 
 /**
  * 管理「节点主题」桌面小组件的动态节点选择项同步与前台自动刷新：
@@ -48,7 +50,18 @@ export function useNodeTopicsWidgetSync(): void {
   const [allNodes, setAllNodes] = useState<NodeSummary[] | undefined>(() =>
     queryClient.getQueryData<NodeSummary[]>(v2exKeys.allNodes()),
   );
-  const { data: favoriteNodes } = useFavoriteNodes(enabledPlatform);
+  const [favoriteNodesReady, setFavoriteNodesReady] = useState(() => favoriteNodesColdStartReady);
+
+  useEffect(() => {
+    if (!enabledPlatform || !isHydrated || favoriteNodesReady) return;
+    const timer = setTimeout(() => {
+      favoriteNodesColdStartReady = true;
+      setFavoriteNodesReady(true);
+    }, FAVORITE_NODES_COLD_START_DEFER_MS);
+    return () => clearTimeout(timer);
+  }, [enabledPlatform, favoriteNodesReady, isHydrated]);
+
+  const { data: favoriteNodes } = useFavoriteNodes(enabledPlatform && favoriteNodesReady);
 
   useEffect(() => {
     if (!enabledPlatform) return;

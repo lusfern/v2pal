@@ -40,9 +40,22 @@ const AUTH_MODE_BADGE = {
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors } = useAppTheme();
-  const { isAuthenticated, hasWebSession, webSessionExpired, webSession, authMode, accountKey } =
-    useAuth();
-  const { data: member } = useCurrentMember();
+  const {
+    isAuthenticated,
+    hasWebSession,
+    webSessionExpired,
+    webSession,
+    token,
+    savedTokenAccounts,
+    authMode,
+    accountKey,
+  } = useAuth();
+  const { data: member } = useCurrentMember({ deferOnColdStart: true });
+  const cachedTokenAccount = token
+    ? savedTokenAccounts.find((account) => account.token === token)
+    : undefined;
+  const displayAvatar = member?.avatar ?? cachedTokenAccount?.avatar ?? webSession?.avatar;
+  const displayUsername = member?.username ?? cachedTokenAccount?.username ?? webSession?.username;
   const { data: myBalance } = useMyBalance();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
   const { data: checkinStatus, refetch: refetchCheckinStatus } =
@@ -170,10 +183,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           return;
         }
         const streakDays = refreshed.data.streakDays ?? checkinStatus?.streakDays;
-        toastInfo(
-          '今日已签到',
-          streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取',
-        );
+        toastInfo('今日已签到', streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取');
         return;
       }
       if (refreshed.error instanceof V2exApiError && refreshed.error.code !== 'UNAUTHORIZED') {
@@ -232,9 +242,9 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               }}
               style={({ pressed }) => [styles.userHeaderRow, pressed && { opacity: 0.7 }]}
             >
-              {member?.avatar ? (
+              {displayAvatar ? (
                 <Image
-                  source={{ uri: member.avatar }}
+                  source={{ uri: displayAvatar }}
                   style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                   contentFit="cover"
                   transition={150}
@@ -257,7 +267,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                     style={[typography.navTitle, { color: colors.textPrimary, flexShrink: 1 }]}
                     numberOfLines={1}
                   >
-                    {member?.username ?? '已登录'}
+                    {displayUsername ?? '已登录'}
                   </Text>
                   {member?.isPro ? <ProBadge /> : null}
                   <View

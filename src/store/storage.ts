@@ -127,6 +127,25 @@ export async function getPrefItem(key: string): Promise<string | null> {
   }
 }
 
+/** Batch-read preference keys using AsyncStorage.multiGet with per-key fallback. */
+export async function getPrefItems(keys: readonly string[]): Promise<Map<string, string | null>> {
+  if (keys.length === 0) {
+    return new Map();
+  }
+  try {
+    if (typeof AsyncStorage?.multiGet === 'function') {
+      const pairs = await AsyncStorage.multiGet([...keys]);
+      return new Map(pairs);
+    }
+  } catch {
+    // Fall back to individual reads if multiGet fails
+  }
+  const entries = await Promise.all(
+    keys.map(async (key) => [key, await getPrefItem(key)] as const),
+  );
+  return new Map(entries);
+}
+
 export async function setPrefItem(
   key: string,
   value: string,
