@@ -1748,6 +1748,24 @@ export function TopicDetailContent({
     </>
   ) : null;
 
+  const getReplyItemType = useCallback(
+    (item: Reply) => {
+      const stylePrefix =
+        pageThreadStyle === 'tree' || pageThreadStyle === 'lines' || pageThreadStyle === 'nested'
+          ? pageThreadStyle
+          : 'flat';
+      const hasMedia = Boolean(
+        item.content?.includes('![') ||
+          item.contentRendered?.includes('<img') ||
+          (item.content?.includes('http') && /\.(?:png|jpe?g|gif|webp|avif)/i.test(item.content)),
+      );
+      if (hasMedia) return `${stylePrefix}-media`;
+      if (quotedRepliesMap?.get(item.id)?.length) return `${stylePrefix}-quote`;
+      return `${stylePrefix}-text`;
+    },
+    [pageThreadStyle, quotedRepliesMap],
+  );
+
   const mainBody = (
     <>
       {isTopicModerated ? (
@@ -1779,6 +1797,7 @@ export function TopicDetailContent({
           data={displayReplies}
           extraData={listExtraData}
           keyExtractor={(item) => String(item.id)}
+          getItemType={getReplyItemType}
           estimatedItemSize={96}
           recycleItems
           contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}

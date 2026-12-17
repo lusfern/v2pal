@@ -43,6 +43,21 @@ const TOP_SCRIM_GRADIENT =
 const BOTTOM_SCRIM_GRADIENT =
   'linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.28) 65%, rgba(0, 0, 0, 0) 100%)';
 
+function safeScrollThumbsToIndex(
+  ref: React.RefObject<FlatList<string> | null>,
+  index: number,
+): void {
+  try {
+    ref.current?.scrollToIndex({
+      index,
+      animated: true,
+      viewPosition: 0.5,
+    });
+  } catch {
+    // ignore if list hasn't measured yet
+  }
+}
+
 interface GalleryThumbnailProps {
   uri: string;
   index: number;
@@ -146,15 +161,7 @@ export default function ImageViewerScreen() {
   useEffect(() => {
     if (!hasValidSession || uris.length <= 1) return;
     if (activeIndex < 0 || activeIndex >= uris.length) return;
-    try {
-      thumbsRef.current?.scrollToIndex({
-        index: activeIndex,
-        animated: true,
-        viewPosition: 0.5,
-      });
-    } catch {
-      // ignore if list hasn't measured yet
-    }
+    safeScrollThumbsToIndex(thumbsRef, activeIndex);
   }, [hasValidSession, activeIndex, uris.length]);
 
   const handleClose = useCallback(() => {
@@ -215,17 +222,15 @@ export default function ImageViewerScreen() {
     }
   }, [copyableUrl]);
 
-  const handleSaveActiveImage = useCallback(async () => {
+  const handleSaveActiveImage = useCallback(() => {
     if (!activeUri || savingRef.current) return;
     savingRef.current = true;
     setIsSaving(true);
     void Haptics.selectionAsync();
-    try {
-      await saveImageToGallery(activeUri);
-    } finally {
+    return saveImageToGallery(activeUri).finally(() => {
       savingRef.current = false;
       setIsSaving(false);
-    }
+    });
   }, [activeUri]);
 
   const hasCopyableUrl = Boolean(copyableUrl);

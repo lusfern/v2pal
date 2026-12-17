@@ -1,5 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  startTransition,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import type { TopicSummary } from '@/api';
 import { useCloudRevision } from '@/store/cloudEvents';
@@ -24,6 +34,7 @@ type BrowsingHistoryActionsContextValue = Pick<
 >;
 
 const MAX_HISTORY_ITEMS = 200;
+const PERSIST_DEBOUNCE_MS = 800;
 const LEGACY_SCOPED_PREFIX = `${STORAGE_KEYS.BROWSING_HISTORY}::`;
 const LEGACY_MIGRATED_KEY = 'v2pal_meta_browsing_history_legacy_migrated_v1';
 
@@ -171,113 +182,178 @@ function sanitizeHistory(raw: unknown): BrowsingHistoryItem[] {
   return valid;
 }
 
+async function loadBrowsingHistorySnapshot(
+  cloudRevision: number,
+): Promise<{ items: BrowsingHistoryItem[]; replaceDirect: boolean }> {
+  let primaryRaw: string | null;
+  let migratedFlag: string | null = null;
+  if (cloudRevision > 0) {
+    primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
+  } else {
+    const pairs = await AsyncStorage.multiGet([STORAGE_KEYS.BROWSING_HISTORY, LEGACY_MIGRATED_KEY]);
+    primaryRaw = pairs[0]?.[1] ?? null;
+    migratedFlag = pairs[1]?.[1] ?? null;
+  }
+  const primaryItems = sanitizeHistory(parseRawHistory(primaryRaw));
+
+  if (cloudRevision > 0) {
+    return { items: primaryItems, replaceDirect: true };
+  }
+
+  let loadedItems = primaryItems;
+  if (migratedFlag !== '1') {
+    let migrationScanOk = false;
+    let legacyKeys: string[] = [];
+    try {
+      const allKeys = await AsyncStorage.getAllKeys();
+      legacyKeys = allKeys.filter((key) => key.startsWith(LEGACY_SCOPED_PREFIX));
+      migrationScanOk = true;
+    } catch {
+      legacyKeys = [];
+    }
+
+    let legacyCleanupOk = true;
+    if (legacyKeys.length > 0) {
+      const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
+      const legacyLists = legacyPairs.map(([, value]) => sanitizeHistory(parseRawHistory(value)));
+      loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
+      await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
+      try {
+        await AsyncStorage.multiRemove(legacyKeys);
+      } catch {
+        legacyCleanupOk = false;
+      }
+    }
+
+    if (migrationScanOk && legacyCleanupOk) {
+      await AsyncStorage.setItem(LEGACY_MIGRATED_KEY, '1').catch(() => {});
+    }
+  }
+
+  return { items: loadedItems, replaceDirect: false };
+}
+
 export function BrowsingHistoryProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const pendingPersistRef = useRef<BrowsingHistoryItem[] | null>(null);
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearPendingPersist = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    pendingPersistRef.current = null;
+  }, []);
+
+  const flushPendingPersist = useCallback(() => {
+    if (persistTimerRef.current !== null) {
+      clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    const pending = pendingPersistRef.current;
+    if (!pending) return;
+    pendingPersistRef.current = null;
+    void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(pending));
+  }, []);
+
+  const scheduleDebouncedPersist = useCallback(
+    (nextItems: BrowsingHistoryItem[]) => {
+      pendingPersistRef.current = nextItems;
+      if (persistTimerRef.current !== null) {
+        clearTimeout(persistTimerRef.current);
+      }
+      persistTimerRef.current = setTimeout(() => {
+        persistTimerRef.current = null;
+        const pending = pendingPersistRef.current;
+        if (!pending) return;
+        pendingPersistRef.current = null;
+        void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(pending));
+      }, PERSIST_DEBOUNCE_MS);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState !== 'active') {
+        flushPendingPersist();
+      }
+    });
+    return () => {
+      subscription.remove();
+      flushPendingPersist();
+    };
+  }, [flushPendingPersist]);
 
   const cloudRevision = useCloudRevision('history');
   useEffect(() => {
     let active = true;
-    (async () => {
-      try {
-        let primaryRaw: string | null;
-        let migratedFlag: string | null = null;
-        if (cloudRevision > 0) {
-          primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
-        } else {
-          const pairs = await AsyncStorage.multiGet([
-            STORAGE_KEYS.BROWSING_HISTORY,
-            LEGACY_MIGRATED_KEY,
-          ]);
-          primaryRaw = pairs[0]?.[1] ?? null;
-          migratedFlag = pairs[1]?.[1] ?? null;
-        }
-        const primaryItems = sanitizeHistory(parseRawHistory(primaryRaw));
-
-        if (cloudRevision > 0) {
-          if (active) setItems(primaryItems);
+    void loadBrowsingHistorySnapshot(cloudRevision)
+      .then(({ items: loadedItems, replaceDirect }) => {
+        if (!active) return;
+        if (replaceDirect) {
+          setItems(loadedItems);
           return;
         }
-
-        let loadedItems = primaryItems;
-        if (migratedFlag !== '1') {
-          let migrationScanOk = false;
-          let legacyKeys: string[] = [];
-          try {
-            const allKeys = await AsyncStorage.getAllKeys();
-            legacyKeys = allKeys.filter((key) => key.startsWith(LEGACY_SCOPED_PREFIX));
-            migrationScanOk = true;
-          } catch {
-            legacyKeys = [];
-          }
-
-          let legacyCleanupOk = true;
-          if (legacyKeys.length > 0) {
-            const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
-            const legacyLists = legacyPairs.map(([, value]) =>
-              sanitizeHistory(parseRawHistory(value)),
-            );
-            loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
-            await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
-            try {
-              await AsyncStorage.multiRemove(legacyKeys);
-            } catch {
-              legacyCleanupOk = false;
-            }
-          }
-
-          if (migrationScanOk && legacyCleanupOk) {
-            await AsyncStorage.setItem(LEGACY_MIGRATED_KEY, '1').catch(() => {});
-          }
-        }
-
-        if (!active) return;
         setItems((prev) => {
           if (prev.length === 0) return loadedItems;
           const merged = mergeHistoryLists(prev, loadedItems);
           void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(merged));
           return merged;
         });
-      } catch {
+      })
+      .catch(() => {
         if (active) {
           setItems((prev) => prev);
         }
-      } finally {
+      })
+      .finally(() => {
         if (active) {
           setIsLoaded(true);
         }
-      }
-    })();
+      });
     return () => {
       active = false;
     };
   }, [cloudRevision]);
 
-  const recordTopicView = useCallback((topic: TopicSummary) => {
-    if (!topic || !topic.id || !topic.title?.trim()) return;
-    const nextItem = toHistoryItem(topic, Date.now());
-    setItems((prev) => {
-      const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
-        0,
-        MAX_HISTORY_ITEMS,
-      );
-      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next));
-      return next;
-    });
-  }, []);
+  const recordTopicView = useCallback(
+    (topic: TopicSummary) => {
+      if (!topic || !topic.id || !topic.title?.trim()) return;
+      const nextItem = toHistoryItem(topic, Date.now());
+      startTransition(() => {
+        setItems((prev) => {
+          const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
+            0,
+            MAX_HISTORY_ITEMS,
+          );
+          scheduleDebouncedPersist(next);
+          return next;
+        });
+      });
+    },
+    [scheduleDebouncedPersist],
+  );
 
-  const removeHistoryItem = useCallback((topicId: number) => {
-    setItems((prev) => {
-      const next = prev.filter((item) => item.id !== topicId);
-      void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next), topicId);
-      return next;
-    });
-  }, []);
+  const removeHistoryItem = useCallback(
+    (topicId: number) => {
+      clearPendingPersist();
+      setItems((prev) => {
+        const next = prev.filter((item) => item.id !== topicId);
+        void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next), topicId);
+        return next;
+      });
+    },
+    [clearPendingPersist],
+  );
 
   const clearHistory = useCallback(async () => {
+    clearPendingPersist();
     setItems([]);
     await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify([]));
-  }, []);
+  }, [clearPendingPersist]);
 
   const actionsValue = useMemo<BrowsingHistoryActionsContextValue>(
     () => ({

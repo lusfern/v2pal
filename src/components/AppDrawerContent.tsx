@@ -28,7 +28,7 @@ import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
-import { syncDailyCheckinWidget } from '@/widgets';
+import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
 const AUTH_MODE_BADGE = {
   hybrid: '网页 + Token',
@@ -36,6 +36,10 @@ const AUTH_MODE_BADGE = {
   web: '网页会话',
   guest: '游客模式',
 } as const;
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : '请稍后重试';
+}
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors } = useAppTheme();
@@ -64,7 +68,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   }, [isDrawerOpen, hasWebSession, webSessionExpired, refetchCheckinStatus]);
 
   useEffect(() => {
-    if (!hasWebSession || !checkinStatus) return;
+    if (!isDrawerOpen || !hasWebSession || !checkinStatus) return;
     syncDailyCheckinWidget({
       status: checkinStatus.checkedIn ? 'checked_in' : 'not_checked_in',
       streakDays: checkinStatus.streakDays,
@@ -73,6 +77,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       avatarUrl: member?.avatar ?? webSession?.avatar,
     });
   }, [
+    isDrawerOpen,
     hasWebSession,
     checkinStatus,
     myBalance,
@@ -87,44 +92,47 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   };
 
   const performCheckin = async () => {
+    let result;
     try {
-      const result = await checkinMutation.mutateAsync();
-      if (result.checkedIn) {
-        markDailyCheckinCompleted(accountKey, {
-          alreadyCheckedIn: result.alreadyCheckedIn,
-        });
-      }
-      syncDailyCheckinWidget({
-        status: result.checkedIn ? 'checked_in' : 'not_checked_in',
-        streakDays: result.streakDays,
-        amount: result.amount > 0 ? result.amount : undefined,
-        balance: result.balance ?? myBalance,
-        username: webSession?.username,
-        avatarUrl: member?.avatar ?? webSession?.avatar,
-      });
-      if (result.alreadyCheckedIn) {
-        toastInfo(
-          '今日已签到',
-          result.streakDays ? `已连续登录 ${result.streakDays} 天` : '今日登录奖励已领取',
-        );
-        return;
-      }
-
-      const parts: string[] = [];
-      if (result.amount > 0) {
-        parts.push(`已领取 ${result.amount} 铜币`);
-      }
-      if (result.streakDays) {
-        parts.push(`已连续登录 ${result.streakDays} 天`);
-      }
-      toastSuccess('签到成功', {
-        message: parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取',
-        iosIcon: 'checkmark.circle.fill',
-        iosIconColor: colors.success,
-      });
+      result = await checkinMutation.mutateAsync();
     } catch (err) {
-      toastError('签到失败', err instanceof Error ? err.message : '请稍后重试');
+      toastError('签到失败', getErrorMessage(err));
+      return;
     }
+
+    if (result.checkedIn) {
+      markDailyCheckinCompleted(accountKey, {
+        alreadyCheckedIn: result.alreadyCheckedIn,
+      });
+    }
+    syncDailyCheckinWidget({
+      status: result.checkedIn ? 'checked_in' : 'not_checked_in',
+      streakDays: result.streakDays,
+      amount: result.amount > 0 ? result.amount : undefined,
+      balance: result.balance ?? myBalance,
+      username: webSession?.username,
+      avatarUrl: member?.avatar ?? webSession?.avatar,
+    });
+    if (result.alreadyCheckedIn) {
+      toastInfo(
+        '今日已签到',
+        result.streakDays ? `已连续登录 ${result.streakDays} 天` : '今日登录奖励已领取',
+      );
+      return;
+    }
+
+    const parts: string[] = [];
+    if (result.amount > 0) {
+      parts.push(`已领取 ${result.amount} 铜币`);
+    }
+    if (result.streakDays) {
+      parts.push(`已连续登录 ${result.streakDays} 天`);
+    }
+    toastSuccess('签到成功', {
+      message: parts.length > 0 ? parts.join(' · ') : '今日登录奖励已领取',
+      iosIcon: 'checkmark.circle.fill',
+      iosIconColor: colors.success,
+    });
   };
 
   const showExpiredReloginAlert = () => {
@@ -156,53 +164,47 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
     if (webSessionExpired) {
       setIsRechecking(true);
-      try {
-        const refreshed = await refetchCheckinStatus();
-        if (refreshed.data) {
-          if (!refreshed.data.checkedIn) {
-            setIsRechecking(false);
-            await performCheckin();
-            return;
-          }
-          const streakDays = refreshed.data.streakDays ?? checkinStatus?.streakDays;
-          toastInfo(
-            '今日已签到',
-            streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取',
-          );
-          return;
-        }
-        if (refreshed.error instanceof V2exApiError && refreshed.error.code !== 'UNAUTHORIZED') {
-          toastError('签到失败', refreshed.error.message);
-          return;
-        }
-        if (refreshed.error && !(refreshed.error instanceof V2exApiError)) {
-          toastError(
-            '签到失败',
-            refreshed.error instanceof Error ? refreshed.error.message : '请稍后重试',
-          );
-          return;
-        }
-        showExpiredReloginAlert();
-      } finally {
+      const refreshed = await refetchCheckinStatus().finally(() => {
         setIsRechecking(false);
+      });
+      if (refreshed.data) {
+        if (!refreshed.data.checkedIn) {
+          await performCheckin();
+          return;
+        }
+        const streakDays = refreshed.data.streakDays ?? checkinStatus?.streakDays;
+        toastInfo(
+          '今日已签到',
+          streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取',
+        );
+        return;
       }
+      if (refreshed.error instanceof V2exApiError && refreshed.error.code !== 'UNAUTHORIZED') {
+        toastError('签到失败', refreshed.error.message);
+        return;
+      }
+      if (refreshed.error && !(refreshed.error instanceof V2exApiError)) {
+        toastError(
+          '签到失败',
+          refreshed.error instanceof Error ? refreshed.error.message : '请稍后重试',
+        );
+        return;
+      }
+      showExpiredReloginAlert();
       return;
     }
 
     if (isCheckedIn) {
       setIsRechecking(true);
-      try {
-        const refreshed = await refetchCheckinStatus();
-        if (refreshed.data && !refreshed.data.checkedIn) {
-          setIsRechecking(false);
-          await performCheckin();
-          return;
-        }
-        const streakDays = refreshed.data?.streakDays ?? checkinStatus?.streakDays;
-        toastInfo('今日已签到', streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取');
-      } finally {
+      const refreshed = await refetchCheckinStatus().finally(() => {
         setIsRechecking(false);
+      });
+      if (refreshed.data && !refreshed.data.checkedIn) {
+        await performCheckin();
+        return;
       }
+      const streakDays = refreshed.data?.streakDays ?? checkinStatus?.streakDays;
+      toastInfo('今日已签到', streakDays ? `已连续登录 ${streakDays} 天` : '今日登录奖励已领取');
       return;
     }
 

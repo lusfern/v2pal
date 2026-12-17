@@ -5,6 +5,8 @@ import {
   queryOptions,
   type InfiniteData,
   type QueryClient,
+  type QueryKey,
+  type QueryObserverResult,
 } from '@tanstack/react-query';
 
 import { nextReadPage, topics, type ReadPage } from '@/api/api';
@@ -89,6 +91,26 @@ export function hotWebOptions(webUsername?: string) {
     staleTime: QUERY_STALE_TIME.FEED,
     retry: false,
   });
+}
+
+export async function refreshFirstPage<T>(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  refetch: () => Promise<QueryObserverResult<InfiniteData<T>, Error>>,
+): Promise<QueryObserverResult<InfiniteData<T>, Error>> {
+  const prev = queryClient.getQueryData<InfiniteData<T>>(queryKey);
+  const hadExtraPages = Boolean(prev && prev.pages.length > 1);
+  if (hadExtraPages && prev) {
+    queryClient.setQueryData<InfiniteData<T>>(queryKey, {
+      pages: prev.pages.slice(0, 1),
+      pageParams: prev.pageParams.slice(0, 1),
+    });
+  }
+  const result = await refetch();
+  if (result.isError && hadExtraPages && prev) {
+    queryClient.setQueryData<InfiniteData<T>>(queryKey, prev);
+  }
+  return result;
 }
 
 export function feedOptions(

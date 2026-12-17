@@ -23,12 +23,11 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { toastSuccess } from '@/utils/toast';
 import {
-  DEFAULT_WIDGET_NODE_NAME,
-  DEFAULT_WIDGET_NODES,
   getNodeTopicsWidgetDefaultNode,
   markWidgetPriorityNode,
   syncNodeTopicsToWidget,
-} from '@/widgets';
+} from '@/widgets/syncNodeTopicsWidget';
+import { DEFAULT_WIDGET_NODE_NAME, DEFAULT_WIDGET_NODES } from '@/widgets/types';
 
 interface NodeOptionItem {
   name: string;

@@ -131,8 +131,8 @@ export function useImageLoadState(uri: string, externalAttempt = 0) {
           prev.uri === uri && prev.attempt === effectiveAttempt
             ? prev
             : buildInitialState(uri, effectiveAttempt, isFastPath);
-        if (current.status !== 'loading') return prev;
-        if (current.progress !== null && Math.abs(pct - current.progress) < 5) {
+        if (current.status !== 'loading' || !current.showIndicator) return prev;
+        if (current.progress !== null && Math.abs(pct - current.progress) < 10) {
           return prev;
         }
         return {
@@ -153,12 +153,23 @@ export function useImageLoadState(uri: string, externalAttempt = 0) {
     if (uri) {
       markImageLoaded(uri);
     }
-    setState({
-      uri,
-      attempt: effectiveAttempt,
-      status: 'loaded',
-      showIndicator: false,
-      progress: null,
+    setState((prev) => {
+      if (
+        prev.uri === uri &&
+        prev.attempt === effectiveAttempt &&
+        prev.status === 'loaded' &&
+        !prev.showIndicator &&
+        prev.progress === null
+      ) {
+        return prev;
+      }
+      return {
+        uri,
+        attempt: effectiveAttempt,
+        status: 'loaded',
+        showIndicator: false,
+        progress: null,
+      };
     });
   }, [clearDelayTimer, effectiveAttempt, requestKey, uri]);
 

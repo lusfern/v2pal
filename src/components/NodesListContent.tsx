@@ -3,7 +3,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -247,13 +247,24 @@ export function NodesListContent({
     refetch: refetchFavorites,
   } = useFavoriteNodes(hasWebSession);
 
+  const searchableAllNodes = useMemo(
+    () =>
+      allNodes.map((node) => ({
+        node,
+        nameLower: node.name.toLowerCase(),
+        titleLower: node.title.toLowerCase(),
+        parentLower: node.parentNodeName?.toLowerCase() ?? '',
+      })),
+    [allNodes],
+  );
+
   const allNodesByName = useMemo(() => {
     const map = new Map<string, NodeSummary>();
-    for (const node of allNodes) {
-      map.set(node.name.toLowerCase(), node);
+    for (const entry of searchableAllNodes) {
+      map.set(entry.nameLower, entry.node);
     }
     return map;
-  }, [allNodes]);
+  }, [searchableAllNodes]);
 
   const enrichedFavoriteNodes = useMemo<NodeSummary[]>(() => {
     if (!hasWebSession || favoriteNodes.length === 0) return [];
@@ -290,7 +301,8 @@ export function NodesListContent({
     });
   }, [nodeHistoryItems, allNodesByName]);
 
-  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const trimmedQuery = deferredSearchQuery.trim().toLowerCase();
 
   const handleSearchChange = useCallback((text: string) => {
     setSearchQuery(text);
@@ -310,12 +322,14 @@ export function NodesListContent({
 
   const displayedNodes = useMemo<NodeSummary[]>(() => {
     if (trimmedQuery.length > 0) {
-      const matchedFromAll = allNodes.filter(
-        (node) =>
-          node.title.toLowerCase().includes(trimmedQuery) ||
-          node.name.toLowerCase().includes(trimmedQuery),
-      );
-      const seen = new Set(matchedFromAll.map((n) => n.name.toLowerCase()));
+      const matchedFromAll: NodeSummary[] = [];
+      const seen = new Set<string>();
+      for (const entry of searchableAllNodes) {
+        if (entry.titleLower.includes(trimmedQuery) || entry.nameLower.includes(trimmedQuery)) {
+          matchedFromAll.push(entry.node);
+          seen.add(entry.nameLower);
+        }
+      }
       const extras: NodeSummary[] = [];
       for (const node of [...enrichedFavoriteNodes, ...enrichedHistoryNodes]) {
         const lower = node.name.toLowerCase();
@@ -341,12 +355,24 @@ export function NodesListContent({
     }
 
     const curatedSet = CATEGORY_NODE_NAMES[category];
-    return allNodes.filter(
-      (node) =>
-        curatedSet.has(node.name.toLowerCase()) ||
-        (node.parentNodeName && curatedSet.has(node.parentNodeName.toLowerCase())),
-    );
-  }, [allNodes, category, enrichedFavoriteNodes, enrichedHistoryNodes, trimmedQuery]);
+    const filtered: NodeSummary[] = [];
+    for (const entry of searchableAllNodes) {
+      if (
+        curatedSet.has(entry.nameLower) ||
+        (entry.parentLower.length > 0 && curatedSet.has(entry.parentLower))
+      ) {
+        filtered.push(entry.node);
+      }
+    }
+    return filtered;
+  }, [
+    allNodes,
+    category,
+    enrichedFavoriteNodes,
+    enrichedHistoryNodes,
+    searchableAllNodes,
+    trimmedQuery,
+  ]);
 
   const visibleNodes = useMemo(
     () => displayedNodes.slice(0, visibleCount),

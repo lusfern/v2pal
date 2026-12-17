@@ -42,6 +42,14 @@ let cachedAvatarRemoteUrl: string | null = null;
 let cachedAvatarLocalUri: string | null = null;
 let inFlightAvatarDownload: { url: string; promise: Promise<string | undefined> } | null = null;
 let latestSyncSeq = 0;
+let lastPushedSignature: string | null = null;
+
+function getUtcDateKey(now = new Date()): string {
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(now.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 function getExistingLocalAvatarUri(avatarUrl?: string, username?: string): string | undefined {
   const normalized = normalizeAvatarUrl(avatarUrl);
@@ -150,6 +158,18 @@ function pushWidgetState(input: SyncDailyCheckinWidgetInput, avatarUri?: string)
   const resolvedAvatarUri = input.status === 'logged_out' ? undefined : avatarUri;
   const resolvedBalance =
     input.status === 'logged_out' ? undefined : normalizeWidgetBalance(input.balance);
+  const signature = JSON.stringify({
+    day: getUtcDateKey(now),
+    status: input.status,
+    streakDays: input.streakDays ?? null,
+    amount: input.status === 'checked_in' ? (input.amount ?? null) : null,
+    balance: resolvedBalance ?? null,
+    avatarUri: resolvedAvatarUri ?? null,
+  });
+  if (signature === lastPushedSignature) {
+    return;
+  }
+
   const baseProps: DailyCheckinWidgetProps = {
     status: input.status,
     streakDays: input.streakDays,
@@ -172,10 +192,12 @@ function pushWidgetState(input: SyncDailyCheckinWidgetInput, avatarUri?: string)
         { date: now, props: baseProps },
         { date: getNextUtcMidnightDate(now), props: nextRolloverProps },
       ]);
+      lastPushedSignature = signature;
       return;
     }
 
     DailyCheckinWidget.updateSnapshot(baseProps);
+    lastPushedSignature = signature;
   } catch (error) {
     if (__DEV__) {
       console.warn('[DailyCheckinWidget] Failed to sync widget state:', error);

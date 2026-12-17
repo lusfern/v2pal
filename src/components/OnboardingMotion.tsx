@@ -8,13 +8,23 @@ import {
   Rect,
   vec,
 } from '@shopify/react-native-skia';
-import React, { useEffect, useState } from 'react';
-import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AppState,
+  type AppStateStatus,
+  Platform,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   interpolate,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
   withSequence,
@@ -56,6 +66,17 @@ const SECONDARY_RADIAL_CURVE = [1, 0.58, 0.24, 0.055, 0];
  * - 线性顶层微光 + 双层多段缓动径向光晕，切换主题色时平滑插值过渡。
  */
 export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; isDark: boolean }) {
+  const [isFocused, setIsFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => {
+        setIsFocused(false);
+      };
+    }, []),
+  );
+  const reducedMotion = useReducedMotion();
+  const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
   const { width: windowWidth } = useWindowDimensions();
   // iPad sheets can be much narrower than their parent window.
   const [sheetWidth, setSheetWidth] = useState<number>();
@@ -75,6 +96,19 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
   }, [width, widthSv]);
 
   useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      setIsAppActive(nextState === 'active');
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFocused || !isAppActive || reducedMotion) {
+      cancelAnimation(drift);
+      return;
+    }
     drift.value = withRepeat(
       withTiming(1, {
         duration: 6000,
@@ -83,7 +117,10 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
       -1,
       true,
     );
-  }, [drift]);
+    return () => {
+      cancelAnimation(drift);
+    };
+  }, [drift, isAppActive, isFocused, reducedMotion]);
 
   useEffect(() => {
     const nextRgb = parseHexRgb(brandColor);

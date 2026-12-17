@@ -40,7 +40,7 @@ import { openExternalUrl } from '@/utils/externalLink';
 import { formatDate } from '@/utils/format';
 import { formatBytes, getLastStorageBreakdown, inspectAppStorageAsync } from '@/utils/storageCache';
 import { toastError, toastSuccess } from '@/utils/toast';
-import { getNodeTopicsWidgetDefaultNode } from '@/widgets';
+import { getNodeTopicsWidgetDefaultNode } from '@/widgets/syncNodeTopicsWidget';
 
 const REPOSITORY_URL = 'https://github.com/lusfern/v2pal';
 const APP_STORE_REVIEW_URL = 'https://apps.apple.com/app/id6843578318?action=write-review';

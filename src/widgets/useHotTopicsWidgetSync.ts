@@ -1,11 +1,11 @@
 import { onlineManager, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { addUserInteractionListener } from 'expo-widgets';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { topics, v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
-import { useBrowsingHistory } from '@/store/BrowsingHistoryProvider';
+import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { getBuiltInImageServiceTemplate, useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 
@@ -27,6 +27,7 @@ import {
 
 /** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议与最新（同时更新首页与桌面小组件） */
 const HOT_FOREGROUND_REFRESH_MS = 5 * 60 * 1000;
+const HISTORY_WIDGET_SYNC_DEBOUNCE_MS = 800;
 
 function parseTabTarget(target: string): HotTopicsWidgetTab | null {
   if (target === 'tab_hot') return 'hot';
@@ -59,6 +60,19 @@ export function useHotTopicsWidgetSync(): void {
     isLoaded: imageServiceLoaded,
   } = useImageService();
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
+  const pendingHistoryRef = useRef<BrowsingHistoryItem[] | null>(null);
+  const historySyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushHistoryWidgetSync = useCallback(() => {
+    if (historySyncTimerRef.current !== null) {
+      clearTimeout(historySyncTimerRef.current);
+      historySyncTimerRef.current = null;
+    }
+    const pending = pendingHistoryRef.current;
+    if (!pending) return;
+    pendingHistoryRef.current = null;
+    syncHistoryTopicsToWidget(pending);
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
@@ -186,12 +200,28 @@ export function useHotTopicsWidgetSync(): void {
     queryClient,
   ]);
 
-  // Sync browsing history to widget whenever history or moderation filters load or change
+  // Sync browsing history to widget whenever history or moderation filters load or change (debounced)
   useEffect(() => {
     if (!historyLoaded || !moderationLoaded) {
       return;
     }
-    syncHistoryTopicsToWidget(historyItems);
+    pendingHistoryRef.current = historyItems;
+    if (historySyncTimerRef.current !== null) {
+      clearTimeout(historySyncTimerRef.current);
+    }
+    historySyncTimerRef.current = setTimeout(() => {
+      historySyncTimerRef.current = null;
+      const pending = pendingHistoryRef.current;
+      if (!pending) return;
+      pendingHistoryRef.current = null;
+      syncHistoryTopicsToWidget(pending);
+    }, HISTORY_WIDGET_SYNC_DEBOUNCE_MS);
+    return () => {
+      if (historySyncTimerRef.current !== null) {
+        clearTimeout(historySyncTimerRef.current);
+        historySyncTimerRef.current = null;
+      }
+    };
   }, [
     historyItems,
     historyLoaded,
@@ -201,6 +231,18 @@ export function useHotTopicsWidgetSync(): void {
     syncedIgnoredTopicIds,
     moderationLoaded,
   ]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState !== 'active') {
+        flushHistoryWidgetSync();
+      }
+    });
+    return () => {
+      subscription.remove();
+      flushHistoryWidgetSync();
+    };
+  }, [flushHistoryWidgetSync]);
 
   // Re-sync poster widget when image service settings load or change
   useEffect(() => {

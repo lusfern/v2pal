@@ -4,6 +4,7 @@ export * from '@/api/config';
 export * from '@/api/hooks';
 export * from '@/api/parsers';
 export * from '@/api/queryKeys';
+export { refreshFirstPage } from '@/api/readingQueries';
 export * from '@/api/types';
 export * from '@/api/v1';
 export * from '@/api/v2';

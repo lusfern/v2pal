@@ -97,42 +97,46 @@ export function usePullToRefresh({
       let succeeded = false;
       let nextFeedback: { message: string; tone: 'updated' | 'upToDate' } | null = null;
 
-      void (async () => {
-        try {
-          const result = await onRefreshRef.current();
+      void Promise.resolve()
+        .then(() => onRefreshRef.current())
+        .then((result) => {
           succeeded = didRefreshSucceed(result);
           if (succeeded && successMessage !== false) {
             const afterIds = extractRefreshItemIds(result);
             nextFeedback = buildRefreshFeedback(beforeIds, afterIds, successMessage);
           }
-        } catch {
+        })
+        .catch(() => {
           // Query hooks surface their own error states.
-        } finally {
+        })
+        .finally(() => {
           const remaining = minDurationMs - (Date.now() - startedAt);
-          if (remaining > 0 && mountedRef.current) {
-            await new Promise<void>((resolve) => {
-              timerRef.current = setTimeout(() => {
-                timerRef.current = null;
-                resolve();
-              }, remaining);
-            });
-          }
-          refreshingRef.current = false;
-          if (mountedRef.current) {
-            setRefreshing(false);
-            if (succeeded && successMessage !== false && nextFeedback) {
-              if (Platform.OS === 'ios') {
-                void Haptics.selectionAsync().catch(() => {});
+          const settleDelay =
+            remaining > 0 && mountedRef.current
+              ? new Promise<void>((resolve) => {
+                  timerRef.current = setTimeout(() => {
+                    timerRef.current = null;
+                    resolve();
+                  }, remaining);
+                })
+              : Promise.resolve();
+          return settleDelay.then(() => {
+            refreshingRef.current = false;
+            if (mountedRef.current) {
+              setRefreshing(false);
+              if (succeeded && successMessage !== false && nextFeedback) {
+                if (Platform.OS === 'ios') {
+                  void Haptics.selectionAsync().catch(() => {});
+                }
+                feedbackIdRef.current += 1;
+                setFeedback({
+                  id: feedbackIdRef.current,
+                  ...nextFeedback,
+                });
               }
-              feedbackIdRef.current += 1;
-              setFeedback({
-                id: feedbackIdRef.current,
-                ...nextFeedback,
-              });
             }
-          }
-        }
-      })();
+          });
+        });
     },
     [enabled, minDurationMs, successMessage],
   );

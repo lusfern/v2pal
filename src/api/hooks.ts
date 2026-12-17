@@ -26,6 +26,7 @@ import {
   feedOptions,
   hotApiOptions,
   hotWebOptions,
+  refreshFirstPage,
   replyOptions,
   topicOptions,
 } from '@/api/readingQueries';
@@ -84,20 +85,22 @@ export interface TopicsFeedQueryResult {
 }
 
 /** 仅获取今日热议官方 API v1（用于顶部轮播、搜索热帖与桌面小组件） */
-export function useHotTopicsApi(enabled = true) {
+export function useHotTopicsApi(enabled = true, subscribed = true) {
   const { isHydrated } = useAuth();
   return useQuery({
     ...hotApiOptions,
     enabled: isHydrated && enabled,
+    subscribed,
   });
 }
 
 /** 获取网页端「最热」标签页 HTML 列表（/?tab=hot） */
-export function useHotTopicsWeb(enabled = true) {
+export function useHotTopicsWeb(enabled = true, subscribed = true) {
   const { isHydrated, webSession } = useAuth();
   return useQuery({
     ...hotWebOptions(webSession?.username),
     enabled: isHydrated && enabled,
+    subscribed,
   });
 }
 
@@ -115,15 +118,26 @@ export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
 }
 
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
+  const queryClient = useQueryClient();
   const { hasToken, isHydrated, accountKey, webSession } = useAuth();
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
+  const standardFeedOpts = useMemo(
+    () => feedOptions(feedKey, { hasToken, accountKey }, webSession?.username),
+    [accountKey, feedKey, hasToken, webSession?.username],
+  );
   const standardFeed = useInfiniteQuery({
-    ...feedOptions(feedKey, { hasToken, accountKey }, webSession?.username),
+    ...standardFeedOpts,
     enabled: isHydrated && !isHotFeed,
+    subscribed: !isHotFeed,
   });
+  const { refetch: rawRefetchStandardFeed } = standardFeed;
+  const refetchStandardFeed = useCallback(
+    () => refreshFirstPage(queryClient, standardFeedOpts.queryKey, rawRefetchStandardFeed),
+    [queryClient, rawRefetchStandardFeed, standardFeedOpts.queryKey],
+  );
 
-  const hotApiQuery = useHotTopicsApi(isHotFeed);
-  const hotWebQuery = useHotTopicsWeb(isHotFeed);
+  const hotApiQuery = useHotTopicsApi(isHotFeed, isHotFeed);
+  const hotWebQuery = useHotTopicsWeb(isHotFeed, isHotFeed);
 
   const mergedHotData = useMemo<InfiniteData<PaginatedResult<TopicSummary>> | undefined>(() => {
     if (!isHotFeed) return undefined;
@@ -169,7 +183,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
       isFetchingNextPage: standardFeed.isFetchingNextPage,
       hasNextPage: Boolean(standardFeed.hasNextPage),
       error: standardFeed.error,
-      refetch: standardFeed.refetch,
+      refetch: refetchStandardFeed,
       fetchNextPage: standardFeed.fetchNextPage,
     };
   }
@@ -807,7 +821,10 @@ export function useCreateTopic() {
         );
       }
 
-      void queryClient.invalidateQueries({ queryKey: v2exKeys.feeds() });
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed('latest', hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTab('all') });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
     },
   });

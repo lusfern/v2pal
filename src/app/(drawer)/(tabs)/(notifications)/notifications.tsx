@@ -8,6 +8,7 @@ import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  refreshFirstPage,
   useDeleteNotification,
   useNotifications,
   v2exKeys,
@@ -17,7 +18,7 @@ import {
   type NotificationKind,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
-import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { HeaderToolbar, type ToolbarActionItem } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
@@ -35,6 +36,8 @@ import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type NotificationTabKey = 'reply' | 'collect' | 'thank';
+
+const NOTIFICATION_FOCUS_REFETCH_COOLDOWN_MS = 30_000;
 
 const NOTIFICATION_TABS: { key: NotificationTabKey; label: string }[] = [
   { key: 'reply', label: '回复与提及' },
@@ -57,8 +60,13 @@ export default function NotificationsScreen() {
   const { data, isLoading, isFetchingNextPage, hasNextPage, error, refetch, fetchNextPage } =
     useNotifications();
 
+  const handlePullRefresh = useCallback(
+    () => refreshFirstPage(queryClient, v2exKeys.notifications(), refetch),
+    [queryClient, refetch],
+  );
+
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
-    onRefresh: () => refetch(),
+    onRefresh: handlePullRefresh,
     getItemIds: () => extractQueryDataIds(data),
   });
 
@@ -68,7 +76,21 @@ export default function NotificationsScreen() {
       let active = true;
 
       void (async () => {
-        const result = await refetch();
+        const notificationsKey = v2exKeys.notifications();
+        const prevBalance = queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance());
+        const hasUnread = (prevBalance?.unreadNotifications ?? 0) > 0;
+        const queryState = queryClient.getQueryState(notificationsKey);
+        const isFresh =
+          queryState?.status === 'success' &&
+          Date.now() - queryState.dataUpdatedAt < NOTIFICATION_FOCUS_REFETCH_COOLDOWN_MS;
+
+        if (!hasUnread && isFresh) {
+          clearTokenUnreadCount();
+          await syncAppBadgeCount(0);
+          return;
+        }
+
+        const result = await refreshFirstPage(queryClient, notificationsKey, refetch);
         if (!active || result.isError || !result.data) return;
 
         clearTokenUnreadCount();
@@ -87,7 +109,6 @@ export default function NotificationsScreen() {
         if (!hasWebSession) return;
 
         // API v2 不会清除网页端未读提醒计数；若当前有未读且拉取走的不是网页端，顺带触发网页端已读
-        const prevBalance = queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance());
         if (result.data.pages[0]?.source !== 'web' && (prevBalance?.unreadNotifications ?? 0) > 0) {
           await web.notifications.list(1).catch(() => {
             // Best-effort server-side web unread clear
@@ -179,23 +200,23 @@ export default function NotificationsScreen() {
     [colors.brand, colors.textSecondary, colors.card, colors.divider],
   );
 
-  const toolbar = (
-    <HeaderToolbar
-      placement="right"
-      items={[
-        {
-          key: 'settings',
-          label: '设置',
-          sfIcon: 'gearshape',
-          androidIcon: 'settings-outline',
-          onPress: () => {
-            void Haptics.selectionAsync();
-            router.push('/settings');
-          },
+  const toolbarItems = useMemo<ToolbarActionItem[]>(
+    () => [
+      {
+        key: 'settings',
+        label: '设置',
+        sfIcon: 'gearshape',
+        androidIcon: 'settings-outline',
+        onPress: () => {
+          void Haptics.selectionAsync();
+          router.push('/settings');
         },
-      ]}
-    />
+      },
+    ],
+    [],
   );
+
+  const toolbar = <HeaderToolbar placement="right" items={toolbarItems} />;
 
   if (!isAuthenticated) {
     return (
@@ -219,6 +240,7 @@ export default function NotificationsScreen() {
       {toolbar}
 
       <Tabs.Container
+        lazy
         renderTabBar={renderTabBar}
         headerBackgroundColor={colors.card}
         headerContainerStyle={[styles.headerContainer, { backgroundColor: colors.card }]}

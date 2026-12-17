@@ -192,9 +192,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isAuthHydrated || hydratedRevision.current === revision) return;
     let active = true;
-    (async () => {
-      try {
-        const prefs = await loadAllDevicePrefsWithLegacyMigration(accountKey);
+    void loadAllDevicePrefsWithLegacyMigration(accountKey)
+      .then((prefs) => {
         if (!active) return;
 
         const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
@@ -236,13 +235,16 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
           savedExternalLink === 'external' ? 'external' : 'in_app';
         setExternalLinkModeState(resolvedLinkMode);
         setRuntimeExternalLinkMode(resolvedLinkMode);
-      } finally {
+      })
+      .catch(() => {
+        // Hydrate with default theme values if storage read fails.
+      })
+      .finally(() => {
         if (active) {
           hydratedRevision.current = revision;
           setIsThemeHydrated(true);
         }
-      }
-    })();
+      });
     return () => {
       active = false;
     };

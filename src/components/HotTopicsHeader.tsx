@@ -21,10 +21,12 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useHeaderScrollY } from 'react-native-collapsible-tab';
 import Animated, {
   Extrapolation,
   interpolate,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -391,10 +393,10 @@ function PaginationDot({
 }: PaginationDotProps) {
   const animatedStyle = useAnimatedStyle(() => {
     const distance = Math.abs(scrollX.value - targetOffset);
-    const width = interpolate(distance, [0, snapInterval], [16, 5], Extrapolation.CLAMP);
+    const scaleX = interpolate(distance, [0, snapInterval], [2, 0.833], Extrapolation.CLAMP);
     const opacity = interpolate(distance, [0, snapInterval], [1, 0.35], Extrapolation.CLAMP);
     return {
-      width,
+      transform: [{ scaleX }],
       opacity,
       backgroundColor: distance < snapInterval * 0.5 ? activeColor : inactiveColor,
     };
@@ -428,17 +430,35 @@ export function HotTopicsHeader({
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollX = useSharedValue(0);
   const lastReportedIndex = useSharedValue(0);
+  const headerScrollY = useHeaderScrollY();
 
   const activeIndexRef = useRef(0);
   const isFocusedRef = useRef(true);
   const isAppActiveRef = useRef(AppState.currentState === 'active');
+  const isHeaderVisibleRef = useRef(true);
   const isDraggingRef = useRef(false);
   const lastInteractionAtRef = useRef(0);
 
   const [isFocused, setIsFocused] = useState(true);
   const [isAppActive, setIsAppActive] = useState(AppState.currentState === 'active');
+  const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   const [isOnline, setIsOnline] = useState(() => onlineManager.isOnline());
   const [retrySignal, setRetrySignal] = useState(0);
+
+  const syncHeaderVisible = useCallback((visible: boolean) => {
+    isHeaderVisibleRef.current = visible;
+    setIsHeaderVisible(visible);
+  }, []);
+
+  useAnimatedReaction(
+    () => headerScrollY.value < HOT_HEADER_HEIGHT,
+    (visible, prev) => {
+      if (visible !== prev) {
+        runOnJS(syncHeaderVisible)(visible);
+      }
+    },
+    [headerScrollY, syncHeaderVisible],
+  );
 
   const lastEventRetryAtRef = useRef(0);
   const hasFocusedOnceRef = useRef(false);
@@ -562,11 +582,18 @@ export function HotTopicsHeader({
   }, [triggerImageRetry]);
 
   useEffect(() => {
-    if (snapOffsets.length <= 1 || !isFocused || !isAppActive) return;
+    if (snapOffsets.length <= 1 || !isFocused || !isAppActive || !isHeaderVisible) return;
     lastInteractionAtRef.current = Date.now();
 
     const timer = setInterval(() => {
-      if (!isFocusedRef.current || !isAppActiveRef.current || isDraggingRef.current) return;
+      if (
+        !isFocusedRef.current ||
+        !isAppActiveRef.current ||
+        !isHeaderVisibleRef.current ||
+        isDraggingRef.current
+      ) {
+        return;
+      }
       if (Date.now() - lastInteractionAtRef.current < AUTO_SCROLL_INTERVAL_MS) return;
 
       const currentIdx = Math.min(activeIndexRef.current, snapOffsets.length - 1);
@@ -589,7 +616,7 @@ export function HotTopicsHeader({
     return () => {
       clearInterval(timer);
     };
-  }, [snapOffsets, scrollRef, isFocused, isAppActive]);
+  }, [snapOffsets, scrollRef, isFocused, isAppActive, isHeaderVisible]);
 
   const scrollHandler = useAnimatedScrollHandler(
     {
@@ -1017,11 +1044,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
   },
   dot: {
+    width: 6,
     height: 5,
-    borderRadius: radius.pill,
+    borderRadius: 2.5,
   },
   skeletonPill: {
     width: 78,

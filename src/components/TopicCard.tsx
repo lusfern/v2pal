@@ -37,7 +37,12 @@ export function TopicCard({
   const { colors, viewMode, typography } = useAppTheme();
   const isCard = viewMode === 'card';
   const previewText = showPreview
-    ? (topic.content || stripHtml(topic.contentRendered)).replace(/\s+/g, ' ').trim()
+    ? (topic.content
+        ? topic.content.slice(0, 320)
+        : stripHtml(topic.contentRendered).slice(0, 320)
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
     : '';
 
   return (

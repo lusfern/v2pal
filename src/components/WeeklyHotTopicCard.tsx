@@ -33,7 +33,7 @@ export function WeeklyHotTopicCard({
   const { colors, typography } = useAppTheme();
   const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
 
-  const previewText = topic.content ? topic.content.replace(/\s+/g, ' ').trim() : '';
+  const previewText = topic.content ? topic.content.slice(0, 320).replace(/\s+/g, ' ').trim() : '';
   const relativeTime = formatRelativeTime(topic.created);
   const shouldShowCover = Boolean(
     showThumbnail && topic.imageUrl && failedImageUri !== topic.imageUrl,

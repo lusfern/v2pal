@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import * as BackgroundTask from 'expo-background-task';
 import * as Linking from 'expo-linking';
 import * as Network from 'expo-network';
@@ -38,6 +38,7 @@ export const V2EX_AUTO_CHECKIN_TASK = 'V2EX_BACKGROUND_AUTO_CHECKIN_TASK';
 
 const RETRY_COOLDOWN_MS = 60 * 1000;
 const CLOUDFLARE_COOLDOWN_MS = 15 * 60 * 1000;
+const READ_ONLY_STATUS_SYNC_THROTTLE_MS = 12 * 60 * 1000;
 const FOREGROUND_RETRY_DELAYS_MS = [15_000, 60_000, 5 * 60_000] as const;
 const FOREGROUND_FALLBACK_RETRY_MS = 15 * 60 * 1000;
 /**
@@ -71,6 +72,8 @@ const cooldownUntilByAccount = new Map<string, number>();
 const retryCountByAccount = new Map<string, number>();
 /** 记录每个账号最近一次弹出「网页登录已失效」提示的 UTC 日期（每天至多提醒 1 次） */
 const lastAuthPromptUtcDayByAccount = new Map<string, string>();
+/** 记录关闭自动签到时最近一次只读同步 `/mission/daily` 的时间戳（ms） */
+const lastReadOnlySyncAtByAccount = new Map<string, number>();
 
 /**
  * V2EX 官方的每日登录奖励严格按 UTC 时区计算（UTC 00:00，即北京时间每日 08:00 后刷新）。
@@ -196,11 +199,13 @@ export function resetAutoCheckinSessionState(accountKey?: string): void {
     cooldownUntilByAccount.delete(accountKey);
     retryCountByAccount.delete(accountKey);
     lastAuthPromptUtcDayByAccount.delete(accountKey);
+    lastReadOnlySyncAtByAccount.delete(accountKey);
   } else {
     completedUtcDayByAccount.clear();
     cooldownUntilByAccount.clear();
     retryCountByAccount.clear();
     lastAuthPromptUtcDayByAccount.clear();
+    lastReadOnlySyncAtByAccount.clear();
   }
 }
 
@@ -519,6 +524,7 @@ export function useAutoCheckin(): void {
   );
 
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
+  const wasOnlineRef = useRef<boolean>(onlineManager.isOnline());
   const pendingWidgetCheckinRef = useRef(false);
   const scheduledTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tryAutoCheckinRef = useRef<
@@ -651,6 +657,10 @@ export function useAutoCheckin(): void {
         if (cooldownUntil && Date.now() < cooldownUntil) {
           return;
         }
+        const lastSyncAt = lastReadOnlySyncAtByAccount.get(targetAccount);
+        if (lastSyncAt && Date.now() - lastSyncAt < READ_ONLY_STATUS_SYNC_THROTTLE_MS) {
+          return;
+        }
       }
 
       if (inFlightStatusSync || inFlightCheckin || inFlightBackgroundCheckin) {
@@ -684,6 +694,7 @@ export function useAutoCheckin(): void {
             return;
           }
 
+          lastReadOnlySyncAtByAccount.set(targetAccount, Date.now());
           queryClient.setQueryData<DailyCheckinStatus | null>(v2exKeys.checkinStatus(), status);
 
           if (status.checkedIn) {
@@ -1083,7 +1094,10 @@ export function useAutoCheckin(): void {
     });
 
     const networkSub = Network.addNetworkStateListener((netState) => {
-      if (isNetworkOnline(netState) && AppState.currentState === 'active') {
+      const wasOnline = wasOnlineRef.current;
+      const nextOnline = isNetworkOnline(netState);
+      wasOnlineRef.current = nextOnline;
+      if (!wasOnline && nextOnline && AppState.currentState === 'active') {
         const currentAccount = latestRef.current.accountKey;
         if (currentAccount && currentAccount !== 'guest') {
           cooldownUntilByAccount.delete(currentAccount);

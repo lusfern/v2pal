@@ -3,15 +3,18 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  refreshFirstPage,
   useFavoriteNodes,
   useNodeActionState,
   useNodeDetail,
   useNodeTopics,
   useToggleFavoriteNode,
+  v2exKeys,
   type TopicSummary,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
@@ -32,7 +35,7 @@ import { spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { toastError, toastSuccess } from '@/utils/toast';
-import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets';
+import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets/syncNodeTopicsWidget';
 
 export interface NodeDetailContentProps {
   nodeName: string;
@@ -59,7 +62,8 @@ export function NodeDetailContent({
 }: NodeDetailContentProps) {
   const { colors, viewMode } = useAppTheme();
   const { isDuo } = useDuo();
-  const { hasWebSession } = useAuth();
+  const { hasToken, accountKey, hasWebSession } = useAuth();
+  const queryClient = useQueryClient();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const { recordNodeVisit, enrichNodeVisit } = useNodeHistoryActions();
   const listRef = useRef<LegendListRef>(null);
@@ -189,7 +193,11 @@ export function NodeDetailContent({
 
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
-      const tasks: Promise<unknown>[] = [refetchNode(), refetch()];
+      const nodeTopicsKey = v2exKeys.nodeTopics(nodeName, hasToken, accountKey);
+      const tasks: Promise<unknown>[] = [
+        refetchNode(),
+        refreshFirstPage(queryClient, nodeTopicsKey, refetch),
+      ];
       if (hasWebSession) {
         tasks.push(refetchActionState());
       }

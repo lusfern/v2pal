@@ -44,7 +44,8 @@ import { ModerationProvider } from '@/store/ModerationProvider';
 import { NodeHistoryProvider } from '@/store/NodeHistoryProvider';
 import { UploadedImagesProvider } from '@/store/UploadedImagesProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
-import { useHotTopicsWidgetSync, useNodeTopicsWidgetSync } from '@/widgets';
+import { useHotTopicsWidgetSync } from '@/widgets/useHotTopicsWidgetSync';
+import { useNodeTopicsWidgetSync } from '@/widgets/useNodeTopicsWidgetSync';
 
 configureReanimatedLogger({
   level: ReanimatedLogLevel.warn,
@@ -106,17 +107,20 @@ function RootNavigator() {
     if (!isAuthHydrated || !isThemeHydrated || !rootReady) return;
     startupHandledRef.current = true;
 
-    void (async () => {
-      try {
-        const showOnboarding = await shouldShowStartupOnboarding(authSnapshotRef.current);
+    void shouldShowStartupOnboarding(authSnapshotRef.current)
+      .then((showOnboarding) => {
         if (showOnboarding && pathnameRef.current !== '/onboarding') {
           router.push('/onboarding');
-          await waitForOnboardingReady(450);
+          return waitForOnboardingReady(450);
         }
-      } finally {
-        await SplashScreen.hideAsync().catch(() => {});
-      }
-    })();
+        return undefined;
+      })
+      .catch(() => {
+        // Guard against unhandled startup errors before hiding splash screen
+      })
+      .finally(() => {
+        void SplashScreen.hideAsync().catch(() => {});
+      });
   }, [isAuthHydrated, isThemeHydrated, rootReady]);
 
   const navTheme = useMemo(
