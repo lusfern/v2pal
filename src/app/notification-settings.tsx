@@ -299,8 +299,8 @@ export default function NotificationSettingsScreen() {
 
         <Text style={[typography.metadata, styles.hintText, { color: colors.textTertiary }]}>
           账号消息在前台每 2 分钟及切回应用时检查，后台由系统定时检查（最短约 15
-          分钟，实际频率由系统调度）；新热帖仅在后台检查推送（每 2 小时最多合并提醒 1
-          次）、免登录可用且不计入桌面未读角标，账号凭证仅保存在本机。
+          分钟，实际频率由系统调度）；新热帖仅在后台检查推送（每 2 小时最多提醒 1
+          条最热新帖，点击直达帖子详情）、免登录可用且不计入桌面未读角标，账号凭证仅保存在本机。
         </Text>
 
         {hasWebSession && !hasToken ? (

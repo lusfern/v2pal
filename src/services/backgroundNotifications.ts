@@ -766,7 +766,7 @@ export async function recordSeenHotTopics(items: TopicSummary[]): Promise<void> 
 }
 
 /**
- * 检查今日新热帖并在后台发送本地通知（免登录可用，内置冷却合并、夜间免打扰与小组件同步）
+ * 检查今日新热帖并在后台发送本地通知（免登录可用，内置冷却期、夜间免打扰与小组件同步，仅推送最热单条并直达帖子详情）
  */
 export async function checkAndNotifyNewHotTopics(options?: {
   force?: boolean;
@@ -860,13 +860,13 @@ export async function checkAndNotifyNewHotTopics(options?: {
 
     await ensureAndroidChannels();
 
-    const { title, body, route, homeTab } = decision.notification;
+    const { title, body, route } = decision.notification;
     await scheduleNotificationAsync({
       content: {
         title,
         body,
         sound: true,
-        data: homeTab ? { route, homeTab } : { route },
+        data: { route },
       },
       trigger: { channelId: ANDROID_CHANNELS.hotTopics.id },
     });
@@ -1204,13 +1204,13 @@ export async function sendTestHotTopicNotification(): Promise<void> {
     // Use fallback sample topic when offline
   }
 
-  const { title, body, route, homeTab } = formatHotTopicNotification([previewTopic]);
+  const { title, body, route } = formatHotTopicNotification([previewTopic]);
   await scheduleNotificationAsync({
     content: {
       title,
       body,
       sound: true,
-      data: homeTab ? { route, homeTab } : { route },
+      data: { route },
     },
     trigger: { channelId: ANDROID_CHANNELS.hotTopics.id },
   });

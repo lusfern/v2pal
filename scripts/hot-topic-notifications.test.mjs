@@ -82,14 +82,14 @@ test('evaluateHotTopicNotification formats single new hot topic and routes to to
   assert.equal(result.action, 'notify');
   assert.equal(result.newTopics.length, 1);
   assert.deepEqual(result.notification, {
-    title: '今日新热帖 · iOS',
+    title: '正在热议 · iOS',
     body: 'Swift 6 并发实战心得（64 条回复）',
     route: '/topic/102',
   });
   assert.deepEqual(result.nextSeenIds, [101, 102]);
 });
 
-test('evaluateHotTopicNotification merges multiple new hot topics sorted by replies and targets hot tab', () => {
+test('evaluateHotTopicNotification picks top new hot topic by replies and routes directly to topic detail', () => {
   const result = evaluateHotTopicNotification({
     topics: [
       makeTopic(101),
@@ -109,10 +109,9 @@ test('evaluateHotTopicNotification merges multiple new hot topics sorted by repl
     [103, 104, 102],
   );
   assert.deepEqual(result.notification, {
-    title: '今日新增 3 条热帖',
-    body: '「话题 B」等 3 个热门讨论',
-    route: '/',
-    homeTab: 'hot',
+    title: '正在热议 · 程序员',
+    body: '话题 B（120 条回复）',
+    route: '/topic/103',
   });
 });
 
@@ -184,6 +183,8 @@ test('evaluateHotTopicNotification defers during 2h cooldown and batches once co
     afterCooldown.newTopics.map((t) => t.id),
     [103, 102],
   );
+  assert.equal(afterCooldown.notification.route, '/topic/103');
+  assert.equal('homeTab' in afterCooldown.notification, false);
 });
 
 test('evaluateHotTopicNotification defers when global inQuietHours is true', () => {

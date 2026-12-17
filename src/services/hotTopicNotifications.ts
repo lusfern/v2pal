@@ -13,7 +13,6 @@ export interface FormattedHotTopicNotification {
   title: string;
   body: string;
   route: string;
-  homeTab?: 'hot';
 }
 
 export type HotTopicEvaluationResult =
@@ -98,23 +97,14 @@ export function formatHotTopicNotification(
   items: readonly TopicSummary[],
 ): FormattedHotTopicNotification {
   const first = items[0];
-  if (items.length <= 1) {
-    const nodeTitle = first.node?.title?.trim() || first.node?.name?.trim();
-    const title = nodeTitle ? `今日新热帖 · ${nodeTitle}` : '今日新热帖';
-    const topicTitle = first.title.trim();
-    const body = first.replies > 0 ? `${topicTitle}（${first.replies} 条回复）` : topicTitle;
-    return {
-      title,
-      body,
-      route: `/topic/${first.id}`,
-    };
-  }
-
+  const nodeTitle = first.node?.title?.trim() || first.node?.name?.trim();
+  const title = nodeTitle ? `正在热议 · ${nodeTitle}` : '正在热议';
+  const topicTitle = first.title.trim();
+  const body = first.replies > 0 ? `${topicTitle}（${first.replies} 条回复）` : topicTitle;
   return {
-    title: `今日新增 ${items.length} 条热帖`,
-    body: `「${first.title.trim()}」等 ${items.length} 个热门讨论`,
-    route: '/',
-    homeTab: 'hot',
+    title,
+    body,
+    route: `/topic/${first.id}`,
   };
 }
 
