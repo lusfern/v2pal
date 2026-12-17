@@ -5,6 +5,19 @@ import { after, beforeEach, test } from 'node:test';
 
 const stubs = {
   'react-native': 'export const NativeModules={}, Platform={OS:"ios"}, TurboModuleRegistry={};',
+  'expo-file-system': `
+    export const Paths = { cache: { uri: 'file:///cache' } };
+    export class File {
+      constructor(...parts) {
+        this.uri = parts.map((p) => (typeof p === 'string' ? p : p?.uri || '')).join('/');
+      }
+      get exists() { return false; }
+      async text() { return ''; }
+      async write() {}
+      delete() {}
+    }
+  `,
+  '@/utils/allNodesCache': 'export async function loadAllNodesWithCache(fn) { return fn(); }',
   '@/utils/format':
     'export const normalizeAvatarUrl = (x) => (x && x.startsWith("//") ? "https:" + x : x);',
   '@/services/backgroundNotifications': 'export const recordSeenHotTopics = () => {};',

@@ -29,6 +29,7 @@ import { READ_TIMEOUT_MS } from '@/api/readPolicy';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
 import { recordSeenHotTopics } from '@/services/backgroundNotifications';
+import { loadAllNodesWithCache, type LoadAllNodesOptions } from '@/utils/allNodesCache';
 import { syncHotTopicsToWidget, syncLatestTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
 import { syncNodeTopicsToWidget } from '@/widgets/syncNodeTopicsWidget';
 import {
@@ -201,9 +202,11 @@ async function topicList(
   );
 }
 
+export type AllNodesListOptions = Pick<LoadAllNodesOptions, 'force' | 'onRevalidated'>;
+
 export const nodes = {
-  list(): Promise<NodeSummary[]> {
-    return v1.nodes.list();
+  list(options?: AllNodesListOptions): Promise<NodeSummary[]> {
+    return loadAllNodesWithCache(() => v1.nodes.list(), options);
   },
 
   get(nodeName: string): Promise<NodeSummary> {

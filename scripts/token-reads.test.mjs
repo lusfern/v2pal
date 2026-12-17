@@ -12,8 +12,23 @@ import {
 import { ReadGuard, rateLimitDeadline } from '../src/api/readPolicy.ts';
 
 // Exercise the app's real HTTP and routing logic with no live credentials or network.
+const trFiles = new Map();
+globalThis.__TR_FS__ = trFiles;
+
 const stubs = {
   'react-native': 'export const NativeModules={}, Platform={OS:"ios"}, TurboModuleRegistry={};',
+  'expo-file-system': `
+    export const Paths = { cache: { uri: 'file:///cache' } };
+    export class File {
+      constructor(...parts) {
+        this.uri = parts.map((p) => (typeof p === 'string' ? p : p?.uri || '')).join('/');
+      }
+      get exists() { return globalThis.__TR_FS__.has(this.uri); }
+      async text() { return globalThis.__TR_FS__.get(this.uri) ?? ''; }
+      async write(content) { globalThis.__TR_FS__.set(this.uri, String(content)); }
+      delete() { globalThis.__TR_FS__.delete(this.uri); }
+    }
+  `,
   '@/utils/format': 'export const normalizeAvatarUrl = x => x;',
   '@/services/backgroundNotifications': 'export const recordSeenHotTopics=()=>{};',
   '@/widgets/syncHotTopicsWidget':
@@ -26,7 +41,7 @@ const hooks = registerHooks({
   resolve(name, context, next) {
     if (Object.hasOwn(stubs, name))
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stubs[name]) };
-    if (name.startsWith('@/api/'))
+    if (name.startsWith('@/api/') || name === '@/utils/allNodesCache')
       return {
         shortCircuit: true,
         url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
@@ -35,6 +50,7 @@ const hooks = registerHooks({
   },
 });
 const { configureApiClient, shouldRetryQuery } = await import('../src/api/client.ts');
+const { resetAllNodesCacheForTests } = await import('../src/utils/allNodesCache.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
 const { parseTopicSupplementsHtml } = await import('../src/api/parsers.ts');
 const { prefetchTopic, topicOptions, replyOptions, feedOptions, hotWebOptions } =
@@ -53,6 +69,8 @@ let generation = 0;
 let unauthorized = 0;
 let quota;
 beforeEach(() => {
+  trFiles.clear();
+  resetAllNodesCacheForTests();
   configureApiClient({
     token: 'fixture-' + ++generation,
     onUnauthorized: () => unauthorized++,

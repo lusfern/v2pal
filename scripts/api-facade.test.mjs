@@ -21,8 +21,38 @@ const mockState = {
 globalThis.__AF_STATE__ = mockState;
 globalThis.__DEV__ = false;
 
+const afFiles = new Map();
+globalThis.__AF_FS__ = afFiles;
+
 const hooks = registerHooks({
   resolve(name, context, next) {
+    if (name === 'expo-file-system') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const Paths = { cache: { uri: 'file:///cache' } };
+            export class File {
+              constructor(...parts) {
+                this.uri = parts.map((p) => (typeof p === 'string' ? p : p?.uri || '')).join('/');
+              }
+              get exists() {
+                return globalThis.__AF_FS__.has(this.uri);
+              }
+              async text() {
+                return globalThis.__AF_FS__.get(this.uri) ?? '';
+              }
+              async write(content) {
+                globalThis.__AF_FS__.set(this.uri, String(content));
+              }
+              delete() {
+                globalThis.__AF_FS__.delete(this.uri);
+              }
+            }
+          `),
+      };
+    }
     if (name === 'react-native') {
       return {
         shortCircuit: true,
@@ -215,11 +245,14 @@ const hooks = registerHooks({
 });
 
 const { configureApiClient, V2exApiError } = await import('../src/api/client.ts');
+const { resetAllNodesCacheForTests } = await import('../src/utils/allNodesCache.ts');
 const { auth, nodes, topics, members, notifications, search, settings, mergeHotTopics, v2exApi } =
   await import('../src/api/api.ts');
 hooks.deregister();
 
 beforeEach(() => {
+  afFiles.clear();
+  resetAllNodesCacheForTests();
   mockState.calls.length = 0;
   mockState.v1Hot = [{ id: 1, title: 'H1', replies: 5, created: 100, member: { username: 'a' } }];
   mockState.v1Latest = [{ id: 2, title: 'L1', replies: 1, created: 200 }];

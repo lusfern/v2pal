@@ -116,6 +116,40 @@ const stubs = {
       globalThis.__TEST_FS_STATE__.entries.delete(uri);
     }
   `,
+  'expo-file-system': `
+    export const Paths = {
+      cache: { uri: 'file:///cache' },
+    };
+    export class File {
+      constructor(...parts) {
+        this.uri = parts
+          .map((p) => (typeof p === 'string' ? p : p?.uri || ''))
+          .map((s) => s.replace(/\\/+\$/, ''))
+          .filter(Boolean)
+          .join('/');
+      }
+      get exists() {
+        return globalThis.__TEST_FS_STATE__.entries.has(this.uri);
+      }
+      async text() {
+        const entry = globalThis.__TEST_FS_STATE__.entries.get(this.uri);
+        if (!entry) throw new Error('ENOENT');
+        return entry.content ?? '';
+      }
+      async write(content) {
+        globalThis.__TEST_FS_STATE__.entries.set(this.uri, {
+          size: String(content).length,
+          content: String(content),
+        });
+      }
+      delete() {
+        if (!globalThis.__TEST_FS_STATE__.entries.has(this.uri)) {
+          throw new Error('ENOENT');
+        }
+        globalThis.__TEST_FS_STATE__.entries.delete(this.uri);
+      }
+    }
+  `,
 };
 
 const hooks = registerHooks({
@@ -260,11 +294,22 @@ test('storageCache inspects disk + query cache and clears non-protected caches c
   assert.equal(fsState.entries.has('file:///cache/http-temp.dat'), false);
   assert.equal(fsState.entries.has('file:///cache/custom-font.ttf'), true);
 
+  fsState.entries.set('file:///cache/all-nodes-cache-v1.json', {
+    size: 64,
+    content: JSON.stringify({
+      version: 1,
+      savedAt: Date.now(),
+      items: [{ name: 'python', title: 'Python', topics: 100 }],
+    }),
+  });
   storageCache.clearQueryCache(mockQueryClient);
   assert.equal(queryClearCalls, 1);
+  assert.equal(fsState.entries.has('file:///cache/all-nodes-cache-v1.json'), false);
   assert.equal(storageCache.getLastStorageBreakdown()?.queryCacheCount, 0);
 
+  fsState.entries.set('file:///cache/all-nodes-cache-v1.json', { size: 64, content: '{}' });
   await storageCache.clearAllCaches(mockQueryClient);
+  assert.equal(fsState.entries.has('file:///cache/all-nodes-cache-v1.json'), false);
   assert.deepEqual(storageCache.getLastStorageBreakdown(), storageCache.EMPTY_STORAGE_BREAKDOWN);
 });
 

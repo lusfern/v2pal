@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { nodes } from '@/api/api';
@@ -8,14 +9,51 @@ import type { NodeSummary } from '@/api/types';
 import { getCachedWebOnce, type NodeActionState } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
 
+let pendingForceAllNodesRefresh = false;
+
 export function useAllNodes() {
   const { isHydrated } = useAuth();
-  return useQuery({
+  const queryClient = useQueryClient();
+
+  const query = useQuery({
     queryKey: v2exKeys.allNodes(),
-    queryFn: () => nodes.list(),
+    queryFn: () => {
+      const force = pendingForceAllNodesRefresh;
+      pendingForceAllNodesRefresh = false;
+      return nodes.list({
+        force,
+        onRevalidated: (freshNodes) => {
+          queryClient.setQueryData<NodeSummary[]>(v2exKeys.allNodes(), freshNodes);
+        },
+      });
+    },
     enabled: isHydrated,
     staleTime: QUERY_STALE_TIME.NODE,
   });
+
+  const baseRefetch = query.refetch;
+  const refetch = useCallback<typeof baseRefetch>(
+    (options) => {
+      pendingForceAllNodesRefresh = true;
+      return baseRefetch(options).finally(() => {
+        pendingForceAllNodesRefresh = false;
+      });
+    },
+    [baseRefetch],
+  );
+
+  return useMemo(
+    () =>
+      new Proxy(query, {
+        get(target, prop) {
+          if (prop === 'refetch') {
+            return refetch;
+          }
+          return Reflect.get(target, prop, target);
+        },
+      }),
+    [query, refetch],
+  );
 }
 
 export function useNodeDetail(nodeName: string) {

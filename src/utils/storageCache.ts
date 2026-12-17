@@ -9,6 +9,7 @@ import { Image } from 'expo-image';
 import { Platform } from 'react-native';
 
 import { clearImageLoadCaches } from '@/components/rich-content/types';
+import { clearAllNodesCache } from '@/utils/allNodesCache';
 import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
 
 export const IMAGE_CACHE_MAX_MEMORY_COST = 120 * 1024 * 1024;
@@ -284,6 +285,7 @@ export async function clearImageCache(): Promise<void> {
 }
 
 export async function clearOtherCache(): Promise<void> {
+  clearAllNodesCache();
   const baseUri = getNormalizedCacheBaseUri();
   if (baseUri) {
     try {
@@ -309,6 +311,7 @@ export async function clearOtherCache(): Promise<void> {
 
 export function clearQueryCache(queryClient: QueryClient): void {
   queryClient.clear();
+  clearAllNodesCache();
   void clearHomeSnapshot();
   updateCachedBreakdownAfterClear({ queryCacheBytes: 0, queryCacheCount: 0 });
 }
