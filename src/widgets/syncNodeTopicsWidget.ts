@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import type { NodeSummary, TopicSummary } from '@/api/types';
 import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { NodeTopicsWidget } from './NodeTopicsWidget';
 import {
@@ -46,18 +47,8 @@ const memoryState: PersistedNodeWidgetState = {
 let hydratePromise: Promise<void> | null = null;
 let lastPickerSignature = '';
 
-function isWidgetPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
-}
-
 function normalizeNodeName(nodeName: string): string {
   return nodeName.trim();
-}
-
-function formatUpdatedAt(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
 }
 
 function toWidgetNodeTopic(topic: TopicSummary): WidgetNodeTopic {

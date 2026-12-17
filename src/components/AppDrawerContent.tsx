@@ -27,6 +27,7 @@ import { useAuth } from '@/store/AuthProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
+import { getErrorMessage } from '@/utils/errors';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
@@ -36,10 +37,6 @@ const AUTH_MODE_BADGE = {
   web: '网页会话',
   guest: '游客模式',
 } as const;
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '请稍后重试';
-}
 
 export function AppDrawerContent(props: DrawerContentComponentProps) {
   const { colors } = useAppTheme();

@@ -39,6 +39,7 @@ import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHi
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
+import { getErrorMessage } from '@/utils/errors';
 import { formatDate, formatViewedTime } from '@/utils/format';
 import {
   promptSubmitModerationReport,
@@ -50,10 +51,6 @@ import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const PROFILE_HEADER_HEIGHT = 116;
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '请稍后重试';
-}
 
 function updateMemberBlockedCache(queryClient: QueryClient, username: string, isBlocked: boolean) {
   queryClient.setQueryData<MemberActionState | undefined>(

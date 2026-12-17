@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import type { TopicSummary } from '@/api/types';
 import { v1 } from '@/api/v1';
 import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
+import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicsWidget } from './HotTopicsWidget';
 import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
@@ -19,16 +20,6 @@ let cachedLatestTopics: WidgetHotTopic[] = [];
 let cachedHistoryTopics: WidgetHotTopic[] = [];
 let cachedActiveTab: HotTopicsWidgetTab = 'hot';
 let latestPushSeq = 0;
-
-function isWidgetPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
-}
-
-function formatUpdatedAt(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 function isValidTab(value: unknown): value is HotTopicsWidgetTab {
   return value === 'hot' || value === 'history' || value === 'latest';

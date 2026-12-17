@@ -76,6 +76,7 @@ import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { getErrorMessage } from '@/utils/errors';
 import { openExternalUrl } from '@/utils/externalLink';
 import { formatRelativeTime } from '@/utils/format';
 import {
@@ -120,10 +121,6 @@ export interface TopicDetailContentProps {
   /** Hiding the button must not disable dismissal after blocking a topic. */
   showEmbeddedBack?: boolean;
   embeddedSinglePane?: boolean;
-}
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '请稍后重试';
 }
 
 function safeScrollToIndex(

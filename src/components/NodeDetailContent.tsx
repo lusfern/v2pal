@@ -32,6 +32,7 @@ import { useModeration } from '@/store/ModerationProvider';
 import { useNodeHistoryActions } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
+import { getErrorMessage } from '@/utils/errors';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { toastError, toastSuccess } from '@/utils/toast';
@@ -46,10 +47,6 @@ export interface NodeDetailContentProps {
   /** Optional handler to open a topic inline inside the right split pane. */
   onOpenTopic?: (topic: TopicSummary, nodeTitle: string) => void;
   selectedTopicId?: number | null;
-}
-
-function getErrorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : '请稍后重试';
 }
 
 export function NodeDetailContent({

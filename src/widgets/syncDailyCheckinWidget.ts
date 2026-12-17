@@ -2,18 +2,11 @@ import { File } from 'expo-file-system';
 import { widgetsDirectory } from 'expo-widgets';
 import { Platform } from 'react-native';
 
+import { getUtcDateKey } from '@/utils/date';
+import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
+
 import { DailyCheckinWidget } from './DailyCheckinWidget';
 import type { CheckinWidgetStatus, DailyCheckinWidgetProps, WidgetBalance } from './types';
-
-function isWidgetPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
-}
-
-function formatUpdatedAt(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 function normalizeAvatarUrl(rawUrl?: string): string | undefined {
   if (!rawUrl) return undefined;
@@ -43,13 +36,6 @@ let cachedAvatarLocalUri: string | null = null;
 let inFlightAvatarDownload: { url: string; promise: Promise<string | undefined> } | null = null;
 let latestSyncSeq = 0;
 let lastPushedSignature: string | null = null;
-
-function getUtcDateKey(now = new Date()): string {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(now.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 function getExistingLocalAvatarUri(avatarUrl?: string, username?: string): string | undefined {
   const normalized = normalizeAvatarUrl(avatarUrl);

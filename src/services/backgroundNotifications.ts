@@ -17,12 +17,11 @@ import * as TaskManager from 'expo-task-manager';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { configureApiClient } from '@/api/client';
-import { DEFAULT_API_HOST } from '@/api/config';
-import type { NotificationItem, NotificationKind, TopicSummary, WebSession } from '@/api/types';
+import type { NotificationItem, NotificationKind, TopicSummary } from '@/api/types';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
 import { web } from '@/api/web';
+import { hydrateBackgroundCredentials } from '@/services/backgroundSession';
 import {
   evaluateHotTopicNotification,
   formatHotTopicNotification,
@@ -42,13 +41,7 @@ import {
 } from '@/services/quietHours';
 import { dispatchNotificationNavigation } from '@/services/notificationNavigation';
 import { loadModerationSnapshot } from '@/store/ModerationProvider';
-import {
-  deletePrefItem,
-  getPrefItem,
-  getSecureItem,
-  setPrefItem,
-  STORAGE_KEYS,
-} from '@/store/storage';
+import { deletePrefItem, getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { emitHomeTabSelect } from '@/utils/homeRefreshEvent';
 import { syncHotTopicsFromBackground } from '@/widgets/syncHotTopicsWidget';
 
@@ -396,42 +389,6 @@ export async function getBackgroundNotificationsEnabled(): Promise<boolean> {
   return hasAnyNotificationEnabled(prefs);
 }
 
-async function hydrateCredentialsForBackground(): Promise<{
-  token: string | null;
-  webSession: WebSession | null;
-}> {
-  const [savedToken, savedWebJson] = await Promise.all([
-    getSecureItem(STORAGE_KEYS.TOKEN),
-    getSecureItem(STORAGE_KEYS.WEB_SESSION),
-  ]);
-
-  let webSession: WebSession | null = null;
-  if (savedWebJson) {
-    try {
-      const parsed = JSON.parse(savedWebJson) as Partial<WebSession>;
-      if (parsed.username) {
-        webSession = {
-          username: parsed.username,
-          avatar: typeof parsed.avatar === 'string' ? parsed.avatar : undefined,
-          once: typeof parsed.once === 'string' ? parsed.once : undefined,
-          cookie: typeof parsed.cookie === 'string' ? parsed.cookie : undefined,
-          loggedInAt: typeof parsed.loggedInAt === 'number' ? parsed.loggedInAt : Date.now(),
-        };
-      }
-    } catch {
-      webSession = null;
-    }
-  }
-
-  configureApiClient({
-    token: savedToken,
-    webSession,
-    host: DEFAULT_API_HOST,
-  });
-
-  return { token: savedToken, webSession };
-}
-
 function isReplyKind(kind: NotificationKind): boolean {
   return kind === 'reply' || kind === 'mention';
 }
@@ -577,7 +534,7 @@ export async function checkV2Notifications(
     }
 
     if (!options.skipHydrate) {
-      const { token } = await hydrateCredentialsForBackground();
+      const { token } = await hydrateBackgroundCredentials();
       if (!token) {
         return { hasNewItems: false, notified: false };
       }
@@ -686,7 +643,7 @@ export async function checkAndNotifyNewMessages(): Promise<boolean> {
   const prefs = await getNotificationPreferences();
   if (!hasMessageNotificationsEnabled(prefs)) return false;
 
-  const { token, webSession } = await hydrateCredentialsForBackground();
+  const { token, webSession } = await hydrateBackgroundCredentials();
   if (!token && !webSession) return false;
 
   // 1. 优先使用 API v2 检查最新提醒 ID（不会清除网页端未读标记，且可精确区分回复与收藏）
@@ -915,7 +872,7 @@ if (Platform.OS !== 'web' && !TaskManager.isTaskDefined(V2EX_NOTIFICATION_TASK))
 
 async function seedMessageNotificationBaseline(): Promise<void> {
   try {
-    const { token, webSession } = await hydrateCredentialsForBackground();
+    const { token, webSession } = await hydrateBackgroundCredentials();
     if (token) {
       const res = await v2.notifications.list(1);
       if (res.items[0]?.id) {

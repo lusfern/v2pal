@@ -8,8 +8,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 import {
-  configureApiClient,
-  DEFAULT_API_HOST,
   members,
   useMyBalance,
   v2exKeys,
@@ -18,14 +16,13 @@ import {
   type DailyCheckinResult,
   type DailyCheckinStatus,
   type Member,
-  type WebSession,
 } from '@/api';
 import { sendCheckinSuccessNotification } from '@/services/backgroundNotifications';
+import { hydrateBackgroundSession } from '@/services/backgroundSession';
 import { useAuth } from '@/store/AuthProvider';
 import {
   getPrefItem,
   getScopedPrefItem,
-  getSecureItem,
   setPrefItem,
   setScopedPrefItem,
   STORAGE_KEYS,
@@ -35,6 +32,7 @@ import {
   shouldThrottleReadOnlyCheckinSync,
   type ReadOnlySyncRecord,
 } from '@/utils/checkinThrottle';
+import { getUtcDateKey } from '@/utils/date';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
@@ -77,16 +75,6 @@ const retryCountByAccount = new Map<string, number>();
 const lastAuthPromptUtcDayByAccount = new Map<string, string>();
 /** 记录关闭自动签到时最近一次只读同步 `/mission/daily` 的时间戳与 UTC 日期 */
 const lastReadOnlySyncAtByAccount = new Map<string, ReadOnlySyncRecord>();
-
-/**
- * V2EX 官方的每日登录奖励严格按 UTC 时区计算（UTC 00:00，即北京时间每日 08:00 后刷新）。
- */
-function getUtcDateKey(now = new Date()): string {
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(now.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
 
 function isInUtcRolloverGraceWindow(now = new Date()): boolean {
   return now.getUTCHours() === 0 && now.getUTCMinutes() < UTC_ROLLOVER_GRACE_MINUTES;
@@ -212,68 +200,6 @@ export function resetAutoCheckinSessionState(accountKey?: string): void {
   }
 }
 
-/** 在后台任务无 React 上下文的环境下水合认证信息与网页 Cookie */
-async function hydrateWebSessionForBackground(): Promise<{
-  token: string | null;
-  webSession: WebSession | null;
-  accountKey: string;
-}> {
-  const [savedToken, savedAccountsRaw, savedWebJson] = await Promise.all([
-    getSecureItem(STORAGE_KEYS.TOKEN),
-    getSecureItem(STORAGE_KEYS.SAVED_TOKEN_ACCOUNTS),
-    getSecureItem(STORAGE_KEYS.WEB_SESSION),
-  ]);
-
-  let webSession: WebSession | null = null;
-  if (savedWebJson) {
-    try {
-      const parsed = JSON.parse(savedWebJson) as Partial<WebSession>;
-      if (parsed.username) {
-        webSession = {
-          username: parsed.username,
-          avatar: typeof parsed.avatar === 'string' ? parsed.avatar : undefined,
-          once: typeof parsed.once === 'string' ? parsed.once : undefined,
-          cookie: typeof parsed.cookie === 'string' ? parsed.cookie : undefined,
-          loggedInAt: typeof parsed.loggedInAt === 'number' ? parsed.loggedInAt : Date.now(),
-        };
-      }
-    } catch {
-      webSession = null;
-    }
-  }
-
-  let activeTokenUsername: string | undefined;
-  if (savedToken && savedAccountsRaw) {
-    try {
-      const parsedAccounts = JSON.parse(savedAccountsRaw) as unknown;
-      if (Array.isArray(parsedAccounts)) {
-        const matched = parsedAccounts.find((item): item is { token: string; username: string } =>
-          Boolean(
-            item &&
-            typeof item === 'object' &&
-            (item as { token?: unknown }).token === savedToken &&
-            typeof (item as { username?: unknown }).username === 'string',
-          ),
-        );
-        activeTokenUsername = matched?.username;
-      }
-    } catch {
-      activeTokenUsername = undefined;
-    }
-  }
-
-  const activeUsername = activeTokenUsername ?? webSession?.username;
-  const accountKey = activeUsername ? `user:${activeUsername.toLowerCase()}` : 'guest';
-
-  configureApiClient({
-    token: savedToken,
-    webSession,
-    host: DEFAULT_API_HOST,
-  });
-
-  return { token: savedToken, webSession, accountKey };
-}
-
 /** 按自动签到开关与网页登录态同步注册或注销系统后台任务 */
 export async function syncBackgroundAutoCheckinTask(shouldEnable: boolean): Promise<void> {
   if (Platform.OS === 'web') return;
@@ -322,7 +248,7 @@ export async function runBackgroundAutoCheckin(): Promise<boolean> {
       return false;
     }
 
-    const { webSession, accountKey } = await hydrateWebSessionForBackground();
+    const { webSession, accountKey } = await hydrateBackgroundSession();
     if (!webSession?.username || accountKey === 'guest') {
       syncDailyCheckinWidget({ status: 'logged_out' });
       void syncBackgroundAutoCheckinTask(false);

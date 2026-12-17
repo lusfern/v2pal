@@ -1,6 +1,6 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import {
   nodes,
@@ -14,6 +14,7 @@ import {
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { isWidgetPlatform } from '@/widgets/shared';
 
 import {
   getStaleWidgetNodesToRefresh,
@@ -25,10 +26,6 @@ import {
 const FOREGROUND_NODE_SYNC_LIMIT = 5;
 const NODE_QUERY_STALE_MS = 5 * 60 * 1000;
 const INITIAL_WIDGET_SYNC_DEFER_MS = 4_000;
-
-function isWidgetPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
-}
 
 /**
  * 管理「节点主题」桌面小组件的动态节点选择项同步与前台自动刷新：

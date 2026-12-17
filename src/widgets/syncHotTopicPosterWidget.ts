@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import type { TopicSummary } from '@/api/types';
 import { buildTopicImageUrl, loadImageServiceSnapshot } from '@/store/ImageServiceProvider';
 import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
+import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicPosterWidget } from './HotTopicPosterWidget';
 import type { HotTopicPosterWidgetProps, WidgetPosterTopic } from './types';
@@ -19,16 +20,6 @@ let cachedActiveIndex = 0;
 let cachedActiveTopicId: number | null = null;
 let cachedOrderedTopics: WidgetPosterTopic[] = [];
 const inFlightDownloads = new Map<string, Promise<string | undefined>>();
-
-function isWidgetPlatform(): boolean {
-  return Platform.OS === 'ios' || Platform.OS === 'android';
-}
-
-function formatUpdatedAt(date: Date): string {
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  return `${hours}:${minutes}`;
-}
 
 function getPosterFileName(topicId: number): string {
   return `${POSTER_FILE_PREFIX}${topicId}.jpg`;

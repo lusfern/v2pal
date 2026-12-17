@@ -33,6 +33,7 @@ import {
   clearNotificationTrackingState,
   disableBackgroundNotifications,
 } from '@/services/backgroundNotifications';
+import { parseStoredWebSession } from '@/store/sessionStorage';
 import {
   clearAllStorage,
   deleteSecureItem,
@@ -317,14 +318,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ]);
         if (!active) return;
 
-        let parsedWebSession: WebSession | null = null;
-        if (savedWebJson) {
-          try {
-            parsedWebSession = JSON.parse(savedWebJson) as WebSession;
-          } catch {
-            parsedWebSession = null;
-          }
-        }
+        const parsedWebSession = parseStoredWebSession(savedWebJson);
 
         const parsedAccounts = parseSavedTokenAccounts(savedAccountsRaw);
 

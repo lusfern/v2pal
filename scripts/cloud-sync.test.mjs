@@ -131,6 +131,7 @@ async function device(t, cloud, data = {}, active, enable = true) {
   };
   const store = load('store/storage.ts', sources);
   sources['@/store/storage'] = store;
+  sources['@/store/sessionStorage'] = load('store/sessionStorage.ts');
   const controller = load('services/cloud/sync.ios.ts', {
     ...sources,
     '@/api/config': load('api/config.ts'),
