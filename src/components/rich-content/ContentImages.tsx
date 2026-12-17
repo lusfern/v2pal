@@ -13,8 +13,10 @@ import { usePreviewImageLoadState } from '@/components/rich-content/useImageLoad
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
+import { isImgurEmojiUri } from '@/utils/imgurPreview';
 
 const BLOCK_IMAGE_TRANSITION = { duration: 180, skipOnCacheHit: 'all' } as const;
+const STANDALONE_EMOJI_MAX_PX = 40;
 
 interface BlockImageProps {
   uri: string;
@@ -112,15 +114,24 @@ export const BlockImage = memo(function BlockImage({
     );
   }
 
-  let frameSize: ViewStyle = { width: '100%', height: 160 };
+  const isKnownEmoji = isImgurEmojiUri(uri);
+  let frameSize: ViewStyle = isKnownEmoji
+    ? { width: 32, height: 32 }
+    : { width: '100%', height: 160 };
   let innerWidth: number | '100%' = '100%';
   let innerHeight: number | '100%' = '100%';
-  let isSmall = false;
+  let isSmall = isKnownEmoji;
 
   if (cachedSize) {
     const { width, height } = cachedSize;
-    isSmall = isSmallEmojiSize(cachedSize);
-    if (isSmall) {
+    isSmall = isKnownEmoji || isSmallEmojiSize(cachedSize);
+    if (isKnownEmoji) {
+      const scale = Math.min(1, STANDALONE_EMOJI_MAX_PX / Math.max(width, height));
+      frameSize = {
+        width: Math.max(16, Math.round(width * scale)),
+        height: Math.max(16, Math.round(height * scale)),
+      };
+    } else if (isSmall) {
       frameSize = { width: Math.max(16, width), height: Math.max(16, height) };
     } else if (fullWidthImages) {
       frameSize = { width: '100%', aspectRatio: width / height };

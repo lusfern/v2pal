@@ -1,4 +1,5 @@
 import { decodeHtmlEntities, stripHtml } from '@/api';
+import { isImgurEmojiUri } from '@/utils/imgurPreview';
 
 const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
 const HTML_LINKED_IMG_TAG_REGEX = /<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi;
@@ -87,6 +88,10 @@ const INLINE_EMOJI_PATH_REGEX =
   /(?:^|\/)(?:twemoji|emoji|emojis|emoticon|emoticons|smiley|smilies|emotions)(?:\/|$)/i;
 
 const SEPARATOR_ONLY_REGEX = /^[\s,，、;；。.|/·•]+$/;
+const INLINE_EMOJI_ANCHOR = '\u2060';
+const LEADING_IMAGE_TOKEN_REGEX = new RegExp(
+  `^(\\s*)(?:(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))|(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)))`,
+);
 
 export function isImageUrl(url: string): boolean {
   try {
@@ -109,6 +114,9 @@ function hostMatchesDomain(host: string, domain: string): boolean {
 }
 
 function isLikelyInlineEmoji(url: string): boolean {
+  if (isImgurEmojiUri(url)) {
+    return true;
+  }
   try {
     const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
@@ -406,6 +414,44 @@ function splitLineOnPromotableImages(text: string): LineSegment[] | null {
 }
 
 /**
+ * In EnrichedMarkdownText's native image renderers (iOS & Android), any non-slot
+ * image placed at the start of an output/paragraph or right after `\n` has
+ * `isInline === false` and gets rendered as a 340px-tall block image. Prefixing
+ * a leading inline emoji with a zero-width Word Joiner (`\u2060`) keeps it
+ * inline (24px) whenever it shares a line with text/other images or sits inside
+ * a list item (where native never allocates a BlockSlot).
+ */
+function anchorLeadingInlineEmoji(text: string, options?: { force?: boolean }): string {
+  if (!text) return text;
+  const match = text.match(LEADING_IMAGE_TOKEN_REGEX);
+  if (!match) return text;
+
+  const [fullMatch, leadingWs, linkedImg, mdImg] = match;
+  if (leadingWs.includes(INLINE_EMOJI_ANCHOR)) return text;
+
+  let imgUrl = '';
+  if (linkedImg) {
+    const inner = linkedImg.match(LINKED_MD_IMAGE_EXACT_REGEX);
+    imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
+  } else if (mdImg) {
+    const inner = mdImg.match(MD_IMAGE_EXACT_REGEX);
+    imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
+  }
+
+  if (!imgUrl || !isLikelyInlineEmoji(imgUrl)) {
+    return text;
+  }
+
+  const trailing = text.slice(fullMatch.length);
+  const hasTrailingContent = trailing.trim().length > 0;
+  if (!options?.force && !hasTrailingContent) {
+    return text;
+  }
+
+  return `${leadingWs}${INLINE_EMOJI_ANCHOR}${text.slice(leadingWs.length)}`;
+}
+
+/**
  * In CommonMark/GFM, EnrichedMarkdownText only routes an image to renderers.image
  * (BlockImage) when it is the sole child of a paragraph at root or blockquote level.
  * Any image sharing a line with text, punctuation, or another image falls back to
@@ -464,12 +510,14 @@ function promoteBlockImages(markdown: string): string {
       const body = quoteMatch[2];
       const segments = splitLineOnPromotableImages(body);
       if (!segments) {
-        output.push(line);
+        output.push(`${quotePrefix}${anchorLeadingInlineEmoji(body)}`);
         continue;
       }
 
       const prefix = quotePrefix.endsWith(' ') ? quotePrefix : `${quotePrefix} `;
-      const joined = segments.map((seg) => `${prefix}${seg.value}`).join(`\n${bareQuote}\n`);
+      const joined = segments
+        .map((seg) => `${prefix}${seg.type === 'text' ? anchorLeadingInlineEmoji(seg.value) : seg.value}`)
+        .join(`\n${bareQuote}\n`);
       const prevLine = output[output.length - 1];
       const prevIsQuoteContent =
         typeof prevLine === 'string' &&
@@ -490,12 +538,15 @@ function promoteBlockImages(markdown: string): string {
       const body = listMatch[3];
       const segments = splitLineOnPromotableImages(body);
       if (!segments) {
-        output.push(line);
+        output.push(`${listPrefix}${anchorLeadingInlineEmoji(body, { force: true })}`);
         continue;
       }
 
       const rendered = segments
-        .map((seg, idx) => `${idx === 0 ? listPrefix : continuationIndent}${seg.value}`)
+        .map(
+          (seg, idx) =>
+            `${idx === 0 ? listPrefix : continuationIndent}${anchorLeadingInlineEmoji(seg.value, { force: true })}`,
+        )
         .join('\n');
       output.push(rendered);
       continue;
@@ -508,10 +559,14 @@ function promoteBlockImages(markdown: string): string {
       const body = indentMatch[2];
       const segments = splitLineOnPromotableImages(body);
       if (!segments) {
-        output.push(line);
+        output.push(`${indent}${anchorLeadingInlineEmoji(body, { force: true })}`);
         continue;
       }
-      output.push(segments.map((seg) => `${indent}${seg.value}`).join('\n'));
+      output.push(
+        segments
+          .map((seg) => `${indent}${anchorLeadingInlineEmoji(seg.value, { force: true })}`)
+          .join('\n'),
+      );
       continue;
     }
 
@@ -519,11 +574,13 @@ function promoteBlockImages(markdown: string): string {
 
     const segments = splitLineOnPromotableImages(line);
     if (!segments) {
-      output.push(line);
+      output.push(anchorLeadingInlineEmoji(line));
       continue;
     }
 
-    const joined = segments.map((seg) => seg.value).join('\n\n');
+    const joined = segments
+      .map((seg) => (seg.type === 'text' ? anchorLeadingInlineEmoji(seg.value) : seg.value))
+      .join('\n\n');
     const leading = segments[0].type === 'image' ? '\n' : '';
     const trailing = segments[segments.length - 1].type === 'image' ? '\n' : '';
     output.push(`${leading}${joined}${trailing}`);

@@ -23,6 +23,12 @@ const hooks = registerHooks({
         url: new URL('../src/api/parsers.ts', import.meta.url).href,
       };
     }
+    if (name === '@/utils/imgurPreview') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/utils/imgurPreview.ts', import.meta.url).href,
+      };
+    }
     if (name.startsWith('@/api/')) {
       return {
         shortCircuit: true,
@@ -369,4 +375,80 @@ test('prepareMarkdownSource preserves V2EX topic reply links from bare URLs, CRL
   );
   assert.ok(pathResult.includes('跳过 /foo/t/1222945 和 /t/1222945/bar'));
   assert.ok(pathResult.includes('代码 `/t/1222945#r_17799736` 不转换'));
+});
+
+test('whitelisted Imgur emojis stay inline with text and skip thumbnail rewriting', () => {
+  const inlineText = [
+    '太真实了 https://i.imgur.com/NIvxivj.png 笑死 https://i.imgur.com/h8edr5G.png',
+    '蹲一个 https://i.imgur.com/YGIx7lh.png 和 https://i.imgur.com/hpVvbVh.png',
+    '小红薯 https://i.imgur.com/HgxsUD2.png 加一 https://i.imgur.com/abBCCK9.png',
+    '经典狗头 https://i.imgur.com/io2SM1h.png 愤怒 https://i.imgur.com/iMXxNxh.png',
+  ].join('\n');
+
+  const md = prepareMarkdownSource(inlineText);
+  assert.equal(
+    md,
+    [
+      '太真实了 ![](https://i.imgur.com/NIvxivj.png) 笑死 ![](https://i.imgur.com/h8edr5G.png)',
+      '蹲一个 ![](https://i.imgur.com/YGIx7lh.png) 和 ![](https://i.imgur.com/hpVvbVh.png)',
+      '小红薯 ![](https://i.imgur.com/HgxsUD2.png) 加一 ![](https://i.imgur.com/abBCCK9.png)',
+      '经典狗头 ![](https://i.imgur.com/io2SM1h.png) 愤怒 ![](https://i.imgur.com/iMXxNxh.png)',
+    ].join('\n'),
+  );
+
+  for (const uri of [
+    'https://i.imgur.com/NIvxivj.png',
+    'https://i.imgur.com/h8edr5G.png',
+    'https://i.imgur.com/YGIx7lh.png',
+    'https://i.imgur.com/hpVvbVh.png',
+    'https://i.imgur.com/HgxsUD2.png',
+    'https://i.imgur.com/abBCCK9.png',
+    'https://i.imgur.com/io2SM1h.png',
+    'https://i.imgur.com/iMXxNxh.png',
+  ]) {
+    assert.equal(getImgurPreviewUri(uri), uri);
+    assert.equal(getImgurPreviewUri(uri, 'l'), uri);
+  }
+
+  // Non-whitelisted Imgur image alongside text is still promoted to a standalone block and uses `h` thumbnail
+  const nonEmoji = prepareMarkdownSource('截图如下 https://i.imgur.com/OTMKXzH.png 请看');
+  assert.equal(nonEmoji, '截图如下\n\n![](https://i.imgur.com/OTMKXzH.png)\n\n请看');
+  assert.equal(
+    getImgurPreviewUri('https://i.imgur.com/OTMKXzH.png'),
+    'https://i.imgur.com/OTMKXzHh.png',
+  );
+
+  // Leading inline emojis in lines, soft breaks, blockquotes, and list items get Word Joiner anchor
+  // so native EnrichedMarkdownText keeps them inline (24px) rather than 340px block images.
+  assert.equal(
+    prepareMarkdownSource('https://i.imgur.com/io2SM1h.png 狗头保命'),
+    '\u2060![](https://i.imgur.com/io2SM1h.png) 狗头保命',
+  );
+  assert.equal(
+    prepareMarkdownSource('https://i.imgur.com/io2SM1h.png https://i.imgur.com/NIvxivj.png'),
+    '\u2060![](https://i.imgur.com/io2SM1h.png) ![](https://i.imgur.com/NIvxivj.png)',
+  );
+  assert.equal(
+    prepareMarkdownSource('第一行\nhttps://i.imgur.com/io2SM1h.png 哈哈'),
+    '第一行\n\u2060![](https://i.imgur.com/io2SM1h.png) 哈哈',
+  );
+  assert.equal(
+    prepareMarkdownSource('- https://i.imgur.com/io2SM1h.png'),
+    '- \u2060![](https://i.imgur.com/io2SM1h.png)',
+  );
+  assert.equal(
+    prepareMarkdownSource('> https://i.imgur.com/io2SM1h.png 确实'),
+    '> \u2060![](https://i.imgur.com/io2SM1h.png) 确实',
+  );
+
+  // Standalone single emoji at root stays unanchored so it renders via BlockImage
+  const standaloneEmojiMd = prepareMarkdownSource('https://i.imgur.com/io2SM1h.png');
+  assert.equal(standaloneEmojiMd, '![](https://i.imgur.com/io2SM1h.png)');
+  assert.deepEqual(extractMarkdownImageUris(standaloneEmojiMd), [
+    'https://i.imgur.com/io2SM1h.png',
+  ]);
+  assert.deepEqual(
+    extractMarkdownImageUris(prepareMarkdownSource('https://i.imgur.com/io2SM1h.png 狗头保命')),
+    ['https://i.imgur.com/io2SM1h.png'],
+  );
 });

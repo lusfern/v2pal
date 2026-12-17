@@ -6,8 +6,10 @@ import {
   clearImgurPreviewFallbackCache,
   getImgurPreviewCandidates,
   getImgurPreviewUri,
+  IMGUR_EMOJI_IDS,
   IMGUR_PREVIEW_CIRCUIT_COOLDOWN_MS,
   IMGUR_PREVIEW_CIRCUIT_THRESHOLD,
+  isImgurEmojiUri,
   isImgurPreviewBypassed,
   isImgurPreviewUri,
   isPreviewUriKnownFailed,
@@ -218,4 +220,41 @@ test('failedPreviewUris enforces bounded LRU eviction and clearImgurPreviewFallb
   clearImgurPreviewFallbackCache();
   assert.equal(isPreviewUriKnownFailed('file:///tmp/img-0.jpg'), false);
   assert.equal(isPreviewUriKnownFailed('file:///tmp/img-new.jpg'), false);
+});
+
+test('IMGUR_EMOJI_IDS whitelist skips thumbnail rewriting, respects case sensitivity, and preserves 7-char IDs ending in h/s', () => {
+  clearImgurPreviewFallbackCache();
+  assert.equal(IMGUR_EMOJI_IDS.size, 126);
+
+  for (const uri of [
+    'https://i.imgur.com/NIvxivj.png',
+    'https://i.imgur.com/h8edr5G.png',
+    'https://i.imgur.com/YGIx7lh.png',
+    'https://i.imgur.com/hpVvbVh.png',
+    'https://i.imgur.com/fLp3t8s.png',
+    'https://i.imgur.com/HgxsUD2.png',
+    'https://i.imgur.com/abBCCK9.png',
+    'https://i.imgur.com/io2SM1h.png',
+    'https://i.imgur.com/0icl60r.png',
+    'https://i.imgur.com/qqBqgVm.png',
+    'https://i.imgur.com/iMXxNxh.png',
+  ]) {
+    assert.equal(isImgurEmojiUri(uri), true, `Expected ${uri} to match emoji whitelist`);
+    assert.equal(getImgurPreviewUri(uri), uri);
+    assert.equal(getImgurPreviewUri(uri, 'l'), uri);
+    assert.deepEqual(getImgurPreviewCandidates(uri), [uri]);
+    assert.deepEqual(getImgurPreviewCandidates(uri, 'l'), [uri]);
+  }
+
+  // Case-sensitive check: wrong casing must not match
+  assert.equal(isImgurEmojiUri('https://i.imgur.com/nivxivj.png'), false);
+  assert.equal(
+    getImgurPreviewUri('https://i.imgur.com/nivxivj.png'),
+    'https://i.imgur.com/nivxivjh.png',
+  );
+  assert.equal(isImgurEmojiUri('https://i.imgur.com/AbC1234.png'), false);
+
+  // GIF / bare imgur.com variants also match isImgurEmojiUri
+  assert.equal(isImgurEmojiUri('https://i.imgur.com/io2SM1h.gif'), true);
+  assert.equal(isImgurEmojiUri('https://imgur.com/io2SM1h.png'), true);
 });
