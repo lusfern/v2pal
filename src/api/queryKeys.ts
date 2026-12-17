@@ -5,6 +5,7 @@ export const v2exKeys = {
   feeds: () => [...v2exKeys.all, 'feed'] as const,
   feed: (feedKey: string, isAuthenticated: boolean, accountKey: string) =>
     [...v2exKeys.feeds(), feedKey, isAuthenticated ? 'v2' : 'v1', accountKey] as const,
+  sectionTabs: () => [...v2exKeys.feeds(), 'tab'] as const,
   sectionTab: (tabName: string) => [...v2exKeys.feeds(), 'tab', tabName] as const,
   hotApi: () => [...v2exKeys.feeds(), 'hot', 'api'] as const,
   hotWeb: () => [...v2exKeys.feeds(), 'hot', 'web'] as const,

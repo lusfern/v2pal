@@ -8,6 +8,7 @@ import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  notificationsOptions,
   refreshFirstPage,
   useDeleteNotification,
   useNotifications,
@@ -25,7 +26,11 @@ import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { clearTokenUnreadCount, syncAppBadgeCount } from '@/services/backgroundNotifications';
+import {
+  clearTokenUnreadCount,
+  getTokenUnreadCount,
+  syncAppBadgeCount,
+} from '@/services/backgroundNotifications';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -57,12 +62,20 @@ export default function NotificationsScreen() {
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
 
-  const { data, isLoading, isFetchingNextPage, hasNextPage, error, refetch, fetchNextPage } =
-    useNotifications();
+  const {
+    data,
+    isLoading,
+    isRefetching,
+    isFetchingNextPage,
+    hasNextPage,
+    error,
+    refetch,
+    fetchNextPage,
+  } = useNotifications();
 
   const handlePullRefresh = useCallback(
-    () => refreshFirstPage(queryClient, v2exKeys.notifications(), refetch),
-    [queryClient, refetch],
+    () => refreshFirstPage(queryClient, notificationsOptions()),
+    [queryClient],
   );
 
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
@@ -78,7 +91,8 @@ export default function NotificationsScreen() {
       void (async () => {
         const notificationsKey = v2exKeys.notifications();
         const prevBalance = queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance());
-        const hasUnread = (prevBalance?.unreadNotifications ?? 0) > 0;
+        const hasUnread =
+          (prevBalance?.unreadNotifications ?? 0) > 0 || getTokenUnreadCount() > 0;
         const queryState = queryClient.getQueryState(notificationsKey);
         const isFresh =
           queryState?.status === 'success' &&
@@ -90,8 +104,8 @@ export default function NotificationsScreen() {
           return;
         }
 
-        const result = await refreshFirstPage(queryClient, notificationsKey, refetch);
-        if (!active || result.isError || !result.data) return;
+        const result = await refreshFirstPage(queryClient, notificationsOptions());
+        if (!active || result.isError || result.isPaused || !result.data) return;
 
         clearTokenUnreadCount();
         await syncAppBadgeCount(0);
@@ -124,20 +138,22 @@ export default function NotificationsScreen() {
       return () => {
         active = false;
       };
-    }, [isAuthenticated, hasWebSession, refetch, queryClient]),
+    }, [isAuthenticated, hasWebSession, queryClient]),
   );
 
   const deleteMutation = useDeleteNotification();
 
-  const allNotifications = useMemo<NotificationItem[]>(
-    () =>
-      (data?.pages.flatMap((p) => p.items) ?? []).filter(
-        (item) =>
-          !isUserBlocked(item.actorUsername, item.actorMemberId) &&
-          !(item.topicId && isTopicHidden(item.topicId)),
-      ),
-    [data, isUserBlocked, isTopicHidden],
-  );
+  const allNotifications = useMemo<NotificationItem[]>(() => {
+    const raw = data?.pages.flatMap((p) => p.items) ?? [];
+    const seen = new Set<number>();
+    return raw.filter((item) => {
+      if (seen.has(item.id)) return false;
+      if (isUserBlocked(item.actorUsername, item.actorMemberId)) return false;
+      if (item.topicId && isTopicHidden(item.topicId)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [data, isUserBlocked, isTopicHidden]);
 
   const grouped = useMemo<Record<NotificationTabKey, NotificationItem[]>>(
     () => ({
@@ -273,8 +289,8 @@ export default function NotificationsScreen() {
                   />
                 )}
                 onEndReached={() => {
-                  if (hasNextPage && !isFetchingNextPage) {
-                    void fetchNextPage();
+                  if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+                    void fetchNextPage({ cancelRefetch: false });
                   }
                 }}
                 onEndReachedThreshold={0.4}

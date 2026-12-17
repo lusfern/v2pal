@@ -156,6 +156,10 @@ function getTokenUnreadCountSnapshot(): number {
   return unseenTokenNotificationIds.size;
 }
 
+export function getTokenUnreadCount(): number {
+  return unseenTokenNotificationIds.size;
+}
+
 export function useTokenUnreadCount(): number {
   return useSyncExternalStore(
     subscribeTokenUnreadCount,

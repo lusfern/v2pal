@@ -6,12 +6,16 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import type { TopicSummary } from '@/api';
+import {
+  createBrowsingHistoryCoordinator,
+  MAX_HISTORY_ITEMS,
+  mergeHistoryLists,
+} from '@/store/browsingHistoryState';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
@@ -33,8 +37,6 @@ type BrowsingHistoryActionsContextValue = Pick<
   'recordTopicView' | 'removeHistoryItem' | 'clearHistory'
 >;
 
-const MAX_HISTORY_ITEMS = 200;
-const PERSIST_DEBOUNCE_MS = 800;
 const LEGACY_SCOPED_PREFIX = `${STORAGE_KEYS.BROWSING_HISTORY}::`;
 const LEGACY_MIGRATED_KEY = 'v2pal_meta_browsing_history_legacy_migrated_v1';
 
@@ -46,21 +48,6 @@ function parseRawHistory(raw: string | null): unknown[] {
   } catch {
     return [];
   }
-}
-
-function mergeHistoryLists(...lists: BrowsingHistoryItem[][]): BrowsingHistoryItem[] {
-  const byId = new Map<number, BrowsingHistoryItem>();
-  for (const list of lists) {
-    for (const item of list) {
-      const existing = byId.get(item.id);
-      if (!existing || item.viewedAt > existing.viewedAt) {
-        byId.set(item.id, item);
-      }
-    }
-  }
-  return Array.from(byId.values())
-    .sort((a, b) => b.viewedAt - a.viewedAt)
-    .slice(0, MAX_HISTORY_ITEMS);
 }
 
 const BrowsingHistoryContext = createContext<BrowsingHistoryContextValue>({
@@ -236,56 +223,24 @@ async function loadBrowsingHistorySnapshot(
 export function BrowsingHistoryProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
-  const pendingPersistRef = useRef<BrowsingHistoryItem[] | null>(null);
-  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearPendingPersist = useCallback(() => {
-    if (persistTimerRef.current !== null) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
-    pendingPersistRef.current = null;
-  }, []);
-
-  const flushPendingPersist = useCallback(() => {
-    if (persistTimerRef.current !== null) {
-      clearTimeout(persistTimerRef.current);
-      persistTimerRef.current = null;
-    }
-    const pending = pendingPersistRef.current;
-    if (!pending) return;
-    pendingPersistRef.current = null;
-    void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(pending));
-  }, []);
-
-  const scheduleDebouncedPersist = useCallback(
-    (nextItems: BrowsingHistoryItem[]) => {
-      pendingPersistRef.current = nextItems;
-      if (persistTimerRef.current !== null) {
-        clearTimeout(persistTimerRef.current);
-      }
-      persistTimerRef.current = setTimeout(() => {
-        persistTimerRef.current = null;
-        const pending = pendingPersistRef.current;
-        if (!pending) return;
-        pendingPersistRef.current = null;
-        void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(pending));
-      }, PERSIST_DEBOUNCE_MS);
-    },
-    [],
+  const [coordinator] = useState(() =>
+    createBrowsingHistoryCoordinator<BrowsingHistoryItem>({
+      persist: (nextItems, removedTopicId) =>
+        setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(nextItems), removedTopicId),
+    }),
   );
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState !== 'active') {
-        flushPendingPersist();
+        coordinator.flushPending();
       }
     });
     return () => {
       subscription.remove();
-      flushPendingPersist();
+      coordinator.flushPending();
     };
-  }, [flushPendingPersist]);
+  }, [coordinator]);
 
   const cloudRevision = useCloudRevision('history');
   useEffect(() => {
@@ -293,16 +248,8 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
     void loadBrowsingHistorySnapshot(cloudRevision)
       .then(({ items: loadedItems, replaceDirect }) => {
         if (!active) return;
-        if (replaceDirect) {
-          setItems(loadedItems);
-          return;
-        }
-        setItems((prev) => {
-          if (prev.length === 0) return loadedItems;
-          const merged = mergeHistoryLists(prev, loadedItems);
-          void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(merged));
-          return merged;
-        });
+        const applied = coordinator.applyLoadedSnapshot(loadedItems, replaceDirect);
+        setItems(applied.items);
       })
       .catch(() => {
         if (active) {
@@ -317,43 +264,31 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
     return () => {
       active = false;
     };
-  }, [cloudRevision]);
+  }, [cloudRevision, coordinator]);
 
   const recordTopicView = useCallback(
     (topic: TopicSummary) => {
       if (!topic || !topic.id || !topic.title?.trim()) return;
       const nextItem = toHistoryItem(topic, Date.now());
+      const next = coordinator.recordView(nextItem);
       startTransition(() => {
-        setItems((prev) => {
-          const next = [nextItem, ...prev.filter((item) => item.id !== topic.id)].slice(
-            0,
-            MAX_HISTORY_ITEMS,
-          );
-          scheduleDebouncedPersist(next);
-          return next;
-        });
+        setItems(next);
       });
     },
-    [scheduleDebouncedPersist],
+    [coordinator],
   );
 
   const removeHistoryItem = useCallback(
     (topicId: number) => {
-      clearPendingPersist();
-      setItems((prev) => {
-        const next = prev.filter((item) => item.id !== topicId);
-        void setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(next), topicId);
-        return next;
-      });
+      setItems(coordinator.removeItem(topicId));
     },
-    [clearPendingPersist],
+    [coordinator],
   );
 
   const clearHistory = useCallback(async () => {
-    clearPendingPersist();
     setItems([]);
-    await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify([]));
-  }, [clearPendingPersist]);
+    await coordinator.clearAll();
+  }, [coordinator]);
 
   const actionsValue = useMemo<BrowsingHistoryActionsContextValue>(
     () => ({

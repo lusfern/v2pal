@@ -87,9 +87,19 @@ export function setCachedImageSize(uri: string, size: ImageSize): void {
     }
   } else {
     if (imageSizeCache.size >= MAX_IMAGE_CACHE_ENTRIES) {
-      const oldest = imageSizeCache.keys().next().value;
-      if (oldest !== undefined) {
-        imageSizeCache.delete(oldest);
+      let evictKey: string | undefined;
+      for (const candidate of imageSizeCache.keys()) {
+        if (!imageSizeListeners.has(candidate)) {
+          evictKey = candidate;
+          break;
+        }
+      }
+      if (evictKey === undefined) {
+        evictKey = imageSizeCache.keys().next().value;
+      }
+      if (evictKey !== undefined) {
+        imageSizeCache.delete(evictKey);
+        notifyImageSizeListeners(evictKey);
       }
     }
     imageSizeCache.set(uri, size);

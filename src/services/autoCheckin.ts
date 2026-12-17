@@ -31,6 +31,10 @@ import {
   STORAGE_KEYS,
 } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
+import {
+  shouldThrottleReadOnlyCheckinSync,
+  type ReadOnlySyncRecord,
+} from '@/utils/checkinThrottle';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
@@ -38,7 +42,6 @@ export const V2EX_AUTO_CHECKIN_TASK = 'V2EX_BACKGROUND_AUTO_CHECKIN_TASK';
 
 const RETRY_COOLDOWN_MS = 60 * 1000;
 const CLOUDFLARE_COOLDOWN_MS = 15 * 60 * 1000;
-const READ_ONLY_STATUS_SYNC_THROTTLE_MS = 12 * 60 * 1000;
 const FOREGROUND_RETRY_DELAYS_MS = [15_000, 60_000, 5 * 60_000] as const;
 const FOREGROUND_FALLBACK_RETRY_MS = 15 * 60 * 1000;
 /**
@@ -72,8 +75,8 @@ const cooldownUntilByAccount = new Map<string, number>();
 const retryCountByAccount = new Map<string, number>();
 /** 记录每个账号最近一次弹出「网页登录已失效」提示的 UTC 日期（每天至多提醒 1 次） */
 const lastAuthPromptUtcDayByAccount = new Map<string, string>();
-/** 记录关闭自动签到时最近一次只读同步 `/mission/daily` 的时间戳（ms） */
-const lastReadOnlySyncAtByAccount = new Map<string, number>();
+/** 记录关闭自动签到时最近一次只读同步 `/mission/daily` 的时间戳与 UTC 日期 */
+const lastReadOnlySyncAtByAccount = new Map<string, ReadOnlySyncRecord>();
 
 /**
  * V2EX 官方的每日登录奖励严格按 UTC 时区计算（UTC 00:00，即北京时间每日 08:00 后刷新）。
@@ -657,8 +660,8 @@ export function useAutoCheckin(): void {
         if (cooldownUntil && Date.now() < cooldownUntil) {
           return;
         }
-        const lastSyncAt = lastReadOnlySyncAtByAccount.get(targetAccount);
-        if (lastSyncAt && Date.now() - lastSyncAt < READ_ONLY_STATUS_SYNC_THROTTLE_MS) {
+        const lastSync = lastReadOnlySyncAtByAccount.get(targetAccount);
+        if (shouldThrottleReadOnlyCheckinSync(lastSync, Date.now(), utcDay)) {
           return;
         }
       }
@@ -694,7 +697,13 @@ export function useAutoCheckin(): void {
             return;
           }
 
-          lastReadOnlySyncAtByAccount.set(targetAccount, Date.now());
+          const nowAfterFetch = new Date();
+          if (!isInUtcRolloverGraceWindow(nowAfterFetch)) {
+            lastReadOnlySyncAtByAccount.set(targetAccount, {
+              at: nowAfterFetch.getTime(),
+              utcDay: getUtcDateKey(nowAfterFetch),
+            });
+          }
           queryClient.setQueryData<DailyCheckinStatus | null>(v2exKeys.checkinStatus(), status);
 
           if (status.checkedIn) {

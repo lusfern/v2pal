@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
-import React, { useCallback, useSyncExternalStore } from 'react';
+import React, { useCallback, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import {
@@ -75,7 +75,21 @@ export const BlockImage = function BlockImage({
   );
 
   const subscribedSize = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const resolvedSize = cachedSize ?? subscribedSize;
+  const sizeKey = `${previewUri}\0${uri}`;
+  const [latchedSize, setLatchedSize] = useState<{ key: string; size: ImageSize } | null>(() => {
+    const initial = cachedSize ?? imageSizeCache.get(previewUri) ?? imageSizeCache.get(uri);
+    return initial ? { key: sizeKey, size: initial } : null;
+  });
+  const liveSize = cachedSize ?? subscribedSize;
+  if (
+    liveSize &&
+    (latchedSize?.key !== sizeKey ||
+      latchedSize.size.width !== liveSize.width ||
+      latchedSize.size.height !== liveSize.height)
+  ) {
+    setLatchedSize({ key: sizeKey, size: liveSize });
+  }
+  const resolvedSize = liveSize ?? (latchedSize?.key === sizeKey ? latchedSize.size : undefined);
 
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {

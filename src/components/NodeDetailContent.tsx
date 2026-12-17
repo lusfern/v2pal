@@ -8,13 +8,13 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  nodeTopicsOptions,
   refreshFirstPage,
   useFavoriteNodes,
   useNodeActionState,
   useNodeDetail,
   useNodeTopics,
   useToggleFavoriteNode,
-  v2exKeys,
   type TopicSummary,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
@@ -193,10 +193,9 @@ export function NodeDetailContent({
 
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
-      const nodeTopicsKey = v2exKeys.nodeTopics(nodeName, hasToken, accountKey);
       const tasks: Promise<unknown>[] = [
         refetchNode(),
-        refreshFirstPage(queryClient, nodeTopicsKey, refetch),
+        refreshFirstPage(queryClient, nodeTopicsOptions(nodeName, { hasToken, accountKey })),
       ];
       if (hasWebSession) {
         tasks.push(refetchActionState());

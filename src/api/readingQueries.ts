@@ -3,16 +3,22 @@ import {
   noop,
   onlineManager,
   queryOptions,
+  type FetchInfiniteQueryOptions,
   type InfiniteData,
   type QueryClient,
   type QueryKey,
-  type QueryObserverResult,
 } from '@tanstack/react-query';
 
-import { nextReadPage, topics, type ReadPage } from '@/api/api';
+import { nextReadPage, nodes, notifications, topics, type ReadPage } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
-import type { PaginatedResult, Reply, TopicDetail, TopicSummary } from '@/api/types';
+import type {
+  NotificationItem,
+  PaginatedResult,
+  Reply,
+  TopicDetail,
+  TopicSummary,
+} from '@/api/types';
 
 export interface ReadScope {
   hasToken: boolean;
@@ -93,24 +99,89 @@ export function hotWebOptions(webUsername?: string) {
   });
 }
 
-export async function refreshFirstPage<T>(
+export interface RefreshFirstPageResult<T, TPageParam = unknown> {
+  data: InfiniteData<T, TPageParam> | undefined;
+  isError: boolean;
+  error: Error | null;
+  isPaused: boolean;
+}
+
+export async function refreshFirstPage<
+  T,
+  TQueryKey extends QueryKey = QueryKey,
+  TPageParam = ReadPage,
+>(
   queryClient: QueryClient,
-  queryKey: QueryKey,
-  refetch: () => Promise<QueryObserverResult<InfiniteData<T>, Error>>,
-): Promise<QueryObserverResult<InfiniteData<T>, Error>> {
-  const prev = queryClient.getQueryData<InfiniteData<T>>(queryKey);
-  const hadExtraPages = Boolean(prev && prev.pages.length > 1);
-  if (hadExtraPages && prev) {
-    queryClient.setQueryData<InfiniteData<T>>(queryKey, {
-      pages: prev.pages.slice(0, 1),
-      pageParams: prev.pageParams.slice(0, 1),
+  options: FetchInfiniteQueryOptions<T, Error, T, TQueryKey, TPageParam>,
+): Promise<RefreshFirstPageResult<T, TPageParam>> {
+  if (!onlineManager.isOnline()) {
+    return {
+      data: queryClient.getQueryData<InfiniteData<T, TPageParam>>(options.queryKey),
+      isError: false,
+      error: null,
+      isPaused: true,
+    };
+  }
+
+  if (queryClient.getQueryState(options.queryKey)?.fetchStatus === 'fetching') {
+    await queryClient.cancelQueries({ queryKey: options.queryKey });
+  }
+
+  try {
+    const data = await queryClient.fetchInfiniteQuery<
+      T,
+      Error,
+      T,
+      TQueryKey,
+      TPageParam
+    >({
+      ...options,
+      pages: 1,
+      staleTime: 0,
     });
+    return {
+      data,
+      isError: false,
+      error: null,
+      isPaused: false,
+    };
+  } catch (err) {
+    return {
+      data: queryClient.getQueryData<InfiniteData<T, TPageParam>>(options.queryKey),
+      isError: true,
+      error: err instanceof Error ? err : new Error(String(err)),
+      isPaused: false,
+    };
   }
-  const result = await refetch();
-  if (result.isError && hadExtraPages && prev) {
-    queryClient.setQueryData<InfiniteData<T>>(queryKey, prev);
-  }
-  return result;
+}
+
+export function nodeTopicsOptions(nodeName: string, { hasToken, accountKey }: ReadScope) {
+  return infiniteQueryOptions({
+    queryKey: v2exKeys.nodeTopics(nodeName, hasToken, accountKey),
+    queryFn: ({ pageParam, client, queryKey }) =>
+      nodes.topics(
+        nodeName,
+        pageParam,
+        Boolean(
+          client.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(queryKey)?.pages[0]
+            ?.items.length,
+        ),
+      ),
+    initialPageParam: 1 as ReadPage,
+    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function notificationsOptions() {
+  return infiniteQueryOptions({
+    queryKey: v2exKeys.notifications(),
+    queryFn: ({ pageParam }) => notifications.list(pageParam),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage: PaginatedResult<NotificationItem>) =>
+      lastPage.hasMore ? lastPage.page + 1 : undefined,
+    staleTime: QUERY_STALE_TIME.NOTIFICATIONS,
+  });
 }
 
 export function feedOptions(

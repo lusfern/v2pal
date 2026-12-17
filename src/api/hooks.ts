@@ -11,13 +11,11 @@ import {
   auth,
   members,
   mergeHotTopics,
-  nextReadPage,
   nodes,
   notifications,
   search,
   settings,
   topics,
-  type ReadPage,
 } from '@/api/api';
 import { QUERY_STALE_TIME, WEEKLY_HOT_DEFAULT_LIMIT } from '@/api/config';
 import { deductBalanceBronze, type BalanceInfo, type DailyCheckinStatus } from '@/api/parsers';
@@ -26,6 +24,8 @@ import {
   feedOptions,
   hotApiOptions,
   hotWebOptions,
+  nodeTopicsOptions,
+  notificationsOptions,
   refreshFirstPage,
   replyOptions,
   topicOptions,
@@ -130,10 +130,9 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
     enabled: isHydrated && !isHotFeed,
     subscribed: !isHotFeed,
   });
-  const { refetch: rawRefetchStandardFeed } = standardFeed;
   const refetchStandardFeed = useCallback(
-    () => refreshFirstPage(queryClient, standardFeedOpts.queryKey, rawRefetchStandardFeed),
-    [queryClient, rawRefetchStandardFeed, standardFeedOpts.queryKey],
+    () => refreshFirstPage(queryClient, standardFeedOpts),
+    [queryClient, standardFeedOpts],
   );
 
   const hotApiQuery = useHotTopicsApi(isHotFeed, isHotFeed);
@@ -226,20 +225,8 @@ export function useNodeDetail(nodeName: string) {
 export function useNodeTopics(nodeName: string) {
   const { hasToken, isHydrated, accountKey } = useAuth();
   return useInfiniteQuery({
-    queryKey: v2exKeys.nodeTopics(nodeName, hasToken, accountKey),
-    queryFn: ({ pageParam, client, queryKey }) =>
-      nodes.topics(
-        nodeName,
-        pageParam,
-        Boolean(
-          client.getQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(queryKey)?.pages[0]
-            ?.items.length,
-        ),
-      ),
-    initialPageParam: 1 as ReadPage,
-    getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
+    ...nodeTopicsOptions(nodeName, { hasToken, accountKey }),
     enabled: isHydrated && Boolean(nodeName),
-    staleTime: QUERY_STALE_TIME.FEED,
   });
 }
 
@@ -824,7 +811,10 @@ export function useCreateTopic() {
       void queryClient.invalidateQueries({
         queryKey: v2exKeys.feed('latest', hasToken, accountKey),
       });
-      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTab('all') });
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed(`node:${variables.nodeName}`, hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTabs() });
       void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
     },
   });
@@ -886,12 +876,8 @@ export function useAppendTopic(topicId: number) {
 export function useNotifications() {
   const { isAuthenticated } = useAuth();
   return useInfiniteQuery({
-    queryKey: v2exKeys.notifications(),
-    queryFn: ({ pageParam }) => notifications.list(pageParam),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    ...notificationsOptions(),
     enabled: isAuthenticated,
-    staleTime: QUERY_STALE_TIME.NOTIFICATIONS,
   });
 }
 

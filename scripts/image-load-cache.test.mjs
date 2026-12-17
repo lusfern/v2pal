@@ -163,3 +163,55 @@ test('clearImageLoadCaches resets failed preview URIs and Imgur preview circuit 
   assert.equal(isPreviewUriKnownFailed('https://i.imgur.com/test000h.png'), false);
   assert.equal(isImgurPreviewBypassed(now + 1), false);
 });
+
+test('setCachedImageSize skips actively subscribed URIs during eviction and notifies if all subscribed', () => {
+  clearImageLoadCaches();
+
+  const pinnedUri = 'https://example.com/pinned-0.png';
+  let pinnedNotifications = 0;
+  const unsubPinned = subscribeImageSize(pinnedUri, () => {
+    pinnedNotifications += 1;
+  });
+
+  setCachedImageSize(pinnedUri, { width: 100, height: 100 });
+  assert.equal(pinnedNotifications, 1);
+
+  for (let i = 1; i < MAX_IMAGE_CACHE_ENTRIES; i += 1) {
+    setCachedImageSize(`https://example.com/unsubscribed-${i}.png`, { width: 80, height: 80 });
+  }
+  assert.equal(imageSizeCache.size, MAX_IMAGE_CACHE_ENTRIES);
+
+  // Adding a new entry should evict the oldest unsubscribed entry instead of pinnedUri
+  setCachedImageSize('https://example.com/overflow-1.png', { width: 90, height: 90 });
+  assert.equal(imageSizeCache.has(pinnedUri), true);
+  assert.equal(imageSizeCache.has('https://example.com/unsubscribed-1.png'), false);
+  assert.equal(pinnedNotifications, 1);
+  unsubPinned();
+
+  // When every entry in the cache has an active subscriber, fallback eviction notifies listeners
+  clearImageLoadCaches();
+  let oldestNotified = 0;
+  const unsubs = [];
+  const oldestUri = 'https://example.com/all-sub-0.png';
+  unsubs.push(
+    subscribeImageSize(oldestUri, () => {
+      oldestNotified += 1;
+    }),
+  );
+  setCachedImageSize(oldestUri, { width: 50, height: 50 });
+
+  for (let i = 1; i < MAX_IMAGE_CACHE_ENTRIES; i += 1) {
+    const uri = `https://example.com/all-sub-${i}.png`;
+    unsubs.push(subscribeImageSize(uri, () => {}));
+    setCachedImageSize(uri, { width: 50, height: 50 });
+  }
+  assert.equal(oldestNotified, 1);
+
+  setCachedImageSize('https://example.com/all-sub-overflow.png', { width: 60, height: 60 });
+  assert.equal(imageSizeCache.has(oldestUri), false);
+  assert.equal(oldestNotified, 2);
+
+  for (const unsub of unsubs) {
+    unsub();
+  }
+});
