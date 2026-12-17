@@ -9,6 +9,7 @@ import {
   ToolbarItem as SwiftUIToolbarItem,
 } from '@expo/ui/swift-ui';
 import {
+  disabled,
   navigationBarTitleDisplayMode,
   navigationTitle,
   preferredColorScheme,
@@ -38,6 +39,7 @@ import {
   MENTION_AVATAR_TRANSITION,
   MentionCandidateBody,
   useMentionPickerState,
+  useMentionSelection,
 } from '@/components/mention/ReplyMentionShared';
 import type { ReplyMentionModalProps } from '@/components/ReplyMentionModal';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -54,7 +56,8 @@ interface MentionSheetBodyProps {
   hasMoreReplies: boolean;
   isLoadingMoreReplies: boolean;
   onLoadMoreReplies?: () => void;
-  onSelect: (username: string) => void;
+  selected: ReadonlySet<string>;
+  toggle: (username: string) => void;
 }
 
 function MentionSheetBody({
@@ -63,7 +66,8 @@ function MentionSheetBody({
   hasMoreReplies,
   isLoadingMoreReplies,
   onLoadMoreReplies,
-  onSelect,
+  selected,
+  toggle,
 }: MentionSheetBodyProps) {
   const { colors, typography } = useAppTheme();
   const { query, setQuery, filteredCandidates, showSearchBar, trimmedQuery } =
@@ -110,13 +114,16 @@ function MentionSheetBody({
         renderItem={({ item }) => {
           const { isMentioned, floorSummary, snippet, accessibilityLabel } =
             getMentionCandidateRowMeta(item, mentionedUsernames, query);
+          const checked = selected.has(item.username);
           return (
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
-                onSelect(item.username);
+                toggle(item.username);
               }}
-              accessibilityRole="button"
+              disabled={isMentioned}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isMentioned || checked, disabled: isMentioned }}
               accessibilityLabel={accessibilityLabel}
               style={({ pressed }) => [
                 styles.candidateRow,
@@ -160,7 +167,11 @@ function MentionSheetBody({
                 </View>
               ) : (
                 <View style={styles.trailingIcon}>
-                  <SymbolView name="at" size={15} tintColor={colors.textTertiary} />
+                  <SymbolView
+                    name={checked ? 'checkmark.circle.fill' : 'circle'}
+                    size={22}
+                    tintColor={checked ? colors.brand : colors.textTertiary}
+                  />
                 </View>
               )}
             </Pressable>
@@ -227,12 +238,13 @@ export function ReplyMentionModal({
   hasMoreReplies = false,
   isLoadingMoreReplies = false,
   onLoadMoreReplies,
-  onSelect,
+  onConfirm,
   onClose,
   onDismiss,
 }: ReplyMentionModalProps) {
   const { colors } = useAppTheme();
   const colorScheme = colors.isDark ? 'dark' : 'light';
+  const { selected, toggle, clear } = useMentionSelection();
   const useLiquidGlass = isLiquidGlassAvailable();
 
   const sheetModifiers = useMemo(
@@ -245,8 +257,11 @@ export function ReplyMentionModal({
     [colorScheme],
   );
 
-  const title =
-    candidates.length > 0 ? `选择要 @ 的用户 (${candidates.length})` : '选择要 @ 的用户';
+  const title = selected.size
+    ? `已选 ${selected.size} 位用户`
+    : candidates.length > 0
+      ? `选择要 @ 的用户 (${candidates.length})`
+      : '选择要 @ 的用户';
   const toolbarModifiers = useMemo(
     () => [navigationTitle(title), navigationBarTitleDisplayMode('inline')],
     [title],
@@ -271,7 +286,10 @@ export function ReplyMentionModal({
       <SwiftUIBottomSheet
         isPresented={visible}
         onIsPresentedChange={handleIsPresentedChange}
-        onDismiss={onDismiss}
+        onDismiss={() => {
+          clear();
+          onDismiss?.();
+        }}
       >
         <SwiftUIGroup modifiers={sheetModifiers}>
           <SwiftUINavigationStack>
@@ -283,16 +301,24 @@ export function ReplyMentionModal({
                   hasMoreReplies={hasMoreReplies}
                   isLoadingMoreReplies={isLoadingMoreReplies}
                   onLoadMoreReplies={onLoadMoreReplies}
-                  onSelect={onSelect}
+                  selected={selected}
+                  toggle={toggle}
                 />
               </RNHostView>
               <SwiftUIToolbar.Content>
-                <SwiftUIToolbarItem placement="topBarTrailing">
+                <SwiftUIToolbarItem placement="topBarLeading">
                   {useLiquidGlass ? (
                     <SwiftUIButton role="close" onPress={onClose} />
                   ) : (
                     <SwiftUIButton label="关闭" systemImage="xmark" onPress={onClose} />
                   )}
+                </SwiftUIToolbarItem>
+                <SwiftUIToolbarItem placement="topBarTrailing">
+                  <SwiftUIButton
+                    label="确定"
+                    modifiers={[disabled(!selected.size)]}
+                    onPress={() => onConfirm([...selected])}
+                  />
                 </SwiftUIToolbarItem>
               </SwiftUIToolbar.Content>
             </SwiftUIToolbar>

@@ -13,6 +13,20 @@ import {
 
 export const MENTION_AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
 
+export function useMentionSelection() {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+
+  function toggle(username: string) {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(username)) next.add(username);
+      return next;
+    });
+  }
+
+  return { selected, toggle, clear: () => setSelected(new Set()) };
+}
+
 export function useMentionPickerState(candidates: readonly MentionCandidate[]) {
   const [query, setQuery] = useState('');
 

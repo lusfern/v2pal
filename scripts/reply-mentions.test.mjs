@@ -8,7 +8,7 @@ import {
   filterMentionCandidates,
   formatMentionFloors,
   getMentionDisplaySnippet,
-  insertMentionIntoText,
+  insertMentionsIntoText,
 } from '../src/utils/replyMentions.ts';
 
 function makeReply(overrides = {}) {
@@ -234,34 +234,46 @@ test('extractMentionedUsernames normalizes case and deduplicates', () => {
   assert.deepEqual([...set], ['alice', 'bob_1']);
 });
 
-test('insertMentionIntoText handles empty draft, spacing, cursor selection, and duplicates', () => {
-  assert.deepEqual(insertMentionIntoText('', 'Alice'), {
+test('insertMentionsIntoText handles empty draft, spacing, cursor selection, and duplicates', () => {
+  assert.deepEqual(insertMentionsIntoText('', ['Alice']), {
     text: '@Alice ',
     inserted: true,
     cursor: 7,
   });
 
-  assert.deepEqual(insertMentionIntoText('赞同', 'Alice'), {
+  assert.deepEqual(insertMentionsIntoText('赞同', ['Alice']), {
     text: '赞同 @Alice ',
     inserted: true,
     cursor: 10,
   });
 
-  assert.deepEqual(insertMentionIntoText('赞同 ', 'Alice'), {
+  assert.deepEqual(insertMentionsIntoText('赞同 ', ['Alice']), {
     text: '赞同 @Alice ',
     inserted: true,
     cursor: 10,
   });
 
-  assert.deepEqual(insertMentionIntoText('Hello world', 'Alice', { start: 5, end: 6 }), {
+  assert.deepEqual(insertMentionsIntoText('Hello world', ['Alice'], { start: 5, end: 6 }), {
     text: 'Hello @Alice world',
     inserted: true,
     cursor: 13,
   });
 
-  assert.deepEqual(insertMentionIntoText('Hi @alice ', 'Alice', { start: 3, end: 3 }), {
+  assert.deepEqual(insertMentionsIntoText('Hi @alice ', ['Alice'], { start: 3, end: 3 }), {
     text: 'Hi @alice ',
     inserted: false,
     cursor: 3,
+  });
+});
+
+test('batch mentions replace the selection once and skip existing and repeated names', () => {
+  assert.deepEqual(
+    insertMentionsIntoText('@Bob hello!', ['Carl', 'bob', 'Alice', 'CARL'], { start: 5, end: 10 }),
+    { text: '@Bob @Carl @Alice !', inserted: true, cursor: 18 },
+  );
+  assert.deepEqual(insertMentionsIntoText('草稿', [], { start: 0, end: 1 }), {
+    text: '草稿',
+    inserted: false,
+    cursor: 1,
   });
 });

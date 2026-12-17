@@ -240,14 +240,22 @@ export function extractMentionedUsernames(text: string): Set<string> {
 }
 
 /**
- * Insert `@username ` at the active selection (or end of draft), skipping duplicates.
+ * Insert mentions in selection order at the active selection (or end of draft), skipping duplicates.
  */
-export function insertMentionIntoText(
+export function insertMentionsIntoText(
   text: string,
-  username: string,
+  usernames: readonly string[],
   selection?: { start: number; end: number } | null,
 ): { text: string; inserted: boolean; cursor: number } {
-  if (extractMentionedUsernames(text).has(username.toLowerCase())) {
+  const seen = extractMentionedUsernames(text);
+  const mentions: string[] = [];
+  for (const username of usernames) {
+    const key = username.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mentions.push(`@${username}`);
+  }
+  if (!mentions.length) {
     const fallbackCursor =
       selection && selection.end >= 0 && selection.end <= text.length ? selection.end : text.length;
     return { text, inserted: false, cursor: fallbackCursor };
@@ -267,7 +275,7 @@ export function insertMentionIntoText(
 
   const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
   const needsTrailingSpace = after.length === 0 || !/^\s/.test(after);
-  const token = `${needsLeadingSpace ? ' ' : ''}@${username}${needsTrailingSpace ? ' ' : ''}`;
+  const token = `${needsLeadingSpace ? ' ' : ''}${mentions.join(' ')}${needsTrailingSpace ? ' ' : ''}`;
 
   return {
     text: `${before}${token}${after}`,

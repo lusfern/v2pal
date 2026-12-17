@@ -21,7 +21,7 @@ import { radius } from '@/theme/tokens';
 import {
   collectReplyMentionCandidates,
   extractMentionedUsernames,
-  insertMentionIntoText,
+  insertMentionsIntoText,
 } from '@/utils/replyMentions';
 
 interface ReplyParentMeta {
@@ -179,19 +179,12 @@ export function ReplyComposer({
     [draft.text, mentionModalOpen],
   );
 
-  const handleSelectMention = (username: string) => {
-    setDraft((prev) => {
-      const result = insertMentionIntoText(prev.text, username, selectionRef.current);
-      if (!result.inserted) {
-        return prev;
-      }
+  const handleConfirmMentions = (usernames: readonly string[]) => {
+    const result = insertMentionsIntoText(draft.text, usernames, selectionRef.current);
+    if (result.inserted) {
       selectionRef.current = { start: result.cursor, end: result.cursor };
-      if (prev.severalCount > 1) {
-        const several = countReplyMentions(result.text);
-        return { ...prev, text: result.text, severalCount: several > 1 ? several : 0 };
-      }
-      return { ...prev, text: result.text };
-    });
+      handleTextChange(result.text);
+    }
     pendingMentionFocusRef.current = true;
     setMentionModalOpen(false);
     if (Platform.OS !== 'ios') {
@@ -401,7 +394,7 @@ export function ReplyComposer({
         hasMoreReplies={hasMoreReplies}
         isLoadingMoreReplies={isLoadingMoreReplies}
         onLoadMoreReplies={onLoadMoreReplies}
-        onSelect={handleSelectMention}
+        onConfirm={handleConfirmMentions}
         onClose={handleCloseMentionModal}
         onDismiss={handleMentionModalDismiss}
       />

@@ -23,6 +23,7 @@ import {
   MENTION_AVATAR_TRANSITION,
   MentionCandidateBody,
   useMentionPickerState,
+  useMentionSelection,
 } from '@/components/mention/ReplyMentionShared';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -35,7 +36,7 @@ export interface ReplyMentionModalProps {
   hasMoreReplies?: boolean;
   isLoadingMoreReplies?: boolean;
   onLoadMoreReplies?: () => void;
-  onSelect: (username: string) => void;
+  onConfirm: (usernames: readonly string[]) => void;
   onClose: () => void;
   onDismiss?: () => void;
 }
@@ -46,7 +47,7 @@ interface ReplyMentionDialogProps {
   hasMoreReplies: boolean;
   isLoadingMoreReplies: boolean;
   onLoadMoreReplies?: () => void;
-  onSelect: (username: string) => void;
+  onConfirm: (usernames: readonly string[]) => void;
   onClose: () => void;
 }
 
@@ -56,10 +57,11 @@ function ReplyMentionDialog({
   hasMoreReplies,
   isLoadingMoreReplies,
   onLoadMoreReplies,
-  onSelect,
+  onConfirm,
   onClose,
 }: ReplyMentionDialogProps) {
   const { colors, typography } = useAppTheme();
+  const { selected, toggle } = useMentionSelection();
   const insets = useSafeAreaInsets();
   const { query, setQuery, filteredCandidates, showSearchBar, trimmedQuery } =
     useMentionPickerState(candidates);
@@ -88,19 +90,6 @@ function ReplyMentionDialog({
         ]}
       >
         <View style={[styles.header, { borderBottomColor: colors.divider }]}>
-          <View style={[styles.headerIconWrap, { backgroundColor: `${colors.brand}16` }]}>
-            <Ionicons name="at-outline" size={18} color={colors.brand} />
-          </View>
-          <View style={styles.headerTitles}>
-            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-              选择要 @ 的用户
-            </Text>
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              {candidates.length > 0
-                ? `当前已加载 ${candidates.length} 位回复用户`
-                : '当前帖子暂无回复用户'}
-            </Text>
-          </View>
           <Pressable
             hitSlop={10}
             onPress={onClose}
@@ -109,6 +98,34 @@ function ReplyMentionDialog({
             style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.65 }]}
           >
             <Ionicons name="close" size={20} color={colors.textSecondary} />
+          </Pressable>
+          <View style={styles.headerTitles}>
+            <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
+              选择要 @ 的用户
+            </Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+              {selected.size
+                ? `已选 ${selected.size} 位用户`
+                : candidates.length > 0
+                  ? `当前已加载 ${candidates.length} 位回复用户`
+                  : '当前帖子暂无回复用户'}
+            </Text>
+          </View>
+          <Pressable
+            hitSlop={10}
+            accessibilityRole="button"
+            disabled={!selected.size}
+            onPress={() => onConfirm([...selected])}
+            style={({ pressed }) => pressed && { opacity: 0.65 }}
+          >
+            <Text
+              style={[
+                typography.navTitle,
+                { color: selected.size ? colors.brand : colors.textTertiary },
+              ]}
+            >
+              确定
+            </Text>
           </Pressable>
         </View>
 
@@ -160,19 +177,22 @@ function ReplyMentionDialog({
           renderItem={({ item }) => {
             const { isMentioned, floorSummary, snippet, accessibilityLabel } =
               getMentionCandidateRowMeta(item, mentionedUsernames, query);
+            const checked = selected.has(item.username);
             return (
               <Pressable
                 onPress={() => {
                   void Haptics.selectionAsync();
-                  onSelect(item.username);
+                  toggle(item.username);
                 }}
-                accessibilityRole="button"
+                disabled={isMentioned}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isMentioned || checked, disabled: isMentioned }}
                 accessibilityLabel={accessibilityLabel}
                 style={({ pressed }) => [
                   styles.candidateRow,
                   {
-                    backgroundColor: isMentioned ? `${colors.brand}10` : colors.surface2,
-                    borderColor: isMentioned ? `${colors.brand}35` : 'transparent',
+                    backgroundColor: checked ? `${colors.brand}10` : colors.surface2,
+                    borderColor: checked ? `${colors.brand}35` : 'transparent',
                     opacity: pressed ? 0.72 : 1,
                   },
                 ]}
@@ -212,9 +232,9 @@ function ReplyMentionDialog({
                   </View>
                 ) : (
                   <Ionicons
-                    name="at-outline"
-                    size={16}
-                    color={colors.textTertiary}
+                    name={checked ? 'checkmark-circle' : 'ellipse-outline'}
+                    size={22}
+                    color={checked ? colors.brand : colors.textTertiary}
                     style={styles.trailingIcon}
                   />
                 )}
@@ -283,7 +303,7 @@ export function ReplyMentionModal({
   hasMoreReplies = false,
   isLoadingMoreReplies = false,
   onLoadMoreReplies,
-  onSelect,
+  onConfirm,
   onClose,
   onDismiss,
 }: ReplyMentionModalProps) {
@@ -303,7 +323,7 @@ export function ReplyMentionModal({
           hasMoreReplies={hasMoreReplies}
           isLoadingMoreReplies={isLoadingMoreReplies}
           onLoadMoreReplies={onLoadMoreReplies}
-          onSelect={onSelect}
+          onConfirm={onConfirm}
           onClose={onClose}
         />
       ) : null}
@@ -340,13 +360,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: spacing.sm,
-  },
-  headerIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   headerTitles: {
     flex: 1,
