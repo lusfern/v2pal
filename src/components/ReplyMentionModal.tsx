@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React, { useMemo, useState } from 'react';
+import React from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -16,15 +16,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ProBadge } from '@/components/ProBadge';
+import {
+  getMentionCandidateRowMeta,
+  getMentionEmptyMessage,
+  getMentionLoadMoreLabel,
+  MENTION_AVATAR_TRANSITION,
+  MentionCandidateBody,
+  useMentionPickerState,
+} from '@/components/mention/ReplyMentionShared';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
-import {
-  filterMentionCandidates,
-  formatMentionFloors,
-  getMentionDisplaySnippet,
-  type MentionCandidate,
-} from '@/utils/replyMentions';
+import type { MentionCandidate } from '@/utils/replyMentions';
 
 export interface ReplyMentionModalProps {
   visible: boolean;
@@ -48,8 +50,6 @@ interface ReplyMentionDialogProps {
   onClose: () => void;
 }
 
-const AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
-
 function ReplyMentionDialog({
   candidates,
   mentionedUsernames,
@@ -61,15 +61,8 @@ function ReplyMentionDialog({
 }: ReplyMentionDialogProps) {
   const { colors, typography } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const [query, setQuery] = useState('');
-
-  const filteredCandidates = useMemo(
-    () => filterMentionCandidates(candidates, query),
-    [candidates, query],
-  );
-
-  const showSearchBar = candidates.length > 0 || query.length > 0;
-  const trimmedQuery = query.trim();
+  const { query, setQuery, filteredCandidates, showSearchBar, trimmedQuery } =
+    useMentionPickerState(candidates);
 
   return (
     <KeyboardAvoidingView
@@ -165,9 +158,8 @@ function ReplyMentionDialog({
           style={styles.list}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => {
-            const isMentioned = mentionedUsernames.has(item.username.toLowerCase());
-            const floorSummary = formatMentionFloors(item.floors, item.replyCount);
-            const snippet = getMentionDisplaySnippet(item, query);
+            const { isMentioned, floorSummary, snippet, accessibilityLabel } =
+              getMentionCandidateRowMeta(item, mentionedUsernames, query);
             return (
               <Pressable
                 onPress={() => {
@@ -175,7 +167,7 @@ function ReplyMentionDialog({
                   onSelect(item.username);
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={isMentioned ? `@${item.username}（已 @）` : `@${item.username}`}
+                accessibilityLabel={accessibilityLabel}
                 style={({ pressed }) => [
                   styles.candidateRow,
                   {
@@ -192,7 +184,7 @@ function ReplyMentionDialog({
                     cachePolicy="memory-disk"
                     style={[styles.avatar, { backgroundColor: colors.card }]}
                     contentFit="cover"
-                    transition={AVATAR_TRANSITION}
+                    transition={MENTION_AVATAR_TRANSITION}
                   />
                 ) : (
                   <View
@@ -206,40 +198,7 @@ function ReplyMentionDialog({
                   </View>
                 )}
 
-                <View style={styles.candidateBody}>
-                  <View style={styles.nameRow}>
-                    <Text
-                      style={[typography.username, { color: colors.textPrimary, flexShrink: 1 }]}
-                      numberOfLines={1}
-                    >
-                      {item.username}
-                    </Text>
-                    {item.isOp ? (
-                      <View style={[styles.opBadge, { backgroundColor: colors.brand }]}>
-                        <Text style={styles.opText} allowFontScaling={false}>
-                          OP
-                        </Text>
-                      </View>
-                    ) : null}
-                    {item.isPro ? <ProBadge /> : null}
-                    {floorSummary ? (
-                      <Text
-                        style={[styles.floorSummary, { color: colors.textTertiary }]}
-                        numberOfLines={1}
-                      >
-                        {floorSummary}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {snippet ? (
-                    <Text
-                      style={[styles.replySnippet, { color: colors.textSecondary }]}
-                      numberOfLines={2}
-                    >
-                      {snippet}
-                    </Text>
-                  ) : null}
-                </View>
+                <MentionCandidateBody item={item} floorSummary={floorSummary} snippet={snippet} />
 
                 {isMentioned ? (
                   <View style={[styles.mentionedPill, { backgroundColor: `${colors.brand}16` }]}>
@@ -272,9 +231,7 @@ function ReplyMentionDialog({
               <Text
                 style={[typography.metadata, styles.emptyText, { color: colors.textSecondary }]}
               >
-                {candidates.length === 0
-                  ? '当前帖子暂无回复用户'
-                  : `未找到匹配「${trimmedQuery}」的回复用户`}
+                {getMentionEmptyMessage(candidates.length, trimmedQuery)}
               </Text>
             </View>
           }
@@ -305,7 +262,7 @@ function ReplyMentionDialog({
                   style={[styles.loadMoreText, { color: colors.brand }]}
                   allowFontScaling={false}
                 >
-                  {isLoadingMoreReplies ? '正在加载更多楼层...' : '加载更多楼层以查看更多回复用户'}
+                  {getMentionLoadMoreLabel(isLoadingMoreReplies)}
                 </Text>
               </Pressable>
             ) : undefined
@@ -444,34 +401,6 @@ const styles = StyleSheet.create({
   avatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  candidateBody: {
-    flex: 1,
-    gap: 3,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  floorSummary: {
-    fontSize: 12,
-    lineHeight: 16,
-    flexShrink: 1,
-  },
-  replySnippet: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  opBadge: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: radius.soft,
-  },
-  opText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
   },
   mentionedPill: {
     alignSelf: 'center',

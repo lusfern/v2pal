@@ -20,7 +20,7 @@ import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -31,21 +31,22 @@ import {
   View,
 } from 'react-native';
 
-import { ProBadge } from '@/components/ProBadge';
+import {
+  getMentionCandidateRowMeta,
+  getMentionEmptyMessage,
+  getMentionLoadMoreLabel,
+  MENTION_AVATAR_TRANSITION,
+  MentionCandidateBody,
+  useMentionPickerState,
+} from '@/components/mention/ReplyMentionShared';
 import type { ReplyMentionModalProps } from '@/components/ReplyMentionModal';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
-import {
-  filterMentionCandidates,
-  formatMentionFloors,
-  getMentionDisplaySnippet,
-  type MentionCandidate,
-} from '@/utils/replyMentions';
+import type { MentionCandidate } from '@/utils/replyMentions';
 
 export type { ReplyMentionModalProps };
 
 const AVATAR_SIZE = 34;
-const AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
 
 interface MentionSheetBodyProps {
   candidates: readonly MentionCandidate[];
@@ -65,15 +66,8 @@ function MentionSheetBody({
   onSelect,
 }: MentionSheetBodyProps) {
   const { colors, typography } = useAppTheme();
-  const [query, setQuery] = useState('');
-
-  const filteredCandidates = useMemo(
-    () => filterMentionCandidates(candidates, query),
-    [candidates, query],
-  );
-
-  const showSearchBar = candidates.length > 0 || query.length > 0;
-  const trimmedQuery = query.trim();
+  const { query, setQuery, filteredCandidates, showSearchBar, trimmedQuery } =
+    useMentionPickerState(candidates);
   const searchFieldBg = colors.isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(118, 118, 128, 0.12)';
   const rowPressedBg = colors.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)';
   const separatorColor = colors.isDark ? 'rgba(255, 255, 255, 0.10)' : 'rgba(60, 60, 67, 0.12)';
@@ -114,9 +108,8 @@ function MentionSheetBody({
         contentContainerStyle={styles.listContent}
         ItemSeparatorComponent={renderSeparator}
         renderItem={({ item }) => {
-          const isMentioned = mentionedUsernames.has(item.username.toLowerCase());
-          const floorSummary = formatMentionFloors(item.floors, item.replyCount);
-          const snippet = getMentionDisplaySnippet(item, query);
+          const { isMentioned, floorSummary, snippet, accessibilityLabel } =
+            getMentionCandidateRowMeta(item, mentionedUsernames, query);
           return (
             <Pressable
               onPress={() => {
@@ -124,7 +117,7 @@ function MentionSheetBody({
                 onSelect(item.username);
               }}
               accessibilityRole="button"
-              accessibilityLabel={isMentioned ? `@${item.username}（已 @）` : `@${item.username}`}
+              accessibilityLabel={accessibilityLabel}
               style={({ pressed }) => [
                 styles.candidateRow,
                 {
@@ -139,7 +132,7 @@ function MentionSheetBody({
                   cachePolicy="memory-disk"
                   style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                   contentFit="cover"
-                  transition={AVATAR_TRANSITION}
+                  transition={MENTION_AVATAR_TRANSITION}
                 />
               ) : (
                 <View
@@ -153,40 +146,7 @@ function MentionSheetBody({
                 </View>
               )}
 
-              <View style={styles.candidateBody}>
-                <View style={styles.nameRow}>
-                  <Text
-                    style={[typography.username, { color: colors.textPrimary, flexShrink: 1 }]}
-                    numberOfLines={1}
-                  >
-                    {item.username}
-                  </Text>
-                  {item.isOp ? (
-                    <View style={[styles.opBadge, { backgroundColor: colors.brand }]}>
-                      <Text style={styles.opText} allowFontScaling={false}>
-                        OP
-                      </Text>
-                    </View>
-                  ) : null}
-                  {item.isPro ? <ProBadge /> : null}
-                  {floorSummary ? (
-                    <Text
-                      style={[styles.floorSummary, { color: colors.textTertiary }]}
-                      numberOfLines={1}
-                    >
-                      {floorSummary}
-                    </Text>
-                  ) : null}
-                </View>
-                {snippet ? (
-                  <Text
-                    style={[styles.replySnippet, { color: colors.textSecondary }]}
-                    numberOfLines={2}
-                  >
-                    {snippet}
-                  </Text>
-                ) : null}
-              </View>
+              <MentionCandidateBody item={item} floorSummary={floorSummary} snippet={snippet} />
 
               {isMentioned ? (
                 <View style={[styles.mentionedPill, { backgroundColor: `${colors.brand}18` }]}>
@@ -214,9 +174,7 @@ function MentionSheetBody({
               tintColor={colors.textTertiary}
             />
             <Text style={[typography.metadata, styles.emptyText, { color: colors.textSecondary }]}>
-              {candidates.length === 0
-                ? '当前帖子暂无回复用户'
-                : `未找到匹配「${trimmedQuery}」的回复用户`}
+              {getMentionEmptyMessage(candidates.length, trimmedQuery)}
             </Text>
           </View>
         }
@@ -248,7 +206,7 @@ function MentionSheetBody({
                   style={[styles.loadMoreText, { color: colors.brand }]}
                   allowFontScaling={false}
                 >
-                  {isLoadingMoreReplies ? '正在加载更多楼层...' : '加载更多楼层以查看更多回复用户'}
+                  {getMentionLoadMoreLabel(isLoadingMoreReplies)}
                 </Text>
               </Pressable>
             </View>
@@ -400,34 +358,6 @@ const styles = StyleSheet.create({
   avatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  candidateBody: {
-    flex: 1,
-    gap: 3,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  floorSummary: {
-    fontSize: 12,
-    lineHeight: 16,
-    flexShrink: 1,
-  },
-  replySnippet: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  opBadge: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: radius.soft,
-  },
-  opText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
   },
   mentionedPill: {
     alignSelf: 'center',
