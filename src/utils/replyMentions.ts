@@ -283,3 +283,82 @@ export function insertMentionsIntoText(
     cursor: before.length + token.length,
   };
 }
+
+/** Only usernames added through the composer are interactive. */
+export function replyMentionRanges(text: string, usernames: readonly string[]) {
+  'worklet';
+  const ranges: { type: 'mention-user'; start: number; length: number }[] = [];
+  if (!usernames.length || !text.includes('@')) return ranges;
+
+  const pattern = /@[\w-]+/g;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index && /[\w.+-]/.test(text[match.index - 1])) continue;
+    if (usernames.includes(match[0].slice(1))) {
+      ranges.push({ type: 'mention-user', start: match.index, length: match[0].length });
+    }
+  }
+  return ranges;
+}
+
+export type ReplyMentionRange = ReturnType<typeof replyMentionRanges>[number];
+
+export function removeReplyMention(text: string, range: ReplyMentionRange) {
+  const end = range.start + range.length;
+  const after = end + (text[end] === ' ' ? 1 : 0);
+  // Keep the separator after a preceding mention so typing won't extend its username.
+  const before = text.slice(0, range.start);
+  const trimSpace = after === text.length && before.endsWith(' ') && !/@[\w-]+ $/.test(before);
+  const start = trimSpace ? range.start - 1 : range.start;
+  return { text: text.slice(0, start) + text.slice(after), cursor: start };
+}
+
+/** Check the actual edit, since keyboard selection events can arrive before or after it. */
+export function deletedReplyMention(
+  previous: string,
+  next: string,
+  ranges: readonly ReplyMentionRange[],
+) {
+  if (!ranges.length || previous.length !== next.length + 1) return;
+  let index = 0;
+  while (index < next.length && previous[index] === next[index]) index++;
+  if (previous.slice(index + 1) !== next.slice(index)) return;
+  return ranges.find(({ start, length }) => {
+    const end = start + length;
+    return index >= start && (index < end || (index === end && previous[end] === ' '));
+  });
+}
+
+/** Widen existing separators in the editor without shifting UTF-16 selection offsets. */
+export function formatReplyMentionSpacing(text: string, ranges: readonly ReplyMentionRange[]) {
+  if (!ranges.length) return text;
+  const chars = text.split('');
+  for (const { start, length } of ranges) {
+    const end = start + length;
+    if (text[start - 1] === ' ') {
+      chars[start - 1] = chars[start - 1] === '\u2002' ? '\u2003' : '\u2002';
+    }
+    if (text[end] === ' ') chars[end] = '\u2002';
+  }
+  return chars.join('');
+}
+
+/** Apply only the native edit to the plain draft, preserving any pasted whitespace. */
+export function applyReplyInputEdit(draft: string, displayed: string, next: string) {
+  if (draft === displayed) return next;
+  const limit = Math.min(displayed.length, next.length);
+  let start = 0;
+  while (start < limit && displayed[start] === next[start]) start++;
+  let suffix = 0;
+  while (
+    suffix < limit - start &&
+    displayed[displayed.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  return (
+    draft.slice(0, start) +
+    next.slice(start, next.length - suffix) +
+    draft.slice(draft.length - suffix)
+  );
+}

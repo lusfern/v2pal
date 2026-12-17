@@ -1,3 +1,4 @@
+import MarkdownTextInput from '@expensify/react-native-live-markdown/src/MarkdownTextInput';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
@@ -7,7 +8,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInputInstance,
   View,
 } from 'react-native';
 
@@ -17,11 +18,16 @@ import { ReplyMentionModal } from '@/components/ReplyMentionModal';
 import { UploadedImageStrip } from '@/components/UploadedImageStrip';
 import { useComposerAttachments } from '@/hooks/useComposerAttachments';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius } from '@/theme/tokens';
+import { darkColors, lightColors, radius } from '@/theme/tokens';
 import {
+  applyReplyInputEdit,
   collectReplyMentionCandidates,
+  deletedReplyMention,
   extractMentionedUsernames,
+  formatReplyMentionSpacing,
   insertMentionsIntoText,
+  removeReplyMention,
+  replyMentionRanges,
 } from '@/utils/replyMentions';
 
 interface ReplyParentMeta {
@@ -35,6 +41,7 @@ interface ReplyDraft {
   text: string;
   parent: ReplyParentMeta | null;
   severalCount: number;
+  usernames: readonly string[];
 }
 
 export type ReplyComposerIntent =
@@ -45,7 +52,7 @@ export interface ReplyComposerHandle {
   focus: () => void;
 }
 
-const EMPTY_DRAFT: ReplyDraft = { text: '', parent: null, severalCount: 0 };
+const EMPTY_DRAFT: ReplyDraft = { text: '', parent: null, severalCount: 0, usernames: [] };
 
 function countReplyMentions(text: string): number {
   return new Set((text.match(/@[\w-]+/g) || []).map((at) => at.toLowerCase())).size;
@@ -53,12 +60,17 @@ function countReplyMentions(text: string): number {
 
 function applyIntent(draft: ReplyDraft, intent: ReplyComposerIntent): ReplyDraft {
   if (intent.type === 'mention') {
-    const mention = `@${intent.username} `;
-    return draft.text.includes(mention) ? draft : { ...draft, text: `${draft.text}${mention}` };
+    const result = insertMentionsIntoText(draft.text, [intent.username]);
+    return result.inserted
+      ? { ...draft, text: result.text, usernames: [...draft.usernames, intent.username] }
+      : draft;
   }
 
   const { target } = intent;
   const prefix = `@${target.member.username} `;
+  const usernames = draft.usernames.includes(target.member.username)
+    ? draft.usernames
+    : [...draft.usernames, target.member.username];
   const nextParent: ReplyParentMeta = {
     id: target.id,
     username: target.member.username,
@@ -70,22 +82,22 @@ function applyIntent(draft: ReplyDraft, intent: ReplyComposerIntent): ReplyDraft
   };
 
   if (draft.text.length === 0) {
-    return { text: prefix, parent: nextParent, severalCount: 0 };
+    return { ...draft, usernames, text: prefix, parent: nextParent, severalCount: 0 };
   }
   if (draft.text !== prefix) {
     const text = `${draft.text}\n${prefix}`;
     if (!/^\s*(@[\w-]+\s*)+$/.test(draft.text)) {
-      return { ...draft, text };
+      return { ...draft, usernames, text };
     }
     const several = countReplyMentions(text);
     return several > 1
-      ? { text, parent: null, severalCount: several }
-      : { text, parent: nextParent, severalCount: 0 };
+      ? { ...draft, usernames, text, parent: null, severalCount: several }
+      : { ...draft, usernames, text, parent: nextParent, severalCount: 0 };
   }
   if (draft.parent?.id === target.id) {
     return EMPTY_DRAFT;
   }
-  return { ...draft, parent: nextParent, severalCount: 0 };
+  return { ...draft, usernames, parent: nextParent, severalCount: 0 };
 }
 
 export interface ReplyComposerProps {
@@ -124,7 +136,7 @@ export function ReplyComposer({
   );
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [mentionModalOpen, setMentionModalOpen] = useState(false);
-  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const pendingMentionFocusRef = useRef(false);
 
@@ -153,14 +165,59 @@ export function ReplyComposer({
     },
   });
 
-  const handleTextChange = (text: string) => {
+  const { usernames } = draft;
+  const parseMentions = useMemo(() => {
+    return (text: string) => {
+      'worklet';
+      return replyMentionRanges(text, usernames);
+    };
+  }, [usernames]);
+  const mentionStyle = useMemo(
+    () => ({
+      mentionUser: {
+        color: colors.isDark ? darkColors.link : lightColors.link,
+        backgroundColor: 'transparent',
+        borderRadius: 0,
+      },
+    }),
+    [colors.isDark],
+  );
+  const ranges = useMemo(() => parseMentions(draft.text), [draft.text, parseMentions]);
+  const displayText = useMemo(
+    () => formatReplyMentionSpacing(draft.text, ranges),
+    [draft.text, ranges],
+  );
+
+  const updateText = (text: string, added: readonly string[] = []) => {
     setDraft((prev) => {
-      if (prev.severalCount > 1) {
-        const several = countReplyMentions(text);
-        return { ...prev, text, severalCount: several > 1 ? several : 0 };
-      }
-      return { ...prev, text };
+      const names = added.length ? [...prev.usernames, ...added] : prev.usernames;
+      const present = names.length ? extractMentionedUsernames(text) : null;
+      const remaining = present ? names.filter((name) => present.has(name.toLowerCase())) : names;
+      const several = prev.severalCount > 1 ? countReplyMentions(text) : 0;
+      return {
+        ...prev,
+        text,
+        usernames: remaining.length === names.length ? names : remaining,
+        severalCount: several > 1 ? several : 0,
+      };
     });
+  };
+
+  const placeCursor = (cursor: number) => {
+    selectionRef.current = { start: cursor, end: cursor };
+    requestAnimationFrame(() => inputRef.current?.setSelection(cursor, cursor));
+  };
+
+  const handleTextChange = (value: string) => {
+    const text = applyReplyInputEdit(draft.text, displayText, value);
+    const deleted = deletedReplyMention(draft.text, text, ranges);
+    if (deleted) {
+      const result = removeReplyMention(draft.text, deleted);
+      updateText(result.text);
+      placeCursor(result.cursor);
+      return;
+    }
+    updateText(text);
   };
 
   const handleSubmit = () => {
@@ -182,8 +239,8 @@ export function ReplyComposer({
   const handleConfirmMentions = (usernames: readonly string[]) => {
     const result = insertMentionsIntoText(draft.text, usernames, selectionRef.current);
     if (result.inserted) {
-      selectionRef.current = { start: result.cursor, end: result.cursor };
-      handleTextChange(result.text);
+      updateText(result.text, usernames);
+      placeCursor(result.cursor);
     }
     pendingMentionFocusRef.current = true;
     setMentionModalOpen(false);
@@ -250,10 +307,12 @@ export function ReplyComposer({
           <UploadedImageStrip images={images} onRemove={handleRemoveImage} compact />
         </View>
       ) : null}
-      <TextInput
+      <MarkdownTextInput
+        parser={parseMentions}
+        markdownStyle={mentionStyle}
         ref={inputRef}
         autoFocus
-        value={draft.text}
+        value={displayText}
         onChangeText={handleTextChange}
         onSelectionChange={(e) => {
           selectionRef.current = e.nativeEvent.selection;

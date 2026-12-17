@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  applyReplyInputEdit,
   collectReplyMentionCandidates,
+  deletedReplyMention,
   extractMentionedUsernames,
   extractReplyPreviewText,
   filterMentionCandidates,
   formatMentionFloors,
+  formatReplyMentionSpacing,
   getMentionDisplaySnippet,
   insertMentionsIntoText,
+  removeReplyMention,
+  replyMentionRanges,
 } from '../src/utils/replyMentions.ts';
 
 function makeReply(overrides = {}) {
@@ -276,4 +281,56 @@ test('batch mentions replace the selection once and skip existing and repeated n
     inserted: false,
     cursor: 1,
   });
+});
+
+test('reply highlights follow picked names across emoji and newlines, skipping email and other names', () => {
+  const text = '😀 @Alice\n@bob-2 @Alice2 foo@Alice.com @manual';
+  assert.deepEqual(replyMentionRanges(text, ['Alice', 'bob-2']), [
+    { type: 'mention-user', start: 3, length: 6 },
+    { type: 'mention-user', start: 10, length: 6 },
+  ]);
+  assert.deepEqual(replyMentionRanges(text, []), []);
+});
+
+test('one backspace removes a picked mention and its separator but preserves adjacent text', () => {
+  const text = 'Hi @Alice @Bob 你好';
+  const ranges = replyMentionRanges(text, ['Alice', 'Bob']);
+  for (const next of ['Hi @Alic @Bob 你好', 'Hi @Alice@Bob 你好', 'Hi @Alce @Bob 你好']) {
+    const deleted = deletedReplyMention(text, next, ranges);
+    assert.equal(deleted, ranges[0]);
+    assert.deepEqual(removeReplyMention(text, deleted), { text: 'Hi @Bob 你好', cursor: 3 });
+  }
+  assert.deepEqual(removeReplyMention(text, ranges[1]), { text: 'Hi @Alice 你好', cursor: 10 });
+  assert.equal(deletedReplyMention(text, 'Hi @Alice @Bob 你', ranges), undefined);
+  assert.equal(deletedReplyMention(text, 'Hi @Alice @Bob 再', ranges), undefined);
+  assert.equal(deletedReplyMention(text, 'Hi @Alice 你好', ranges), undefined);
+});
+
+test('removing the last mention preserves a previous mention separator and cleans up plain text', () => {
+  for (const [text, expected] of [
+    ['@Bob ', ''],
+    ['@Alice @Bob ', '@Alice '],
+    ['你好 @Bob ', '你好'],
+    ['你好\n@Bob ', '你好\n'],
+  ]) {
+    const [range] = replyMentionRanges(text, ['Bob']);
+    assert.deepEqual(removeReplyMention(text, range), { text: expected, cursor: expected.length });
+  }
+});
+
+test('mention spacing keeps native selection offsets intact across emoji and newlines', () => {
+  const text = '😀 @Alice @Bob hi\n@C ';
+  const names = ['Alice', 'Bob', 'C'];
+  const ranges = replyMentionRanges(text, names);
+  const display = formatReplyMentionSpacing(text, ranges);
+  assert.equal(display, '😀\u2002@Alice\u2003@Bob\u2002hi\n@C\u2002');
+  assert.deepEqual(replyMentionRanges(display, names), ranges);
+  assert.equal(display.length, text.length);
+  assert.equal(applyReplyInputEdit(text, display, display + '回复'), text + '回复');
+  assert.equal(
+    applyReplyInputEdit(text, display, display.replace('hi', 'a\u2003b')),
+    text.replace('hi', 'a\u2003b'),
+  );
+  assert.equal(applyReplyInputEdit(text, display, display.slice(0, -1)), text.slice(0, -1));
+  assert.equal(formatReplyMentionSpacing(text, []), text);
 });
