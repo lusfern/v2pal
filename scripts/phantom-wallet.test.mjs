@@ -25,6 +25,7 @@ const linkingState = {
   canOpen: true,
   canOpenError: null,
   openedUrls: [],
+  clearInitialUrlCount: 0,
   openHandler: async () => {},
 };
 
@@ -83,6 +84,9 @@ globalThis.__PW_LINKING__ = {
     if (linkingState.canOpenError) throw linkingState.canOpenError;
     return linkingState.canOpen;
   },
+  clearInitialURL() {
+    linkingState.clearInitialUrlCount += 1;
+  },
 };
 
 const hooks = registerHooks({
@@ -116,6 +120,7 @@ const hooks = registerHooks({
             export const parse = (...args) => globalThis.__PW_LINKING__.parse(...args);
             export const openURL = (...args) => globalThis.__PW_LINKING__.openURL(...args);
             export const canOpenURL = (...args) => globalThis.__PW_LINKING__.canOpenURL(...args);
+            export const clearInitialURL = (...args) => globalThis.__PW_LINKING__.clearInitialURL(...args);
           `),
       };
     }
@@ -134,6 +139,7 @@ beforeEach(() => {
   linkingState.canOpen = true;
   linkingState.canOpenError = null;
   linkingState.openedUrls = [];
+  linkingState.clearInitialUrlCount = 0;
   linkingState.openHandler = async () => {};
 });
 
@@ -177,7 +183,9 @@ test('PhantomWalletError, bytesToHex, and callback URL helpers behave accurately
   assert.equal(phantom.isPhantomCallbackUrl('v2pal://solana-callback/sign?data=abc'), true);
 
   assert.equal(phantom.handlePhantomCallbackUrl('v2pal://other/path'), false);
+  assert.equal(linkingState.clearInitialUrlCount, 0);
   assert.equal(phantom.handlePhantomCallbackUrl('v2pal://solana-callback/connect?a=1&a=2'), true);
+  assert.equal(linkingState.clearInitialUrlCount, 1);
 
   // Idle cancel is a no-op
   phantom.cancelPendingPhantomRequest();

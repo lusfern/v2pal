@@ -13,6 +13,7 @@ import { TwoStepSigninForm } from '@/components/signin/TwoStepSigninForm';
 import { useCloseSignin } from '@/components/signin/useCloseSignin';
 import { useSigninInfo } from '@/components/signin/useSigninInfo';
 import { WebViewSigninPane } from '@/components/signin/WebViewSigninPane';
+import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 
@@ -20,6 +21,7 @@ type SigninMode = 'web' | 'token';
 
 export default function SigninScreen() {
   const { colors } = useAppTheme();
+  const { isHydrated: isAuthHydrated } = useAuth();
   const closeSignin = useCloseSignin();
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
 
@@ -78,7 +80,8 @@ export default function SigninScreen() {
     loadSigninInfo,
     abortSigninInfo,
   } = useSigninInfo({
-    enabled: mode === 'web' && !showWebView && !twoStepState && solanaStage === null,
+    enabled:
+      isAuthHydrated && mode === 'web' && !showWebView && !twoStepState && solanaStage === null,
     onClearAccountError: handleClearAccountError,
   });
 
@@ -197,7 +200,7 @@ export default function SigninScreen() {
           ) : (
             <AccountSigninForm
               signinInfo={signinInfo}
-              isLoadingSigninInfo={isLoadingSigninInfo}
+              isLoadingSigninInfo={isLoadingSigninInfo || !isAuthHydrated}
               signinInfoError={signinInfoError}
               loadSigninInfo={loadSigninInfo}
               username={username}

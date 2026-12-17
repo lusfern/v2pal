@@ -265,7 +265,7 @@ test('redirectSystemPath routes Phantom solana callbacks cleanly and never requi
 
   // Valid Phantom callback
   const cbUrl = 'v2pal://solana-callback/connect?data=abc';
-  assert.equal(redirect({ path: cbUrl, initial: true }), '/web-signin');
+  assert.equal(redirect({ path: cbUrl, initial: true }), '/');
   assert.equal(redirect({ path: cbUrl, initial: false }), null);
   assert.deepEqual(handledUrls, [cbUrl, cbUrl]);
 

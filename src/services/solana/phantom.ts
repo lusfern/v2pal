@@ -137,6 +137,12 @@ export function handlePhantomCallbackUrl(rawUrl: string): boolean {
   const info = parseCallbackInfo(rawUrl);
   if (!info) return false;
 
+  try {
+    Linking.clearInitialURL?.();
+  } catch {
+    // Best-effort cleanup so JS reloads do not re-trigger stale initialURL callbacks
+  }
+
   const active = pendingRequest;
   if (!active || active.step !== info.step) {
     return true;

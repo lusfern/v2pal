@@ -17,7 +17,7 @@ export function redirectSystemPath({
     } = require('@/services/solana/phantom') as typeof import('@/services/solana/phantom');
     if (isPhantomCallbackUrl(path)) {
       handlePhantomCallbackUrl(path);
-      return initial ? '/web-signin' : null;
+      return initial ? '/' : null;
     }
   } catch {
     // Never throw inside +native-intent; fall through to default path handling
