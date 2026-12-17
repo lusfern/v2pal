@@ -1,0 +1,254 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+
+import { topics } from '@/api/api';
+import { QUERY_STALE_TIME } from '@/api/config';
+import { deductBalanceBronze, type BalanceInfo } from '@/api/parsers';
+import { v2exKeys } from '@/api/queryKeys';
+import { replyOptions, topicOptions } from '@/api/readingQueries';
+import type {
+  Member,
+  NodeSummary,
+  PaginatedResult,
+  Reply,
+  TopicDetail,
+  TopicSummary,
+} from '@/api/types';
+import {
+  getCachedWebOnce,
+  type AppendTopicParams,
+  type CreateTopicParams,
+  type TopicActionState,
+} from '@/api/web';
+import { useAuth } from '@/store/AuthProvider';
+
+export function useTopicDetail(topicId: number) {
+  const { isHydrated, hasToken, accountKey } = useAuth();
+  const client = useQueryClient();
+  return useQuery({
+    ...topicOptions(client, topicId, { hasToken, accountKey }),
+    enabled: isHydrated && topicId > 0,
+  });
+}
+
+export function useTopicReplies(topicId: number) {
+  const { hasToken, isHydrated, accountKey, webSession } = useAuth();
+  return useInfiniteQuery({
+    ...replyOptions(topicId, { hasToken, accountKey, webUsername: webSession?.username }),
+    enabled: isHydrated && topicId > 0,
+  });
+}
+
+export function useTopicActionState(topicId: number) {
+  const { isHydrated, hasWebSession, webSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.topicActionState(topicId, webSession?.username),
+    queryFn: () => topics.actionState(topicId),
+    enabled: isHydrated && hasWebSession && topicId > 0,
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+  });
+}
+
+export function useToggleFavoriteTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { webSession } = useAuth();
+  const key = v2exKeys.topicActionState(topicId, webSession?.username);
+
+  return useMutation({
+    mutationFn: (params: { currentlyCollected: boolean; once?: string }) =>
+      topics.toggleFavorite(topicId, params.currentlyCollected, params.once),
+    onMutate: async ({ currentlyCollected }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<TopicActionState>(key);
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        isCollected: !currentlyCollected,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      return { previous };
+    },
+    onSuccess: (collected) => {
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        isCollected: collected,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(key, ctx?.previous);
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteTopics() });
+    },
+  });
+}
+
+export function useThankTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { webSession } = useAuth();
+  const key = v2exKeys.topicActionState(topicId, webSession?.username);
+
+  return useMutation({
+    mutationKey: ['thankTopic', topicId],
+    mutationFn: (once?: string) => topics.thank(topicId, once),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<TopicActionState>(key);
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        isCollected: prev?.isCollected ?? false,
+        isThanked: true,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      return { previous };
+    },
+    onSuccess: () => {
+      queryClient.setQueryData<TopicActionState>(key, (prev) => ({
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        isCollected: prev?.isCollected ?? false,
+        isThanked: true,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+      }));
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
+        prev ? (deductBalanceBronze(prev, 10) ?? prev) : prev,
+      );
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(key, ctx?.previous);
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+export function useCreateTopic() {
+  const queryClient = useQueryClient();
+  const { hasToken, accountKey, webSession } = useAuth();
+
+  return useMutation({
+    mutationFn: (params: CreateTopicParams) => topics.create(params),
+    onSuccess: (result, variables) => {
+      const topicId = result.topicId;
+      if (topicId && topicId > 0) {
+        const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
+        const cachedNodes = queryClient.getQueryData<NodeSummary[]>(v2exKeys.allNodes());
+        const matchedNode = cachedNodes?.find((n) => n.name === variables.nodeName);
+        const parsed = result.topic;
+        const nowSec = Math.floor(Date.now() / 1000);
+
+        const seededTopic: TopicDetail = {
+          id: topicId,
+          title: parsed?.title || variables.title.trim(),
+          content: variables.content.trim() || parsed?.content || '',
+          contentRendered: parsed?.contentRendered,
+          url: parsed?.url ?? `https://www.v2ex.com/t/${topicId}`,
+          replies: parsed?.replies ?? 0,
+          created: parsed?.created && parsed.created > 0 ? parsed.created : nowSec,
+          member: parsed?.member ?? {
+            id: cachedMe?.id,
+            username: cachedMe?.username || webSession?.username || '我',
+            avatar: webSession?.avatar ?? cachedMe?.avatar,
+            isPro: cachedMe?.isPro,
+          },
+          node: parsed?.node ?? {
+            name: variables.nodeName,
+            title: matchedNode?.title ?? variables.nodeName,
+            avatar: matchedNode?.avatar,
+          },
+          supplements: parsed?.supplements,
+        };
+
+        queryClient.setQueryData<TopicDetail>(
+          v2exKeys.topic(topicId, hasToken, accountKey),
+          seededTopic,
+        );
+        queryClient.setQueryData<TopicSummary>(
+          v2exKeys.topicPreview(topicId, hasToken, accountKey),
+          seededTopic,
+        );
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(
+          v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username),
+          {
+            pages: [{ items: [], page: 1, hasMore: false, source: 'web' }],
+            pageParams: [1],
+          },
+        );
+      }
+
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed('latest', hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed(`node:${variables.nodeName}`, hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTabs() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.node(variables.nodeName) });
+    },
+  });
+}
+
+export function useAppendTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken, webSession, accountKey } = useAuth();
+
+  return useMutation({
+    mutationFn: (params: AppendTopicParams) => topics.append(topicId, params),
+    onSuccess: (result, variables) => {
+      const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
+      const actionKey = v2exKeys.topicActionState(topicId, webSession?.username);
+
+      const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
+      const prevAction = queryClient.getQueryData<TopicActionState>(actionKey);
+      const prevTopicSupplements = prevTopic?.supplements ?? [];
+      const prevActionSupplements = prevAction?.supplements ?? [];
+      const baseSupplements =
+        prevActionSupplements.length >= prevTopicSupplements.length
+          ? prevActionSupplements
+          : prevTopicSupplements;
+
+      const nextSupplements =
+        result.supplements.length > 0
+          ? result.supplements
+          : [
+              ...baseSupplements,
+              {
+                id: baseSupplements.length + 1,
+                content: variables.content.trim(),
+                created: Math.floor(Date.now() / 1000),
+              },
+            ];
+
+      queryClient.setQueryData<TopicActionState>(actionKey, (prev) => ({
+        isCollected: prev?.isCollected ?? false,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        supplements: nextSupplements,
+        canAppend: result.canAppend,
+      }));
+
+      queryClient.setQueryData<TopicDetail>(topicKey, (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          supplements: nextSupplements,
+        };
+      });
+    },
+  });
+}

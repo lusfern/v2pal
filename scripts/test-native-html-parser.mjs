@@ -12,8 +12,10 @@ const ROOT = process.cwd();
 const FIXTURES_DIR = path.join(ROOT, 'scripts', 'html-parser-fixtures');
 const RUNNER_BIN = '/tmp/v2pal-html-parser-runner';
 
-function loadTsModule(filePath, mocks = {}) {
-  const source = fs.readFileSync(filePath, 'utf8');
+function loadTsModule(filePath, mocks = {}, cache = new Map()) {
+  const resolved = path.resolve(filePath);
+  if (cache.has(resolved)) return cache.get(resolved).exports;
+  const source = fs.readFileSync(resolved, 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -22,16 +24,20 @@ function loadTsModule(filePath, mocks = {}) {
     },
   });
   const mod = { exports: {} };
+  cache.set(resolved, mod);
   const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', outputText);
   fn(
     mod.exports,
     (id) => {
       if (id in mocks) return mocks[id];
+      if (id.startsWith('@/')) {
+        return loadTsModule(path.join(ROOT, 'src', `${id.slice(2)}.ts`), mocks, cache);
+      }
       return require(id);
     },
     mod,
-    filePath,
-    path.dirname(filePath),
+    resolved,
+    path.dirname(resolved),
   );
   return mod.exports;
 }
@@ -48,16 +54,13 @@ function buildTopicFlat100Html() {
     const uid = 1000 + (i % 17);
     const isPro = i % 5 === 0 ? '<span class="badge pro">PRO</span>' : '';
     const thanked = i % 4 === 0 ? ' thanked' : '';
-    const thanksSpan =
-      i % 3 === 0 ? `<span class="small fade">♥ ${1 + (i % 7)}</span>` : '';
+    const thanksSpan = i % 3 === 0 ? `<span class="small fade">♥ ${1 + (i % 7)}</span>` : '';
     const replyAt =
       i % 2 === 0
         ? `<span class="reply-at">@<a href="/member/user${uid}">user${uid}</a></span> `
         : '';
     const imgHtml =
-      i % 10 === 0
-        ? `<br><img src="https://i.imgur.com/sample${i}.png" alt="pic">`
-        : '';
+      i % 10 === 0 ? `<br><img src="https://i.imgur.com/sample${i}.png" alt="pic">` : '';
     replies.push(`
     <div id="r_${id}" class="cell from_${uid}">
       <table cellpadding="0" cellspacing="0" border="0" width="100%"><tr>
@@ -197,11 +200,17 @@ function normalizeRenderedEquivalence(html) {
 }
 
 function compareValues(actual, expected, pathLabel, diffs) {
-  if (pathLabel.endsWith('.contentRendered') || pathLabel.endsWith('.content_rendered') || pathLabel.endsWith('.contentRenderedWithoutReplyAt')) {
+  if (
+    pathLabel.endsWith('.contentRendered') ||
+    pathLabel.endsWith('.content_rendered') ||
+    pathLabel.endsWith('.contentRenderedWithoutReplyAt')
+  ) {
     const aText = normalizeRenderedEquivalence(actual);
     const eText = normalizeRenderedEquivalence(expected);
     if (aText !== eText) {
-      diffs.push(`${pathLabel} rendered text mismatch:\n  native: ${JSON.stringify(aText)}\n  js:     ${JSON.stringify(eText)}`);
+      diffs.push(
+        `${pathLabel} rendered text mismatch:\n  native: ${JSON.stringify(aText)}\n  js:     ${JSON.stringify(eText)}`,
+      );
     }
     return;
   }
@@ -252,9 +261,13 @@ for (const fx of topicFixtures) {
   const filePath = path.join(FIXTURES_DIR, fx.file);
   const html = fs.readFileSync(filePath, 'utf8');
   const jsOut = stripUndefined(parseTopicJs(html, fx.topicId, fx.page));
-  const swiftRaw = execFileSync(RUNNER_BIN, ['topic', filePath, String(fx.topicId), String(fx.page)], {
-    encoding: 'utf8',
-  });
+  const swiftRaw = execFileSync(
+    RUNNER_BIN,
+    ['topic', filePath, String(fx.topicId), String(fx.page)],
+    {
+      encoding: 'utf8',
+    },
+  );
   const swiftOut = JSON.parse(swiftRaw);
 
   const diffs = [];
@@ -263,7 +276,9 @@ for (const fx of topicFixtures) {
     console.error(`PARITY FAILED for ${fx.file}:\n` + diffs.slice(0, 15).join('\n'));
     process.exit(1);
   }
-  console.log(`PASS [topic] ${fx.file} (replies=${swiftOut.replies.items.length}, style=${swiftOut.replies.replyThreadStyle ?? 'none'})`);
+  console.log(
+    `PASS [topic] ${fx.file} (replies=${swiftOut.replies.items.length}, style=${swiftOut.replies.replyThreadStyle ?? 'none'})`,
+  );
 }
 
 // Feed fixture
@@ -281,7 +296,9 @@ for (const fx of topicFixtures) {
     console.error(`PARITY FAILED for feed-tab-all.html:\n` + diffs.slice(0, 15).join('\n'));
     process.exit(1);
   }
-  console.log(`PASS [topics] feed-tab-all.html (items=${swiftOut.items.length}, hasMore=${swiftOut.hasMore})`);
+  console.log(
+    `PASS [topics] feed-tab-all.html (items=${swiftOut.items.length}, hasMore=${swiftOut.hasMore})`,
+  );
 }
 
 // Benchmark 100-reply topic (JS vs Swift libxml2)

@@ -1,0 +1,157 @@
+import { useCallback, useMemo } from 'react';
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+
+import { mergeHotTopics, search } from '@/api/api';
+import { QUERY_STALE_TIME, WEEKLY_HOT_DEFAULT_LIMIT } from '@/api/config';
+import { v2exKeys } from '@/api/queryKeys';
+import { feedOptions, hotApiOptions, hotWebOptions, refreshFirstPage } from '@/api/readingQueries';
+import type { PaginatedResult, TopicSummary } from '@/api/types';
+import { clampWeeklyHotLimit, v2pal } from '@/api/v2pal';
+import type { SearchSortMode } from '@/api/web';
+import { useAuth } from '@/store/AuthProvider';
+
+export interface TopicsFeedQueryResult {
+  data: InfiniteData<PaginatedResult<TopicSummary>> | undefined;
+  isLoading: boolean;
+  isRefetching: boolean;
+  isFetchingNextPage: boolean;
+  hasNextPage: boolean;
+  error: Error | null;
+  refetch: () => Promise<unknown>;
+  fetchNextPage: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+}
+
+/** 仅获取今日热议官方 API v1（用于顶部轮播、搜索热帖与桌面小组件） */
+export function useHotTopicsApi(enabled = true, subscribed = true) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    ...hotApiOptions,
+    enabled: isHydrated && enabled,
+    subscribed,
+  });
+}
+
+/** 获取网页端「最热」标签页 HTML 列表（/?tab=hot） */
+export function useHotTopicsWeb(enabled = true, subscribed = true) {
+  const { isHydrated, webSession } = useAuth();
+  return useQuery({
+    ...hotWebOptions(webSession?.username),
+    enabled: isHydrated && enabled,
+    subscribed,
+  });
+}
+
+/** 获取 V2Pal 按周热门榜单（分页无限滚动） */
+export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
+  const safeLimit = clampWeeklyHotLimit(limit);
+  return useInfiniteQuery({
+    queryKey: v2exKeys.hotWeekly(safeLimit),
+    queryFn: ({ pageParam }) => v2pal.hot.weekly(pageParam, safeLimit),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore && lastPage.nextPage !== null ? lastPage.nextPage : undefined,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
+export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
+  const queryClient = useQueryClient();
+  const { hasToken, isHydrated, accountKey, webSession } = useAuth();
+  const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
+  const standardFeedOpts = useMemo(
+    () => feedOptions(feedKey, { hasToken, accountKey }, webSession?.username),
+    [accountKey, feedKey, hasToken, webSession?.username],
+  );
+  const standardFeed = useInfiniteQuery({
+    ...standardFeedOpts,
+    enabled: isHydrated && !isHotFeed,
+    subscribed: !isHotFeed,
+  });
+  const refetchStandardFeed = useCallback(
+    () => refreshFirstPage(queryClient, standardFeedOpts),
+    [queryClient, standardFeedOpts],
+  );
+
+  const hotApiQuery = useHotTopicsApi(isHotFeed, isHotFeed);
+  const hotWebQuery = useHotTopicsWeb(isHotFeed, isHotFeed);
+
+  const mergedHotData = useMemo<InfiniteData<PaginatedResult<TopicSummary>> | undefined>(() => {
+    if (!isHotFeed) return undefined;
+    if (!hotApiQuery.data && !hotWebQuery.data) return undefined;
+
+    const apiItems = hotApiQuery.data?.items ?? [];
+    const webItems = hotWebQuery.data?.items ?? [];
+    const items = mergeHotTopics(apiItems, webItems);
+
+    return {
+      pages: [
+        {
+          items,
+          page: 1,
+          hasMore: false,
+          source: apiItems.length > 0 ? 'v1' : 'web',
+        },
+      ],
+      pageParams: [1],
+    };
+  }, [hotApiQuery.data, hotWebQuery.data, isHotFeed]);
+
+  const { refetch: refetchHotApi } = hotApiQuery;
+  const { refetch: refetchHotWeb } = hotWebQuery;
+
+  const refetchHot = useCallback(async () => {
+    const webPromise = refetchHotWeb();
+    const apiResult = await refetchHotApi();
+    if (!apiResult.data?.items?.length) {
+      await webPromise;
+    } else {
+      void webPromise;
+    }
+  }, [refetchHotApi, refetchHotWeb]);
+
+  const noopFetchNextPage = useCallback(async () => undefined, []);
+
+  if (!isHotFeed) {
+    return {
+      data: standardFeed.data,
+      isLoading: standardFeed.isLoading || (!isHydrated && !standardFeed.data),
+      isRefetching: standardFeed.isRefetching,
+      isFetchingNextPage: standardFeed.isFetchingNextPage,
+      hasNextPage: Boolean(standardFeed.hasNextPage),
+      error: standardFeed.error,
+      refetch: refetchStandardFeed,
+      fetchNextPage: standardFeed.fetchNextPage,
+    };
+  }
+
+  const hasApiItems = (hotApiQuery.data?.items.length ?? 0) > 0;
+  const hasAnyItems = (mergedHotData?.pages[0]?.items.length ?? 0) > 0;
+
+  return {
+    data: mergedHotData,
+    isLoading: hasAnyItems ? false : !isHydrated || hotApiQuery.isLoading || hotWebQuery.isLoading,
+    isRefetching: hotApiQuery.isRefetching || (!hasApiItems && hotWebQuery.isRefetching),
+    isFetchingNextPage: hasApiItems && hotWebQuery.isLoading && !hotApiQuery.isRefetching,
+    hasNextPage: false,
+    error: hasAnyItems ? null : (hotApiQuery.error ?? hotWebQuery.error ?? null),
+    refetch: refetchHot,
+    fetchNextPage: noopFetchNextPage,
+  };
+}
+
+export function useSearchTopics(query: string, sort: SearchSortMode = 'sumup') {
+  const trimmed = query.trim();
+  return useInfiniteQuery({
+    queryKey: v2exKeys.searchTopics(trimmed, sort),
+    queryFn: ({ pageParam }) => search.topics(trimmed, pageParam, sort),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    enabled: trimmed.length > 0,
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}

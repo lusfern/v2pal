@@ -1,0 +1,103 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { nodes } from '@/api/api';
+import { QUERY_STALE_TIME } from '@/api/config';
+import { v2exKeys } from '@/api/queryKeys';
+import { nodeTopicsOptions } from '@/api/readingQueries';
+import type { NodeSummary } from '@/api/types';
+import { getCachedWebOnce, type NodeActionState } from '@/api/web';
+import { useAuth } from '@/store/AuthProvider';
+
+export function useAllNodes() {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.allNodes(),
+    queryFn: () => nodes.list(),
+    enabled: isHydrated,
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
+}
+
+export function useNodeDetail(nodeName: string) {
+  const { isHydrated, hasToken, accountKey } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.nodeDetail(nodeName, hasToken, accountKey),
+    queryFn: () => nodes.get(nodeName),
+    enabled: isHydrated && Boolean(nodeName),
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
+}
+
+export function useNodeTopics(nodeName: string) {
+  const { hasToken, isHydrated, accountKey } = useAuth();
+  return useInfiniteQuery({
+    ...nodeTopicsOptions(nodeName, { hasToken, accountKey }),
+    enabled: isHydrated && Boolean(nodeName),
+  });
+}
+
+export function useNodeActionState(nodeName: string) {
+  const { isHydrated, hasWebSession } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.nodeActionState(nodeName),
+    queryFn: () => nodes.actionState(nodeName),
+    enabled: isHydrated && hasWebSession && Boolean(nodeName),
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+  });
+}
+
+export function useToggleFavoriteNode(nodeName: string) {
+  const { hasToken, accountKey } = useAuth();
+  const queryClient = useQueryClient();
+  const actionKey = v2exKeys.nodeActionState(nodeName);
+  const nodeKey = v2exKeys.nodeDetail(nodeName, hasToken, accountKey);
+
+  return useMutation({
+    mutationFn: (params: { currentlyFavorite: boolean; nodeId?: number; once?: string }) => {
+      const cachedOnce = params.once ?? queryClient.getQueryData<NodeActionState>(actionKey)?.once;
+      return nodes.toggleFavorite(nodeName, params.currentlyFavorite, params.nodeId, cachedOnce);
+    },
+    onMutate: async ({ currentlyFavorite, nodeId }) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: actionKey }),
+        queryClient.cancelQueries({ queryKey: nodeKey }),
+      ]);
+      const previousActionState = queryClient.getQueryData<NodeActionState>(actionKey);
+      const previousNode = queryClient.getQueryData<NodeSummary>(nodeKey);
+
+      queryClient.setQueryData<NodeActionState>(actionKey, (prev) => ({
+        nodeId: prev?.nodeId ?? nodeId,
+        once: prev?.once,
+        isFavorite: !currentlyFavorite,
+      }));
+
+      if (previousNode && typeof previousNode.stars === 'number') {
+        queryClient.setQueryData<NodeSummary>(nodeKey, {
+          ...previousNode,
+          stars: Math.max(0, previousNode.stars + (currentlyFavorite ? -1 : 1)),
+        });
+      }
+
+      return { previousActionState, previousNode };
+    },
+    onSuccess: (isFavorite, vars) => {
+      queryClient.setQueryData<NodeActionState>(actionKey, (prev) => ({
+        nodeId: prev?.nodeId ?? vars.nodeId,
+        once: getCachedWebOnce() ?? prev?.once,
+        isFavorite,
+      }));
+    },
+    onError: (_err, _vars, ctx) => {
+      queryClient.setQueryData(actionKey, ctx?.previousActionState);
+      if (ctx?.previousNode) {
+        queryClient.setQueryData(nodeKey, ctx.previousNode);
+      }
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+      void queryClient.invalidateQueries({ queryKey: nodeKey });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.favoriteNodes() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTab('nodes') });
+    },
+  });
+}

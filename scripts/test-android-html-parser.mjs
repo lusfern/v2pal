@@ -11,8 +11,10 @@ const ROOT = process.cwd();
 const FIXTURES_DIR = path.join(ROOT, 'scripts', 'html-parser-fixtures');
 const OUT_DIR = '/tmp/v2pal-android-parser-out';
 
-function loadTsModule(filePath, mocks = {}) {
-  const source = fs.readFileSync(filePath, 'utf8');
+function loadTsModule(filePath, mocks = {}, cache = new Map()) {
+  const resolved = path.resolve(filePath);
+  if (cache.has(resolved)) return cache.get(resolved).exports;
+  const source = fs.readFileSync(resolved, 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -21,16 +23,20 @@ function loadTsModule(filePath, mocks = {}) {
     },
   });
   const mod = { exports: {} };
+  cache.set(resolved, mod);
   const fn = new Function('exports', 'require', 'module', '__filename', '__dirname', outputText);
   fn(
     mod.exports,
     (id) => {
       if (id in mocks) return mocks[id];
+      if (id.startsWith('@/')) {
+        return loadTsModule(path.join(ROOT, 'src', `${id.slice(2)}.ts`), mocks, cache);
+      }
       return require(id);
     },
     mod,
-    filePath,
-    path.dirname(filePath),
+    resolved,
+    path.dirname(resolved),
   );
   return mod.exports;
 }
@@ -185,7 +191,9 @@ for (const fx of topicFixtures) {
   const filePath = path.join(FIXTURES_DIR, 'feed-tab-all.html');
   const html = fs.readFileSync(filePath, 'utf8');
   const jsOut = stripUndefined(parsersMod.parseWebTopicsHtml(html, 1));
-  const kotlinOut = JSON.parse(fs.readFileSync(path.join(OUT_DIR, 'feed-tab-all.html.json'), 'utf8'));
+  const kotlinOut = JSON.parse(
+    fs.readFileSync(path.join(OUT_DIR, 'feed-tab-all.html.json'), 'utf8'),
+  );
 
   const diffs = [];
   compareValues(kotlinOut, jsOut, 'feed-tab-all.html', diffs);
@@ -193,7 +201,9 @@ for (const fx of topicFixtures) {
     console.error(`PARITY FAILED for feed-tab-all.html:\n` + diffs.slice(0, 15).join('\n'));
     process.exit(1);
   }
-  console.log(`PASS [topics] feed-tab-all.html (items=${kotlinOut.items.length}, hasMore=${kotlinOut.hasMore})`);
+  console.log(
+    `PASS [topics] feed-tab-all.html (items=${kotlinOut.items.length}, hasMore=${kotlinOut.hasMore})`,
+  );
 }
 
 {

@@ -1,0 +1,643 @@
+import {
+  getWebSession,
+  hasWebSession,
+  isWebSessionExpired,
+  notifyWebSessionActive,
+  notifyWebSessionExpired,
+  requestWeb,
+  V2exApiError,
+  type WebRequestOptions,
+} from '@/api/client';
+import type { ParsedTopicPageBundle } from '@/api/nativeHtmlParser';
+import {
+  parseBalanceFromHtml,
+  parseMessageFromHtml,
+  parseOnceFromHtml,
+  parseProblemFromHtml,
+  parseWebBlacklistFromHtml,
+  parseWebUserFromHtml,
+  type BalanceInfo,
+  type WebBlacklistSnapshot,
+} from '@/api/parsers';
+import type { Reply } from '@/api/types';
+import type {
+  PassiveBalanceEntry,
+  PassiveBlacklistEntry,
+  TopicReplySubmissionEntry,
+  WebBalanceListener,
+  WebBlacklistListener,
+} from '@/api/web/types';
+
+export const SEARCH_PAGE_SIZE = 20;
+export const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
+export const TOPIC_PAGE_CACHE_TTL_MS = 1_500;
+export const MAX_TOPIC_PAGE_CACHE_SIZE = 4;
+export const HOME_PAGE_CACHE_TTL_MS = 5_000;
+export const PASSIVE_META_TTL_MS = 15_000;
+export const REPLY_SUBMISSION_CACHE_TTL_MS = 10_000;
+
+interface TopicPageCacheEntry {
+  html: string;
+  fetchedAt: number;
+  sessionRef: ReturnType<typeof getWebSession>;
+}
+
+interface HomePageCacheEntry {
+  html: string;
+  fetchedAt: number;
+  sessionRef: ReturnType<typeof getWebSession>;
+}
+
+interface SessionOnceEntry {
+  once: string;
+  updatedAt: number;
+  sessionRef: ReturnType<typeof getWebSession>;
+}
+
+const topicPageInFlight = new Map<number, Promise<string>>();
+export const topicPageCache = new Map<number, TopicPageCacheEntry>();
+
+export function setTopicPageCache(topicId: number, entry: TopicPageCacheEntry): void {
+  const now = entry.fetchedAt;
+  for (const [id, existing] of topicPageCache.entries()) {
+    if (now - existing.fetchedAt >= TOPIC_PAGE_CACHE_TTL_MS) {
+      topicPageCache.delete(id);
+    }
+  }
+  topicPageCache.delete(topicId);
+  while (topicPageCache.size >= MAX_TOPIC_PAGE_CACHE_SIZE) {
+    const oldestKey = topicPageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    topicPageCache.delete(oldestKey);
+  }
+  topicPageCache.set(topicId, entry);
+}
+
+export const topicReplyParentFieldCache = new Map<
+  number,
+  { fieldName: string; sessionRef: ReturnType<typeof getWebSession> }
+>();
+
+let cachedSessionOnce: SessionOnceEntry | null = null;
+let homePageCache: HomePageCacheEntry | null = null;
+let homePageInFlight: {
+  sessionRef: ReturnType<typeof getWebSession>;
+  promise: Promise<string>;
+} | null = null;
+let latestPassiveBalance: PassiveBalanceEntry | null = null;
+let latestPassiveBlacklist: PassiveBlacklistEntry | null = null;
+let activeSignedInMetaRequest: {
+  sessionRef: ReturnType<typeof getWebSession>;
+  promise: Promise<void>;
+} | null = null;
+let lastTopicReplySubmission: TopicReplySubmissionEntry | null = null;
+let webMutationQueue: Promise<unknown> = Promise.resolve();
+
+export function getLatestPassiveBalance(): PassiveBalanceEntry | null {
+  return latestPassiveBalance;
+}
+
+export function getLatestPassiveBlacklist(): PassiveBlacklistEntry | null {
+  return latestPassiveBlacklist;
+}
+
+export function getActiveSignedInMetaRequest(): {
+  sessionRef: ReturnType<typeof getWebSession>;
+  promise: Promise<void>;
+} | null {
+  return activeSignedInMetaRequest;
+}
+
+export function setLastTopicReplySubmission(entry: TopicReplySubmissionEntry | null): void {
+  lastTopicReplySubmission = entry;
+}
+
+export function withWebMutationLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = webMutationQueue.catch(() => undefined).then(fn);
+  webMutationQueue = next.catch(() => undefined);
+  return next;
+}
+
+export function recordSessionOnce(once?: string): void {
+  if (!once || !/^\d+$/.test(once)) return;
+  cachedSessionOnce = {
+    once,
+    updatedAt: Date.now(),
+    sessionRef: getWebSession(),
+  };
+}
+
+export function invalidateSessionOnce(): void {
+  cachedSessionOnce = {
+    once: '',
+    updatedAt: Date.now(),
+    sessionRef: getWebSession(),
+  };
+}
+
+export function resolveSessionOnce(preferredOnce?: string): string | undefined {
+  const sessionRef = getWebSession();
+  if (cachedSessionOnce && cachedSessionOnce.sessionRef === sessionRef) {
+    return cachedSessionOnce.once || undefined;
+  }
+  return preferredOnce && /^\d+$/.test(preferredOnce) ? preferredOnce : undefined;
+}
+
+export function getCachedWebOnce(): string | undefined {
+  const sessionRef = getWebSession();
+  if (cachedSessionOnce && cachedSessionOnce.sessionRef === sessionRef && cachedSessionOnce.once) {
+    return cachedSessionOnce.once;
+  }
+  return undefined;
+}
+
+export function clearWebRuntimeCaches(): void {
+  topicPageCache.clear();
+  topicPageInFlight.clear();
+  topicReplyParentFieldCache.clear();
+  cachedSessionOnce = null;
+  homePageCache = null;
+  homePageInFlight = null;
+  latestPassiveBalance = null;
+  latestPassiveBlacklist = null;
+  activeSignedInMetaRequest = null;
+  lastTopicReplySubmission = null;
+  webMutationQueue = Promise.resolve();
+}
+
+export function invalidateTopicPageCache(topicId?: number): void {
+  if (topicId !== undefined) {
+    topicPageCache.delete(topicId);
+    topicPageInFlight.delete(topicId);
+    topicReplyParentFieldCache.delete(topicId);
+    if (lastTopicReplySubmission?.topicId === topicId) {
+      lastTopicReplySubmission = null;
+    }
+  } else {
+    clearWebRuntimeCaches();
+  }
+}
+
+export function consumeTopicReplySubmission(
+  topicId: number,
+): { page: number; bundle: ParsedTopicPageBundle } | null {
+  const entry = lastTopicReplySubmission;
+  if (!entry || entry.topicId !== topicId) return null;
+  lastTopicReplySubmission = null;
+  if (
+    entry.sessionRef !== getWebSession() ||
+    Date.now() - entry.at > REPLY_SUBMISSION_CACHE_TTL_MS
+  ) {
+    return null;
+  }
+  return { page: entry.page, bundle: entry.bundle };
+}
+
+export function trackSignedInMetaRequest<T>(task: Promise<T>): Promise<T> {
+  if (!hasWebSession()) return task;
+  const sessionRef = getWebSession();
+  if (activeSignedInMetaRequest && activeSignedInMetaRequest.sessionRef === sessionRef) {
+    return task;
+  }
+  const settled = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  const tracker = { sessionRef, promise: settled };
+  activeSignedInMetaRequest = tracker;
+  void settled.finally(() => {
+    if (activeSignedInMetaRequest === tracker) {
+      activeSignedInMetaRequest = null;
+    }
+  });
+  return task;
+}
+
+export async function fetchTopicPage1Html(
+  topicId: number,
+  options?: { timeoutMs?: number; bypassCache?: boolean },
+): Promise<string> {
+  const sessionRef = getWebSession();
+  const cached = !options?.bypassCache ? topicPageCache.get(topicId) : undefined;
+  if (cached) {
+    if (
+      cached.sessionRef === sessionRef &&
+      Date.now() - cached.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS
+    ) {
+      return cached.html;
+    }
+    topicPageCache.delete(topicId);
+  }
+
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    const existing = topicPageInFlight.get(topicId);
+    if (existing) return existing;
+  }
+
+  const rawTask = requestWeb(`/t/${topicId}`, options).then((html) => {
+    setTopicPageCache(topicId, {
+      html,
+      fetchedAt: Date.now(),
+      sessionRef,
+    });
+    captureWebPageMeta(html);
+    return html;
+  });
+
+  const task = (hasWebSession() ? trackSignedInMetaRequest(rawTask) : rawTask).finally(() => {
+    if (topicPageInFlight.get(topicId) === task) {
+      topicPageInFlight.delete(topicId);
+    }
+  });
+
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    topicPageInFlight.set(topicId, task);
+  }
+  return task;
+}
+
+export async function fetchHomePageHtml(options?: { bypassCache?: boolean }): Promise<string> {
+  const sessionRef = getWebSession();
+  const cached = !options?.bypassCache ? homePageCache : null;
+  if (
+    cached &&
+    cached.sessionRef === sessionRef &&
+    Date.now() - cached.fetchedAt < HOME_PAGE_CACHE_TTL_MS
+  ) {
+    return cached.html;
+  }
+
+  if (!options?.bypassCache && homePageInFlight && homePageInFlight.sessionRef === sessionRef) {
+    return homePageInFlight.promise;
+  }
+
+  const rawTask = requestSignedInWeb('/').then((html) => {
+    assertNotCloudflare(html);
+    assertWebLoggedIn(html);
+    homePageCache = {
+      html,
+      fetchedAt: Date.now(),
+      sessionRef,
+    };
+    captureWebPageMeta(html);
+    return html;
+  });
+
+  const tracked = hasWebSession() ? trackSignedInMetaRequest(rawTask) : rawTask;
+  const entry = {
+    sessionRef,
+    promise: tracked.finally(() => {
+      if (homePageInFlight === entry) {
+        homePageInFlight = null;
+      }
+    }),
+  };
+
+  if (!options?.bypassCache) {
+    homePageInFlight = entry;
+  }
+  return entry.promise;
+}
+
+export function extractCreatedTopicId(finalUrl: string, html: string): number | undefined {
+  const candidates: (string | undefined)[] = [
+    finalUrl.match(/\/t\/(\d+)(?:[/?#]|$)/i)?.[1],
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])/i)?.[1],
+    html.match(/<link[^>]+href=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])[^>]+rel=["']canonical["']/i)?.[1],
+    html.match(
+      /<meta[^>]+property=["']og:url["'][^>]+content=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])/i,
+    )?.[1],
+    html.match(
+      /<meta[^>]+content=["'][^"']*\/t\/(\d+)(?:[/?#]|["'])[^>]+property=["']og:url["']/i,
+    )?.[1],
+    html.match(/action=["'](?:https?:\/\/[^"']+)?\/t\/(\d+)(?:[/?#][^"']*)?["']/i)?.[1],
+    html.match(/id=["']topic_(\d+)_votes["']/i)?.[1],
+    html.match(
+      /href=["'](?:https?:\/\/[^"']+)?\/(?:(?:un)?favorite|append)\/topic\/(\d+)(?:[/?#]|["'])/i,
+    )?.[1],
+  ];
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const id = Number(raw);
+    if (Number.isSafeInteger(id) && id > 0) {
+      return id;
+    }
+  }
+  return undefined;
+}
+
+function normalizeReplyCompareText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** 从提交回复后的页面解析结果中提取刚刚发表的那条真实回复 */
+export function extractSubmittedReplyFromHtml(
+  items: readonly Reply[],
+  submittedContent: string,
+  targetUsername: string,
+  fallbackAvatar?: string,
+): Reply | undefined {
+  if (items.length === 0) return undefined;
+
+  const normalizedTargetUser = targetUsername.trim().toLowerCase();
+  const normalizedSubmitted = normalizeReplyCompareText(submittedContent);
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const enrichMatched = (matched: Reply): Reply => ({
+    ...matched,
+    content: matched.content || submittedContent,
+    created: matched.created > 0 ? matched.created : nowSec,
+    member: {
+      ...matched.member,
+      avatar: matched.member.avatar ?? fallbackAvatar,
+    },
+  });
+
+  if (normalizedSubmitted) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (normalizedTargetUser && item.member.username.toLowerCase() !== normalizedTargetUser) {
+        continue;
+      }
+      const itemText = normalizeReplyCompareText(item.content || '');
+      if (
+        itemText &&
+        (itemText === normalizedSubmitted ||
+          itemText.includes(normalizedSubmitted) ||
+          normalizedSubmitted.includes(itemText))
+      ) {
+        return enrichMatched(item);
+      }
+    }
+  }
+
+  if (normalizedTargetUser) {
+    let highestIdCandidate: Reply | undefined;
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item.member.username.toLowerCase() !== normalizedTargetUser) {
+        continue;
+      }
+      const isRecentCreated = item.created > 0 && Math.abs(nowSec - item.created) <= 180;
+      const isRecentText = Boolean(
+        item.createdText && /(?:刚刚|秒前|just now)/i.test(item.createdText),
+      );
+      if (isRecentCreated || isRecentText) {
+        return enrichMatched(item);
+      }
+      if (!highestIdCandidate || item.id > highestIdCandidate.id) {
+        highestIdCandidate = item;
+      }
+    }
+    if (highestIdCandidate) {
+      return enrichMatched(highestIdCandidate);
+    }
+  }
+
+  return undefined;
+}
+
+export function isCloudflareChallenge(html: string): boolean {
+  return (
+    html.includes('cf-browser-verification') ||
+    html.includes('challenge-platform') ||
+    /<title>\s*Just a moment/i.test(html)
+  );
+}
+
+export function assertNotCloudflare(
+  html: string,
+  hint = '网页请求触发了 Cloudflare 验证，请稍后重试',
+): void {
+  if (isCloudflareChallenge(html)) {
+    throw new V2exApiError(hint, 403, 'API_ERROR');
+  }
+}
+
+export function isTwoFactorPage(html: string): boolean {
+  return (
+    /id=["']otp_code["']/i.test(html) ||
+    /<form\b[^>]*\baction=["'][^"']*\/2fa(?:[?"'#]|["'])/i.test(html)
+  );
+}
+
+export function isSignedInHtml(html: string): boolean {
+  return html.includes('/signout') || html.includes('登出') || html.includes('Sign Out');
+}
+
+export function isSigninPageHtml(html: string): boolean {
+  return /\b(?:href|action)=["']\/signin(?:[?"'#]|$)/i.test(html) && !isSignedInHtml(html);
+}
+
+export function syncWebSessionHealthFromHtml(html: string): void {
+  if (!isWebSessionExpired() || !isSignedInHtml(html)) {
+    return;
+  }
+  const expected = getWebSession()?.username?.trim().toLowerCase();
+  if (!expected) {
+    return;
+  }
+  const pageUser = parseWebUserFromHtml(html);
+  if (!pageUser.username || pageUser.username.trim().toLowerCase() === expected) {
+    notifyWebSessionActive();
+  }
+}
+
+export function throwWebExpired(message: string): never {
+  notifyWebSessionExpired();
+  throw new V2exApiError(message, 401, 'UNAUTHORIZED');
+}
+
+export function assertWebLoggedIn(html: string): void {
+  if (isTwoFactorPage(html)) {
+    throwWebExpired('当前网页会话尚未完成两步验证，请前往「网页登录」完成两步验证');
+  }
+  if (isSigninPageHtml(html)) {
+    throwWebExpired('网页登录态已过期，请重新登录');
+  }
+  syncWebSessionHealthFromHtml(html);
+}
+
+export async function requestSignedInWeb(
+  path: string,
+  options?: WebRequestOptions,
+): Promise<string> {
+  const html = await requestWeb(path, options);
+  if (
+    hasWebSession() &&
+    (!options?.method || options.method === 'GET') &&
+    !isCloudflareChallenge(html) &&
+    !isTwoFactorPage(html) &&
+    isSigninPageHtml(html)
+  ) {
+    return requestWeb(path, options);
+  }
+  return html;
+}
+
+export function assertActionOnce(
+  html: string,
+  once: string | undefined,
+  fallbackMessage: string,
+): asserts once is string {
+  if (once) {
+    return;
+  }
+  if (!isSignedInHtml(html)) {
+    throwWebExpired('网页登录态已失效，请重新网页登录');
+  }
+  const notice = parseProblemFromHtml(html) || parseMessageFromHtml(html);
+  throw new V2exApiError(notice || fallbackMessage, 400, 'API_ERROR');
+}
+
+export function parseAjaxSuccessJson(resText: string, fallbackMessage: string): { once?: string } {
+  let parsed: { success?: boolean; message?: string; once?: unknown } | null = null;
+  try {
+    parsed = JSON.parse(resText) as { success?: boolean; message?: string; once?: unknown };
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || parsed.success !== true) {
+    throw new V2exApiError(parsed?.message || fallbackMessage, 400, 'API_ERROR');
+  }
+  const rawOnce =
+    typeof parsed.once === 'number'
+      ? String(parsed.once)
+      : typeof parsed.once === 'string'
+        ? parsed.once.trim()
+        : undefined;
+  return {
+    once: rawOnce && /^\d+$/.test(rawOnce) ? rawOnce : undefined,
+  };
+}
+
+export function isNonRetryableThankError(err: unknown): boolean {
+  if (!(err instanceof V2exApiError)) return false;
+  if (err.code === 'UNAUTHORIZED' || err.code === 'RATE_LIMITED' || err.code === 'NETWORK_ERROR') {
+    return true;
+  }
+  if (err.status === 403 || /Cloudflare/i.test(err.message)) {
+    return true;
+  }
+  return /(?:已经感谢|不能感谢|余额不足|铜币不足|too young|权限)/i.test(err.message);
+}
+
+export function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  throw err;
+}
+
+export async function runWithSolanaNetworkRetry<T>(
+  operation: (attempt: number) => Promise<T>,
+  retryDelaysMs: readonly number[] = [250, 600],
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await operation(attempt);
+    } catch (err) {
+      if (!(err instanceof V2exApiError) || err.code !== 'NETWORK_ERROR') {
+        throw err;
+      }
+      if (attempt >= retryDelaysMs.length) {
+        throw err;
+      }
+      const delayMs = retryDelaysMs[attempt];
+      attempt += 1;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+const webBlacklistListeners = new Set<WebBlacklistListener>();
+const webBalanceListeners = new Set<WebBalanceListener>();
+
+export function subscribeWebBlacklist(listener: WebBlacklistListener): () => void {
+  webBlacklistListeners.add(listener);
+  return () => {
+    webBlacklistListeners.delete(listener);
+  };
+}
+
+export function subscribeWebBalance(listener: WebBalanceListener): () => void {
+  webBalanceListeners.add(listener);
+  return () => {
+    webBalanceListeners.delete(listener);
+  };
+}
+
+export function emitWebBlacklistIfPresent(
+  html: string,
+  preParsed?: WebBlacklistSnapshot,
+): WebBlacklistSnapshot {
+  const snapshot = preParsed ?? parseWebBlacklistFromHtml(html);
+  if (isSignedInHtml(html)) {
+    syncWebSessionHealthFromHtml(html);
+    if (snapshot.hasBlacklistMarker) {
+      for (const listener of webBlacklistListeners) {
+        try {
+          listener({
+            blockedMemberIds: snapshot.blockedMemberIds,
+            ignoredTopicIds: snapshot.ignoredTopicIds,
+          });
+        } catch {
+          // Ignore subscriber errors
+        }
+      }
+    }
+  }
+  return snapshot;
+}
+
+export function captureWebPageMeta(
+  html: string,
+  preParsed?: { blacklist?: WebBlacklistSnapshot; once?: string; skipBalance?: boolean },
+): { blacklist: WebBlacklistSnapshot; once?: string; balance: BalanceInfo | null } {
+  const blacklist = emitWebBlacklistIfPresent(html, preParsed?.blacklist);
+  if (!isSignedInHtml(html)) {
+    return { blacklist, once: undefined, balance: null };
+  }
+
+  const sessionRef = getWebSession();
+  const once = preParsed?.once ?? parseOnceFromHtml(html);
+  recordSessionOnce(once);
+
+  if (blacklist.hasBlacklistMarker) {
+    latestPassiveBlacklist = {
+      snapshot: {
+        hasBlacklistMarker: true,
+        blockedMemberIds: [...blacklist.blockedMemberIds],
+        ignoredTopicIds: [...blacklist.ignoredTopicIds],
+      },
+      fetchedAt: Date.now(),
+      sessionRef,
+    };
+  }
+
+  let balance: BalanceInfo | null = null;
+  if (
+    !preParsed?.skipBalance &&
+    (html.includes('balance_area') || html.includes('id="money"') || html.includes("id='money'"))
+  ) {
+    balance = parseBalanceFromHtml(html);
+    if (balance) {
+      latestPassiveBalance = {
+        balance,
+        fetchedAt: Date.now(),
+        sessionRef,
+      };
+      for (const listener of webBalanceListeners) {
+        try {
+          listener(balance);
+        } catch {
+          // Ignore subscriber errors
+        }
+      }
+    }
+  }
+
+  return { blacklist, once, balance };
+}
