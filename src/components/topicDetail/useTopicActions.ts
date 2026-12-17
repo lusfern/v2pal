@@ -1,0 +1,386 @@
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
+import { router } from 'expo-router';
+import { useCallback } from 'react';
+import { Alert, Platform, Share } from 'react-native';
+
+import {
+  useThankReply,
+  useThankTopic,
+  useToggleFavoriteTopic,
+  type Reply,
+  type TopicActionState,
+  type TopicDetail,
+} from '@/api';
+import { useTopicMenu } from '@/hooks/useTopicMenu';
+import { useAuth } from '@/store/AuthProvider';
+import { useModeration } from '@/store/ModerationProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { getErrorMessage } from '@/utils/errors';
+import { openExternalUrl } from '@/utils/externalLink';
+import {
+  type ActionOption,
+  promptSubmitModerationReport,
+  showActionMenu,
+  showReportReasonSheet,
+} from '@/utils/moderationActions';
+import { toastError, toastSuccess } from '@/utils/toast';
+
+async function shareTopicLink(title: string | undefined, topicUrl: string): Promise<void> {
+  try {
+    await Share.share(
+      Platform.OS === 'ios'
+        ? { message: title, url: topicUrl }
+        : { title, message: title ? `${title}\n${topicUrl}` : topicUrl },
+    );
+  } catch {
+    toastError('分享失败', '请稍后重试');
+  }
+}
+
+async function copyTopicLink(topicUrl: string, brandColor: string): Promise<void> {
+  try {
+    await Clipboard.setStringAsync(topicUrl);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    toastSuccess('已复制链接', {
+      iosIcon: 'doc.on.doc.fill',
+      iosIconColor: brandColor,
+    });
+  } catch {
+    toastError('复制失败', '请稍后重试');
+  }
+}
+
+interface UseTopicActionsOptions {
+  topicId: number;
+  topic?: TopicDetail;
+  actionState?: TopicActionState;
+  supplementsCount: number;
+  isSelfAuthor: boolean;
+  isCollected: boolean;
+  isTopicThanked: boolean;
+  thankedReplySet: ReadonlySet<number>;
+  onLeaveTopic: () => void;
+}
+
+export function useTopicActions({
+  topicId,
+  topic,
+  actionState,
+  supplementsCount,
+  isSelfAuthor,
+  isCollected,
+  isTopicThanked,
+  thankedReplySet,
+  onLeaveTopic,
+}: UseTopicActionsOptions) {
+  const { colors } = useAppTheme();
+  const { hasWebSession, webSession } = useAuth();
+  const { blockUser, hideTopic, hideReply } = useModeration();
+  const { showTopicMenu, topicMenu } = useTopicMenu();
+
+  const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
+  const thankTopicMutation = useThankTopic(topicId);
+  const thankReplyMutation = useThankReply(topicId);
+
+  const promptWebLoginForAction = useCallback((actionLabel: string) => {
+    Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '去登录',
+        onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+      },
+    ]);
+  }, []);
+
+  const appendTopicTitle = topic?.title ?? '';
+  const appendSupplementCount = String(supplementsCount);
+  const appendCanAppendParam =
+    typeof actionState?.canAppend === 'boolean' ? (actionState.canAppend ? '1' : '0') : '';
+
+  const handleOpenAppendTopic = useCallback(() => {
+    if (!hasWebSession) {
+      promptWebLoginForAction('添加附言');
+      return;
+    }
+    router.push({
+      pathname: '/append-topic',
+      params: {
+        topicId: String(topicId),
+        title: appendTopicTitle,
+        supplementCount: appendSupplementCount,
+        canAppend: appendCanAppendParam,
+      },
+    });
+  }, [
+    appendCanAppendParam,
+    appendSupplementCount,
+    appendTopicTitle,
+    hasWebSession,
+    promptWebLoginForAction,
+    topicId,
+  ]);
+
+  const handleTopicMore = useCallback(() => {
+    const topicUrl = `https://www.v2ex.com/t/${topicId}`;
+    const authorName = topic?.member?.username;
+
+    const options: ActionOption[] = [
+      ...(isSelfAuthor
+        ? [
+            {
+              label: '添加附言',
+              onPress: handleOpenAppendTopic,
+            },
+          ]
+        : []),
+      {
+        label: '分享',
+        onPress: async () => {
+          const title = topic?.title?.trim() || undefined;
+          await shareTopicLink(title, topicUrl);
+        },
+      },
+      {
+        label: '复制链接',
+        onPress: async () => {
+          await copyTopicLink(topicUrl, colors.brand);
+        },
+      },
+      {
+        label: '在浏览器中打开',
+        onPress: () => {
+          void openExternalUrl(topicUrl);
+        },
+      },
+      {
+        label: '举报此主题',
+        onPress: () => {
+          showReportReasonSheet('主题', (reason) => {
+            void hideTopic(topicId, topic?.title);
+            onLeaveTopic();
+            promptSubmitModerationReport({
+              targetType: 'topic',
+              targetId: `#${topicId}`,
+              targetTitle: topic?.title,
+              authorUsername: authorName,
+              v2exUrl: topicUrl,
+              reason,
+            });
+          });
+        },
+      },
+      {
+        label: '隐藏此主题',
+        onPress: () => {
+          void hideTopic(topicId, topic?.title);
+          toastSuccess('已隐藏该主题', {
+            iosIcon: 'eye.slash.fill',
+            iosIconColor: colors.brand,
+          });
+          onLeaveTopic();
+        },
+      },
+    ];
+
+    if (authorName && !isSelfAuthor) {
+      options.push({
+        label: `屏蔽作者 @${authorName}`,
+        destructive: true,
+        onPress: () => {
+          Alert.alert(
+            `屏蔽 @${authorName}`,
+            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
+            [
+              { text: '取消', style: 'cancel' },
+              {
+                text: '确认屏蔽',
+                style: 'destructive',
+                onPress: () => {
+                  void blockUser(authorName, { memberId: topic?.member?.id });
+                  toastSuccess(`已屏蔽 @${authorName}`, {
+                    iosIcon: 'hand.raised.fill',
+                    iosIconColor: colors.brand,
+                  });
+                  onLeaveTopic();
+                },
+              },
+            ],
+          );
+        },
+      });
+    }
+
+    showTopicMenu({ title: topic?.title ? `主题 #${topicId}` : '更多操作', options });
+  }, [
+    blockUser,
+    colors.brand,
+    handleOpenAppendTopic,
+    hideTopic,
+    isSelfAuthor,
+    onLeaveTopic,
+    showTopicMenu,
+    topic?.member?.id,
+    topic?.member?.username,
+    topic?.title,
+    topicId,
+  ]);
+
+  const handleReplyMore = (reply: Reply) => {
+    const authorName = reply.member.username;
+    const isSelfReplyAuthor = Boolean(
+      webSession?.username && authorName.toLowerCase() === webSession.username.toLowerCase(),
+    );
+
+    const options = [
+      {
+        label: '举报此回复',
+        onPress: () => {
+          showReportReasonSheet('回复', (reason) => {
+            void hideReply(reply.id);
+            promptSubmitModerationReport({
+              targetType: 'reply',
+              targetId: `#${reply.id}（主题 #${topicId}）`,
+              targetTitle: topic?.title,
+              authorUsername: authorName,
+              v2exUrl: `https://www.v2ex.com/t/${topicId}#r_${reply.id}`,
+              reason,
+            });
+          });
+        },
+      },
+    ];
+
+    if (!isSelfReplyAuthor) {
+      options.push({
+        label: `屏蔽用户 @${authorName}`,
+        destructive: true,
+        onPress: () => {
+          Alert.alert(
+            `屏蔽 @${authorName}`,
+            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
+            [
+              { text: '取消', style: 'cancel' },
+              {
+                text: '确认屏蔽',
+                style: 'destructive',
+                onPress: () => {
+                  void blockUser(authorName, { memberId: reply.member.id });
+                  toastSuccess(`已屏蔽 @${authorName}`, {
+                    iosIcon: 'hand.raised.fill',
+                    iosIconColor: colors.brand,
+                  });
+                },
+              },
+            ],
+          );
+        },
+      } as (typeof options)[number]);
+    }
+
+    showActionMenu(`@${authorName} 的回复`, undefined, options);
+  };
+
+  const handleToggleFavorite = async () => {
+    if (!hasWebSession) {
+      promptWebLoginForAction('收藏主题');
+      return;
+    }
+    const nextCollected = !isCollected;
+    const currentCollected = isCollected;
+    const currentOnce = actionState?.once;
+    const successTitle = nextCollected ? '已收藏主题' : '已取消收藏';
+    const successIcon = nextCollected ? 'bookmark.fill' : 'bookmark.slash';
+    const failTitle = nextCollected ? '收藏失败' : '取消收藏失败';
+    void Haptics.selectionAsync();
+    try {
+      await toggleFavoriteMutation.mutateAsync({
+        currentlyCollected: currentCollected,
+        once: currentOnce,
+      });
+      toastSuccess(successTitle, {
+        iosIcon: successIcon,
+        iosIconColor: colors.brand,
+      });
+    } catch (err) {
+      toastError(failTitle, getErrorMessage(err));
+    }
+  };
+
+  const handleThankTopic = () => {
+    if (isTopicThanked) return;
+    if (!hasWebSession) {
+      promptWebLoginForAction('感谢主题');
+      return;
+    }
+    Alert.alert('感谢主题作者', '确定使用 10 铜币感谢主题作者吗？', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确认感谢',
+        onPress: async () => {
+          const currentOnce = actionState?.once;
+          try {
+            await thankTopicMutation.mutateAsync(currentOnce);
+            toastSuccess('已感谢主题作者', {
+              iosIcon: 'heart.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('感谢失败', getErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleThankReply = (reply: Reply) => {
+    if (Boolean(reply.thanked) || thankedReplySet.has(reply.id)) return;
+    if (!hasWebSession) {
+      promptWebLoginForAction('感谢回复');
+      return;
+    }
+    const currentThanks = Math.max(reply.thanks ?? 0, actionState?.replyThanksMap?.[reply.id] ?? 0);
+    Alert.alert('感谢回复', `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`, [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确认感谢',
+        onPress: async () => {
+          const currentOnce = actionState?.once;
+          try {
+            await thankReplyMutation.mutateAsync({
+              replyId: reply.id,
+              once: currentOnce,
+              currentThanks,
+            });
+            toastSuccess('感谢已发送', {
+              iosIcon: 'heart.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('感谢失败', getErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleOpenMember = (username?: string) => {
+    if (!username) return;
+    void Haptics.selectionAsync();
+    router.push({ pathname: '/member/[username]', params: { username } });
+  };
+
+  return {
+    isTogglingFavorite: toggleFavoriteMutation.isPending,
+    isThankingTopic: thankTopicMutation.isPending,
+    promptWebLoginForAction,
+    handleOpenAppendTopic,
+    handleTopicMore,
+    handleReplyMore,
+    handleToggleFavorite,
+    handleThankTopic,
+    handleThankReply,
+    handleOpenMember,
+    topicMenu,
+  };
+}

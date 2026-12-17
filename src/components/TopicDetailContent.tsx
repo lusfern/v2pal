@@ -1,41 +1,14 @@
-import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import * as Clipboard from 'expo-clipboard';
-import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  Platform,
-  Pressable,
-  Share,
-  StyleSheet,
-  Text,
-  View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  useAnimatedKeyboard,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
+import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   useCreateReply,
   useCurrentMember,
-  useThankReply,
-  useThankTopic,
-  useToggleFavoriteTopic,
   useTopicActionState,
   useTopicDetail,
   useTopicReplies,
@@ -53,7 +26,6 @@ import {
   type ToolbarActionItem,
 } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
-import { ProBadge } from '@/components/ProBadge';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import {
   ReplyComposer,
@@ -63,30 +35,31 @@ import {
 import { ReplyItem } from '@/components/ReplyItem';
 import { ReplyListSkeleton } from '@/components/ReplyListSkeleton';
 import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
-import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
-import { RichContent } from '@/components/RichContent';
 import { SafeScreen } from '@/components/SafeScreen';
+import {
+  computeReplyItemType,
+  dedupeAndFilterReplies,
+  resolveTopicSupplements,
+} from '@/components/topicDetail/replyListUtils';
+import { JustPostedReplyBanner, TopicBottomBar } from '@/components/topicDetail/TopicBottomBar';
+import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
+import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
+import { useTopicActions } from '@/components/topicDetail/useTopicActions';
+import {
+  HEADER_BACKDROP_FEATHER_TAIL,
+  IOS_NAV_BAR_ESTIMATED_HEIGHT,
+  useTopicScrollHeader,
+} from '@/components/topicDetail/useTopicScrollHeader';
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
-import { createHeaderTitleModeStore, TopicHeaderTitle } from '@/components/TopicHeaderTitle';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
-import { useTopicMenu } from '@/hooks/useTopicMenu';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius, spacing } from '@/theme/tokens';
+import { spacing } from '@/theme/tokens';
 import { getErrorMessage } from '@/utils/errors';
-import { openExternalUrl } from '@/utils/externalLink';
-import { formatRelativeTime } from '@/utils/format';
-import {
-  type ActionOption,
-  promptEulaConsent,
-  promptSubmitModerationReport,
-  showActionMenu,
-  showReportReasonSheet,
-} from '@/utils/moderationActions';
-import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { promptEulaConsent } from '@/utils/moderationActions';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
@@ -96,18 +69,7 @@ import {
   findAncestorsToUnfold,
   type ReplyTreeRow,
 } from '@/utils/replyTreeLayout';
-
-const HEADER_HIDE_OFFSET = 36;
-const HEADER_SHOW_TOP_OFFSET = 24;
-const HEADER_HIDE_DELTA = 12;
-const HEADER_SHOW_DELTA = 16;
-const HEADER_FADE_DURATION_MS = 200;
-const IOS_NAV_BAR_ESTIMATED_HEIGHT = 44;
-const DEFAULT_TOPIC_TITLE_BOTTOM_OFFSET = 96;
-const HEADER_TITLE_SWITCH_HYSTERESIS = 16;
-const HEADER_BACKDROP_SHOW_OFFSET = 16;
-const HEADER_BACKDROP_HIDE_OFFSET = 8;
-const HEADER_BACKDROP_FEATHER_TAIL = 36;
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -139,31 +101,6 @@ function safeScrollToIndex(
   }
 }
 
-async function shareTopicLink(title: string | undefined, topicUrl: string): Promise<void> {
-  try {
-    await Share.share(
-      Platform.OS === 'ios'
-        ? { message: title, url: topicUrl }
-        : { title, message: title ? `${title}\n${topicUrl}` : topicUrl },
-    );
-  } catch {
-    toastError('分享失败', '请稍后重试');
-  }
-}
-
-async function copyTopicLink(topicUrl: string, brandColor: string): Promise<void> {
-  try {
-    await Clipboard.setStringAsync(topicUrl);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    toastSuccess('已复制链接', {
-      iosIcon: 'doc.on.doc.fill',
-      iosIconColor: brandColor,
-    });
-  } catch {
-    toastError('复制失败', '请稍后重试');
-  }
-}
-
 export function TopicDetailContent({
   topicId,
   initialReplyId,
@@ -174,21 +111,11 @@ export function TopicDetailContent({
   showEmbeddedBack = true,
   embeddedSinglePane = false,
 }: TopicDetailContentProps) {
-  const { colors, typography, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
+  const { colors, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
   const { hasWebSession, webSession } = useAuth();
   const { recordTopicView } = useBrowsingHistoryActions();
-  const {
-    eulaAccepted,
-    acceptEula,
-    isTopicHidden,
-    isUserBlocked,
-    isReplyHidden,
-    blockUser,
-    hideTopic,
-    hideReply,
-  } = useModeration();
+  const { eulaAccepted, acceptEula, isTopicHidden, isUserBlocked, isReplyHidden } = useModeration();
   const { isDuo } = useDuo();
-  const { showTopicMenu, topicMenu } = useTopicMenu();
   const insets = useSafeAreaInsets();
 
   const handleLeaveTopic = useCallback(() => {
@@ -200,21 +127,10 @@ export function TopicDetailContent({
       router.back();
     }
   }, [embedded, onEmbeddedBack]);
+
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
-  const useFrostedIosHeader = !embedded && Platform.OS === 'ios';
-  const shouldAutoHideHeaderTitle = useFrostedIosHeader;
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
-  const headerTitleVisibility = useSharedValue(1);
-  const headerBackdropVisibility = useSharedValue(0);
-  const [headerTitleModeStore] = useState(createHeaderTitleModeStore);
-  const isHeaderTitleHiddenRef = useRef(false);
-  const isScrolledPastTopRef = useRef(false);
-  const isHeaderBackdropVisibleRef = useRef(false);
-  const topicTitleBottomYRef = useRef<number | null>(null);
-  const hasTopicTitleRef = useRef(false);
-  const restScrollOffsetYRef = useRef<number | null>(null);
-  const lastScrollYRef = useRef<number | null>(null);
-  const scrollDeltaRef = useRef(0);
+  const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -253,6 +169,7 @@ export function TopicDetailContent({
     setCommittedThreadStyle(null);
     setListStyleEpoch(0);
   }
+
   const composerRef = useRef<ReplyComposerHandle>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -302,16 +219,6 @@ export function TopicDetailContent({
     };
   }, []);
 
-  const keyboard = useAnimatedKeyboard();
-  const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
-  const composerAnimatedStyle = useAnimatedStyle(() => {
-    const kbHeight = keyboard.height.value;
-    const extraGap = Math.min(1, kbHeight / 24) * spacing.md;
-    return {
-      paddingBottom: Math.max(bottomSafeInset, kbHeight + extraGap),
-    };
-  }, [bottomSafeInset]);
-
   const {
     data: topic,
     isLoading: isLoadingTopic,
@@ -341,6 +248,7 @@ export function TopicDetailContent({
   const createReplyMutation = useCreateReply(topicId);
   const { data: currentMember } = useCurrentMember();
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
+
   const firstRepliesPage = repliesData?.pages[0];
   const pageThreadStyle =
     firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
@@ -356,9 +264,6 @@ export function TopicDetailContent({
     !isPendingReplies && !isLoadingReplies && pageThreadStyle === undefined;
   const { data: webThreadStylePref } = useWebReplyThreadStyle(shouldFetchThreadStylePref);
   const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
-  const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
-  const thankTopicMutation = useThankTopic(topicId);
-  const thankReplyMutation = useThankReply(topicId);
 
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
@@ -386,16 +291,7 @@ export function TopicDetailContent({
     recordTopicView(topic);
   }, [topic, topicId, isTopicPreview, isTopicModerated, recordTopicView]);
 
-  const actionSupplements = actionState?.supplements;
-  const topicSupplements = topic?.supplements;
-  const actionSupplementsCount = actionSupplements?.length ?? 0;
-  const topicSupplementsCount = topicSupplements?.length ?? 0;
-  const supplements =
-    actionSupplementsCount > topicSupplementsCount
-      ? actionSupplements
-      : topicSupplementsCount > 0
-        ? topicSupplements
-        : actionSupplements;
+  const supplements = resolveTopicSupplements(topic?.supplements, actionState?.supplements);
   const currentUsername = webSession?.username || currentMember?.username;
   const isSelfAuthor = Boolean(
     topic?.member?.username &&
@@ -409,19 +305,34 @@ export function TopicDetailContent({
     [actionState?.thankedReplyIds],
   );
 
-  const replies = useMemo<Reply[]>(() => {
-    const raw = repliesData?.pages.flatMap((p) => p.items) ?? [];
-    const seen = new Set<number>();
-    const deduped: Reply[] = [];
-    for (const item of raw) {
-      if (seen.has(item.id)) continue;
-      seen.add(item.id);
-      deduped.push(item.floor !== undefined ? item : { ...item, floor: deduped.length + 1 });
-    }
-    return deduped.filter(
-      (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username, item.member.id),
-    );
-  }, [repliesData, isReplyHidden, isUserBlocked]);
+  const {
+    isTogglingFavorite,
+    isThankingTopic,
+    promptWebLoginForAction,
+    handleOpenAppendTopic,
+    handleTopicMore,
+    handleReplyMore,
+    handleToggleFavorite,
+    handleThankTopic,
+    handleThankReply,
+    handleOpenMember,
+    topicMenu,
+  } = useTopicActions({
+    topicId,
+    topic,
+    actionState,
+    supplementsCount: supplements?.length ?? 0,
+    isSelfAuthor,
+    isCollected,
+    isTopicThanked,
+    thankedReplySet,
+    onLeaveTopic: handleLeaveTopic,
+  });
+
+  const replies = useMemo<Reply[]>(
+    () => dedupeAndFilterReplies(repliesData?.pages, isReplyHidden, isUserBlocked),
+    [repliesData, isReplyHidden, isUserBlocked],
+  );
 
   const loadedReplyIdSet = useMemo(() => {
     const ids = new Set<number>();
@@ -442,228 +353,23 @@ export function TopicDetailContent({
   const isWebThreaded = pageThreadStyle !== undefined;
   const activeWebThreadStyle: ReplyThreadStyle = pageThreadStyle ?? webThreadStylePref ?? 'off';
 
-  const syncHeaderBackdropVisibility = useCallback(() => {
-    const shouldShow =
-      useFrostedIosHeader && !isHeaderTitleHiddenRef.current && isScrolledPastTopRef.current;
-    if (isHeaderBackdropVisibleRef.current === shouldShow) return;
-    isHeaderBackdropVisibleRef.current = shouldShow;
-    headerBackdropVisibility.set(
-      withTiming(shouldShow ? 1 : 0, {
-        duration: HEADER_FADE_DURATION_MS,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-  }, [headerBackdropVisibility, useFrostedIosHeader]);
-
-  const setHeaderTitleHidden = useCallback(
-    (hidden: boolean) => {
-      const nextHidden = shouldAutoHideHeaderTitle ? hidden : false;
-      if (isHeaderTitleHiddenRef.current !== nextHidden) {
-        isHeaderTitleHiddenRef.current = nextHidden;
-        headerTitleVisibility.set(
-          withTiming(nextHidden ? 0 : 1, {
-            duration: HEADER_FADE_DURATION_MS,
-            easing: Easing.out(Easing.cubic),
-          }),
-        );
-      }
-      syncHeaderBackdropVisibility();
-    },
-    [headerTitleVisibility, shouldAutoHideHeaderTitle, syncHeaderBackdropVisibility],
-  );
-
-  useEffect(() => {
-    hasTopicTitleRef.current = Boolean(topic?.title?.trim());
-    if (!hasTopicTitleRef.current) {
-      headerTitleModeStore.setShowTopicTitle(false);
-    }
-  }, [topic?.title, headerTitleModeStore]);
-
-  useEffect(() => {
-    isHeaderTitleHiddenRef.current = false;
-    isScrolledPastTopRef.current = false;
-    isHeaderBackdropVisibleRef.current = false;
-    topicTitleBottomYRef.current = null;
-    restScrollOffsetYRef.current = null;
-    lastScrollYRef.current = null;
-    scrollDeltaRef.current = 0;
-    headerTitleModeStore.setShowTopicTitle(false);
-    cancelAnimation(headerTitleVisibility);
-    cancelAnimation(headerBackdropVisibility);
-    headerTitleVisibility.set(1);
-    headerBackdropVisibility.set(0);
-    return () => {
-      cancelAnimation(headerTitleVisibility);
-      cancelAnimation(headerBackdropVisibility);
-    };
-  }, [
+  const {
+    useFrostedIosHeader,
+    headerBackdropVisibility,
+    handleTopicTitleLayout,
+    handleTopicScrollBeginDrag,
+    handleTopicScroll,
+    handleTopicScrollToTop,
+    stackScreenOptions,
+  } = useTopicScrollHeader({
+    embedded,
     topicId,
     listStyleEpoch,
-    embedded,
-    headerTitleVisibility,
-    headerBackdropVisibility,
-    headerTitleModeStore,
-  ]);
-
-  const handleTopicTitleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      if (embedded) return;
-      const { y, height } = event.nativeEvent.layout;
-      if (height > 0) {
-        topicTitleBottomYRef.current = y + height;
-      }
-    },
-    [embedded],
-  );
-
-  const handleTopicScrollBeginDrag = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (embedded) return;
-      const y = event.nativeEvent.contentOffset.y;
-      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
-      if (restScrollOffsetYRef.current === null && Math.abs(y - expectedRestY) <= 28) {
-        restScrollOffsetYRef.current = y;
-      }
-      lastScrollYRef.current = y;
-      scrollDeltaRef.current = 0;
-    },
-    [embedded, insets.top, useFrostedIosHeader],
-  );
-
-  const handleTopicScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (embedded) return;
-      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-      const y = contentOffset.y;
-      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
-      const restY = restScrollOffsetYRef.current ?? expectedRestY;
-      const topInset = Math.max(0, -restY);
-      const scrolledY = y - restY;
-
-      // Short topic that doesn't meaningfully scroll: never hide header title.
-      if (contentSize.height + topInset <= layoutMeasurement.height + 24) {
-        isScrolledPastTopRef.current = false;
-        headerTitleModeStore.setShowTopicTitle(false);
-        setHeaderTitleHidden(false);
-        syncHeaderBackdropVisibility();
-        lastScrollYRef.current = y;
-        scrollDeltaRef.current = 0;
-        return;
-      }
-
-      if (scrolledY <= HEADER_BACKDROP_HIDE_OFFSET) {
-        isScrolledPastTopRef.current = false;
-      } else if (scrolledY >= HEADER_BACKDROP_SHOW_OFFSET) {
-        isScrolledPastTopRef.current = true;
-      }
-      syncHeaderBackdropVisibility();
-
-      const titleSwitchOffset = Math.max(
-        HEADER_HIDE_OFFSET,
-        topicTitleBottomYRef.current ?? DEFAULT_TOPIC_TITLE_BOTTOM_OFFSET,
-      );
-      if (
-        !hasTopicTitleRef.current ||
-        scrolledY <= titleSwitchOffset - HEADER_TITLE_SWITCH_HYSTERESIS
-      ) {
-        headerTitleModeStore.setShowTopicTitle(false);
-      } else if (scrolledY >= titleSwitchOffset) {
-        headerTitleModeStore.setShowTopicTitle(true);
-      }
-
-      // Near top or pulling to refresh: always show header title.
-      if (scrolledY <= HEADER_SHOW_TOP_OFFSET) {
-        headerTitleModeStore.setShowTopicTitle(false);
-        setHeaderTitleHidden(false);
-        syncHeaderBackdropVisibility();
-        lastScrollYRef.current = y;
-        scrollDeltaRef.current = 0;
-        return;
-      }
-
-      if (!shouldAutoHideHeaderTitle) {
-        lastScrollYRef.current = y;
-        scrollDeltaRef.current = 0;
-        return;
-      }
-
-      const prevY = lastScrollYRef.current;
-      lastScrollYRef.current = y;
-      if (prevY === null) return;
-
-      const dy = y - prevY;
-      if (Math.abs(dy) < 0.5) return;
-
-      // Ignore upward bounce while overscrolled past the bottom edge.
-      const maxRestingOffsetY = Math.max(
-        restY,
-        contentSize.height - layoutMeasurement.height + insets.bottom,
-      );
-      if (dy < 0 && y > maxRestingOffsetY) {
-        scrollDeltaRef.current = 0;
-        return;
-      }
-
-      // Accumulate contiguous movement in the current direction.
-      if ((dy > 0 && scrollDeltaRef.current < 0) || (dy < 0 && scrollDeltaRef.current > 0)) {
-        scrollDeltaRef.current = dy;
-      } else {
-        scrollDeltaRef.current += dy;
-      }
-
-      if (
-        !isHeaderTitleHiddenRef.current &&
-        scrolledY > HEADER_HIDE_OFFSET &&
-        scrollDeltaRef.current > HEADER_HIDE_DELTA
-      ) {
-        setHeaderTitleHidden(true);
-        scrollDeltaRef.current = 0;
-      } else if (isHeaderTitleHiddenRef.current && scrollDeltaRef.current < -HEADER_SHOW_DELTA) {
-        setHeaderTitleHidden(false);
-        scrollDeltaRef.current = 0;
-      }
-    },
-    [
-      embedded,
-      headerTitleModeStore,
-      insets.bottom,
-      insets.top,
-      setHeaderTitleHidden,
-      shouldAutoHideHeaderTitle,
-      syncHeaderBackdropVisibility,
-      useFrostedIosHeader,
-    ],
-  );
-
-  const handleTopicScrollToTop = useCallback(() => {
-    if (embedded) return;
-    scrollDeltaRef.current = 0;
-    isScrolledPastTopRef.current = false;
-    headerTitleModeStore.setShowTopicTitle(false);
-    setHeaderTitleHidden(false);
-    syncHeaderBackdropVisibility();
-  }, [embedded, headerTitleModeStore, setHeaderTitleHidden, syncHeaderBackdropVisibility]);
-
-  const headerTitleText = topic?.node?.title || '主题详情';
-  const topicTitleText = topic?.title;
-  const renderHeaderTitle = useCallback(
-    () => (
-      <TopicHeaderTitle
-        nodeTitle={headerTitleText}
-        topicTitle={topicTitleText}
-        color={colors.textPrimary}
-        visibility={headerTitleVisibility}
-        modeStore={headerTitleModeStore}
-      />
-    ),
-    [
-      colors.textPrimary,
-      headerTitleModeStore,
-      headerTitleText,
-      headerTitleVisibility,
-      topicTitleText,
-    ],
-  );
+    topicTitle: topic?.title,
+    nodeTitle: topic?.node?.title,
+    textPrimaryColor: colors.textPrimary,
+    insets,
+  });
 
   const isCompactPane = embedded || isDuo;
   const maxTreeDepth = isCompactPane ? 4 : 5;
@@ -1041,18 +747,6 @@ export function TopicDetailContent({
     });
   }, []);
 
-  const hasBody = Boolean(topic?.content?.trim() || topic?.contentRendered?.trim());
-
-  const promptWebLoginForAction = useCallback((actionLabel: string) => {
-    Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '去登录',
-        onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
-      },
-    ]);
-  }, []);
-
   /** Opens the composer, or forwards the intent to it when it is already open. */
   const openComposerWith = (intent: ReplyComposerIntent | null) => {
     if (!hasWebSession) {
@@ -1156,540 +850,32 @@ export function TopicDetailContent({
     void submitReplyNow(payload, parentReplyId);
   };
 
-  const appendTopicTitle = topic?.title ?? '';
-  const appendSupplementCount = String(supplements?.length ?? 0);
-  const appendCanAppendParam =
-    typeof actionState?.canAppend === 'boolean' ? (actionState.canAppend ? '1' : '0') : '';
-
-  const handleOpenAppendTopic = useCallback(() => {
-    if (!hasWebSession) {
-      promptWebLoginForAction('添加附言');
-      return;
-    }
-    router.push({
-      pathname: '/append-topic',
-      params: {
-        topicId: String(topicId),
-        title: appendTopicTitle,
-        supplementCount: appendSupplementCount,
-        canAppend: appendCanAppendParam,
-      },
-    });
-  }, [
-    appendCanAppendParam,
-    appendSupplementCount,
-    appendTopicTitle,
-    hasWebSession,
-    promptWebLoginForAction,
-    topicId,
-  ]);
-
-  const handleTopicMore = useCallback(() => {
-    const topicUrl = `https://www.v2ex.com/t/${topicId}`;
-    const authorName = topic?.member?.username;
-
-    const options: ActionOption[] = [
-      ...(isSelfAuthor
-        ? [
-            {
-              label: '添加附言',
-              onPress: handleOpenAppendTopic,
-            },
-          ]
-        : []),
-      {
-        label: '分享',
-        onPress: async () => {
-          const title = topic?.title?.trim() || undefined;
-          await shareTopicLink(title, topicUrl);
-        },
-      },
-      {
-        label: '复制链接',
-        onPress: async () => {
-          await copyTopicLink(topicUrl, colors.brand);
-        },
-      },
-      {
-        label: '在浏览器中打开',
-        onPress: () => {
-          void openExternalUrl(topicUrl);
-        },
-      },
-      {
-        label: '举报此主题',
-        onPress: () => {
-          showReportReasonSheet('主题', (reason) => {
-            void hideTopic(topicId, topic?.title);
-            handleLeaveTopic();
-            promptSubmitModerationReport({
-              targetType: 'topic',
-              targetId: `#${topicId}`,
-              targetTitle: topic?.title,
-              authorUsername: authorName,
-              v2exUrl: topicUrl,
-              reason,
-            });
-          });
-        },
-      },
-      {
-        label: '隐藏此主题',
-        onPress: () => {
-          void hideTopic(topicId, topic?.title);
-          toastSuccess('已隐藏该主题', {
-            iosIcon: 'eye.slash.fill',
-            iosIconColor: colors.brand,
-          });
-          handleLeaveTopic();
-        },
-      },
-    ];
-
-    if (authorName && !isSelfAuthor) {
-      options.push({
-        label: `屏蔽作者 @${authorName}`,
-        destructive: true,
-        onPress: () => {
-          Alert.alert(
-            `屏蔽 @${authorName}`,
-            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
-            [
-              { text: '取消', style: 'cancel' },
-              {
-                text: '确认屏蔽',
-                style: 'destructive',
-                onPress: () => {
-                  void blockUser(authorName, { memberId: topic?.member?.id });
-                  toastSuccess(`已屏蔽 @${authorName}`, {
-                    iosIcon: 'hand.raised.fill',
-                    iosIconColor: colors.brand,
-                  });
-                  handleLeaveTopic();
-                },
-              },
-            ],
-          );
-        },
-      });
-    }
-
-    showTopicMenu({ title: topic?.title ? `主题 #${topicId}` : '更多操作', options });
-  }, [
-    colors.brand,
-    handleLeaveTopic,
-    handleOpenAppendTopic,
-    hideTopic,
-    isSelfAuthor,
-    showTopicMenu,
-    topic?.member?.id,
-    topic?.member?.username,
-    topic?.title,
-    topicId,
-    blockUser,
-  ]);
-
-  const handleReplyMore = (reply: Reply) => {
-    const authorName = reply.member.username;
-    const isSelfAuthor = Boolean(
-      webSession?.username && authorName.toLowerCase() === webSession.username.toLowerCase(),
-    );
-
-    const options = [
-      {
-        label: '举报此回复',
-        onPress: () => {
-          showReportReasonSheet('回复', (reason) => {
-            void hideReply(reply.id);
-            promptSubmitModerationReport({
-              targetType: 'reply',
-              targetId: `#${reply.id}（主题 #${topicId}）`,
-              targetTitle: topic?.title,
-              authorUsername: authorName,
-              v2exUrl: `https://www.v2ex.com/t/${topicId}#r_${reply.id}`,
-              reason,
-            });
-          });
-        },
-      },
-    ];
-
-    if (!isSelfAuthor) {
-      options.push({
-        label: `屏蔽用户 @${authorName}`,
-        destructive: true,
-        onPress: () => {
-          Alert.alert(
-            `屏蔽 @${authorName}`,
-            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
-            [
-              { text: '取消', style: 'cancel' },
-              {
-                text: '确认屏蔽',
-                style: 'destructive',
-                onPress: () => {
-                  void blockUser(authorName, { memberId: reply.member.id });
-                  toastSuccess(`已屏蔽 @${authorName}`, {
-                    iosIcon: 'hand.raised.fill',
-                    iosIconColor: colors.brand,
-                  });
-                },
-              },
-            ],
-          );
-        },
-      } as (typeof options)[number]);
-    }
-
-    showActionMenu(`@${authorName} 的回复`, undefined, options);
-  };
-
-  const handleToggleFavorite = async () => {
-    if (!hasWebSession) {
-      promptWebLoginForAction('收藏主题');
-      return;
-    }
-    const nextCollected = !isCollected;
-    const currentCollected = isCollected;
-    const currentOnce = actionState?.once;
-    const successTitle = nextCollected ? '已收藏主题' : '已取消收藏';
-    const successIcon = nextCollected ? 'bookmark.fill' : 'bookmark.slash';
-    const failTitle = nextCollected ? '收藏失败' : '取消收藏失败';
-    void Haptics.selectionAsync();
-    try {
-      await toggleFavoriteMutation.mutateAsync({
-        currentlyCollected: currentCollected,
-        once: currentOnce,
-      });
-      toastSuccess(successTitle, {
-        iosIcon: successIcon,
-        iosIconColor: colors.brand,
-      });
-    } catch (err) {
-      toastError(failTitle, getErrorMessage(err));
-    }
-  };
-
-  const handleThankTopic = () => {
-    if (isTopicThanked) return;
-    if (!hasWebSession) {
-      promptWebLoginForAction('感谢主题');
-      return;
-    }
-    Alert.alert('感谢主题作者', '确定使用 10 铜币感谢主题作者吗？', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '确认感谢',
-        onPress: async () => {
-          const currentOnce = actionState?.once;
-          try {
-            await thankTopicMutation.mutateAsync(currentOnce);
-            toastSuccess('已感谢主题作者', {
-              iosIcon: 'heart.fill',
-              iosIconColor: colors.brand,
-            });
-          } catch (err) {
-            toastError('感谢失败', getErrorMessage(err));
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleThankReply = (reply: Reply) => {
-    if (Boolean(reply.thanked) || thankedReplySet.has(reply.id)) return;
-    if (!hasWebSession) {
-      promptWebLoginForAction('感谢回复');
-      return;
-    }
-    const currentThanks = Math.max(reply.thanks ?? 0, actionState?.replyThanksMap?.[reply.id] ?? 0);
-    Alert.alert('感谢回复', `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '确认感谢',
-        onPress: async () => {
-          const currentOnce = actionState?.once;
-          try {
-            await thankReplyMutation.mutateAsync({
-              replyId: reply.id,
-              once: currentOnce,
-              currentThanks,
-            });
-            toastSuccess('感谢已发送', {
-              iosIcon: 'heart.fill',
-              iosIconColor: colors.brand,
-            });
-          } catch (err) {
-            toastError('感谢失败', getErrorMessage(err));
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleOpenMember = (username?: string) => {
-    if (!username) return;
-    void Haptics.selectionAsync();
-    router.push({ pathname: '/member/[username]', params: { username } });
-  };
-
   const headerComponent = topic ? (
-    <View>
-      {useFrostedIosHeader ? (
-        <View
-          pointerEvents="none"
-          style={[styles.liquidHeaderTopCap, { backgroundColor: colors.card }]}
-        />
-      ) : null}
-      <View
-        style={[
-          styles.topicHeader,
-          { backgroundColor: colors.card, borderBottomColor: colors.divider },
-        ]}
-      >
-        <View style={styles.authorRow}>
-          <Pressable
-            disabled={!topic.member?.username}
-            onPress={() => handleOpenMember(topic.member?.username)}
-            style={({ pressed }) => [styles.authorPressable, pressed && { opacity: 0.65 }]}
-          >
-            {topic.member?.avatar ? (
-              <Image
-                source={{ uri: topic.member.avatar }}
-                cachePolicy="memory-disk"
-                style={[styles.avatar, { backgroundColor: colors.surface2 }]}
-                contentFit="cover"
-              />
-            ) : (
-              <View
-                style={[
-                  styles.avatar,
-                  styles.avatarPlaceholder,
-                  { backgroundColor: colors.surface2 },
-                ]}
-              >
-                <Ionicons name="person" size={14} color={colors.textSecondary} />
-              </View>
-            )}
-
-            <View style={styles.authorMeta}>
-              <View style={styles.authorNameRow}>
-                <Text style={[typography.username, { color: colors.textPrimary }]}>
-                  {topic.member?.username ?? '匿名'}
-                </Text>
-                {topic.member?.isPro ? <ProBadge /> : null}
-              </View>
-              <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                {topic.created ? `${formatRelativeTime(topic.created)} • ` : ''}
-                {topic.replies} 条回复
-              </Text>
-            </View>
-          </Pressable>
-
-          {topic.node ? (
-            <Pressable
-              onPress={() =>
-                router.push({
-                  pathname: '/node/[name]',
-                  params: { name: topic.node!.name },
-                })
-              }
-              style={[styles.nodePill, { backgroundColor: colors.surface2 }]}
-            >
-              <Text style={[typography.nodePill, { color: colors.textPrimary }]}>
-                {topic.node.title || topic.node.name}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <Text
-          onLayout={embedded ? undefined : handleTopicTitleLayout}
-          style={[typography.largeTitle, styles.title, { color: colors.textPrimary }]}
-          selectable
-        >
-          {topic.title}
-        </Text>
-
-        {hasBody ? (
-          <RichContent
-            preferImgurPreviews
-            content={topic.content}
-            contentRendered={topic.contentRendered}
-            currentTopicId={topicId}
-            onJumpToReply={handleJumpToReply}
-          />
-        ) : null}
-
-        {isTopicPreview &&
-          (isTopicPaused ? (
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              网络恢复后将加载完整主题
-            </Text>
-          ) : (
-            <ActivityIndicator color={colors.textSecondary} accessibilityLabel="正在加载主题" />
-          ))}
-
-        {supplements && supplements.length > 0 ? (
-          <View style={styles.supplementsWrap}>
-            {supplements.map((sup, idx) => (
-              <View
-                key={sup.id ?? idx}
-                style={[
-                  styles.supplementBox,
-                  {
-                    backgroundColor: colors.surface2,
-                  },
-                ]}
-              >
-                <View
-                  pointerEvents="none"
-                  style={[styles.supplementAccent, { backgroundColor: colors.brand }]}
-                />
-                <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                  附言 {idx + 1}
-                  {sup.created || sup.createdText
-                    ? ` • ${formatRelativeTime(sup.created) || sup.createdText}`
-                    : null}
-                </Text>
-                <RichContent
-                  preferImgurPreviews
-                  content={sup.content}
-                  contentRendered={sup.content_rendered}
-                  currentTopicId={topicId}
-                  onJumpToReply={handleJumpToReply}
-                />
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {isSelfAuthor && !isTopicPreview ? (
-          <View style={styles.appendEntryRow}>
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                handleOpenAppendTopic();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="添加附言"
-              style={({ pressed }) => [
-                styles.appendEntryBtn,
-                {
-                  backgroundColor: `${colors.brand}12`,
-                  borderColor: `${colors.brand}30`,
-                  opacity: pressed ? 0.68 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="add-circle-outline" size={15} color={colors.brand} />
-              <Text
-                style={[styles.appendEntryText, { color: colors.brand }]}
-                allowFontScaling={false}
-              >
-                添加附言
-              </Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
-          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-            全部回复 ({topic.replies})
-          </Text>
-          {hasWebSession ? (
-            <ReplyStyleMenuButton
-              key={topicId}
-              currentStyle={activeWebThreadStyle}
-              isSaving={updateWebThreadStyleMutation.isPending}
-              onSelect={handleSelectWebThreadStyle}
-            />
-          ) : (
-            <Pressable
-              hitSlop={10}
-              onPress={handleToggleQuoteMode}
-              accessibilityRole="button"
-              accessibilityLabel={
-                replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
-              }
-              style={({ pressed }) => [
-                styles.replyModeBtn,
-                {
-                  backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
-                  opacity: pressed ? 0.65 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
-                size={14}
-                color={replyQuoteMode ? colors.brand : colors.textSecondary}
-              />
-              <Text
-                style={[
-                  styles.replyModeBtnText,
-                  { color: replyQuoteMode ? colors.brand : colors.textSecondary },
-                ]}
-                allowFontScaling={false}
-              >
-                {replyQuoteMode ? '引用' : '平铺'}
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      </View>
-
-      {visibleJustPostedReplies.length > 0 ? (
-        <View style={styles.justPostedSection}>
-          <View
-            style={[
-              styles.justPostedBar,
-              {
-                backgroundColor: `${colors.brand}10`,
-                borderBottomColor: colors.divider,
-              },
-            ]}
-          >
-            <Text style={[styles.justPostedBarText, { color: colors.brand }]}>
-              刚刚发表 · 位于帖子末尾
-            </Text>
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setJustPostedReplies([]);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="收起刚刚发表的回复"
-              style={({ pressed }) => [styles.justPostedCollapseBtn, pressed && { opacity: 0.65 }]}
-            >
-              <Text style={[styles.justPostedCollapseText, { color: colors.textSecondary }]}>
-                收起
-              </Text>
-            </Pressable>
-          </View>
-
-          {visibleJustPostedReplies.map((item) => (
-            <ReplyItem
-              key={`just-posted-${item.id}`}
-              topicId={topicId}
-              reply={item}
-              floor={item.floor}
-              badgeLabel="刚刚发表"
-              isOp={Boolean(
-                topic.member?.username && item.member.username === topic.member.username,
-              )}
-              isHighlighted={highlightedReplyId === item.id}
-              onPressReplyJump={handleJumpToReply}
-              onPressMember={handleOpenMember}
-              onReplyToUser={handleReplyToUser}
-              onReplyToReply={handleReplyToReply}
-            />
-          ))}
-        </View>
-      ) : null}
-    </View>
+    <TopicDetailHeader
+      topicId={topicId}
+      topic={topic}
+      supplements={supplements}
+      embedded={embedded}
+      useFrostedIosHeader={useFrostedIosHeader}
+      isTopicPreview={isTopicPreview}
+      isTopicPaused={isTopicPaused}
+      isSelfAuthor={isSelfAuthor}
+      hasWebSession={hasWebSession}
+      activeWebThreadStyle={activeWebThreadStyle}
+      isSavingThreadStyle={updateWebThreadStyleMutation.isPending}
+      replyQuoteMode={replyQuoteMode}
+      visibleJustPostedReplies={visibleJustPostedReplies}
+      highlightedReplyId={highlightedReplyId}
+      onTopicTitleLayout={handleTopicTitleLayout}
+      onOpenMember={handleOpenMember}
+      onJumpToReply={handleJumpToReply}
+      onOpenAppendTopic={handleOpenAppendTopic}
+      onSelectWebThreadStyle={handleSelectWebThreadStyle}
+      onToggleQuoteMode={handleToggleQuoteMode}
+      onCollapseJustPosted={() => setJustPostedReplies([])}
+      onReplyToUser={handleReplyToUser}
+      onReplyToReply={handleReplyToReply}
+    />
   ) : null;
 
   const composerReplies = useMemo(
@@ -1718,48 +904,10 @@ export function TopicDetailContent({
       onSubmit={handleSubmitReply}
     />
   );
-  const justPostedBannerContent = justPostedBanner ? (
-    <>
-      <Ionicons name="checkmark-circle" size={16} color={colors.brand} />
-      <Text style={[styles.justPostedBannerLabel, { color: colors.textPrimary }]} numberOfLines={1}>
-        {justPostedBanner.floor ? `回复已发布 · #${justPostedBanner.floor}` : '回复已发布'}
-      </Text>
-      <Pressable
-        hitSlop={8}
-        onPress={() => handleViewJustPostedReply(justPostedBanner.replyId)}
-        accessibilityRole="button"
-        accessibilityLabel="查看刚刚发布的回复"
-        style={({ pressed }) => [styles.justPostedBannerViewBtn, pressed && { opacity: 0.65 }]}
-      >
-        <Text style={[styles.justPostedBannerViewText, { color: colors.brand }]}>查看</Text>
-      </Pressable>
-      <Pressable
-        hitSlop={8}
-        onPress={dismissJustPostedBanner}
-        accessibilityRole="button"
-        accessibilityLabel="关闭提示"
-        style={({ pressed }) => [styles.justPostedBannerCloseBtn, pressed && { opacity: 0.65 }]}
-      >
-        <Ionicons name="close" size={15} color={colors.textSecondary} />
-      </Pressable>
-    </>
-  ) : null;
 
   const getReplyItemType = useCallback(
-    (item: Reply) => {
-      const stylePrefix =
-        pageThreadStyle === 'tree' || pageThreadStyle === 'lines' || pageThreadStyle === 'nested'
-          ? pageThreadStyle
-          : 'flat';
-      const hasMedia = Boolean(
-        item.content?.includes('![') ||
-          item.contentRendered?.includes('<img') ||
-          (item.content?.includes('http') && /\.(?:png|jpe?g|gif|webp|avif)/i.test(item.content)),
-      );
-      if (hasMedia) return `${stylePrefix}-media`;
-      if (quotedRepliesMap?.get(item.id)?.length) return `${stylePrefix}-quote`;
-      return `${stylePrefix}-text`;
-    },
+    (item: Reply) =>
+      computeReplyItemType(item, pageThreadStyle, Boolean(quotedRepliesMap?.get(item.id)?.length)),
     [pageThreadStyle, quotedRepliesMap],
   );
 
@@ -1887,201 +1035,33 @@ export function TopicDetailContent({
 
       {/* Bottom action / reply bar: shows compact Reply + Favorite + Thank until user taps Reply */}
       {showInlineBottomBar ? (
-        useLiquidGlass ? (
-          <Animated.View
-            pointerEvents="box-none"
-            style={[styles.glassComposerOverlay, composerAnimatedStyle]}
-          >
-            {composerOpen ? (
-              <GlassView
-                glassEffectStyle="regular"
-                isInteractive
-                colorScheme={glassColorScheme}
-                style={styles.glassComposerCard}
-              >
-                {expandedComposerContent}
-              </GlassView>
-            ) : (
-              <GlassContainer spacing={8} style={styles.glassIdleRow}>
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassCircleBtn}
-                >
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      handleOpenComposer();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="回复"
-                    style={({ pressed }) => [
-                      styles.glassCirclePress,
-                      { opacity: pressed ? 0.72 : 1 },
-                    ]}
-                  >
-                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
-                  </Pressable>
-                </GlassView>
+        <TopicBottomBar
+          useLiquidGlass={useLiquidGlass}
+          glassColorScheme={glassColorScheme}
+          bottomSafeInset={bottomSafeInset}
+          composerOpen={composerOpen}
+          isCollected={isCollected}
+          isTopicThanked={isTopicThanked}
+          isTogglingFavorite={isTogglingFavorite}
+          isThankingTopic={isThankingTopic}
+          expandedComposerContent={expandedComposerContent}
+          onOpenComposer={handleOpenComposer}
+          onToggleFavorite={() => void handleToggleFavorite()}
+          onThankTopic={handleThankTopic}
+        />
+      ) : null}
 
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassActionsPill}
-                >
-                  <Pressable
-                    hitSlop={6}
-                    disabled={toggleFavoriteMutation.isPending}
-                    onPress={() => void handleToggleFavorite()}
-                    accessibilityRole="button"
-                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                    style={({ pressed }) => [
-                      styles.glassActionItem,
-                      { opacity: pressed ? 0.65 : 1 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                      size={20}
-                      color={isCollected ? colors.brand : colors.textPrimary}
-                    />
-                  </Pressable>
-                  <Pressable
-                    hitSlop={6}
-                    disabled={isTopicThanked || thankTopicMutation.isPending}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      handleThankTopic();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                    style={({ pressed }) => [
-                      styles.glassActionItem,
-                      { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isTopicThanked ? 'heart' : 'heart-outline'}
-                      size={21}
-                      color={isTopicThanked ? colors.brand : colors.textPrimary}
-                    />
-                  </Pressable>
-                </GlassView>
-              </GlassContainer>
-            )}
-          </Animated.View>
-        ) : (
-          <Animated.View
-            style={[
-              styles.composer,
-              {
-                backgroundColor: colors.card,
-                borderTopColor: colors.divider,
-              },
-              composerAnimatedStyle,
-            ]}
-          >
-            {composerOpen ? (
-              <View style={[styles.solidComposerCard, { backgroundColor: colors.surface2 }]}>
-                {expandedComposerContent}
-              </View>
-            ) : (
-              <View style={styles.composerRow}>
-                <View style={styles.solidIdleRow}>
-                  <Pressable
-                    hitSlop={6}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      handleOpenComposer();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="回复"
-                    style={({ pressed }) => [
-                      styles.bottomActionBtn,
-                      {
-                        backgroundColor: colors.surface2,
-                        opacity: pressed ? 0.72 : 1,
-                      },
-                    ]}
-                  >
-                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
-                  </Pressable>
-                  <View style={styles.solidIdleRight}>
-                    <Pressable
-                      hitSlop={6}
-                      disabled={toggleFavoriteMutation.isPending}
-                      onPress={() => void handleToggleFavorite()}
-                      accessibilityRole="button"
-                      accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                      style={({ pressed }) => [
-                        styles.bottomActionBtn,
-                        { opacity: pressed ? 0.65 : 1 },
-                      ]}
-                    >
-                      <Ionicons
-                        name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                        size={21}
-                        color={isCollected ? colors.brand : colors.textSecondary}
-                      />
-                    </Pressable>
-                    <Pressable
-                      hitSlop={6}
-                      disabled={isTopicThanked || thankTopicMutation.isPending}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        handleThankTopic();
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                      style={({ pressed }) => [
-                        styles.bottomActionBtn,
-                        { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                      ]}
-                    >
-                      <Ionicons
-                        name={isTopicThanked ? 'heart' : 'heart-outline'}
-                        size={22}
-                        color={isTopicThanked ? colors.brand : colors.textSecondary}
-                      />
-                    </Pressable>
-                  </View>
-                </View>
-              </View>
-            )}
-          </Animated.View>
-        )
-      ) : null}
       {justPostedBanner && !composerOpen ? (
-        <View
-          pointerEvents="box-none"
-          style={[styles.justPostedBannerWrap, { bottom: bannerBottomOffset }]}
-        >
-          {useLiquidGlass ? (
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              colorScheme={glassColorScheme}
-              style={styles.justPostedBannerGlass}
-            >
-              {justPostedBannerContent}
-            </GlassView>
-          ) : (
-            <View
-              style={[
-                styles.justPostedBannerSolid,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.divider,
-                },
-              ]}
-            >
-              {justPostedBannerContent}
-            </View>
-          )}
-        </View>
+        <JustPostedReplyBanner
+          banner={justPostedBanner}
+          bottomOffset={bannerBottomOffset}
+          useLiquidGlass={useLiquidGlass}
+          glassColorScheme={glassColorScheme}
+          onView={handleViewJustPostedReply}
+          onDismiss={dismissJustPostedBanner}
+        />
       ) : null}
+
       <RefreshFeedbackPill
         feedback={feedback}
         onHidden={clearFeedback}
@@ -2089,6 +1069,7 @@ export function TopicDetailContent({
           useFrostedIosHeader ? insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + spacing.sm : spacing.sm
         }
       />
+
       <ReplyPreviewModal
         visible={Boolean(previewChipTarget)}
         reply={previewChipTarget ? repliesById.get(previewChipTarget.replyId) : undefined}
@@ -2104,24 +1085,9 @@ export function TopicDetailContent({
         onClose={() => setPreviewChipTarget(null)}
         onJumpToReply={handleJumpToReply}
       />
+
       {topicMenu}
     </>
-  );
-
-  const stackScreenOptions = useMemo(
-    () => ({
-      title: headerTitleText,
-      headerTitle: renderHeaderTitle,
-      ...(useFrostedIosHeader
-        ? {
-            headerTransparent: true,
-            headerStyle: { backgroundColor: 'transparent' },
-            headerShadowVisible: false,
-            scrollEdgeEffects: { top: 'hidden' as const },
-          }
-        : {}),
-    }),
-    [headerTitleText, renderHeaderTitle, useFrostedIosHeader],
   );
 
   const handleMoreAction = useCallback(() => {
@@ -2145,72 +1111,18 @@ export function TopicDetailContent({
 
   if (embedded) {
     return (
-      <View style={[styles.embeddedRoot, { backgroundColor: colors.canvas }]}>
-        <View
-          style={[
-            styles.embeddedHeader,
-            { backgroundColor: colors.card, borderBottomColor: colors.divider },
-          ]}
-        >
-          {showEmbeddedBack && onEmbeddedBack ? (
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                onEmbeddedBack();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={`返回${embeddedBackLabel || ''}`}
-              style={({ pressed }) => [styles.embeddedBackBtn, pressed && { opacity: 0.65 }]}
-            >
-              <Ionicons name="chevron-back" size={20} color={colors.brand} />
-              <Text
-                style={[typography.body, styles.embeddedBackText, { color: colors.brand }]}
-                numberOfLines={1}
-              >
-                {embeddedBackLabel || '返回'}
-              </Text>
-            </Pressable>
-          ) : null}
-          <Text
-            style={[typography.navTitle, styles.embeddedTitle, { color: colors.textPrimary }]}
-            numberOfLines={1}
-          >
-            {topic?.node?.title || '主题详情'}
-          </Text>
-          <View style={styles.embeddedActions}>
-            {!embeddedSinglePane ? (
-              <Pressable
-                hitSlop={8}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  router.push({ pathname: '/topic/[id]', params: { id: String(topicId) } });
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="全屏阅读"
-                style={({ pressed }) => [styles.embeddedActionBtn, pressed && { opacity: 0.65 }]}
-              >
-                <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
-              </Pressable>
-            ) : null}
-            {!isTopicModerated ? (
-              <Pressable
-                hitSlop={8}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  handleTopicMore();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="更多操作"
-                style={({ pressed }) => [styles.embeddedActionBtn, pressed && { opacity: 0.65 }]}
-              >
-                <Ionicons name="ellipsis-horizontal-circle" size={20} color={colors.textPrimary} />
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-        <View style={styles.embeddedBody}>{mainBody}</View>
-      </View>
+      <TopicEmbeddedHeader
+        topicId={topicId}
+        nodeTitle={topic?.node?.title}
+        showEmbeddedBack={showEmbeddedBack}
+        onEmbeddedBack={onEmbeddedBack}
+        embeddedBackLabel={embeddedBackLabel}
+        embeddedSinglePane={embeddedSinglePane}
+        isTopicModerated={isTopicModerated}
+        onTopicMore={handleTopicMore}
+      >
+        {mainBody}
+      </TopicEmbeddedHeader>
     );
   }
 
@@ -2240,7 +1152,7 @@ export function TopicDetailContent({
             sfIcon={isCollected ? 'bookmark.fill' : 'bookmark'}
             androidIcon={isCollected ? 'bookmark' : 'bookmark-outline'}
             tintColor={isCollected ? colors.brand : undefined}
-            disabled={toggleFavoriteMutation.isPending}
+            disabled={isTogglingFavorite}
             accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
             onPress={() => {
               void Haptics.selectionAsync();
@@ -2252,7 +1164,7 @@ export function TopicDetailContent({
             sfIcon={isTopicThanked ? 'heart.fill' : 'heart'}
             androidIcon={isTopicThanked ? 'heart' : 'heart-outline'}
             tintColor={isTopicThanked ? colors.brand : undefined}
-            disabled={isTopicThanked || thankTopicMutation.isPending}
+            disabled={isTopicThanked || isThankingTopic}
             accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
             onPress={() => {
               void Haptics.selectionAsync();
@@ -2275,320 +1187,7 @@ export function TopicDetailContent({
 }
 
 const styles = StyleSheet.create({
-  headerBtn: {
-    paddingHorizontal: 4,
-  },
   listContent: {
     paddingBottom: spacing.xl,
-  },
-  liquidHeaderTopCap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: '100%',
-    height: 300,
-  },
-  topicHeader: {
-    padding: spacing.lg,
-    gap: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  authorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  authorPressable: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-  },
-  avatarPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  authorMeta: {
-    flex: 1,
-    gap: 2,
-  },
-  authorNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  nodePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.soft,
-  },
-  title: {
-    fontSize: 20,
-    lineHeight: 27,
-  },
-  body: {
-    lineHeight: 22,
-  },
-  supplementsWrap: {
-    gap: spacing.sm,
-  },
-  supplementBox: {
-    position: 'relative',
-    overflow: 'hidden',
-    paddingVertical: spacing.md,
-    paddingRight: spacing.md,
-    paddingLeft: spacing.md + 3,
-    borderRadius: radius.md,
-    gap: 4,
-  },
-  supplementAccent: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 3,
-  },
-  appendEntryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  appendEntryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  appendEntryText: {
-    fontSize: 13,
-    fontWeight: '600',
-    lineHeight: 17,
-  },
-  repliesDivider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  replyModeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 6,
-  },
-  replyModeBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 16,
-  },
-  footerLoading: {
-    paddingVertical: spacing.lg,
-    alignItems: 'center',
-  },
-  composer: {
-    flexDirection: 'column',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  composerRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: spacing.sm,
-  },
-  bottomActionBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  glassComposerOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xs,
-  },
-  glassComposerCard: {
-    borderRadius: 22,
-    paddingTop: 10,
-    paddingBottom: 8,
-    paddingHorizontal: 10,
-    gap: 6,
-    overflow: 'hidden',
-  },
-  solidComposerCard: {
-    borderRadius: 18,
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingHorizontal: 10,
-    gap: 6,
-  },
-  glassIdleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-  },
-  solidIdleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  solidIdleRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  glassActionsPill: {
-    height: 44,
-    borderRadius: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-    gap: 2,
-    overflow: 'hidden',
-  },
-  glassActionItem: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  glassCircleBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    overflow: 'hidden',
-  },
-  glassCirclePress: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  embeddedRoot: {
-    flex: 1,
-  },
-  embeddedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 44,
-    paddingLeft: spacing.md,
-    paddingRight: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: spacing.xs,
-  },
-  embeddedBackBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingRight: 4,
-    maxWidth: 120,
-  },
-  embeddedBackText: {
-    fontWeight: '500',
-  },
-  embeddedTitle: {
-    flex: 1,
-    paddingLeft: spacing.xs,
-  },
-  embeddedActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  embeddedActionBtn: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  embeddedBody: {
-    flex: 1,
-  },
-  justPostedSection: {
-    marginTop: 0,
-  },
-  justPostedBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 7,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  justPostedBarText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  justPostedCollapseBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  justPostedCollapseText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  justPostedBannerWrap: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    alignItems: 'center',
-  },
-  justPostedBannerGlass: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingLeft: 12,
-    paddingRight: 10,
-    paddingVertical: 8,
-    borderRadius: 20,
-    overflow: 'hidden',
-  },
-  justPostedBannerSolid: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingLeft: 12,
-    paddingRight: 10,
-    paddingVertical: 8,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: '#000000',
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 4,
-  },
-  justPostedBannerLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    flexShrink: 1,
-  },
-  justPostedBannerViewBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  justPostedBannerViewText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  justPostedBannerCloseBtn: {
-    padding: 2,
   },
 });
