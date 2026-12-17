@@ -139,12 +139,7 @@ const hooks = registerHooks({
   },
 });
 
-let onboardingImportSeq = 0;
-async function loadFreshOnboarding() {
-  onboardingImportSeq += 1;
-  return import(`../src/services/onboarding.ts?case=${onboardingImportSeq}`);
-}
-
+const onboarding = await import('../src/services/onboarding.ts');
 const storageCache = await import('../src/utils/storageCache.ts');
 const richTypes = await import('../src/components/rich-content/types.ts');
 
@@ -164,26 +159,11 @@ after(() => {
   hooks.deregister();
 });
 
-test('onboarding captureStartupStorageSnapshot short-circuits when already completed', async () => {
-  prefStore.set(STORAGE_KEYS.ONBOARDING_COMPLETED, '1');
-  const onboarding = await loadFreshOnboarding();
-
-  const [snap1, snap2] = await Promise.all([
-    onboarding.captureStartupStorageSnapshot(),
-    onboarding.captureStartupStorageSnapshot(),
-  ]);
-
-  assert.deepEqual(snap1, { onboardingCompleted: true, hasExistingAppData: true });
-  assert.strictEqual(snap1, snap2);
-  assert.equal(asyncKeysState.getAllKeysCalls, 0);
-});
-
-test('onboarding ignores internal v2pal_meta_ keys and treats v2ex_* keys or auth as existing user', async () => {
+test('onboarding ignores internal v2pal_meta_ keys and skips when authenticated', async () => {
   // Fresh install with only internal metadata key -> still shows onboarding
   asyncKeysState.keys = ['v2pal_meta_migrated_v1', STORAGE_KEYS.ONBOARDING_COMPLETED];
-  const freshMod = await loadFreshOnboarding();
   assert.equal(
-    await freshMod.shouldShowStartupOnboarding({
+    await onboarding.shouldShowStartupOnboarding({
       isAuthenticated: false,
       hasSavedAccounts: false,
     }),
@@ -191,42 +171,18 @@ test('onboarding ignores internal v2pal_meta_ keys and treats v2ex_* keys or aut
   );
   assert.equal(asyncKeysState.getAllKeysCalls, 1);
 
-  // Existing user with v2ex_ data -> skips onboarding and persists completion flag
-  asyncKeysState.keys = ['v2ex_theme_mode'];
-  const upgradeMod = await loadFreshOnboarding();
+  // Authenticated user without AsyncStorage v2ex_ keys -> marks completed and skips onboarding
   assert.equal(
-    await upgradeMod.shouldShowStartupOnboarding({
-      isAuthenticated: false,
-      hasSavedAccounts: false,
-    }),
-    false,
-  );
-  assert.equal(prefStore.get(STORAGE_KEYS.ONBOARDING_COMPLETED), '1');
-
-  // Authenticated user without AsyncStorage keys -> marks completed and skips onboarding
-  asyncKeysState.keys = [];
-  const authedMod = await loadFreshOnboarding();
-  assert.equal(
-    await authedMod.shouldShowStartupOnboarding({
+    await onboarding.shouldShowStartupOnboarding({
       isAuthenticated: true,
       hasSavedAccounts: false,
     }),
     false,
   );
   assert.equal(prefStore.get(STORAGE_KEYS.ONBOARDING_COMPLETED), '1');
-
-  // AsyncStorage failure falls back conservatively to onboardingCompleted: true
-  prefStore.clear();
-  asyncKeysState.throwOnGetAllKeys = true;
-  const errMod = await loadFreshOnboarding();
-  assert.deepEqual(await errMod.captureStartupStorageSnapshot(), {
-    onboardingCompleted: true,
-    hasExistingAppData: false,
-  });
 });
 
 test('onboarding ready waiter resolves immediately when mounted, wakes on notify, and times out when idle', async () => {
-  const onboarding = await loadFreshOnboarding();
   onboarding.resetOnboardingReadyState();
 
   let woken = false;

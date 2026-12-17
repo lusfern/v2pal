@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { after, beforeEach, test } from 'node:test';
 
+globalThis.__DEV__ = false;
+
 const platformState = { OS: 'ios' };
 const prefStore = new Map();
 const moderatedSet = new Set();
@@ -173,15 +175,13 @@ const { syncDailyCheckinWidget, getNextUtcMidnightDate } = await import(
 const {
   syncHotTopicsToWidget,
   syncLatestTopicsToWidget,
+  syncHistoryTopicsToWidget,
+  syncHotTopicsFromBackground,
   fetchAndSyncHotTopicsWidget,
   setHotTopicsWidgetActiveTab,
 } = await import('../src/widgets/syncHotTopicsWidget.ts');
 
-let nodeModuleSeq = 0;
-async function loadFreshNodeWidgetSync() {
-  nodeModuleSeq += 1;
-  return import(`../src/widgets/syncNodeTopicsWidget.ts?case=${nodeModuleSeq}`);
-}
+const nodeMod = await import('../src/widgets/syncNodeTopicsWidget.ts');
 
 const { DEFAULT_WIDGET_NODE_NAME, DEFAULT_WIDGET_NODES } = await import('../src/widgets/types.ts');
 
@@ -268,6 +268,28 @@ test('syncDailyCheckinWidget deduplicates signatures, formats iOS timeline vs An
 });
 
 test('syncHotTopicsWidget filters moderated items, preserves iOS timeline tab, handles background skip & fetch throttle', async () => {
+  // Background sync on Android skips when latest and history are both empty; proceeds once latest exists
+  platformState.OS = 'android';
+  await syncHotTopicsFromBackground([makeTopic(300)]);
+  assert.equal(hotCalls.snapshots.length, 0);
+  syncLatestTopicsToWidget([makeTopic(301)]);
+  await new Promise((r) => setTimeout(r, 10));
+  const snapshotsBeforeBg = hotCalls.snapshots.length;
+  assert.equal(snapshotsBeforeBg, 1);
+  await syncHotTopicsFromBackground([makeTopic(302)]);
+  assert.equal(hotCalls.snapshots.length > snapshotsBeforeBg, true);
+
+  // Web early returns
+  platformState.OS = 'web';
+  syncHotTopicsToWidget([makeTopic(304)]);
+  syncLatestTopicsToWidget([makeTopic(305)]);
+  syncHistoryTopicsToWidget([makeTopic(306)]);
+  await syncHotTopicsFromBackground([makeTopic(307)]);
+  await fetchAndSyncHotTopicsWidget({ force: true });
+
+  platformState.OS = 'ios';
+  hotCalls.snapshots.length = 0;
+  hotCalls.posterCalls.length = 0;
   moderatedSet.add(2);
   hotCalls.timeline = [
     {
@@ -294,6 +316,11 @@ test('syncHotTopicsWidget filters moderated items, preserves iOS timeline tab, h
   );
   assert.equal(snap.historyTopics[0].id, 99);
 
+  // syncHistoryTopicsToWidget updates historyTopics
+  syncHistoryTopicsToWidget([makeTopic(88)]);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(hotCalls.snapshots[hotCalls.snapshots.length - 1].historyTopics[0].id, 88);
+
   // In-flight dedupe (with force to bypass cooldown from syncHotTopicsToWidget) + 5m throttle
   const p1 = fetchAndSyncHotTopicsWidget({ force: true });
   const p2 = fetchAndSyncHotTopicsWidget({ force: true });
@@ -313,32 +340,31 @@ test('syncHotTopicsWidget filters moderated items, preserves iOS timeline tab, h
   hotCalls.v1HotResolvers.shift()([]);
   await pForce;
 
-  // Background sync on Android skips when latest and history are both empty; proceeds once latest exists
-  const freshHot = await import('../src/widgets/syncHotTopicsWidget.ts?androidBg=1');
-  platformState.OS = 'android';
-  await freshHot.syncHotTopicsFromBackground([makeTopic(300)]);
-  const snapshotsBefore = hotCalls.snapshots.length;
-  assert.equal(snapshotsBefore > 0, true); // unchanged from prior iOS calls
-  freshHot.syncLatestTopicsToWidget([makeTopic(301)]);
-  await freshHot.syncHotTopicsFromBackground([makeTopic(302)]);
-  assert.equal(hotCalls.snapshots.length > snapshotsBefore, true);
-  // Note: keep original module exercise clean too
-  syncLatestTopicsToWidget([makeTopic(303)]);
+  // Non-empty moderation drop / empty background array skip
+  moderatedSet.add(400);
+  await syncHotTopicsFromBackground([makeTopic(400)]);
 });
 
 test('syncNodeTopicsWidget hydrates safely, prunes non-protected nodes, prioritizes, syncs picker & moderates', async () => {
-  // Invalid JSON in storage should not throw
+  // Invalid JSON in storage should not throw and leaves clean defaults
   prefStore.set('v2ex_node_topics_widget_cache_v1', '{bad-json');
-  const modInvalid = await loadFreshNodeWidgetSync();
-  assert.deepEqual(await modInvalid.getNodeTopicsWidgetDefaultNode(), {
+  assert.deepEqual(await nodeMod.getNodeTopicsWidgetDefaultNode(), {
     nodeName: DEFAULT_WIDGET_NODE_NAME,
     nodeTitle: '程序员',
   });
 
-  // Fresh module with clean storage for pruning + priority + picker + stale + moderation tests
   prefStore.clear();
-  const nodeMod = await loadFreshNodeWidgetSync();
 
+  // Web early returns
+  platformState.OS = 'web';
+  await nodeMod.syncNodeTopicsToWidget('apple', [makeTopic(1)], 'Apple');
+  await nodeMod.markWidgetPriorityNode('apple', 'Apple');
+  await nodeMod.updateWidgetNodeTitle('apple', 'Apple');
+  await nodeMod.syncNodeWidgetPickerOptions({});
+  assert.deepEqual(await nodeMod.getStaleWidgetNodesToRefresh({}), []);
+  await nodeMod.resyncNodeTopicsWidgetForModeration();
+
+  platformState.OS = 'ios';
   await nodeMod.markWidgetPriorityNode('apple', 'Apple');
   // Seed protected nodes ('apple', 'programmer') + 20 extra nodes -> total 22 (> MAX_CACHED_NODES 20)
   await nodeMod.syncNodeTopicsToWidget('apple', [makeTopic(1)], 'Apple');

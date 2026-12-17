@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { after, beforeEach, test } from 'node:test';
 
+globalThis.__DEV__ = false;
+
 const platformState = { OS: 'ios' };
 const appState = { currentState: 'background' };
 const prefStore = new Map();
@@ -19,23 +21,33 @@ const apiState = {
   checkinError: null,
   v2Notifications: [],
   v2NotificationsCalls: 0,
+  v2NotificationsError: null,
   webBalance: { gold: 0, silver: 1, bronze: 0, unreadNotifications: 0 },
+  webBalanceError: null,
+  hotTopics: [],
+  hotTopicsCalls: 0,
+  hotTopicsError: null,
 };
 
 const bgTaskState = {
   definedTasks: new Map(),
   registeredTasks: new Set(),
   available: true,
+  getStatusError: null,
 };
 
 const notifyState = {
   permissionStatus: 'granted',
+  requestPermissionStatus: null,
   scheduled: [],
   badgeCounts: [],
   channels: [],
+  throwOnChannel: false,
+  throwOnBadge: false,
 };
 
 const dailyWidgetCalls = [];
+const hotWidgetBgCalls = [];
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -57,10 +69,10 @@ const hooks = registerHooks({
           'data:text/javascript,' +
           encodeURIComponent(`
             export function useCallback(fn) { return fn; }
-            export function useEffect() {}
+            export function useEffect(fn) { const cleanup = fn?.(); if (typeof cleanup === 'function') cleanup(); }
             export function useRef(val) { return { current: val }; }
             export function useState(init) { return [typeof init === 'function' ? init() : init, () => {}]; }
-            export function useSyncExternalStore(_, get) { return get(); }
+            export function useSyncExternalStore(sub, get) { const unsub = sub?.(() => {}); const v = get(); if (typeof unsub === 'function') unsub(); return v; }
           `),
       };
     }
@@ -84,6 +96,7 @@ const hooks = registerHooks({
             export const BackgroundTaskStatus = { Available: 2, Restricted: 1 };
             export const BackgroundTaskResult = { Success: 1, Failed: 2 };
             export async function getStatusAsync() {
+              if (globalThis.__AN_BG__.getStatusError) throw globalThis.__AN_BG__.getStatusError;
               return globalThis.__AN_BG__.available ? 2 : 1;
             }
             export async function registerTaskAsync(name) {
@@ -151,15 +164,24 @@ const hooks = registerHooks({
           'data:text/javascript,' +
           encodeURIComponent(`
             export const AndroidImportance = { DEFAULT: 3 };
-            export function setNotificationHandler() {}
+            let _handler = null;
+            export function setNotificationHandler(h) { _handler = h; globalThis.__AN_NOTIFY__.handler = h; }
             export function addNotificationResponseReceivedListener() { return { remove() {} }; }
             export function getLastNotificationResponse() { return null; }
             export function clearLastNotificationResponse() {}
             export async function getPermissionsAsync() { return { status: globalThis.__AN_NOTIFY__.permissionStatus }; }
-            export async function requestPermissionsAsync() { return { status: globalThis.__AN_NOTIFY__.permissionStatus }; }
+            export async function requestPermissionsAsync() {
+              return { status: globalThis.__AN_NOTIFY__.requestPermissionStatus ?? globalThis.__AN_NOTIFY__.permissionStatus };
+            }
             export async function scheduleNotificationAsync(req) { globalThis.__AN_NOTIFY__.scheduled.push(req); }
-            export async function setBadgeCountAsync(count) { globalThis.__AN_NOTIFY__.badgeCounts.push(count); }
-            export async function setNotificationChannelAsync(id, cfg) { globalThis.__AN_NOTIFY__.channels.push({ id, cfg }); }
+            export async function setBadgeCountAsync(count) {
+              if (globalThis.__AN_NOTIFY__.throwOnBadge) throw new Error('badge error');
+              globalThis.__AN_NOTIFY__.badgeCounts.push(count);
+            }
+            export async function setNotificationChannelAsync(id, cfg) {
+              if (globalThis.__AN_NOTIFY__.throwOnChannel) throw new Error('channel error');
+              globalThis.__AN_NOTIFY__.channels.push({ id, cfg });
+            }
           `),
       };
     }
@@ -187,18 +209,30 @@ const hooks = registerHooks({
                 return globalThis.__AN_API__.checkinResult;
               },
             };
-            export const v1 = { topics: { async hot() { return []; } } };
+            export const v1 = {
+              topics: {
+                async hot() {
+                  globalThis.__AN_API__.hotTopicsCalls += 1;
+                  if (globalThis.__AN_API__.hotTopicsError) throw globalThis.__AN_API__.hotTopicsError;
+                  return globalThis.__AN_API__.hotTopics;
+                },
+              },
+            };
             export const v2 = {
               notifications: {
                 async list() {
                   globalThis.__AN_API__.v2NotificationsCalls += 1;
+                  if (globalThis.__AN_API__.v2NotificationsError) throw globalThis.__AN_API__.v2NotificationsError;
                   return { items: globalThis.__AN_API__.v2Notifications };
                 },
               },
             };
             export const web = {
               members: {
-                async balance() { return globalThis.__AN_API__.webBalance; },
+                async balance() {
+                  if (globalThis.__AN_API__.webBalanceError) throw globalThis.__AN_API__.webBalanceError;
+                  return globalThis.__AN_API__.webBalance;
+                },
               },
             };
           `),
@@ -287,7 +321,17 @@ const hooks = registerHooks({
     if (name === '@/widgets/syncHotTopicsWidget') {
       return {
         shortCircuit: true,
-        url: 'data:text/javascript,' + encodeURIComponent('export async function syncHotTopicsFromBackground() {}'),
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            'export async function syncHotTopicsFromBackground(items) { globalThis.__AN_HOT_WIDGET__.push(items); }',
+          ),
+      };
+    }
+    if (name === '@/services/backgroundNotifications') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/services/notifications/polling.ts', import.meta.url).href,
       };
     }
     if (name.startsWith('@/')) {
@@ -309,28 +353,61 @@ globalThis.__AN_API__ = apiState;
 globalThis.__AN_BG__ = bgTaskState;
 globalThis.__AN_NOTIFY__ = notifyState;
 globalThis.__AN_DAILY_WIDGET__ = dailyWidgetCalls;
+globalThis.__AN_HOT_WIDGET__ = hotWidgetBgCalls;
 
 const {
   V2EX_AUTO_CHECKIN_TASK,
+  buildCheckinSuccessMessage,
+  classifyCheckinError,
+  getAutoCheckinEnabled,
+  getInFlightBackgroundCheckin,
+  getInFlightCheckin,
   getMsUntilNextUtcRolloverCheck,
+  isNetworkOnline,
   isWidgetCheckinUrl,
   markDailyCheckinCompleted,
   resetAutoCheckinSessionState,
   runBackgroundAutoCheckin,
   setAutoCheckinEnabled,
-} = await import('../src/services/autoCheckin.ts');
+  setInFlightCheckin,
+  syncBackgroundAutoCheckinTask,
+  useAutoCheckinPreference,
+} = await import('../src/services/checkin/core.ts');
 
 const {
+  checkAndNotifyNewHotTopics,
+  checkAndNotifyNewMessages,
+  checkV2Notifications,
+  clearNotificationTrackingState,
+  disableBackgroundNotifications,
+  handleWebUnreadCount,
+  recordSeenHotTopics,
+  seedHotTopicsNotificationBaseline,
+  sendCheckinSuccessNotification,
+  sendTestHotTopicNotification,
+  sendTestLocalNotification,
+  setAllNotificationPreferences,
+  setNotificationPreference,
+  syncBackgroundNotificationTasks,
+} = await import('../src/services/notifications/polling.ts');
+
+const { V2exApiError } = await import('@/api');
+
+const {
+  V2EX_NOTIFICATION_TASK,
+  clearTokenUnreadCount,
+  getBackgroundNotificationsEnabled,
   getNotificationPreferences,
   getQuietHoursSettings,
-  setQuietHoursSettings,
-  handleWebUnreadCount,
-  checkV2Notifications,
-  sendCheckinSuccessNotification,
   getTokenUnreadCount,
-  clearTokenUnreadCount,
-  clearNotificationTrackingState,
-} = await import('../src/services/backgroundNotifications.ts');
+  hasAnyNotificationEnabled,
+  hasBackgroundPollingEnabled,
+  setQuietHoursSettings,
+  syncAppBadgeCount,
+  useNotificationPreferences,
+  useQuietHoursSettings,
+  useTokenUnreadCount,
+} = await import('../src/services/notifications/preferences.ts');
 
 function utcDayStr(now = new Date()) {
   const y = now.getUTCFullYear();
@@ -342,6 +419,7 @@ function utcDayStr(now = new Date()) {
 beforeEach(async () => {
   platformState.OS = 'ios';
   appState.currentState = 'background';
+  await setQuietHoursSettings({ enabled: false, startMinutes: 1380, endMinutes: 420 });
   prefStore.clear();
   secureStore.clear();
   moderated.blockedUsers.clear();
@@ -352,14 +430,26 @@ beforeEach(async () => {
   apiState.checkinError = null;
   apiState.v2Notifications = [];
   apiState.v2NotificationsCalls = 0;
+  apiState.v2NotificationsError = null;
+  apiState.webBalance = { gold: 0, silver: 1, bronze: 0, unreadNotifications: 0 };
+  apiState.webBalanceError = null;
+  apiState.hotTopics = [];
+  apiState.hotTopicsCalls = 0;
+  apiState.hotTopicsError = null;
   bgTaskState.registeredTasks.clear();
   bgTaskState.available = true;
+  bgTaskState.getStatusError = null;
   notifyState.permissionStatus = 'granted';
+  notifyState.requestPermissionStatus = null;
   notifyState.scheduled.length = 0;
   notifyState.badgeCounts.length = 0;
   notifyState.channels.length = 0;
+  notifyState.throwOnChannel = false;
+  notifyState.throwOnBadge = false;
   dailyWidgetCalls.length = 0;
+  hotWidgetBgCalls.length = 0;
   resetAutoCheckinSessionState();
+  setInFlightCheckin(null);
   clearTokenUnreadCount();
   await setAutoCheckinEnabled(true);
 });
@@ -567,4 +657,312 @@ test('checkV2Notifications seeds baseline, filters moderation, tracks token unre
   await clearNotificationTrackingState();
   assert.equal(getTokenUnreadCount(), 0);
   assert.equal(prefStore.has('v2ex_last_notified_id'), false);
+});
+
+test('checkAndNotifyNewMessages covers web, disabled, missing creds, token, and web-session paths', async () => {
+  platformState.OS = 'web';
+  assert.equal(await checkAndNotifyNewMessages(), false);
+
+  platformState.OS = 'ios';
+  assert.equal(await checkAndNotifyNewMessages(), false);
+
+  prefStore.set('v2ex_notify_reply_enabled', '1');
+  assert.equal(await checkAndNotifyNewMessages(), false);
+
+  // Token path delegates to checkV2Notifications
+  secureStore.set('v2ex_personal_access_token', 'tok_1');
+  prefStore.set('v2ex_last_notified_id', '50');
+  apiState.v2Notifications = [
+    { id: 51, kind: 'reply', actorUsername: 'alice', topicId: 9, topicTitle: 'Hi', payload: 'ok' },
+  ];
+  assert.equal(await checkAndNotifyNewMessages(), true);
+  assert.equal(notifyState.scheduled.length, 1);
+  assert.equal(notifyState.scheduled[0].content.title, 'alice 回复了你');
+  assert.equal(notifyState.scheduled[0].content.data.route, '/topic/9');
+
+  // Web-session-only path uses web.members.balance + handleWebUnreadCount
+  secureStore.clear();
+  secureStore.set('v2ex_web_session', JSON.stringify({ username: 'alice' }));
+  prefStore.set('v2ex_last_notified_unread_count', '1');
+  apiState.webBalance = { gold: 0, silver: 0, bronze: 10, unreadNotifications: 4 };
+  assert.equal(await checkAndNotifyNewMessages(), true);
+  assert.equal(notifyState.scheduled.length, 2);
+  assert.match(notifyState.scheduled[1].content.body, /4 条未读提醒/);
+});
+
+test('recordSeenHotTopics and checkAndNotifyNewHotTopics cover guards, baseline, absorb, notify, and dedupe', async () => {
+  const hot1 = { id: 201, title: 'Hot One', replies: 30, member: { username: 'bob' }, node: { name: 'qna', title: '问与答' } };
+  const hot2 = { id: 202, title: 'Hot Two', replies: 50, member: { username: 'carol' }, node: { name: 'share', title: '分享' } };
+
+  // recordSeenHotTopics guards
+  platformState.OS = 'web';
+  await recordSeenHotTopics([hot1]);
+  platformState.OS = 'ios';
+  await recordSeenHotTopics([]);
+  await recordSeenHotTopics([hot1]); // hotTopics pref disabled
+  assert.equal(prefStore.has('v2ex_hot_topics_seen_ids_v1'), false);
+
+  prefStore.set('v2ex_notify_hot_topics_enabled', '1');
+  await getNotificationPreferences();
+  await recordSeenHotTopics([{ id: -1 }, { id: 0 }]); // invalid IDs
+  assert.equal(prefStore.has('v2ex_hot_topics_seen_ids_v1'), false);
+
+  await recordSeenHotTopics([hot1]);
+  assert.deepEqual(JSON.parse(prefStore.get('v2ex_hot_topics_seen_ids_v1')), [201]);
+  // Calling again with same IDs does not rewrite
+  prefStore.set('v2ex_hot_topics_seen_ids_v1', '[201]');
+  await recordSeenHotTopics([hot1]);
+
+  // checkAndNotifyNewHotTopics web & disabled & foreground skip
+  platformState.OS = 'web';
+  assert.deepEqual(await checkAndNotifyNewHotTopics(), { hasNewItems: false, notified: false });
+  platformState.OS = 'ios';
+  prefStore.set('v2ex_notify_hot_topics_enabled', '0');
+  assert.deepEqual(await checkAndNotifyNewHotTopics(), { hasNewItems: false, notified: false });
+
+  prefStore.set('v2ex_notify_hot_topics_enabled', '1');
+  appState.currentState = 'active';
+  assert.deepEqual(await checkAndNotifyNewHotTopics(), { hasNewItems: false, notified: false });
+
+  // Quiet hours / cooldown early exit when seenIds already exists
+  appState.currentState = 'background';
+  prefStore.set('v2ex_hot_topics_last_notified_at', String(Date.now()));
+  assert.deepEqual(await checkAndNotifyNewHotTopics(), { hasNewItems: false, notified: false });
+  assert.equal(apiState.hotTopicsCalls, 0);
+
+  // First run seed_baseline
+  prefStore.delete('v2ex_hot_topics_seen_ids_v1');
+  prefStore.delete('v2ex_hot_topics_last_notified_at');
+  apiState.hotTopics = [hot1];
+  assert.deepEqual(await checkAndNotifyNewHotTopics(), { hasNewItems: false, notified: false });
+  assert.deepEqual(JSON.parse(prefStore.get('v2ex_hot_topics_seen_ids_v1')), [201]);
+  assert.equal(hotWidgetBgCalls.length, 1);
+
+  // Foreground absorb (ignoreAppState: true while active without ignoreRateLimits)
+  appState.currentState = 'active';
+  apiState.hotTopics = [hot1, hot2];
+  assert.deepEqual(
+    await checkAndNotifyNewHotTopics({ ignoreAppState: true }),
+    { hasNewItems: false, notified: false },
+  );
+  assert.deepEqual(JSON.parse(prefStore.get('v2ex_hot_topics_seen_ids_v1')), [201, 202]);
+
+  // no_new_topics
+  appState.currentState = 'background';
+  assert.deepEqual(
+    await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }),
+    { hasNewItems: false, notified: false },
+  );
+
+  // notify when permission denied vs granted (on Android to also exercise ensureAndroidChannels)
+  const hot3 = { id: 203, title: 'Hot Three', replies: 99, member: { username: 'dave' }, node: { name: 'tech', title: '科技' } };
+  apiState.hotTopics = [hot3];
+  notifyState.permissionStatus = 'denied';
+  assert.deepEqual(
+    await checkAndNotifyNewHotTopics({ ignoreRateLimits: true }),
+    { hasNewItems: true, notified: false },
+  );
+
+  platformState.OS = 'android';
+  notifyState.permissionStatus = 'granted';
+  const callsBefore = apiState.hotTopicsCalls;
+  const p1 = checkAndNotifyNewHotTopics({ force: true, ignoreRateLimits: true });
+  const p2 = checkAndNotifyNewHotTopics({ force: true, ignoreRateLimits: true });
+  const [res1, res2] = await Promise.all([p1, p2]);
+  assert.equal(apiState.hotTopicsCalls, callsBefore + 1);
+  assert.deepEqual(res1, { hasNewItems: true, notified: true });
+  assert.deepEqual(res2, { hasNewItems: true, notified: true });
+  assert.equal(notifyState.channels.length, 5);
+  assert.equal(notifyState.scheduled[0].content.data.route, '/topic/203');
+  assert.equal(notifyState.scheduled[0].trigger.channelId, 'v2ex-hot-topics');
+});
+
+test('seedHotTopicsNotificationBaseline, syncBackgroundNotificationTasks, preference setters, test notifications, and background task', async () => {
+  // seedHotTopicsNotificationBaseline merges & swallows errors
+  apiState.hotTopics = [{ id: 301 }, { id: 0 }];
+  await seedHotTopicsNotificationBaseline();
+  assert.deepEqual(JSON.parse(prefStore.get('v2ex_hot_topics_seen_ids_v1')), [301]);
+  apiState.hotTopicsError = new Error('network down');
+  await seedHotTopicsNotificationBaseline();
+  apiState.hotTopicsError = null;
+
+  // syncBackgroundNotificationTasks
+  platformState.OS = 'web';
+  assert.equal(await syncBackgroundNotificationTasks(), false);
+
+  platformState.OS = 'ios';
+  bgTaskState.registeredTasks.add(V2EX_NOTIFICATION_TASK);
+  assert.equal(
+    await syncBackgroundNotificationTasks({ checkin: false, reply: false, collect: false, hotTopics: false }),
+    false,
+  );
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), false);
+  assert.equal(notifyState.badgeCounts[notifyState.badgeCounts.length - 1], 0);
+
+  bgTaskState.available = false;
+  assert.equal(
+    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    false,
+  );
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), false);
+
+  bgTaskState.available = true;
+  assert.equal(
+    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    true,
+  );
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), true);
+
+  bgTaskState.getStatusError = new Error('bg fail');
+  assert.equal(
+    await syncBackgroundNotificationTasks({ checkin: false, reply: true, collect: false, hotTopics: false }),
+    false,
+  );
+  bgTaskState.getStatusError = null;
+
+  // setNotificationPreference web, denied, granted, checkin branch
+  platformState.OS = 'web';
+  assert.equal((await setNotificationPreference('reply', true)).granted, false);
+  platformState.OS = 'ios';
+  notifyState.permissionStatus = 'denied';
+  notifyState.requestPermissionStatus = 'denied';
+  const deniedPrefRes = await setNotificationPreference('reply', true);
+  assert.equal(deniedPrefRes.granted, false);
+  assert.equal(deniedPrefRes.preferences.reply, false);
+
+  notifyState.permissionStatus = 'granted';
+  notifyState.requestPermissionStatus = null;
+  const checkinRes = await setNotificationPreference('checkin', true);
+  assert.equal(checkinRes.granted, true);
+  assert.equal(checkinRes.backgroundAvailable, true);
+  const hotPrefRes = await setNotificationPreference('hotTopics', true);
+  assert.equal(hotPrefRes.granted, true);
+  assert.equal(hotPrefRes.preferences.hotTopics, true);
+  await setNotificationPreference('hotTopics', false);
+
+  // setAllNotificationPreferences web, false, denied, granted
+  platformState.OS = 'web';
+  assert.equal((await setAllNotificationPreferences(true)).granted, false);
+  platformState.OS = 'ios';
+  const offAll = await setAllNotificationPreferences(false);
+  assert.equal(offAll.granted, true);
+  assert.equal(offAll.preferences.checkin, false);
+
+  notifyState.permissionStatus = 'denied';
+  notifyState.requestPermissionStatus = 'denied';
+  assert.equal((await setAllNotificationPreferences(true)).granted, false);
+
+  notifyState.permissionStatus = 'granted';
+  notifyState.requestPermissionStatus = null;
+  const onAll = await setAllNotificationPreferences(true);
+  assert.equal(onAll.granted, true);
+  assert.deepEqual(onAll.preferences, { checkin: true, reply: true, collect: true, hotTopics: true });
+
+  // sendTestLocalNotification & sendTestHotTopicNotification
+  platformState.OS = 'web';
+  await sendTestLocalNotification();
+  await sendTestHotTopicNotification();
+  assert.equal(notifyState.scheduled.length, 0);
+
+  platformState.OS = 'ios';
+  await sendTestLocalNotification();
+  assert.match(notifyState.scheduled[0].content.body, /签到成功、新回复、新收藏、新热帖/);
+
+  await disableBackgroundNotifications();
+  await sendTestLocalNotification();
+  assert.match(notifyState.scheduled[1].content.body, /当后台检测到 V2EX 新消息时/);
+
+  apiState.hotTopics = [{ id: 401, title: 'Sample Hot', replies: 10, created: 1700000000, node: { name: 'v2ex', title: 'V2EX' } }];
+  await sendTestHotTopicNotification();
+  assert.equal(notifyState.scheduled[2].content.data.route, '/topic/401');
+
+  apiState.hotTopicsError = new Error('offline');
+  await sendTestHotTopicNotification();
+  assert.equal(notifyState.scheduled[3].content.data.route, '/topic/1');
+  apiState.hotTopicsError = null;
+
+  // V2EX_NOTIFICATION_TASK handler
+  const notifTask = bgTaskState.definedTasks.get(V2EX_NOTIFICATION_TASK);
+  assert.equal(typeof notifTask, 'function');
+  assert.equal(await notifTask(), 1); // Success
+  await setAllNotificationPreferences(true);
+  secureStore.set('v2ex_personal_access_token', 'tok_fail');
+  apiState.v2NotificationsError = new Error('v2 down');
+  apiState.hotTopicsError = new Error('hot down');
+  appState.currentState = 'background';
+  prefStore.delete('v2ex_hot_topics_seen_ids_v1');
+  assert.equal(await notifTask(), 2); // Failed when both reject
+});
+
+test('preferences helpers, hooks, and checkin core background task & utilities work', async () => {
+  assert.equal(hasAnyNotificationEnabled({ checkin: false, reply: false, collect: false, hotTopics: false }), false);
+  assert.equal(hasAnyNotificationEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }), true);
+  assert.equal(hasBackgroundPollingEnabled({ checkin: true, reply: false, collect: false, hotTopics: false }), false);
+  assert.equal(hasBackgroundPollingEnabled({ checkin: false, reply: false, collect: true, hotTopics: false }), true);
+  assert.equal(await getBackgroundNotificationsEnabled(), false);
+  prefStore.set('v2ex_notify_collect_enabled', '1');
+  assert.equal(await getBackgroundNotificationsEnabled(), true);
+
+  if (notifyState.handler?.handleNotification) {
+    const behavior = await notifyState.handler.handleNotification();
+    assert.equal(behavior.shouldShowBanner, true);
+  }
+
+  notifyState.throwOnBadge = true;
+  await syncAppBadgeCount(5); // swallows error
+  notifyState.throwOnBadge = false;
+  platformState.OS = 'android';
+  notifyState.throwOnChannel = true;
+  await sendTestLocalNotification(); // ensureAndroidChannels swallows channel errors
+
+  // Hook readers
+  assert.equal(useTokenUnreadCount(), 0);
+  assert.equal(typeof useNotificationPreferences().isLoaded, 'boolean');
+  assert.equal(typeof useQuietHoursSettings().isLoaded, 'boolean');
+  assert.equal(typeof useAutoCheckinPreference().enabled, 'boolean');
+  await useAutoCheckinPreference().setEnabled(true);
+
+  // Checkin core helpers & task handler
+  assert.equal(await getAutoCheckinEnabled(), true);
+  prefStore.set('v2ex_auto_checkin_enabled', '0');
+  assert.equal(await getAutoCheckinEnabled(), false);
+
+  assert.equal(classifyCheckinError(new V2exApiError('unauth', 401, 'UNAUTHORIZED')), 'unauthorized');
+  assert.equal(classifyCheckinError(new V2exApiError('cf', 403, 'API_ERROR')), 'cloudflare');
+  assert.equal(classifyCheckinError(new Error('net')), 'transient');
+  assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: true }), true);
+  assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: false }), false);
+  assert.equal(buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 0 }), '今日登录奖励已领取');
+  assert.equal(buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 20, streakDays: 5 }), '已领取 20 铜币 · 已连续登录 5 天');
+  assert.equal(getInFlightCheckin(), null);
+  assert.equal(getInFlightBackgroundCheckin(), null);
+
+  platformState.OS = 'web';
+  await syncBackgroundAutoCheckinTask(true);
+  platformState.OS = 'ios';
+  bgTaskState.available = false;
+  await syncBackgroundAutoCheckinTask(true);
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_AUTO_CHECKIN_TASK), false);
+  bgTaskState.available = true;
+  await syncBackgroundAutoCheckinTask(true);
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_AUTO_CHECKIN_TASK), true);
+  bgTaskState.getStatusError = new Error('boom');
+  await syncBackgroundAutoCheckinTask(true);
+  bgTaskState.getStatusError = null;
+
+  const checkinTask = bgTaskState.definedTasks.get(V2EX_AUTO_CHECKIN_TASK);
+  assert.equal(typeof checkinTask, 'function');
+  assert.equal(await checkinTask(), 1); // Success when disabled
+
+  await setAutoCheckinEnabled(true);
+  secureStore.set('v2ex_web_session', JSON.stringify({ username: 'alice' }));
+  apiState.checkinError = new V2exApiError('unauth', 401, 'UNAUTHORIZED');
+  assert.equal(await checkinTask(), 1);
+  assert.equal(dailyWidgetCalls[dailyWidgetCalls.length - 1]?.status, 'logged_out');
+
+  apiState.checkinError = new V2exApiError('cf', 403, 'API_ERROR');
+  assert.equal(await checkinTask(), 1);
+
+  apiState.checkinError = new Error('network error');
+  assert.equal(await checkinTask(), 2); // Failed on transient error
 });
