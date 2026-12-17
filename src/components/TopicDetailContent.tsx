@@ -20,11 +20,7 @@ import {
   type ReplyThreadStyle,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
-import {
-  HeaderToolbar,
-  ToolbarActionButton,
-  type ToolbarActionItem,
-} from '@/components/HeaderToolbar';
+import { ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import {
@@ -44,6 +40,7 @@ import {
 import { JustPostedReplyBanner, TopicBottomBar } from '@/components/topicDetail/TopicBottomBar';
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
+import { TopicMoreMenu } from '@/components/topicDetail/TopicMoreMenu';
 import { useTopicActions } from '@/components/topicDetail/useTopicActions';
 import {
   HEADER_BACKDROP_FEATHER_TAIL,
@@ -310,7 +307,6 @@ export function TopicDetailContent({
     isThankingTopic,
     promptWebLoginForAction,
     handleOpenAppendTopic,
-    handleTopicMore,
     handleReplyMore,
     handleToggleFavorite,
     handleThankTopic,
@@ -1085,29 +1081,12 @@ export function TopicDetailContent({
         onClose={() => setPreviewChipTarget(null)}
         onJumpToReply={handleJumpToReply}
       />
-
-      {topicMenu}
     </>
   );
 
-  const handleMoreAction = useCallback(() => {
-    void Haptics.selectionAsync();
-    handleTopicMore();
-  }, [handleTopicMore]);
-
-  const rightToolbarItems = useMemo<ToolbarActionItem[]>(
-    () => [
-      {
-        key: 'more',
-        label: '更多',
-        sfIcon: 'ellipsis.circle',
-        androidIcon: 'ellipsis-horizontal-circle-outline',
-        accessibilityLabel: '更多操作',
-        onPress: handleMoreAction,
-      },
-    ],
-    [handleMoreAction],
-  );
+  const moreMenu = !isTopicModerated ? (
+    <TopicMoreMenu menu={topicMenu} embedded={embedded} />
+  ) : null;
 
   if (embedded) {
     return (
@@ -1118,8 +1097,7 @@ export function TopicDetailContent({
         onEmbeddedBack={onEmbeddedBack}
         embeddedBackLabel={embeddedBackLabel}
         embeddedSinglePane={embeddedSinglePane}
-        isTopicModerated={isTopicModerated}
-        onTopicMore={handleTopicMore}
+        moreMenu={moreMenu}
       >
         {mainBody}
       </TopicEmbeddedHeader>
@@ -1129,7 +1107,7 @@ export function TopicDetailContent({
   return (
     <SafeScreen>
       <Stack.Screen options={stackScreenOptions} />
-      {!isTopicModerated ? <HeaderToolbar placement="right" items={rightToolbarItems} /> : null}
+      {moreMenu}
       {!isTopicModerated && isDuo && !composerOpen ? (
         <Stack.Toolbar
           placement="bottom"

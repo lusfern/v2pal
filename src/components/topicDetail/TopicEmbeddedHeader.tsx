@@ -14,8 +14,7 @@ interface TopicEmbeddedHeaderProps {
   onEmbeddedBack?: () => void;
   embeddedBackLabel?: string;
   embeddedSinglePane: boolean;
-  isTopicModerated: boolean;
-  onTopicMore: () => void;
+  moreMenu: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -26,8 +25,7 @@ export function TopicEmbeddedHeader({
   onEmbeddedBack,
   embeddedBackLabel,
   embeddedSinglePane,
-  isTopicModerated,
-  onTopicMore,
+  moreMenu,
   children,
 }: TopicEmbeddedHeaderProps) {
   const { colors, typography } = useAppTheme();
@@ -81,20 +79,7 @@ export function TopicEmbeddedHeader({
               <Ionicons name="expand-outline" size={18} color={colors.textSecondary} />
             </Pressable>
           ) : null}
-          {!isTopicModerated ? (
-            <Pressable
-              hitSlop={8}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                onTopicMore();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="更多操作"
-              style={({ pressed }) => [styles.embeddedActionBtn, pressed && { opacity: 0.65 }]}
-            >
-              <Ionicons name="ellipsis-horizontal-circle" size={20} color={colors.textPrimary} />
-            </Pressable>
-          ) : null}
+          {moreMenu}
         </View>
       </View>
       <View style={styles.embeddedBody}>{children}</View>

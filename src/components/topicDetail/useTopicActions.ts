@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Alert, Platform, Share } from 'react-native';
 
 import {
@@ -12,14 +12,13 @@ import {
   type TopicActionState,
   type TopicDetail,
 } from '@/api';
-import { useTopicMenu } from '@/hooks/useTopicMenu';
+import type { TopicMenu } from '@/hooks/useTopicMenu';
 import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { getErrorMessage } from '@/utils/errors';
 import { openExternalUrl } from '@/utils/externalLink';
 import {
-  type ActionOption,
   promptSubmitModerationReport,
   showActionMenu,
   showReportReasonSheet,
@@ -77,7 +76,6 @@ export function useTopicActions({
   const { colors } = useAppTheme();
   const { hasWebSession, webSession } = useAuth();
   const { blockUser, hideTopic, hideReply } = useModeration();
-  const { showTopicMenu, topicMenu } = useTopicMenu();
 
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
@@ -121,21 +119,14 @@ export function useTopicActions({
     topicId,
   ]);
 
-  const handleTopicMore = useCallback(() => {
+  const topicMenu = useMemo<TopicMenu>(() => {
     const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
 
-    const options: ActionOption[] = [
-      ...(isSelfAuthor
-        ? [
-            {
-              label: '添加附言',
-              onPress: handleOpenAppendTopic,
-            },
-          ]
-        : []),
+    const options: TopicMenu['options'] = [
       {
         label: '分享',
+        icon: 'square.and.arrow.up',
         onPress: async () => {
           const title = topic?.title?.trim() || undefined;
           await shareTopicLink(title, topicUrl);
@@ -143,18 +134,21 @@ export function useTopicActions({
       },
       {
         label: '复制链接',
+        icon: 'link',
         onPress: async () => {
           await copyTopicLink(topicUrl, colors.brand);
         },
       },
       {
         label: '在浏览器中打开',
+        icon: 'safari',
         onPress: () => {
           void openExternalUrl(topicUrl);
         },
       },
       {
         label: '举报此主题',
+        icon: 'exclamationmark.bubble',
         onPress: () => {
           showReportReasonSheet('主题', (reason) => {
             void hideTopic(topicId, topic?.title);
@@ -172,6 +166,7 @@ export function useTopicActions({
       },
       {
         label: '隐藏此主题',
+        icon: 'eye.slash',
         onPress: () => {
           void hideTopic(topicId, topic?.title);
           toastSuccess('已隐藏该主题', {
@@ -183,9 +178,16 @@ export function useTopicActions({
       },
     ];
 
-    if (authorName && !isSelfAuthor) {
+    if (isSelfAuthor) {
+      options.unshift({
+        label: '添加附言',
+        icon: 'square.and.pencil',
+        onPress: handleOpenAppendTopic,
+      });
+    } else if (authorName) {
       options.push({
         label: `屏蔽作者 @${authorName}`,
+        icon: 'hand.raised',
         destructive: true,
         onPress: () => {
           Alert.alert(
@@ -211,7 +213,7 @@ export function useTopicActions({
       });
     }
 
-    showTopicMenu({ title: topic?.title ? `主题 #${topicId}` : '更多操作', options });
+    return { title: topic?.title ? `主题 #${topicId}` : '更多操作', options };
   }, [
     blockUser,
     colors.brand,
@@ -219,7 +221,6 @@ export function useTopicActions({
     hideTopic,
     isSelfAuthor,
     onLeaveTopic,
-    showTopicMenu,
     topic?.member?.id,
     topic?.member?.username,
     topic?.title,
@@ -375,7 +376,6 @@ export function useTopicActions({
     isThankingTopic: thankTopicMutation.isPending,
     promptWebLoginForAction,
     handleOpenAppendTopic,
-    handleTopicMore,
     handleReplyMore,
     handleToggleFavorite,
     handleThankTopic,
