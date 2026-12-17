@@ -2,6 +2,11 @@ import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
 import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
+import {
+  formatRateLimit,
+  parseContentLength,
+  startRequestDebugLog,
+} from '@/api/requestDebugLogger';
 import type { RateLimitInfo, V2ApiResponse, WebSession } from '@/api/types';
 
 interface NativeNetworkingModule {
@@ -311,6 +316,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     bodyString = JSON.stringify(options.body);
   }
 
+  const reqLog = startRequestDebugLog('V2', options.method ?? 'GET', url);
   let res: Response;
   try {
     res = await fetchWithTimeout(
@@ -323,9 +329,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
       options.timeoutMs ?? (options.publicRead ? READ_TIMEOUT_MS.v2 : DEFAULT_TIMEOUT_MS),
     );
   } catch (err) {
-    if (__DEV__) {
-      console.warn(`[V2EX V2] ${options.method ?? 'GET'} ${url} failed:`, err);
-    }
+    reqLog?.fail(err);
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
       err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败，请检查网络连接',
@@ -333,6 +337,9 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
       'NETWORK_ERROR',
     );
   }
+
+  const rateLimit = formatRateLimit(res.headers);
+  const headerBytes = parseContentLength(res.headers);
 
   // Late responses from a previous account must not log out or throttle the new one.
   if (guard === readGuard && token === runtimeConfig.token) {
@@ -343,6 +350,7 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
   }
 
   if (res.status === 401) {
+    reqLog?.finish({ status: 401, bytes: headerBytes, rateLimit, note: 'UNAUTHORIZED' });
     if (guard === readGuard && token === runtimeConfig.token && !options.skipAuthCallback) {
       runtimeConfig.onUnauthorized?.();
     }
@@ -351,8 +359,12 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
 
   if (res.status === 403) {
     let message = '无权限访问该内容或请求被拦截 (403)';
+    let errBytes = headerBytes;
+    let bodySnippet: string | undefined;
     try {
       const errText = await res.text();
+      errBytes = errText.length;
+      bodySnippet = errText.slice(0, 200);
       if (
         errText.includes('cf-browser-verification') ||
         errText.includes('challenge-platform') ||
@@ -366,10 +378,12 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     } catch {
       // ignore non-json 403 body
     }
+    reqLog?.finish({ status: 403, bytes: errBytes, rateLimit, note: message, bodySnippet });
     throw new V2exApiError(message, 403, 'API_ERROR');
   }
 
   if (res.status === 429) {
+    reqLog?.finish({ status: 429, bytes: headerBytes, rateLimit, note: 'RATE_LIMITED' });
     throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');
   }
 
@@ -381,38 +395,66 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     } catch {
       // ignore non-json error
     }
+    reqLog?.finish({ status: res.status, bytes: headerBytes, rateLimit, note: message });
     throw new V2exApiError(message, res.status, 'API_ERROR');
   }
 
   let json: V2ApiResponse<T>;
+  let responseBytes = headerBytes;
   try {
     const text = await res.text();
-    if (!text && options.method && options.method !== 'GET') return undefined as T;
+    responseBytes = text.length;
+    if (!text && options.method && options.method !== 'GET') {
+      reqLog?.finish({ status: res.status, bytes: 0, rateLimit });
+      return undefined as T;
+    }
     if (
       /cf-browser-verification|challenge-platform|<title>\s*Just a moment/i.test(
         text.slice(0, 2048),
       ) &&
       text.trimStart().startsWith('<')
     ) {
+      reqLog?.finish({
+        status: 403,
+        bytes: text.length,
+        rateLimit,
+        note: 'CF_CHALLENGE',
+        bodySnippet: text.slice(0, 200),
+      });
       throw new V2exApiError('请求触发了 Cloudflare 验证，请稍后重试', 403, 'API_ERROR');
     }
     json = JSON.parse(text) as V2ApiResponse<T>;
   } catch (error) {
     if (error instanceof V2exApiError) throw error;
+    reqLog?.finish({
+      status: res.status,
+      bytes: responseBytes,
+      rateLimit,
+      note: 'INVALID_JSON',
+    });
     throw new V2exApiError('V2 接口响应不完整，请稍后重试', 502, 'API_ERROR');
   }
   if (json && typeof json === 'object' && 'success' in json) {
     if (!json.success) {
+      reqLog?.finish({
+        status: res.status,
+        bytes: responseBytes,
+        rateLimit,
+        note: json.message || 'API_ERROR',
+      });
       throw new V2exApiError(json.message || 'V2EX API 返回失败', res.status, 'API_ERROR');
     }
+    reqLog?.finish({ status: res.status, bytes: responseBytes, rateLimit });
     return json.result;
   }
 
+  reqLog?.finish({ status: res.status, bytes: responseBytes, rateLimit });
   return json as unknown as T;
 }
 
 export async function requestV1<T>(path: string, options?: { timeoutMs?: number }): Promise<T> {
   const url = `${runtimeConfig.host}/api${path}`;
+  const reqLog = startRequestDebugLog('V1', 'GET', url);
   let res: Response;
   try {
     res = await fetchWithTimeout(
@@ -427,9 +469,7 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
       options?.timeoutMs,
     );
   } catch (err) {
-    if (__DEV__) {
-      console.warn(`[V2EX V1] GET ${url} failed:`, err);
-    }
+    reqLog?.fail(err);
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
       err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败，请检查网络连接',
@@ -438,15 +478,20 @@ export async function requestV1<T>(path: string, options?: { timeoutMs?: number 
     );
   }
 
+  const headerBytes = parseContentLength(res.headers);
+
   if (res.status === 429) {
     publicPrefetchGuard.limit(res.headers);
+    reqLog?.finish({ status: 429, bytes: headerBytes, note: 'RATE_LIMITED' });
     throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');
   }
 
   if (!res.ok) {
+    reqLog?.finish({ status: res.status, bytes: headerBytes });
     throw new V2exApiError(`V1 接口请求失败 (${res.status})`, res.status, 'API_ERROR');
   }
 
+  reqLog?.finish({ status: res.status, bytes: headerBytes });
   return (await res.json()) as T;
 }
 
@@ -602,9 +647,6 @@ function nativeXhrRequest<T extends string | Blob>(options: {
       const rawDetail = (xhr as XMLHttpRequest & { _response?: unknown })._response;
       const nativeDetail =
         typeof rawDetail === 'string' && rawDetail.trim() ? rawDetail.trim() : undefined;
-      if (__DEV__ && nativeDetail) {
-        console.warn(`[V2EX XHR] ${options.method} ${options.url} error:`, nativeDetail);
-      }
       reject(new V2exApiError('网页请求失败，请检查网络连接', 0, 'NETWORK_ERROR', nativeDetail));
     };
 
@@ -667,6 +709,9 @@ export async function requestWebWithMeta(
   let finalUrl: string;
   let responseText: string;
 
+  const transport = Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const reqLog = startRequestDebugLog('WEB', method, url, { transport });
+
   try {
     if (Platform.OS !== 'web') {
       const xhrRes = await nativeXhrRequest<string>({
@@ -700,11 +745,10 @@ export async function requestWebWithMeta(
     }
   } catch (err) {
     if (options.signal?.aborted && isAbortError(err)) {
+      reqLog?.abort();
       throw err;
     }
-    if (__DEV__) {
-      console.warn(`[V2EX Web] ${method} ${url} failed:`, err);
-    }
+    reqLog?.fail(err);
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
       err instanceof Error ? `网页请求失败：${err.message}` : '网页请求失败，请检查网络连接',
@@ -714,12 +758,15 @@ export async function requestWebWithMeta(
   }
 
   if (status === 429) {
+    reqLog?.finish({ status, finalUrl, bytes: responseText.length, note: 'RATE_LIMITED' });
     throw new V2exApiError('请求过于频繁，请稍后再试', 429, 'RATE_LIMITED');
   }
 
   if (status < 200 || status >= 300) {
-    console.warn(`[V2EX Web] ${method} ${url} -> HTTP ${status}`, {
+    reqLog?.finish({
+      status,
       finalUrl,
+      bytes: responseText.length,
       bodySnippet: responseText.slice(0, 300),
     });
     if (
@@ -752,6 +799,7 @@ export async function requestWebWithMeta(
     throw new V2exApiError(`网页请求失败 (${status})`, status, 'API_ERROR');
   }
 
+  reqLog?.finish({ status, finalUrl, bytes: responseText.length });
   const finalOrigin = resolveTrustedV2exOrigin(finalUrl || origin);
   return {
     html: responseText,
@@ -789,6 +837,9 @@ export async function requestWebImageDataUri(
   let contentType: string;
   let blob: Blob;
 
+  const transport = Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const reqLog = startRequestDebugLog('WEB-IMG', 'GET', url, { transport });
+
   try {
     if (Platform.OS !== 'web') {
       const xhrRes = await nativeXhrRequest<Blob>({
@@ -818,8 +869,10 @@ export async function requestWebImageDataUri(
     }
   } catch (err) {
     if (options.signal?.aborted && isAbortError(err)) {
+      reqLog?.abort();
       throw err;
     }
+    reqLog?.fail(err);
     if (err instanceof V2exApiError) throw err;
     throw new V2exApiError(
       err instanceof Error ? `验证码加载失败：${err.message}` : '验证码加载失败，请检查网络连接',
@@ -828,13 +881,19 @@ export async function requestWebImageDataUri(
     );
   }
 
+  const blobSize = typeof blob?.size === 'number' ? blob.size : undefined;
+
   if (status < 200 || status >= 300) {
+    reqLog?.finish({ status, bytes: blobSize, contentType });
     throw new V2exApiError(`验证码加载失败 (${status})`, status, 'API_ERROR');
   }
 
   if (contentType.includes('text/html')) {
+    reqLog?.finish({ status: 403, bytes: blobSize, contentType, note: 'HTML_BLOCKED' });
     throw new V2exApiError('验证码加载受阻，请刷新重试或点击底部「网页登录」', 403, 'API_ERROR');
   }
+
+  reqLog?.finish({ status, bytes: blobSize, contentType });
 
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();

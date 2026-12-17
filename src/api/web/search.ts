@@ -1,4 +1,5 @@
 import { V2exApiError } from '@/api/client';
+import { parseContentLength, startRequestDebugLog } from '@/api/requestDebugLogger';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
 import { SEARCH_PAGE_SIZE } from '@/api/web/runtime';
 import type { SearchSortMode } from '@/api/web/types';
@@ -35,17 +36,32 @@ export const webSearch = {
     const from = (page - 1) * SEARCH_PAGE_SIZE;
     const url = `https://www.sov2ex.com/api/search?q=${encodeURIComponent(trimmed)}&from=${from}&size=${SEARCH_PAGE_SIZE}&sort=${sort}`;
 
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
-    });
+    const reqLog = startRequestDebugLog('SEARCH', 'GET', url);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+      });
+    } catch (err) {
+      reqLog?.fail(err);
+      throw err;
+    }
+
+    const headerBytes = parseContentLength(res.headers);
 
     if (!res.ok) {
+      reqLog?.finish({ status: res.status, bytes: headerBytes });
       throw new V2exApiError(`搜索服务暂不可用 (${res.status})`, res.status, 'API_ERROR');
     }
 
     const json = (await res.json()) as Sov2exResponse;
     const hits = json.hits ?? [];
     const total = json.total ?? 0;
+    reqLog?.finish({
+      status: res.status,
+      bytes: headerBytes,
+      note: `${hits.length}/${total} hits`,
+    });
 
     const items: TopicSummary[] = hits.map((hit) => {
       const src = hit._source;

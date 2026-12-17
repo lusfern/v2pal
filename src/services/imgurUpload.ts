@@ -2,6 +2,8 @@ import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Platform } from 'react-native';
 
+import { parseContentLength, startRequestDebugLog } from '@/api/requestDebugLogger';
+
 const IMGUR_UPLOAD_ENDPOINT = 'https://api.imgur.com/3/image';
 const UPLOAD_TIMEOUT_MS = 30_000;
 const MAX_IMGUR_FILE_SIZE_BYTES = 10 * 1024 * 1024;
@@ -338,6 +340,7 @@ export async function uploadImageToImgur(
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+  const reqLog = startRequestDebugLog('IMGUR', 'POST', IMGUR_UPLOAD_ENDPOINT);
 
   try {
     const requestInit: ImgurRequestInit = {
@@ -350,6 +353,7 @@ export async function uploadImageToImgur(
     };
 
     const response = await fetch(IMGUR_UPLOAD_ENDPOINT, requestInit);
+    const headerBytes = parseContentLength(response.headers);
 
     let payload: ImgurUploadResponse | null = null;
     try {
@@ -359,14 +363,24 @@ export async function uploadImageToImgur(
     }
 
     if (!response.ok || !payload?.success || !payload.data?.link) {
-      throw classifyImgurError(response, payload);
+      const uploadErr = classifyImgurError(response, payload);
+      reqLog?.finish({
+        status: response.status,
+        bytes: headerBytes,
+        note: uploadErr.kind,
+      });
+      throw uploadErr;
     }
 
+    reqLog?.finish({ status: response.status, bytes: headerBytes });
     return payload.data.link.replace(/^http:\/\//i, 'https://');
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('上传超时，请检查网络后重试');
+      const timeoutErr = new Error('上传超时，请检查网络后重试');
+      reqLog?.fail(timeoutErr);
+      throw timeoutErr;
     }
+    reqLog?.fail(err);
     throw err;
   } finally {
     clearTimeout(timeoutId);

@@ -7,6 +7,7 @@ import {
   WEEKLY_HOT_MAX_LIMIT,
   WEEKLY_HOT_MAX_PAGE,
 } from '@/api/config';
+import { parseContentLength, startRequestDebugLog } from '@/api/requestDebugLogger';
 import type { WeeklyHotTopic, WeeklyHotTopicsPage } from '@/api/types';
 import { normalizeAvatarUrl } from '@/utils/format';
 
@@ -135,6 +136,7 @@ export const v2pal = {
 
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const reqLog = startRequestDebugLog('V2PAL', 'GET', url);
 
       let res: Response;
       try {
@@ -149,12 +151,15 @@ export const v2pal = {
         });
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') {
-          throw new V2exApiError(
+          const timeoutErr = new V2exApiError(
             `请求超时（${Math.round(REQUEST_TIMEOUT_MS / 1000)}s），请检查网络连接后重试`,
             0,
             'NETWORK_ERROR',
           );
+          reqLog?.fail(timeoutErr);
+          throw timeoutErr;
         }
+        reqLog?.fail(err);
         throw new V2exApiError(
           err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败，请检查网络连接',
           0,
@@ -163,6 +168,8 @@ export const v2pal = {
       } finally {
         clearTimeout(timer);
       }
+
+      const headerBytes = parseContentLength(res.headers);
 
       if (!res.ok) {
         let message = `热议接口请求失败 (${res.status})`;
@@ -173,6 +180,7 @@ export const v2pal = {
         } catch {
           // ignore non-json error body
         }
+        reqLog?.finish({ status: res.status, bytes: headerBytes, note: message });
         throw new V2exApiError(message, res.status, 'API_ERROR');
       }
 
@@ -180,8 +188,11 @@ export const v2pal = {
       try {
         json = (await res.json()) as WeeklyHotTopicsResponseRaw;
       } catch {
+        reqLog?.finish({ status: res.status, bytes: headerBytes, note: 'INVALID_JSON' });
         throw new V2exApiError('热议接口响应解析失败，请稍后重试', 502, 'API_ERROR');
       }
+
+      reqLog?.finish({ status: res.status, bytes: headerBytes });
 
       const resolvedPage =
         typeof json.page === 'number' && Number.isInteger(json.page) && json.page >= 1
