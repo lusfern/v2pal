@@ -20,6 +20,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { shouldRetryQuery } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
+import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
 import { useDuo } from '@/hooks/useDuo';
 import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
 import { useNetworkRecovery } from '@/hooks/useNetworkRecovery';
@@ -36,8 +37,9 @@ import {
 } from '@/services/onboarding';
 import { AuthProvider, useAuth } from '@/store/AuthProvider';
 import { configureImageCache } from '@/utils/storageCache';
+import { preloadHomeSnapshot } from '@/utils/homeSnapshotCache';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
-import { HomeTabsProvider } from '@/store/HomeTabsProvider';
+import { HomeTabsProvider, useHomeTabs } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
 import { ImgurProvider } from '@/store/ImgurProvider';
 import { ModerationProvider } from '@/store/ModerationProvider';
@@ -53,6 +55,7 @@ configureReanimatedLogger({
 });
 
 configureImageCache();
+void preloadHomeSnapshot();
 
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({
@@ -74,6 +77,7 @@ function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
 function RootNavigator() {
   const { colors, isHydrated: isThemeHydrated } = useAppTheme();
   const { isHydrated: isAuthHydrated, isAuthenticated, savedTokenAccounts } = useAuth();
+  const { isLoaded: isHomeTabsLoaded } = useHomeTabs();
   const { isDuo } = useDuo();
   const useImageViewerLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const pathname = usePathname();
@@ -104,7 +108,7 @@ function RootNavigator() {
 
   useEffect(() => {
     if (startupHandledRef.current) return;
-    if (!isAuthHydrated || !isThemeHydrated || !rootReady) return;
+    if (!isAuthHydrated || !isThemeHydrated || !isHomeTabsLoaded || !rootReady) return;
     startupHandledRef.current = true;
 
     void shouldShowStartupOnboarding(authSnapshotRef.current)
@@ -121,7 +125,7 @@ function RootNavigator() {
       .finally(() => {
         void SplashScreen.hideAsync().catch(() => {});
       });
-  }, [isAuthHydrated, isThemeHydrated, rootReady]);
+  }, [isAuthHydrated, isHomeTabsLoaded, isThemeHydrated, rootReady]);
 
   const navTheme = useMemo(
     () =>
@@ -363,6 +367,7 @@ export default function RootLayout() {
                         <ModerationProvider>
                           <AppThemeProvider>
                             {Platform.OS === 'ios' && <CloudStartup />}
+                            <HomeSnapshotSync />
                             <RootNavigator />
                           </AppThemeProvider>
                         </ModerationProvider>

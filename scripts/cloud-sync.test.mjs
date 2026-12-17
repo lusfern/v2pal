@@ -414,6 +414,7 @@ async function tokenLoginFixture(t) {
       }),
     },
     '@/services/backgroundNotifications': { clearNotificationTrackingState() {} },
+    '@/utils/homeSnapshotCache': { clearHomeSnapshot: async () => {} },
   }).AuthProvider({});
   return { d, pending, configured, cache, loginWithToken, logout };
 }
@@ -437,7 +438,10 @@ test('切换登录方式或新 Token 验证成功后，迟到的结果不能修�
   await assert.rejects(first, /账号已切换/);
   assert.deepEqual(configured, ['second']);
   assert.equal(d.secure.get(TOKEN), 'second');
-  assert.deepEqual(JSON.parse(d.secure.get(SAVED_TOKEN_ACCOUNTS)).map((a) => a.token), ['second']);
+  assert.deepEqual(
+    JSON.parse(d.secure.get(SAVED_TOKEN_ACCOUNTS)).map((a) => a.token),
+    ['second'],
+  );
   assert.equal(cache.get('me').username, 'bob');
   assert.equal(cache.get('token').token, 'second');
 });
@@ -492,6 +496,7 @@ test('恢复 Token 时第二次 Keychain 写入失败，保留原账号并且不
       useQueryClient: () => ({ setQueryData() {}, invalidateQueries() {} }),
     },
     '@/services/backgroundNotifications': {},
+    '@/utils/homeSnapshotCache': { clearHomeSnapshot: async () => {} },
   }).AuthProvider({});
   await tick();
   const set = b.keychain.setItemAsync;

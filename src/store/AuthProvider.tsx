@@ -43,6 +43,7 @@ import {
   STORAGE_KEYS,
   writeSavedTokenAccounts,
 } from '@/store/storage';
+import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
 
 export interface SavedTokenAccount {
   token: string;
@@ -281,6 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           deleteSecureItem(STORAGE_KEYS.TOKEN),
           deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
           clearNotificationTrackingState(),
+          clearHomeSnapshot(),
         ]);
         setToken(null);
         setWebSession(null);
@@ -530,7 +532,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore network errors when clearing server/webview cookies
       } finally {
-        await Promise.allSettled([disableBackgroundNotifications(), clearAllStorage()]);
+        await Promise.allSettled([
+          disableBackgroundNotifications(),
+          clearAllStorage(),
+          clearHomeSnapshot(),
+        ]);
         configureApiClient({
           token: null,
           webSession: null,
