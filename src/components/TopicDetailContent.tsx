@@ -47,7 +47,11 @@ import {
   type ReplyThreadStyle,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
-import { HeaderToolbar, ToolbarActionButton } from '@/components/HeaderToolbar';
+import {
+  HeaderToolbar,
+  ToolbarActionButton,
+  type ToolbarActionItem,
+} from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { ProBadge } from '@/components/ProBadge';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
@@ -116,6 +120,51 @@ export interface TopicDetailContentProps {
   /** Hiding the button must not disable dismissal after blocking a topic. */
   showEmbeddedBack?: boolean;
   embeddedSinglePane?: boolean;
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : '请稍后重试';
+}
+
+function safeScrollToIndex(
+  listRef: React.RefObject<LegendListRef | null>,
+  options: { index: number; animated?: boolean; viewPosition?: number },
+  fallbackMode: 'top' | 'end' = 'top',
+): void {
+  try {
+    listRef.current?.scrollToIndex(options);
+  } catch {
+    if (fallbackMode === 'end') {
+      listRef.current?.scrollToEnd({ animated: options.animated ?? true });
+    } else {
+      listRef.current?.scrollToOffset({ offset: 0, animated: options.animated ?? true });
+    }
+  }
+}
+
+async function shareTopicLink(title: string | undefined, topicUrl: string): Promise<void> {
+  try {
+    await Share.share(
+      Platform.OS === 'ios'
+        ? { message: title, url: topicUrl }
+        : { title, message: title ? `${title}\n${topicUrl}` : topicUrl },
+    );
+  } catch {
+    toastError('分享失败', '请稍后重试');
+  }
+}
+
+async function copyTopicLink(topicUrl: string, brandColor: string): Promise<void> {
+  try {
+    await Clipboard.setStringAsync(topicUrl);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    toastSuccess('已复制链接', {
+      iosIcon: 'doc.on.doc.fill',
+      iosIconColor: brandColor,
+    });
+  } catch {
+    toastError('复制失败', '请稍后重试');
+  }
 }
 
 export function TopicDetailContent({
@@ -191,6 +240,9 @@ export function TopicDetailContent({
     floor?: number;
   } | null>(null);
 
+  const [committedThreadStyle, setCommittedThreadStyle] = useState<ReplyThreadStyle | null>(null);
+  const [listStyleEpoch, setListStyleEpoch] = useState(0);
+
   if (prevTopicId !== topicId) {
     setPrevTopicId(topicId);
     setComposerOpen(false);
@@ -201,6 +253,8 @@ export function TopicDetailContent({
     setCollapsedTreeIds(new Set());
     setPinnedLine(null);
     setPreviewChipTarget(null);
+    setCommittedThreadStyle(null);
+    setListStyleEpoch(0);
   }
   const composerRef = useRef<ReplyComposerHandle>(null);
   const listRef = useRef<LegendListRef>(null);
@@ -290,7 +344,20 @@ export function TopicDetailContent({
   const createReplyMutation = useCreateReply(topicId);
   const { data: currentMember } = useCurrentMember();
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
-  const { data: webThreadStylePref } = useWebReplyThreadStyle();
+  const firstRepliesPage = repliesData?.pages[0];
+  const pageThreadStyle =
+    firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
+  if (pageThreadStyle !== undefined) {
+    if (committedThreadStyle === null) {
+      setCommittedThreadStyle(pageThreadStyle);
+    } else if (committedThreadStyle !== pageThreadStyle) {
+      setCommittedThreadStyle(pageThreadStyle);
+      setListStyleEpoch((prev) => prev + 1);
+    }
+  }
+  const shouldFetchThreadStylePref =
+    !isPendingReplies && !isLoadingReplies && pageThreadStyle === undefined;
+  const { data: webThreadStylePref } = useWebReplyThreadStyle(shouldFetchThreadStylePref);
   const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
@@ -322,12 +389,16 @@ export function TopicDetailContent({
     recordTopicView(topic);
   }, [topic, topicId, isTopicPreview, isTopicModerated, recordTopicView]);
 
+  const actionSupplements = actionState?.supplements;
+  const topicSupplements = topic?.supplements;
+  const actionSupplementsCount = actionSupplements?.length ?? 0;
+  const topicSupplementsCount = topicSupplements?.length ?? 0;
   const supplements =
-    (actionState?.supplements?.length ?? 0) > (topic?.supplements?.length ?? 0)
-      ? actionState?.supplements
-      : topic?.supplements?.length
-        ? topic.supplements
-        : actionState?.supplements;
+    actionSupplementsCount > topicSupplementsCount
+      ? actionSupplements
+      : topicSupplementsCount > 0
+        ? topicSupplements
+        : actionSupplements;
   const currentUsername = webSession?.username || currentMember?.username;
   const isSelfAuthor = Boolean(
     topic?.member?.username &&
@@ -371,9 +442,6 @@ export function TopicDetailContent({
     [justPostedReplies, loadedReplyIdSet, isReplyHidden],
   );
 
-  const firstRepliesPage = repliesData?.pages[0];
-  const pageThreadStyle =
-    firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
   const isWebThreaded = pageThreadStyle !== undefined;
   const activeWebThreadStyle: ReplyThreadStyle = pageThreadStyle ?? webThreadStylePref ?? 'off';
 
@@ -433,7 +501,7 @@ export function TopicDetailContent({
     };
   }, [
     topicId,
-    pageThreadStyle,
+    listStyleEpoch,
     embedded,
     headerTitleVisibility,
     headerBackdropVisibility,
@@ -732,15 +800,11 @@ export function TopicDetailContent({
       void Haptics.selectionAsync();
       dismissJustPostedBanner();
       if (displayReplies.length > 0) {
-        try {
-          listRef.current?.scrollToIndex({
-            index: 0,
-            animated: true,
-            viewPosition: 0.45,
-          });
-        } catch {
-          listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }
+        safeScrollToIndex(listRef, {
+          index: 0,
+          animated: true,
+          viewPosition: 0.45,
+        });
       } else {
         listRef.current?.scrollToOffset({ offset: 0, animated: true });
       }
@@ -756,15 +820,15 @@ export function TopicDetailContent({
     if (idx === -1) return;
     pendingScrollReplyIdRef.current = null;
     const rafId = requestAnimationFrame(() => {
-      try {
-        listRef.current?.scrollToIndex({
+      safeScrollToIndex(
+        listRef,
+        {
           index: idx,
           animated: true,
           viewPosition: 0.5,
-        });
-      } catch {
-        listRef.current?.scrollToEnd({ animated: true });
-      }
+        },
+        'end',
+      );
     });
     return () => cancelAnimationFrame(rafId);
   }, [displayReplies]);
@@ -779,17 +843,18 @@ export function TopicDetailContent({
       if (nextStyle === activeWebThreadStyle) {
         return true;
       }
+      const successMsg = `已切换为「${getReplyThreadStyleMeta(nextStyle).shortLabel}」`;
       try {
         await updateWebThreadStyleMutation.mutateAsync(nextStyle);
         setCollapsedTreeIds(new Set());
         setPinnedLine(null);
-        toastSuccess(`已切换为「${getReplyThreadStyleMeta(nextStyle).shortLabel}」`, {
+        toastSuccess(successMsg, {
           iosIcon: 'checkmark.circle.fill',
           iosIconColor: colors.brand,
         });
         return true;
       } catch (err) {
-        toastError('切换楼中楼样式失败', err instanceof Error ? err.message : '请稍后重试');
+        toastError('切换楼中楼样式失败', getErrorMessage(err));
         return false;
       }
     },
@@ -856,15 +921,11 @@ export function TopicDetailContent({
 
       if (idx !== -1) {
         const target = displayReplies[idx];
-        try {
-          listRef.current?.scrollToIndex({
-            index: idx,
-            animated: true,
-            viewPosition: 0.25,
-          });
-        } catch {
-          listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }
+        safeScrollToIndex(listRef, {
+          index: idx,
+          animated: true,
+          viewPosition: 0.25,
+        });
         triggerReplyHighlight(target.id, 1600);
         return;
       }
@@ -934,15 +995,11 @@ export function TopicDetailContent({
       }
       initialScrollRafRef.current = requestAnimationFrame(() => {
         initialScrollRafRef.current = null;
-        try {
-          listRef.current?.scrollToIndex({
-            index: idx,
-            animated: true,
-            viewPosition: 0.25,
-          });
-        } catch {
-          listRef.current?.scrollToOffset({ offset: 0, animated: true });
-        }
+        safeScrollToIndex(listRef, {
+          index: idx,
+          animated: true,
+          viewPosition: 0.25,
+        });
       });
       return;
     }
@@ -989,7 +1046,7 @@ export function TopicDetailContent({
 
   const hasBody = Boolean(topic?.content?.trim() || topic?.contentRendered?.trim());
 
-  const promptWebLoginForAction = (actionLabel: string) => {
+  const promptWebLoginForAction = useCallback((actionLabel: string) => {
     Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
       { text: '取消', style: 'cancel' },
       {
@@ -997,7 +1054,7 @@ export function TopicDetailContent({
         onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
       },
     ]);
-  };
+  }, []);
 
   /** Opens the composer, or forwards the intent to it when it is already open. */
   const openComposerWith = (intent: ReplyComposerIntent | null) => {
@@ -1037,42 +1094,46 @@ export function TopicDetailContent({
   const submitReplyNow = async (trimmed: string, parentReplyId?: number) => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
     submittingReplyRef.current = true;
-    try {
-      const { reply, insertedIntoList } = await createReplyMutation.mutateAsync({
+    const brandColor = colors.brand;
+    await createReplyMutation
+      .mutateAsync({
         content: trimmed,
         parentReplyId,
-      });
-      setComposerOpen(false);
-      setComposerSeed(null);
-      Keyboard.dismiss();
+      })
+      .then(({ reply, insertedIntoList }) => {
+        setComposerOpen(false);
+        setComposerSeed(null);
+        Keyboard.dismiss();
 
-      if (insertedIntoList) {
-        dismissJustPostedBanner();
-        pendingScrollReplyIdRef.current = reply.id;
-        triggerReplyHighlight(reply.id, 1800);
-        toastSuccess('回复已发布', {
-          iosIcon: 'bubble.left.fill',
-          iosIconColor: colors.brand,
-        });
-      } else {
-        setJustPostedReplies((prev) =>
-          prev.some((item) => item.id === reply.id) ? prev : [...prev, reply],
-        );
-        triggerReplyHighlight(reply.id, 1800);
-        setJustPostedBanner({ replyId: reply.id, floor: reply.floor });
-        if (bannerTimerRef.current) {
-          clearTimeout(bannerTimerRef.current);
+        if (insertedIntoList) {
+          dismissJustPostedBanner();
+          pendingScrollReplyIdRef.current = reply.id;
+          triggerReplyHighlight(reply.id, 1800);
+          toastSuccess('回复已发布', {
+            iosIcon: 'bubble.left.fill',
+            iosIconColor: brandColor,
+          });
+        } else {
+          setJustPostedReplies((prev) =>
+            prev.some((item) => item.id === reply.id) ? prev : [...prev, reply],
+          );
+          triggerReplyHighlight(reply.id, 1800);
+          setJustPostedBanner({ replyId: reply.id, floor: reply.floor });
+          if (bannerTimerRef.current) {
+            clearTimeout(bannerTimerRef.current);
+          }
+          bannerTimerRef.current = setTimeout(() => {
+            setJustPostedBanner((curr) => (curr?.replyId === reply.id ? null : curr));
+          }, 5000);
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
-        bannerTimerRef.current = setTimeout(() => {
-          setJustPostedBanner((curr) => (curr?.replyId === reply.id ? null : curr));
-        }, 5000);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-    } catch (err) {
-      toastError('回复失败', err instanceof Error ? err.message : '请稍后重试');
-    } finally {
-      submittingReplyRef.current = false;
-    }
+      })
+      .catch((err) => {
+        toastError('回复失败', getErrorMessage(err));
+      })
+      .finally(() => {
+        submittingReplyRef.current = false;
+      });
   };
 
   const handleSubmitReply = (payload: string, parentReplyId?: number) => {
@@ -1098,7 +1159,12 @@ export function TopicDetailContent({
     void submitReplyNow(payload, parentReplyId);
   };
 
-  const handleOpenAppendTopic = () => {
+  const appendTopicTitle = topic?.title ?? '';
+  const appendSupplementCount = String(supplements?.length ?? 0);
+  const appendCanAppendParam =
+    typeof actionState?.canAppend === 'boolean' ? (actionState.canAppend ? '1' : '0') : '';
+
+  const handleOpenAppendTopic = useCallback(() => {
     if (!hasWebSession) {
       promptWebLoginForAction('添加附言');
       return;
@@ -1107,15 +1173,21 @@ export function TopicDetailContent({
       pathname: '/append-topic',
       params: {
         topicId: String(topicId),
-        title: topic?.title ?? '',
-        supplementCount: String(supplements?.length ?? 0),
-        canAppend:
-          typeof actionState?.canAppend === 'boolean' ? (actionState.canAppend ? '1' : '0') : '',
+        title: appendTopicTitle,
+        supplementCount: appendSupplementCount,
+        canAppend: appendCanAppendParam,
       },
     });
-  };
+  }, [
+    appendCanAppendParam,
+    appendSupplementCount,
+    appendTopicTitle,
+    hasWebSession,
+    promptWebLoginForAction,
+    topicId,
+  ]);
 
-  const handleTopicMore = () => {
+  const handleTopicMore = useCallback(() => {
     const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
 
@@ -1132,30 +1204,13 @@ export function TopicDetailContent({
         label: '分享',
         onPress: async () => {
           const title = topic?.title?.trim() || undefined;
-          try {
-            await Share.share(
-              Platform.OS === 'ios'
-                ? { message: title, url: topicUrl }
-                : { title, message: title ? `${title}\n${topicUrl}` : topicUrl },
-            );
-          } catch {
-            toastError('分享失败', '请稍后重试');
-          }
+          await shareTopicLink(title, topicUrl);
         },
       },
       {
         label: '复制链接',
         onPress: async () => {
-          try {
-            await Clipboard.setStringAsync(topicUrl);
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            toastSuccess('已复制链接', {
-              iosIcon: 'doc.on.doc.fill',
-              iosIconColor: colors.brand,
-            });
-          } catch {
-            toastError('复制失败', '请稍后重试');
-          }
+          await copyTopicLink(topicUrl, colors.brand);
         },
       },
       {
@@ -1223,7 +1278,19 @@ export function TopicDetailContent({
     }
 
     showTopicMenu({ title: topic?.title ? `主题 #${topicId}` : '更多操作', options });
-  };
+  }, [
+    colors.brand,
+    handleLeaveTopic,
+    handleOpenAppendTopic,
+    hideTopic,
+    isSelfAuthor,
+    showTopicMenu,
+    topic?.member?.id,
+    topic?.member?.username,
+    topic?.title,
+    topicId,
+    blockUser,
+  ]);
 
   const handleReplyMore = (reply: Reply) => {
     const authorName = reply.member.username;
@@ -1286,21 +1353,23 @@ export function TopicDetailContent({
       return;
     }
     const nextCollected = !isCollected;
+    const currentCollected = isCollected;
+    const currentOnce = actionState?.once;
+    const successTitle = nextCollected ? '已收藏主题' : '已取消收藏';
+    const successIcon = nextCollected ? 'bookmark.fill' : 'bookmark.slash';
+    const failTitle = nextCollected ? '收藏失败' : '取消收藏失败';
     void Haptics.selectionAsync();
     try {
       await toggleFavoriteMutation.mutateAsync({
-        currentlyCollected: isCollected,
-        once: actionState?.once,
+        currentlyCollected: currentCollected,
+        once: currentOnce,
       });
-      toastSuccess(nextCollected ? '已收藏主题' : '已取消收藏', {
-        iosIcon: nextCollected ? 'bookmark.fill' : 'bookmark.slash',
+      toastSuccess(successTitle, {
+        iosIcon: successIcon,
         iosIconColor: colors.brand,
       });
     } catch (err) {
-      toastError(
-        nextCollected ? '收藏失败' : '取消收藏失败',
-        err instanceof Error ? err.message : '请稍后重试',
-      );
+      toastError(failTitle, getErrorMessage(err));
     }
   };
 
@@ -1315,14 +1384,15 @@ export function TopicDetailContent({
       {
         text: '确认感谢',
         onPress: async () => {
+          const currentOnce = actionState?.once;
           try {
-            await thankTopicMutation.mutateAsync(actionState?.once);
+            await thankTopicMutation.mutateAsync(currentOnce);
             toastSuccess('已感谢主题作者', {
               iosIcon: 'heart.fill',
               iosIconColor: colors.brand,
             });
           } catch (err) {
-            toastError('感谢失败', err instanceof Error ? err.message : '请稍后重试');
+            toastError('感谢失败', getErrorMessage(err));
           }
         },
       },
@@ -1341,10 +1411,11 @@ export function TopicDetailContent({
       {
         text: '确认感谢',
         onPress: async () => {
+          const currentOnce = actionState?.once;
           try {
             await thankReplyMutation.mutateAsync({
               replyId: reply.id,
-              once: actionState?.once,
+              once: currentOnce,
               currentThanks,
             });
             toastSuccess('感谢已发送', {
@@ -1352,7 +1423,7 @@ export function TopicDetailContent({
               iosIconColor: colors.brand,
             });
           } catch (err) {
-            toastError('感谢失败', err instanceof Error ? err.message : '请稍后重试');
+            toastError('感谢失败', getErrorMessage(err));
           }
         },
       },
@@ -1703,7 +1774,7 @@ export function TopicDetailContent({
         />
       ) : (
         <LegendList
-          key={`${topicId}-${pageThreadStyle ?? 'fallback'}`}
+          key={`${topicId}-${listStyleEpoch}`}
           ref={listRef}
           data={displayReplies}
           extraData={listExtraData}
@@ -2021,6 +2092,41 @@ export function TopicDetailContent({
     </>
   );
 
+  const stackScreenOptions = useMemo(
+    () => ({
+      title: headerTitleText,
+      headerTitle: renderHeaderTitle,
+      ...(useFrostedIosHeader
+        ? {
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
+            scrollEdgeEffects: { top: 'hidden' as const },
+          }
+        : {}),
+    }),
+    [headerTitleText, renderHeaderTitle, useFrostedIosHeader],
+  );
+
+  const handleMoreAction = useCallback(() => {
+    void Haptics.selectionAsync();
+    handleTopicMore();
+  }, [handleTopicMore]);
+
+  const rightToolbarItems = useMemo<ToolbarActionItem[]>(
+    () => [
+      {
+        key: 'more',
+        label: '更多',
+        sfIcon: 'ellipsis.circle',
+        androidIcon: 'ellipsis-horizontal-circle-outline',
+        accessibilityLabel: '更多操作',
+        onPress: handleMoreAction,
+      },
+    ],
+    [handleMoreAction],
+  );
+
   if (embedded) {
     return (
       <View style={[styles.embeddedRoot, { backgroundColor: colors.canvas }]}>
@@ -2094,38 +2200,8 @@ export function TopicDetailContent({
 
   return (
     <SafeScreen>
-      <Stack.Screen
-        options={{
-          title: headerTitleText,
-          headerTitle: renderHeaderTitle,
-          ...(useFrostedIosHeader
-            ? {
-                headerTransparent: true,
-                headerStyle: { backgroundColor: 'transparent' },
-                headerShadowVisible: false,
-                scrollEdgeEffects: { top: 'hidden' },
-              }
-            : {}),
-        }}
-      />
-      {!isTopicModerated ? (
-        <HeaderToolbar
-          placement="right"
-          items={[
-            {
-              key: 'more',
-              label: '更多',
-              sfIcon: 'ellipsis.circle',
-              androidIcon: 'ellipsis-horizontal-circle-outline',
-              accessibilityLabel: '更多操作',
-              onPress: () => {
-                void Haptics.selectionAsync();
-                handleTopicMore();
-              },
-            },
-          ]}
-        />
-      ) : null}
+      <Stack.Screen options={stackScreenOptions} />
+      {!isTopicModerated ? <HeaderToolbar placement="right" items={rightToolbarItems} /> : null}
       {!isTopicModerated && isDuo && !composerOpen ? (
         <Stack.Toolbar
           placement="bottom"

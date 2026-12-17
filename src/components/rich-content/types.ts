@@ -33,8 +33,35 @@ export const MAX_IMAGE_CACHE_ENTRIES = 500;
 
 // Module-level cache of loaded image dimensions to avoid layout flicker on re-render/recycle
 export const imageSizeCache = new Map<string, ImageSize>();
+const imageSizeListeners = new Map<string, Set<() => void>>();
 const loadedImageUris = new Set<string>();
 const prefetchedImageUris = new Set<string>();
+
+export function subscribeImageSize(uri: string, listener: () => void): () => void {
+  if (!uri) return () => {};
+  let set = imageSizeListeners.get(uri);
+  if (!set) {
+    set = new Set();
+    imageSizeListeners.set(uri, set);
+  }
+  set.add(listener);
+  return () => {
+    const current = imageSizeListeners.get(uri);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) {
+      imageSizeListeners.delete(uri);
+    }
+  };
+}
+
+function notifyImageSizeListeners(uri: string): void {
+  const listeners = imageSizeListeners.get(uri);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    listener();
+  }
+}
 
 function addToBoundedSet(set: Set<string>, key: string): void {
   if (!key) return;
@@ -51,15 +78,23 @@ function addToBoundedSet(set: Set<string>, key: string): void {
 
 export function setCachedImageSize(uri: string, size: ImageSize): void {
   if (!uri) return;
-  if (imageSizeCache.has(uri)) {
+  const prev = imageSizeCache.get(uri);
+  if (prev) {
     imageSizeCache.delete(uri);
-  } else if (imageSizeCache.size >= MAX_IMAGE_CACHE_ENTRIES) {
-    const oldest = imageSizeCache.keys().next().value;
-    if (oldest !== undefined) {
-      imageSizeCache.delete(oldest);
+    imageSizeCache.set(uri, size);
+    if (prev.width === size.width && prev.height === size.height) {
+      return;
     }
+  } else {
+    if (imageSizeCache.size >= MAX_IMAGE_CACHE_ENTRIES) {
+      const oldest = imageSizeCache.keys().next().value;
+      if (oldest !== undefined) {
+        imageSizeCache.delete(oldest);
+      }
+    }
+    imageSizeCache.set(uri, size);
   }
-  imageSizeCache.set(uri, size);
+  notifyImageSizeListeners(uri);
 }
 
 export function markImageLoaded(uri: string): void {
@@ -79,14 +114,22 @@ export function prefetchImages(uris: readonly string[]): void {
     pending.push(uri);
   }
   if (pending.length === 0) return;
-  void Image.prefetch(pending, { cachePolicy: 'memory-disk' }).catch(() => {});
+  void Image.prefetch(pending, { cachePolicy: 'disk' }).catch(() => {});
 }
 
 export function clearImageLoadCaches(): void {
+  const hadSizes = imageSizeCache.size > 0;
   imageSizeCache.clear();
   loadedImageUris.clear();
   prefetchedImageUris.clear();
   clearImgurPreviewFallbackCache();
+  if (hadSizes) {
+    for (const listeners of imageSizeListeners.values()) {
+      for (const listener of listeners) {
+        listener();
+      }
+    }
+  }
 }
 
 export function isSmallEmojiSize(size?: ImageSize): boolean {

@@ -1,4 +1,4 @@
-import { onlineManager, useQueryClient, type Query } from '@tanstack/react-query';
+import { focusManager, onlineManager, useQueryClient, type Query } from '@tanstack/react-query';
 import * as Network from 'expo-network';
 import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
@@ -65,6 +65,7 @@ export function useNetworkRecovery(): void {
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
 
   useEffect(() => {
+    focusManager.setFocused(AppState.currentState === 'active');
     const timers = new Set<ReturnType<typeof setTimeout>>();
 
     const clearTimers = () => {
@@ -105,6 +106,7 @@ export function useNetworkRecovery(): void {
     const appStateSubscription = AppState.addEventListener(
       'change',
       (nextState: AppStateStatus) => {
+        focusManager.setFocused(nextState === 'active');
         const prevState = prevAppStateRef.current;
         prevAppStateRef.current = nextState;
 

@@ -24,16 +24,14 @@ import {
   getActiveImageViewerSession,
 } from '@/components/rich-content/imageViewerSession';
 import { prefetchImages, type ImageSize } from '@/components/rich-content/types';
-import {
-  useImageLoadState,
-  type ImageLoadStatus,
-} from '@/components/rich-content/useImageLoadState';
+import { usePreviewImageLoadState, type ImageLoadStatus } from '@/components/rich-content/useImageLoadState';
 import {
   ZoomableGallery,
   type ZoomableGalleryRef,
 } from '@/components/rich-content/ZoomableGallery';
 import { radius, spacing } from '@/theme/tokens';
 import { normalizeSafeExternalUrl } from '@/utils/externalLink';
+import { getImgurPreviewUri } from '@/utils/imgurPreview';
 import { saveImageToGallery } from '@/utils/saveImageToGallery';
 import { toastError, toastSuccess } from '@/utils/toast';
 
@@ -58,8 +56,8 @@ const GalleryThumbnail = memo(function GalleryThumbnail({
   isActive,
   onSelect,
 }: GalleryThumbnailProps) {
-  const { showIndicator, source, recyclingKey, onLoadStart, onLoad, onDisplay, onError } =
-    useImageLoadState(uri);
+  const { showIndicator, source, recyclingKey, imageKey, onLoadStart, onLoad, onDisplay, onError } =
+    usePreviewImageLoadState([getImgurPreviewUri(uri, 's'), uri]);
 
   return (
     <Pressable
@@ -73,9 +71,11 @@ const GalleryThumbnail = memo(function GalleryThumbnail({
       ]}
     >
       <Image
+        key={imageKey}
         source={source}
         recyclingKey={recyclingKey}
         cachePolicy="memory-disk"
+        priority="low"
         style={styles.thumbImage}
         contentFit="cover"
         transition={THUMB_TRANSITION}
@@ -135,8 +135,8 @@ export default function ImageViewerScreen() {
 
   useEffect(() => {
     if (!hasValidSession || uris.length <= 1) return;
-    const neighbors = [uris[activeIndex - 1], uris[activeIndex + 1], uris[activeIndex + 2]].filter(
-      (uri): uri is string => Boolean(uri),
+    const neighbors = [uris[activeIndex - 1], uris[activeIndex + 1]].filter((uri): uri is string =>
+      Boolean(uri),
     );
     if (neighbors.length > 0) {
       prefetchImages(neighbors);
@@ -374,6 +374,9 @@ export default function ImageViewerScreen() {
               keyExtractor={(uri, i) => `thumb-${i}-${uri}`}
               horizontal
               showsHorizontalScrollIndicator={false}
+              initialNumToRender={6}
+              maxToRenderPerBatch={4}
+              windowSize={5}
               contentContainerStyle={styles.thumbListContent}
               getItemLayout={(_data, index) => ({
                 length: THUMB_SIZE + THUMB_GAP,

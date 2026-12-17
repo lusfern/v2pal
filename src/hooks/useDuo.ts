@@ -33,8 +33,13 @@ function detectIsDuo(): boolean {
   return false;
 }
 
+let cachedIsDuo: boolean | null = null;
+const DUO_TRUE = { isDuo: true } as const;
+const DUO_FALSE = { isDuo: false } as const;
+
 export function useDuo() {
-  return {
-    isDuo: detectIsDuo(),
-  };
+  if (cachedIsDuo === null) {
+    cachedIsDuo = detectIsDuo();
+  }
+  return cachedIsDuo ? DUO_TRUE : DUO_FALSE;
 }

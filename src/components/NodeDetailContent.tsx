@@ -15,7 +15,7 @@ import {
   type TopicSummary,
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
-import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { HeaderToolbar, type ToolbarActionItem } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -43,6 +43,10 @@ export interface NodeDetailContentProps {
   /** Optional handler to open a topic inline inside the right split pane. */
   onOpenTopic?: (topic: TopicSummary, nodeTitle: string) => void;
   selectedTopicId?: number | null;
+}
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : '请稍后重试';
 }
 
 export function NodeDetailContent({
@@ -157,21 +161,21 @@ export function NodeDetailContent({
     }
 
     const nextFavorite = !isFavorite;
+    const successTitle = nextFavorite ? `已关注 ${nodeDisplayTitle}` : '已取消关注';
+    const successIcon = nextFavorite ? 'star.fill' : 'star.slash';
+    const failTitle = nextFavorite ? '关注失败' : '取消关注失败';
     void Haptics.selectionAsync();
     try {
       await toggleFavoriteMutation.mutateAsync({
         currentlyFavorite: isFavorite,
         nodeId: resolvedNodeId,
       });
-      toastSuccess(nextFavorite ? `已关注 ${nodeDisplayTitle}` : '已取消关注', {
-        iosIcon: nextFavorite ? 'star.fill' : 'star.slash',
+      toastSuccess(successTitle, {
+        iosIcon: successIcon,
         iosIconColor: colors.brand,
       });
     } catch (err) {
-      toastError(
-        nextFavorite ? '关注失败' : '取消关注失败',
-        err instanceof Error ? err.message : '请稍后重试',
-      );
+      toastError(failTitle, getErrorMessage(err));
     }
   }, [
     colors.brand,
@@ -325,6 +329,45 @@ export function NodeDetailContent({
     </View>
   );
 
+  const stackScreenOptions = useMemo(() => ({ title: nodeDisplayTitle }), [nodeDisplayTitle]);
+  const favoriteTintColor = isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined;
+  const createTopicTintColor = isDuo ? colors.textPrimary : undefined;
+  const toolbarItems = useMemo<ToolbarActionItem[]>(
+    () => [
+      {
+        key: 'favorite',
+        label: isFavorite ? '已关注' : '关注',
+        sfIcon: isFavorite ? 'star.fill' : 'star',
+        androidIcon: isFavorite ? 'star' : 'star-outline',
+        iconSize: 20,
+        loading: toggleFavoriteMutation.isPending,
+        tintColor: favoriteTintColor,
+        accessibilityLabel: isFavorite ? '取消关注节点' : '关注节点',
+        onPress: () => void handleToggleFavorite(),
+      },
+      {
+        key: 'create-topic',
+        label: '发帖',
+        sfIcon: 'square.and.pencil',
+        androidIcon: 'create-outline',
+        iconSize: 20,
+        tintColor: createTopicTintColor,
+        accessibilityLabel: '在当前节点发布新主题',
+        disabled: !nodeName,
+        onPress: handleCreateTopic,
+      },
+    ],
+    [
+      createTopicTintColor,
+      favoriteTintColor,
+      handleCreateTopic,
+      handleToggleFavorite,
+      isFavorite,
+      nodeName,
+      toggleFavoriteMutation.isPending,
+    ],
+  );
+
   if (embedded) {
     return (
       <View style={[styles.container, { backgroundColor: colors.canvas }]}>
@@ -409,34 +452,8 @@ export function NodeDetailContent({
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: nodeDisplayTitle }} />
-      <HeaderToolbar
-        placement="right"
-        items={[
-          {
-            key: 'favorite',
-            label: isFavorite ? '已关注' : '关注',
-            sfIcon: isFavorite ? 'star.fill' : 'star',
-            androidIcon: isFavorite ? 'star' : 'star-outline',
-            iconSize: 20,
-            loading: toggleFavoriteMutation.isPending,
-            tintColor: isFavorite ? colors.brand : isDuo ? colors.textPrimary : undefined,
-            accessibilityLabel: isFavorite ? '取消关注节点' : '关注节点',
-            onPress: () => void handleToggleFavorite(),
-          },
-          {
-            key: 'create-topic',
-            label: '发帖',
-            sfIcon: 'square.and.pencil',
-            androidIcon: 'create-outline',
-            iconSize: 20,
-            tintColor: isDuo ? colors.textPrimary : undefined,
-            accessibilityLabel: '在当前节点发布新主题',
-            disabled: !nodeName,
-            onPress: handleCreateTopic,
-          },
-        ]}
-      />
+      <Stack.Screen options={stackScreenOptions} />
+      <HeaderToolbar placement="right" items={toolbarItems} />
       {listBody}
     </SafeScreen>
   );

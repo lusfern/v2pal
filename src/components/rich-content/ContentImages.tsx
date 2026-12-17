@@ -1,12 +1,15 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
-import React, { memo, useCallback } from 'react';
+import React, { useCallback, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import {
+  imageSizeCache,
   isSmallEmojiSize,
   MAX_IMAGE_HEIGHT,
+  setCachedImageSize,
+  subscribeImageSize,
   type ImageSize,
 } from '@/components/rich-content/types';
 import { usePreviewImageLoadState } from '@/components/rich-content/useImageLoadState';
@@ -24,11 +27,11 @@ interface BlockImageProps {
   alt?: string;
   maxWidth: number;
   cachedSize?: ImageSize;
-  onMeasure: (uri: string, size: ImageSize) => void;
+  onMeasure?: (uri: string, size: ImageSize) => void;
   onPress: (uri: string) => void;
 }
 
-export const BlockImage = memo(function BlockImage({
+export const BlockImage = function BlockImage({
   uri,
   previewUri,
   alt,
@@ -54,6 +57,26 @@ export const BlockImage = memo(function BlockImage({
     retry,
   } = usePreviewImageLoadState([previewUri, uri]);
 
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const unsubPreview = subscribeImageSize(previewUri, listener);
+      const unsubUri = uri !== previewUri ? subscribeImageSize(uri, listener) : undefined;
+      return () => {
+        unsubPreview();
+        unsubUri?.();
+      };
+    },
+    [previewUri, uri],
+  );
+
+  const getSnapshot = useCallback(
+    () => imageSizeCache.get(previewUri) ?? imageSizeCache.get(uri),
+    [previewUri, uri],
+  );
+
+  const subscribedSize = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const resolvedSize = cachedSize ?? subscribedSize;
+
   const handleLoad = useCallback(
     (event: ImageLoadEventData) => {
       if (!markLoaded(event)) return;
@@ -61,12 +84,14 @@ export const BlockImage = memo(function BlockImage({
       if (
         width > 0 &&
         height > 0 &&
-        (cachedSize?.width !== width || cachedSize.height !== height)
+        (resolvedSize?.width !== width || resolvedSize?.height !== height)
       ) {
-        onMeasure(displayUri, { width, height });
+        const nextSize = { width, height };
+        setCachedImageSize(displayUri, nextSize);
+        onMeasure?.(displayUri, nextSize);
       }
     },
-    [cachedSize?.height, cachedSize?.width, markLoaded, onMeasure, displayUri],
+    [displayUri, markLoaded, onMeasure, resolvedSize],
   );
 
   if (status === 'error') {
@@ -122,9 +147,9 @@ export const BlockImage = memo(function BlockImage({
   let innerHeight: number | '100%' = '100%';
   let isSmall = isKnownEmoji;
 
-  if (cachedSize) {
-    const { width, height } = cachedSize;
-    isSmall = isKnownEmoji || isSmallEmojiSize(cachedSize);
+  if (resolvedSize) {
+    const { width, height } = resolvedSize;
+    isSmall = isKnownEmoji || isSmallEmojiSize(resolvedSize);
     if (isKnownEmoji) {
       const scale = Math.min(1, STANDALONE_EMOJI_MAX_PX / Math.max(width, height));
       frameSize = {
@@ -195,7 +220,7 @@ export const BlockImage = memo(function BlockImage({
       ) : null}
     </Pressable>
   );
-});
+};
 
 const styles = StyleSheet.create({
   blockImageWrap: {

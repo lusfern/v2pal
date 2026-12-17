@@ -1,13 +1,13 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import {
   nodes,
-  useAllNodes,
   useFavoriteNodes,
   V2exApiError,
   v2exKeys,
+  type NodeSummary,
   type PaginatedResult,
   type TopicSummary,
 } from '@/api';
@@ -24,6 +24,7 @@ import {
 
 const FOREGROUND_NODE_SYNC_LIMIT = 5;
 const NODE_QUERY_STALE_MS = 5 * 60 * 1000;
+const INITIAL_WIDGET_SYNC_DEFER_MS = 4_000;
 
 function isWidgetPlatform(): boolean {
   return Platform.OS === 'ios' || Platform.OS === 'android';
@@ -47,8 +48,33 @@ export function useNodeTopicsWidgetSync(): void {
     syncedIgnoredTopicIds,
     isLoaded: moderationLoaded,
   } = useModeration();
-  const { data: allNodes } = useAllNodes();
+  const [allNodes, setAllNodes] = useState<NodeSummary[] | undefined>(() =>
+    queryClient.getQueryData<NodeSummary[]>(v2exKeys.allNodes()),
+  );
   const { data: favoriteNodes } = useFavoriteNodes(enabledPlatform);
+
+  useEffect(() => {
+    if (!enabledPlatform) return;
+    const allNodesKey = v2exKeys.allNodes();
+    const syncCachedNodes = () => {
+      const cached = queryClient.getQueryData<NodeSummary[]>(allNodesKey);
+      if (cached) {
+        setAllNodes((prev) => (prev === cached ? prev : cached));
+      }
+    };
+    syncCachedNodes();
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        event.type === 'updated' &&
+        event.query.queryKey[0] === allNodesKey[0] &&
+        event.query.queryKey[1] === allNodesKey[1] &&
+        event.query.state.status === 'success'
+      ) {
+        syncCachedNodes();
+      }
+    });
+    return unsubscribe;
+  }, [enabledPlatform, queryClient]);
 
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
   const inFlightRefreshRef = useRef(false);
@@ -152,7 +178,11 @@ export function useNodeTopicsWidgetSync(): void {
       }
     };
 
-    void refreshStaleNodes();
+    const initialTimer = setTimeout(() => {
+      if (active && AppState.currentState === 'active') {
+        void refreshStaleNodes();
+      }
+    }, INITIAL_WIDGET_SYNC_DEFER_MS);
 
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       const prevState = prevAppStateRef.current;
@@ -165,6 +195,7 @@ export function useNodeTopicsWidgetSync(): void {
 
     return () => {
       active = false;
+      clearTimeout(initialTimer);
       subscription.remove();
     };
   }, [

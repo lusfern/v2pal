@@ -212,6 +212,7 @@ interface Sov2exResponse {
 const SEARCH_PAGE_SIZE = 20;
 const AUTH_REQUIRED_SECTION_TABS = new Set(['nodes', 'members']);
 const TOPIC_PAGE_CACHE_TTL_MS = 1_500;
+const MAX_TOPIC_PAGE_CACHE_SIZE = 4;
 const HOME_PAGE_CACHE_TTL_MS = 5_000;
 const PASSIVE_META_TTL_MS = 15_000;
 const REPLY_SUBMISSION_CACHE_TTL_MS = 10_000;
@@ -256,6 +257,22 @@ interface TopicReplySubmissionEntry {
 
 const topicPageInFlight = new Map<number, Promise<string>>();
 const topicPageCache = new Map<number, TopicPageCacheEntry>();
+
+function setTopicPageCache(topicId: number, entry: TopicPageCacheEntry): void {
+  const now = entry.fetchedAt;
+  for (const [id, existing] of topicPageCache.entries()) {
+    if (now - existing.fetchedAt >= TOPIC_PAGE_CACHE_TTL_MS) {
+      topicPageCache.delete(id);
+    }
+  }
+  topicPageCache.delete(topicId);
+  while (topicPageCache.size >= MAX_TOPIC_PAGE_CACHE_SIZE) {
+    const oldestKey = topicPageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    topicPageCache.delete(oldestKey);
+  }
+  topicPageCache.set(topicId, entry);
+}
 const topicReplyParentFieldCache = new Map<
   number,
   { fieldName: string; sessionRef: ReturnType<typeof getWebSession> }
@@ -382,12 +399,14 @@ async function fetchTopicPage1Html(
 ): Promise<string> {
   const sessionRef = getWebSession();
   const cached = !options?.bypassCache ? topicPageCache.get(topicId) : undefined;
-  if (
-    cached &&
-    cached.sessionRef === sessionRef &&
-    Date.now() - cached.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS
-  ) {
-    return cached.html;
+  if (cached) {
+    if (
+      cached.sessionRef === sessionRef &&
+      Date.now() - cached.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS
+    ) {
+      return cached.html;
+    }
+    topicPageCache.delete(topicId);
   }
 
   if (!options?.bypassCache && !options?.timeoutMs) {
@@ -396,7 +415,7 @@ async function fetchTopicPage1Html(
   }
 
   const rawTask = requestWeb(`/t/${topicId}`, options).then((html) => {
-    topicPageCache.set(topicId, {
+    setTopicPageCache(topicId, {
       html,
       fetchedAt: Date.now(),
       sessionRef,
@@ -1698,7 +1717,7 @@ export const web = {
           );
         }
 
-        topicPageCache.set(topicId, {
+        setTopicPageCache(topicId, {
           html: resHtml,
           fetchedAt: Date.now(),
           sessionRef,
@@ -1900,7 +1919,7 @@ export const web = {
         }
 
         if (targetPage === 1) {
-          topicPageCache.set(topicId, {
+          setTopicPageCache(topicId, {
             html: resHtml,
             fetchedAt: Date.now(),
             sessionRef,
@@ -1993,7 +2012,7 @@ export const web = {
 
         const executeFromPageHtml = async (pageHtml: string): Promise<boolean> => {
           if (expectedCollected && unfavoriteRegex.test(pageHtml)) {
-            topicPageCache.set(topicId, { html: pageHtml, fetchedAt: Date.now(), sessionRef });
+            setTopicPageCache(topicId, { html: pageHtml, fetchedAt: Date.now(), sessionRef });
             captureWebPageMeta(pageHtml);
             return true;
           }
@@ -2002,7 +2021,7 @@ export const web = {
             favoriteRegex.test(pageHtml) &&
             !unfavoriteRegex.test(pageHtml)
           ) {
-            topicPageCache.set(topicId, { html: pageHtml, fetchedAt: Date.now(), sessionRef });
+            setTopicPageCache(topicId, { html: pageHtml, fetchedAt: Date.now(), sessionRef });
             captureWebPageMeta(pageHtml);
             return false;
           }
@@ -2038,7 +2057,7 @@ export const web = {
             );
           }
 
-          topicPageCache.set(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
+          setTopicPageCache(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
           const meta = captureWebPageMeta(resHtml);
           if (!meta.once) {
             invalidateSessionOnce();
@@ -2059,7 +2078,7 @@ export const web = {
           assertWebLoggedIn(resHtml);
 
           if (verifyFavoriteHtml(resHtml)) {
-            topicPageCache.set(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
+            setTopicPageCache(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
             const meta = captureWebPageMeta(resHtml);
             if (!meta.once) {
               invalidateSessionOnce();

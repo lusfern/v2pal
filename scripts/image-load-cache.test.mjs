@@ -39,6 +39,7 @@ const {
   markImageLoaded,
   prefetchImages,
   setCachedImageSize,
+  subscribeImageSize,
 } = await import('../src/components/rich-content/types.ts');
 const {
   IMGUR_PREVIEW_CIRCUIT_THRESHOLD,
@@ -104,7 +105,7 @@ test('prefetchImages skips local, already-loaded, and already-prefetched URIs', 
   assert.equal(prefetchCalls.length, 1);
   assert.deepEqual(prefetchCalls[0], {
     urls: ['https://example.com/a.png', 'https://example.com/b.png'],
-    options: { cachePolicy: 'memory-disk' },
+    options: { cachePolicy: 'disk' },
   });
 
   // Subsequent call for same URLs is deduped
@@ -112,8 +113,34 @@ test('prefetchImages skips local, already-loaded, and already-prefetched URIs', 
   assert.equal(prefetchCalls.length, 2);
   assert.deepEqual(prefetchCalls[1], {
     urls: ['https://example.com/c.png'],
-    options: { cachePolicy: 'memory-disk' },
+    options: { cachePolicy: 'disk' },
   });
+});
+
+test('subscribeImageSize notifies matching URI listeners only when size changes', () => {
+  clearImageLoadCaches();
+  let callsA = 0;
+  let callsB = 0;
+  const unsubA = subscribeImageSize('https://example.com/a.png', () => {
+    callsA += 1;
+  });
+  const unsubB = subscribeImageSize('https://example.com/b.png', () => {
+    callsB += 1;
+  });
+
+  setCachedImageSize('https://example.com/a.png', { width: 100, height: 80 });
+  assert.equal(callsA, 1);
+  assert.equal(callsB, 0);
+
+  // Identical size should not trigger duplicate notifications
+  setCachedImageSize('https://example.com/a.png', { width: 100, height: 80 });
+  assert.equal(callsA, 1);
+
+  setCachedImageSize('https://example.com/a.png', { width: 120, height: 90 });
+  assert.equal(callsA, 2);
+
+  unsubA();
+  unsubB();
 });
 
 test('clearImageLoadCaches resets failed preview URIs and Imgur preview circuit breaker', () => {

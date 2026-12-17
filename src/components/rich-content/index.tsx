@@ -170,37 +170,52 @@ function getCachedMarkdownStyle(
   return built;
 }
 
-export function RichContent({
-  content,
-  contentRendered,
-  preferImgurPreviews = false,
+function collectKnownSizesSnapshot(
+  uris: readonly string[],
+  preferImgurPreviews: boolean,
+): Record<string, ImageSize> {
+  const snapshot: Record<string, ImageSize> = {};
+  for (const uri of uris) {
+    const direct = imageSizeCache.get(uri);
+    if (direct) {
+      snapshot[uri] = direct;
+    }
+    if (preferImgurPreviews) {
+      const previewUri = getImgurPreviewUri(uri);
+      if (previewUri !== uri) {
+        const previewSize = imageSizeCache.get(previewUri);
+        if (previewSize) {
+          snapshot[previewUri] = previewSize;
+        }
+      }
+    }
+  }
+  return snapshot;
+}
+
+interface RichContentWithImagesProps {
+  markdown: string;
+  allImageUris: string[];
+  preferImgurPreviews: boolean;
+  currentTopicId?: number;
+  onJumpToReply?: (replyId?: number, page?: number, floor?: number) => void;
+  style?: RichContentProps['style'];
+  onOpenImageGallery?: RichContentProps['onOpenImageGallery'];
+  markdownStyle: MarkdownStyle;
+}
+
+function RichContentWithImages({
+  markdown,
+  allImageUris,
+  preferImgurPreviews,
   currentTopicId,
   onJumpToReply,
   style,
   onOpenImageGallery,
-}: RichContentProps) {
-  const { colors, typography } = useAppTheme();
+  markdownStyle,
+}: RichContentWithImagesProps) {
   const { width: windowWidth } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>(Math.max(200, windowWidth - 48));
-  const [knownSizes, setKnownSizes] = useState<Record<string, ImageSize>>({});
-
-  const handleMeasureImage = useCallback((uri: string, size: ImageSize) => {
-    setCachedImageSize(uri, size);
-    // 正文和回复可能同时加载同一张图，每个实例都需要从占位尺寸更新。
-    setKnownSizes((curr) => {
-      const prev = curr[uri];
-      if (prev?.width === size.width && prev.height === size.height) return curr;
-      return { ...curr, [uri]: size };
-    });
-  }, []);
-
-  const markdown = useMemo(
-    () => prepareMarkdownSource(content, contentRendered),
-    [content, contentRendered],
-  );
-
-  const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
-  const hasImages = allImageUris.length > 0;
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
     const w = Math.floor(e.nativeEvent.layout.width);
@@ -214,8 +229,8 @@ export function RichContent({
       const params = {
         uris: allImageUris,
         initialIndex: resolved,
-        knownSizes,
-        onMeasureImage: handleMeasureImage,
+        knownSizes: collectKnownSizesSnapshot(allImageUris, preferImgurPreviews),
+        onMeasureImage: setCachedImageSize,
       };
       if (onOpenImageGallery) {
         onOpenImageGallery(params);
@@ -223,23 +238,13 @@ export function RichContent({
         openImageViewer(params);
       }
     },
-    [allImageUris, handleMeasureImage, knownSizes, onOpenImageGallery],
-  );
-
-  const markdownStyle = useMemo<MarkdownStyle>(
-    () => getCachedMarkdownStyle(colors, typography),
-    [colors, typography],
+    [allImageUris, onOpenImageGallery, preferImgurPreviews],
   );
 
   const renderers = useMemo<MarkdownRenderers>(
     () => ({
       image: (block: MarkdownImageBlock) => {
         const previewUri = preferImgurPreviews ? getImgurPreviewUri(block.url) : block.url;
-        const cached =
-          knownSizes[previewUri] ??
-          imageSizeCache.get(previewUri) ??
-          knownSizes[block.url] ??
-          imageSizeCache.get(block.url);
         return (
           <View key={block.id} style={styles.imageSlot}>
             <BlockImage
@@ -247,23 +252,17 @@ export function RichContent({
               previewUri={previewUri}
               alt={block.altText || undefined}
               maxWidth={containerWidth}
-              cachedSize={cached}
-              onMeasure={handleMeasureImage}
               onPress={handleOpenPreview}
             />
           </View>
         );
       },
     }),
-    [knownSizes, containerWidth, handleMeasureImage, handleOpenPreview, preferImgurPreviews],
+    [containerWidth, handleOpenPreview, preferImgurPreviews],
   );
 
-  if (!markdown) {
-    return null;
-  }
-
   return (
-    <View style={[styles.container, style]} onLayout={hasImages ? handleLayout : undefined}>
+    <View style={[styles.container, style]} onLayout={handleLayout}>
       <EnrichedMarkdownText
         flavor="github"
         markdown={markdown}
@@ -279,9 +278,71 @@ export function RichContent({
           })
         }
         onImagePress={({ url }) => handleOpenPreview(url)}
-        renderers={hasImages ? renderers : undefined}
+        renderers={renderers}
       />
     </View>
+  );
+}
+
+export function RichContent({
+  content,
+  contentRendered,
+  preferImgurPreviews = false,
+  currentTopicId,
+  onJumpToReply,
+  style,
+  onOpenImageGallery,
+}: RichContentProps) {
+  const { colors, typography } = useAppTheme();
+
+  const markdown = useMemo(
+    () => prepareMarkdownSource(content, contentRendered),
+    [content, contentRendered],
+  );
+
+  const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
+  const markdownStyle = useMemo<MarkdownStyle>(
+    () => getCachedMarkdownStyle(colors, typography),
+    [colors, typography],
+  );
+
+  if (!markdown) {
+    return null;
+  }
+
+  if (allImageUris.length === 0) {
+    return (
+      <View style={[styles.container, style]}>
+        <EnrichedMarkdownText
+          flavor="github"
+          markdown={markdown}
+          markdownStyle={markdownStyle}
+          selectable
+          contextMenuItems={RICH_CONTENT_CONTEXT_MENU_ITEMS}
+          allowTrailingMargin={false}
+          md4cFlags={{ hardSoftBreaks: true, latexMath: false }}
+          onLinkPress={({ url }) =>
+            openRichContentLink(url, {
+              currentTopicId,
+              onJumpToReply,
+            })
+          }
+        />
+      </View>
+    );
+  }
+
+  return (
+    <RichContentWithImages
+      markdown={markdown}
+      allImageUris={allImageUris}
+      preferImgurPreviews={preferImgurPreviews}
+      currentTopicId={currentTopicId}
+      onJumpToReply={onJumpToReply}
+      style={style}
+      onOpenImageGallery={onOpenImageGallery}
+      markdownStyle={markdownStyle}
+    />
   );
 }
 

@@ -25,6 +25,7 @@ type BrowsingHistoryActionsContextValue = Pick<
 
 const MAX_HISTORY_ITEMS = 200;
 const LEGACY_SCOPED_PREFIX = `${STORAGE_KEYS.BROWSING_HISTORY}::`;
+const LEGACY_MIGRATED_KEY = 'v2pal_meta_browsing_history_legacy_migrated_v1';
 
 function parseRawHistory(raw: string | null): unknown[] {
   if (!raw) return [];
@@ -179,7 +180,18 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
     let active = true;
     (async () => {
       try {
-        const primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
+        let primaryRaw: string | null;
+        let migratedFlag: string | null = null;
+        if (cloudRevision > 0) {
+          primaryRaw = await getPrefItem(STORAGE_KEYS.BROWSING_HISTORY);
+        } else {
+          const pairs = await AsyncStorage.multiGet([
+            STORAGE_KEYS.BROWSING_HISTORY,
+            LEGACY_MIGRATED_KEY,
+          ]);
+          primaryRaw = pairs[0]?.[1] ?? null;
+          migratedFlag = pairs[1]?.[1] ?? null;
+        }
         const primaryItems = sanitizeHistory(parseRawHistory(primaryRaw));
 
         if (cloudRevision > 0) {
@@ -187,26 +199,35 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
           return;
         }
 
-        let legacyKeys: string[] = [];
-        try {
-          const allKeys = await AsyncStorage.getAllKeys();
-          legacyKeys = allKeys.filter((key) => key.startsWith(LEGACY_SCOPED_PREFIX));
-        } catch {
-          legacyKeys = [];
-        }
-
         let loadedItems = primaryItems;
-        if (legacyKeys.length > 0) {
-          const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
-          const legacyLists = legacyPairs.map(([, value]) =>
-            sanitizeHistory(parseRawHistory(value)),
-          );
-          loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
-          await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
+        if (migratedFlag !== '1') {
+          let migrationScanOk = false;
+          let legacyKeys: string[] = [];
           try {
-            await AsyncStorage.multiRemove(legacyKeys);
+            const allKeys = await AsyncStorage.getAllKeys();
+            legacyKeys = allKeys.filter((key) => key.startsWith(LEGACY_SCOPED_PREFIX));
+            migrationScanOk = true;
           } catch {
-            // ignore cleanup failure
+            legacyKeys = [];
+          }
+
+          let legacyCleanupOk = true;
+          if (legacyKeys.length > 0) {
+            const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
+            const legacyLists = legacyPairs.map(([, value]) =>
+              sanitizeHistory(parseRawHistory(value)),
+            );
+            loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
+            await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
+            try {
+              await AsyncStorage.multiRemove(legacyKeys);
+            } catch {
+              legacyCleanupOk = false;
+            }
+          }
+
+          if (migrationScanOk && legacyCleanupOk) {
+            await AsyncStorage.setItem(LEGACY_MIGRATED_KEY, '1').catch(() => {});
           }
         }
 

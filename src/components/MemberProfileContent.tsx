@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -50,6 +50,17 @@ import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const PROFILE_HEADER_HEIGHT = 116;
+
+function getErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : '请稍后重试';
+}
+
+function updateMemberBlockedCache(queryClient: QueryClient, username: string, isBlocked: boolean) {
+  queryClient.setQueryData<MemberActionState | undefined>(
+    v2exKeys.memberActionState(username),
+    (prev) => (prev ? { ...prev, isBlocked } : prev),
+  );
+}
 
 function FavoriteNodeRow({
   node,
@@ -205,18 +216,16 @@ export function MemberProfileContent({
         ? {
             label: `取消屏蔽 @${targetUsername}`,
             onPress: async () => {
+              const successTitle = `已取消屏蔽 @${targetUsername}`;
               try {
                 await unblockUser(targetUsername, { memberId: resolvedMemberId });
-                queryClient.setQueryData<MemberActionState | undefined>(
-                  v2exKeys.memberActionState(targetUsername),
-                  (prev) => (prev ? { ...prev, isBlocked: false } : prev),
-                );
-                toastSuccess(`已取消屏蔽 @${targetUsername}`, {
+                updateMemberBlockedCache(queryClient, targetUsername, false);
+                toastSuccess(successTitle, {
                   iosIcon: 'checkmark.circle.fill',
                   iosIconColor: colors.brand,
                 });
               } catch (err) {
-                toastError('取消屏蔽失败', err instanceof Error ? err.message : '请稍后重试');
+                toastError('取消屏蔽失败', getErrorMessage(err));
               }
             },
           }
@@ -275,21 +284,21 @@ export function MemberProfileContent({
     }
 
     const nextFollowing = !isFollowing;
+    const successTitle = nextFollowing ? `已关注 ${targetUsername}` : '已取消关注';
+    const successIcon = nextFollowing ? 'person.badge.plus' : 'person.badge.minus';
+    const failTitle = nextFollowing ? '关注失败' : '取消关注失败';
     void Haptics.selectionAsync();
     try {
       await toggleFollowMutation.mutateAsync({
         currentlyFollowing: isFollowing,
         memberId: resolvedMemberId,
       });
-      toastSuccess(nextFollowing ? `已关注 ${targetUsername}` : '已取消关注', {
-        iosIcon: nextFollowing ? 'person.badge.plus' : 'person.badge.minus',
+      toastSuccess(successTitle, {
+        iosIcon: successIcon,
         iosIconColor: colors.brand,
       });
     } catch (err) {
-      toastError(
-        nextFollowing ? '关注失败' : '取消关注失败',
-        err instanceof Error ? err.message : '请稍后重试',
-      );
+      toastError(failTitle, getErrorMessage(err));
     }
   }, [
     targetUsername,

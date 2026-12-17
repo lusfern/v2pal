@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
   createContext,
   startTransition,
@@ -13,13 +14,7 @@ import { useColorScheme } from 'react-native';
 import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { useAuth } from '@/store/AuthProvider';
-import {
-  deletePrefItem,
-  getPrefItem,
-  scopedPrefKey,
-  setPrefItem,
-  STORAGE_KEYS,
-} from '@/store/storage';
+import { scopedPrefKey, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import {
   darkColors,
   FONT_SIZE_SCALE,
@@ -90,31 +85,89 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   resetTheme: () => {},
 });
 
+const THEME_LEGACY_MIGRATED_PREFIX = 'v2pal_meta_theme_legacy_migrated_v1';
+const MIGRATABLE_THEME_KEYS = [
+  STORAGE_KEYS.THEME_MODE,
+  STORAGE_KEYS.VIEW_MODE,
+  STORAGE_KEYS.REPLY_QUOTE_MODE,
+  STORAGE_KEYS.FONT_SIZE,
+  STORAGE_KEYS.ACCENT_COLOR,
+  STORAGE_KEYS.EXTERNAL_LINK_MODE,
+] as const;
+
+const DEVICE_THEME_KEYS = [
+  STORAGE_KEYS.THEME_MODE,
+  STORAGE_KEYS.VIEW_MODE,
+  STORAGE_KEYS.SHOW_HOT_TOPICS,
+  STORAGE_KEYS.FULL_WIDTH_IMAGES,
+  STORAGE_KEYS.REPLY_QUOTE_MODE,
+  STORAGE_KEYS.FONT_SIZE,
+  STORAGE_KEYS.ACCENT_COLOR,
+  STORAGE_KEYS.EXTERNAL_LINK_MODE,
+] as const;
+
 /**
- * 读取设备级外观偏好；若存在旧版按账号隔离的键，则一次性迁移到设备级键并清理旧键，
- * 确保老用户升级不丢失设置，且游客在引导页配置的偏好在登录后保持不变。
+ * 批量读取设备级外观偏好；若尚未为当前 accountKey 完成迁移，则按需检查旧版按账号隔离的键并一次性迁移到设备级键。
  */
-async function loadDevicePrefWithLegacyMigration(
-  baseKey: string,
+async function loadAllDevicePrefsWithLegacyMigration(
   accountKey: string,
-): Promise<string | null> {
-  const legacyKeys =
-    accountKey !== 'guest'
-      ? [scopedPrefKey(baseKey, accountKey), scopedPrefKey(baseKey, 'guest')]
-      : [scopedPrefKey(baseKey, 'guest')];
+): Promise<Map<string, string | null>> {
+  const migratedFlagKey = `${THEME_LEGACY_MIGRATED_PREFIX}::${accountKey}`;
+  const pairs = await AsyncStorage.multiGet([...DEVICE_THEME_KEYS, migratedFlagKey]);
+  const result = new Map<string, string | null>(pairs);
 
-  const legacyValues = await Promise.all(legacyKeys.map((key) => getPrefItem(key)));
-  const migratedValue = legacyValues.find((val) => val !== null) ?? null;
-
-  if (migratedValue !== null) {
-    await setPrefItem(baseKey, migratedValue);
-    await Promise.all(
-      legacyKeys.map((key, idx) => (legacyValues[idx] !== null ? deletePrefItem(key) : undefined)),
-    );
-    return migratedValue;
+  if (result.get(migratedFlagKey) === '1') {
+    return result;
   }
 
-  return getPrefItem(baseKey);
+  const legacyKeyGroups = MIGRATABLE_THEME_KEYS.map((baseKey) => ({
+    baseKey,
+    candidates:
+      accountKey !== 'guest'
+        ? [scopedPrefKey(baseKey, accountKey), scopedPrefKey(baseKey, 'guest')]
+        : [scopedPrefKey(baseKey, 'guest')],
+  }));
+
+  const flatLegacyKeys = legacyKeyGroups.flatMap((group) => group.candidates);
+  const legacyPairs = await AsyncStorage.multiGet(flatLegacyKeys);
+  const legacyValues = new Map<string, string | null>(legacyPairs);
+
+  const keysToRemove: string[] = [];
+  const migrations: Promise<void>[] = [];
+
+  for (const { baseKey, candidates } of legacyKeyGroups) {
+    let migratedValue: string | null = null;
+    for (const candidate of candidates) {
+      const val = legacyValues.get(candidate) ?? null;
+      if (val !== null) {
+        if (migratedValue === null) {
+          migratedValue = val;
+        }
+        keysToRemove.push(candidate);
+      }
+    }
+    if (migratedValue !== null) {
+      result.set(baseKey, migratedValue);
+      migrations.push(setPrefItem(baseKey, migratedValue));
+    }
+  }
+
+  if (migrations.length > 0) {
+    await Promise.all(migrations);
+  }
+  let cleanupSucceeded = true;
+  if (keysToRemove.length > 0) {
+    try {
+      await AsyncStorage.multiRemove(keysToRemove);
+    } catch {
+      cleanupSucceeded = false;
+    }
+  }
+  if (cleanupSucceeded) {
+    await AsyncStorage.setItem(migratedFlagKey, '1').catch(() => {});
+  }
+
+  return result;
 }
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
@@ -141,26 +194,17 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const [
-          savedTheme,
-          savedView,
-          savedShowHotTopics,
-          savedFullWidthImages,
-          savedReplyQuoteMode,
-          savedFontSize,
-          savedAccent,
-          savedExternalLink,
-        ] = await Promise.all([
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.THEME_MODE, accountKey),
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.VIEW_MODE, accountKey),
-          getPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS),
-          getPrefItem(STORAGE_KEYS.FULL_WIDTH_IMAGES),
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.REPLY_QUOTE_MODE, accountKey),
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.FONT_SIZE, accountKey),
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.ACCENT_COLOR, accountKey),
-          loadDevicePrefWithLegacyMigration(STORAGE_KEYS.EXTERNAL_LINK_MODE, accountKey),
-        ]);
+        const prefs = await loadAllDevicePrefsWithLegacyMigration(accountKey);
         if (!active) return;
+
+        const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
+        const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
+        const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
+        const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
+        const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
+        const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
+        const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
+        const savedExternalLink = prefs.get(STORAGE_KEYS.EXTERNAL_LINK_MODE) ?? null;
 
         setThemeModeState(
           savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'

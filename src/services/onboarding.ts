@@ -19,18 +19,21 @@ export function captureStartupStorageSnapshot(): Promise<StartupStorageSnapshot>
   if (!startupSnapshotPromise) {
     startupSnapshotPromise = (async () => {
       try {
-        const [completedRaw, allKeys] = await Promise.all([
-          getPrefItem(STORAGE_KEYS.ONBOARDING_COMPLETED),
-          AsyncStorage.getAllKeys(),
-        ]);
+        const completedRaw = await getPrefItem(STORAGE_KEYS.ONBOARDING_COMPLETED);
+        if (completedRaw === '1') {
+          return {
+            onboardingCompleted: true,
+            hasExistingAppData: true,
+          };
+        }
 
-        const onboardingCompleted = completedRaw === '1';
+        const allKeys = await AsyncStorage.getAllKeys();
         const hasExistingAppData = allKeys.some(
           (key) => key.startsWith('v2ex_') && key !== STORAGE_KEYS.ONBOARDING_COMPLETED,
         );
 
         return {
-          onboardingCompleted,
+          onboardingCompleted: false,
           hasExistingAppData,
         };
       } catch {

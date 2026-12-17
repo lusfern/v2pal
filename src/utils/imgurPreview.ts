@@ -1,4 +1,4 @@
-export type ImgurThumbnailSize = 'l' | 'h';
+export type ImgurThumbnailSize = 's' | 'l' | 'h';
 
 /**
  * 常见 Imgur 表情 ID 白名单（大小写敏感）。
@@ -142,7 +142,7 @@ const IMGUR_EMOJI_URL_REGEX =
 const EXISTING_THUMBNAIL_SUFFIX_REGEX = /^(?:[a-zA-Z0-9]{5}|[a-zA-Z0-9]{7})[sbtmlh]$/;
 
 const IMGUR_PREVIEW_URI_REGEX =
-  /^https:\/\/i\.imgur\.com\/(?:[a-zA-Z0-9]{5}|[a-zA-Z0-9]{7})[lh]\.(?:jpg|png)$/;
+  /^https:\/\/i\.imgur\.com\/(?:[a-zA-Z0-9]{5}|[a-zA-Z0-9]{7})[slh]\.(?:jpg|png)$/;
 
 export const MAX_FAILED_PREVIEW_ENTRIES = 500;
 export const IMGUR_PREVIEW_CIRCUIT_THRESHOLD = 3;
