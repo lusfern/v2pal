@@ -1,0 +1,570 @@
+// Run with node --test scripts/auto-checkin-and-notifications.test.mjs (Node 24).
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { after, beforeEach, test } from 'node:test';
+
+const platformState = { OS: 'ios' };
+const appState = { currentState: 'background' };
+const prefStore = new Map();
+const secureStore = new Map();
+const moderated = {
+  blockedUsers: new Set(),
+  blockedMemberIds: new Set(),
+  hiddenTopicIds: new Set(),
+};
+
+const apiState = {
+  checkinResult: { checkedIn: true, alreadyCheckedIn: false, amount: 18, streakDays: 4 },
+  checkinCalls: 0,
+  checkinError: null,
+  v2Notifications: [],
+  v2NotificationsCalls: 0,
+  webBalance: { gold: 0, silver: 1, bronze: 0, unreadNotifications: 0 },
+};
+
+const bgTaskState = {
+  definedTasks: new Map(),
+  registeredTasks: new Set(),
+  available: true,
+};
+
+const notifyState = {
+  permissionStatus: 'granted',
+  scheduled: [],
+  badgeCounts: [],
+  channels: [],
+};
+
+const dailyWidgetCalls = [];
+
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    if (name === 'react-native') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const Platform = globalThis.__AN_PLATFORM__;
+            export const AppState = globalThis.__AN_APP_STATE__;
+          `),
+      };
+    }
+    if (name === 'react') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export function useCallback(fn) { return fn; }
+            export function useEffect() {}
+            export function useRef(val) { return { current: val }; }
+            export function useState(init) { return [typeof init === 'function' ? init() : init, () => {}]; }
+            export function useSyncExternalStore(_, get) { return get(); }
+          `),
+      };
+    }
+    if (name === '@tanstack/react-query') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const onlineManager = { isOnline: () => true };
+            export function useQueryClient() { return {}; }
+          `),
+      };
+    }
+    if (name === 'expo-background-task') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const BackgroundTaskStatus = { Available: 2, Restricted: 1 };
+            export const BackgroundTaskResult = { Success: 1, Failed: 2 };
+            export async function getStatusAsync() {
+              return globalThis.__AN_BG__.available ? 2 : 1;
+            }
+            export async function registerTaskAsync(name) {
+              globalThis.__AN_BG__.registeredTasks.add(name);
+            }
+            export async function unregisterTaskAsync(name) {
+              globalThis.__AN_BG__.registeredTasks.delete(name);
+            }
+          `),
+      };
+    }
+    if (name === 'expo-task-manager') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export function isTaskDefined(name) {
+              return globalThis.__AN_BG__.definedTasks.has(name);
+            }
+            export function defineTask(name, fn) {
+              globalThis.__AN_BG__.definedTasks.set(name, fn);
+            }
+            export async function isTaskRegisteredAsync(name) {
+              return globalThis.__AN_BG__.registeredTasks.has(name);
+            }
+          `),
+      };
+    }
+    if (name === 'expo-linking') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export function parse(url) {
+              const u = new URL(url);
+              const queryParams = {};
+              for (const [k, v] of u.searchParams.entries()) {
+                queryParams[k] = v;
+              }
+              return { queryParams };
+            }
+          `),
+      };
+    }
+    if (name === 'expo-network') {
+      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('export {};') };
+    }
+    if (name === 'expo-router') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const router = { canDismiss: () => false, dismissAll() {}, navigate() {}, push() {} };
+            export function useNavigationContainerRef() { return { isReady: () => false, getRootState: () => undefined }; }
+          `),
+      };
+    }
+    if (name === 'expo-notifications') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const AndroidImportance = { DEFAULT: 3 };
+            export function setNotificationHandler() {}
+            export function addNotificationResponseReceivedListener() { return { remove() {} }; }
+            export function getLastNotificationResponse() { return null; }
+            export function clearLastNotificationResponse() {}
+            export async function getPermissionsAsync() { return { status: globalThis.__AN_NOTIFY__.permissionStatus }; }
+            export async function requestPermissionsAsync() { return { status: globalThis.__AN_NOTIFY__.permissionStatus }; }
+            export async function scheduleNotificationAsync(req) { globalThis.__AN_NOTIFY__.scheduled.push(req); }
+            export async function setBadgeCountAsync(count) { globalThis.__AN_NOTIFY__.badgeCounts.push(count); }
+            export async function setNotificationChannelAsync(id, cfg) { globalThis.__AN_NOTIFY__.channels.push({ id, cfg }); }
+          `),
+      };
+    }
+    if (name === '@/api' || name === '@/api/client' || name === '@/api/v1' || name === '@/api/v2' || name === '@/api/web') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const DEFAULT_API_HOST = 'https://www.v2ex.com';
+            export class V2exApiError extends Error {
+              constructor(message, status, code) {
+                super(message);
+                this.status = status;
+                this.code = code;
+              }
+            }
+            export const v2exKeys = { me: () => ['me'], balance: () => ['balance'], checkinStatus: () => ['checkin'] };
+            export function configureApiClient() {}
+            export function useMyBalance() { return { data: null }; }
+            export const members = {
+              async checkin() {
+                globalThis.__AN_API__.checkinCalls += 1;
+                if (globalThis.__AN_API__.checkinError) throw globalThis.__AN_API__.checkinError;
+                return globalThis.__AN_API__.checkinResult;
+              },
+            };
+            export const v1 = { topics: { async hot() { return []; } } };
+            export const v2 = {
+              notifications: {
+                async list() {
+                  globalThis.__AN_API__.v2NotificationsCalls += 1;
+                  return { items: globalThis.__AN_API__.v2Notifications };
+                },
+              },
+            };
+            export const web = {
+              members: {
+                async balance() { return globalThis.__AN_API__.webBalance; },
+              },
+            };
+          `),
+      };
+    }
+    if (name === '@/store/AuthProvider') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent('export function useAuth() { return { isHydrated: true, hasWebSession: false, webSession: null, accountKey: "guest" }; }'),
+      };
+    }
+    if (name === '@/store/ModerationProvider') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent('export async function loadModerationSnapshot() { return globalThis.__AN_MOD__; }'),
+      };
+    }
+    if (name === '@/store/storage') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const STORAGE_KEYS = {
+              TOKEN: 'v2ex_personal_access_token',
+              SAVED_TOKEN_ACCOUNTS: 'v2ex_saved_token_accounts',
+              WEB_SESSION: 'v2ex_web_session',
+              BG_NOTIFICATIONS_ENABLED: 'v2ex_bg_notifications_enabled',
+              NOTIFY_CHECKIN_ENABLED: 'v2ex_notify_checkin_enabled',
+              NOTIFY_REPLY_ENABLED: 'v2ex_notify_reply_enabled',
+              NOTIFY_COLLECT_ENABLED: 'v2ex_notify_collect_enabled',
+              NOTIFY_HOT_TOPICS_ENABLED: 'v2ex_notify_hot_topics_enabled',
+              NOTIFY_QUIET_HOURS_ENABLED: 'v2ex_notify_quiet_hours_enabled',
+              NOTIFY_QUIET_HOURS_START_MINUTES: 'v2ex_notify_quiet_hours_start_minutes',
+              NOTIFY_QUIET_HOURS_END_MINUTES: 'v2ex_notify_quiet_hours_end_minutes',
+              AUTO_CHECKIN_ENABLED: 'v2ex_auto_checkin_enabled',
+              AUTO_CHECKIN_LAST_UTC_DATE: 'v2ex_auto_checkin_last_utc_date',
+              LAST_NOTIFIED_ID: 'v2ex_last_notified_id',
+              LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
+              HOT_TOPICS_SEEN_IDS: 'v2ex_hot_topics_seen_ids_v1',
+              HOT_TOPICS_LAST_NOTIFIED_AT: 'v2ex_hot_topics_last_notified_at',
+            };
+            export async function getPrefItem(k) { return globalThis.__AN_PREF__.get(k) ?? null; }
+            export async function setPrefItem(k, v) { globalThis.__AN_PREF__.set(k, v); }
+            export async function deletePrefItem(k) { globalThis.__AN_PREF__.delete(k); }
+            export async function getSecureItem(k) { return globalThis.__AN_SECURE__.get(k) ?? null; }
+            export async function getScopedPrefItem(base, acct) {
+              return globalThis.__AN_PREF__.get(base + '::' + acct) ?? null;
+            }
+            export async function setScopedPrefItem(base, acct, v) {
+              globalThis.__AN_PREF__.set(base + '::' + acct, v);
+            }
+          `),
+      };
+    }
+    if (name === '@/theme/ThemeProvider') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent("export function useAppTheme() { return { colors: { success: '#0a0' } }; }"),
+      };
+    }
+    if (name === '@/utils/toast') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent('export function toastError() {} export function toastInfo() {} export function toastSuccess() {}'),
+      };
+    }
+    if (name === '@/utils/homeRefreshEvent') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent('export function emitHomeTabSelect() {}'),
+      };
+    }
+    if (name === '@/widgets/syncDailyCheckinWidget') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent('export function syncDailyCheckinWidget(p) { globalThis.__AN_DAILY_WIDGET__.push(p); }'),
+      };
+    }
+    if (name === '@/widgets/syncHotTopicsWidget') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,' + encodeURIComponent('export async function syncHotTopicsFromBackground() {}'),
+      };
+    }
+    if (name.startsWith('@/')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+      };
+    }
+    return next(name, context);
+  },
+});
+
+globalThis.__AN_PLATFORM__ = platformState;
+globalThis.__AN_APP_STATE__ = appState;
+globalThis.__AN_PREF__ = prefStore;
+globalThis.__AN_SECURE__ = secureStore;
+globalThis.__AN_MOD__ = moderated;
+globalThis.__AN_API__ = apiState;
+globalThis.__AN_BG__ = bgTaskState;
+globalThis.__AN_NOTIFY__ = notifyState;
+globalThis.__AN_DAILY_WIDGET__ = dailyWidgetCalls;
+
+const {
+  V2EX_AUTO_CHECKIN_TASK,
+  getMsUntilNextUtcRolloverCheck,
+  isWidgetCheckinUrl,
+  markDailyCheckinCompleted,
+  resetAutoCheckinSessionState,
+  runBackgroundAutoCheckin,
+  setAutoCheckinEnabled,
+} = await import('../src/services/autoCheckin.ts');
+
+const {
+  getNotificationPreferences,
+  getQuietHoursSettings,
+  setQuietHoursSettings,
+  handleWebUnreadCount,
+  checkV2Notifications,
+  sendCheckinSuccessNotification,
+  getTokenUnreadCount,
+  clearTokenUnreadCount,
+  clearNotificationTrackingState,
+} = await import('../src/services/backgroundNotifications.ts');
+
+function utcDayStr(now = new Date()) {
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(now.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+beforeEach(async () => {
+  platformState.OS = 'ios';
+  appState.currentState = 'background';
+  prefStore.clear();
+  secureStore.clear();
+  moderated.blockedUsers.clear();
+  moderated.blockedMemberIds.clear();
+  moderated.hiddenTopicIds.clear();
+  apiState.checkinResult = { checkedIn: true, alreadyCheckedIn: false, amount: 18, streakDays: 4 };
+  apiState.checkinCalls = 0;
+  apiState.checkinError = null;
+  apiState.v2Notifications = [];
+  apiState.v2NotificationsCalls = 0;
+  bgTaskState.registeredTasks.clear();
+  bgTaskState.available = true;
+  notifyState.permissionStatus = 'granted';
+  notifyState.scheduled.length = 0;
+  notifyState.badgeCounts.length = 0;
+  notifyState.channels.length = 0;
+  dailyWidgetCalls.length = 0;
+  resetAutoCheckinSessionState();
+  clearTokenUnreadCount();
+  await setAutoCheckinEnabled(true);
+});
+
+after(() => {
+  hooks.deregister();
+});
+
+test('autoCheckin registers task and computes UTC rollover window, widget URL, and grace completion guard', () => {
+  assert.equal(bgTaskState.definedTasks.has(V2EX_AUTO_CHECKIN_TASK), true);
+
+  // Inside grace window (00:01:00 UTC) -> targets 00:02:05 UTC same day (65s)
+  assert.equal(getMsUntilNextUtcRolloverCheck(new Date('2026-12-17T00:01:00.000Z')), 65_000);
+  // After 00:02:05 UTC (00:02:05 UTC exact) -> targets 00:02:05 UTC next day (86400s)
+  assert.equal(getMsUntilNextUtcRolloverCheck(new Date('2026-12-17T00:02:05.000Z')), 86_400_000);
+
+  assert.equal(isWidgetCheckinUrl('v2pal://?checkin=1'), true);
+  assert.equal(isWidgetCheckinUrl('v2pal://?foo=bar&checkin=true'), true);
+  assert.equal(isWidgetCheckinUrl('v2pal://?checkin=0'), false);
+  assert.equal(isWidgetCheckinUrl('v2pal://'), false);
+  assert.equal(isWidgetCheckinUrl(null), false);
+
+  // Guest is ignored
+  markDailyCheckinCompleted('guest', { now: new Date('2026-12-17T05:00:00.000Z') });
+  assert.equal(prefStore.has('v2ex_auto_checkin_last_utc_date::guest'), false);
+
+  // Inside grace window + alreadyCheckedIn does NOT lock the new UTC day
+  markDailyCheckinCompleted('user:alice', {
+    alreadyCheckedIn: true,
+    now: new Date('2026-12-17T00:01:00.000Z'),
+  });
+  assert.equal(prefStore.has('v2ex_auto_checkin_last_utc_date::user:alice'), false);
+
+  // Normal completion persists UTC day
+  markDailyCheckinCompleted('user:alice', {
+    alreadyCheckedIn: false,
+    now: new Date('2026-12-17T05:00:00.000Z'),
+  });
+  assert.equal(prefStore.get('v2ex_auto_checkin_last_utc_date::user:alice'), '2026-12-17');
+});
+
+test('runBackgroundAutoCheckin handles disabled, logged_out, persisted UTC dedupe, checkin+notify, and in-flight lock', async () => {
+  // Disabled -> returns false and unregisters if present
+  bgTaskState.registeredTasks.add(V2EX_AUTO_CHECKIN_TASK);
+  await setAutoCheckinEnabled(false);
+  assert.equal(await runBackgroundAutoCheckin(), false);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_AUTO_CHECKIN_TASK), false);
+
+  // Re-enable, but guest/no web session -> marks widget logged_out
+  await setAutoCheckinEnabled(true);
+  assert.equal(await runBackgroundAutoCheckin(), false);
+  assert.equal(dailyWidgetCalls[dailyWidgetCalls.length - 1]?.status, 'logged_out');
+
+  // Logged-in web session, already completed in persisted storage today -> 0 network calls
+  secureStore.set('v2ex_web_session', JSON.stringify({ username: 'Alice', avatar: 'https://a.png' }));
+  prefStore.set('v2ex_auto_checkin_last_utc_date::user:alice', utcDayStr());
+  assert.equal(await runBackgroundAutoCheckin(), false);
+  assert.equal(apiState.checkinCalls, 0);
+
+  // Clear persisted completion & in-memory state, enable checkin notification -> checks in once even if called concurrently
+  resetAutoCheckinSessionState('user:alice');
+  prefStore.delete('v2ex_auto_checkin_last_utc_date::user:alice');
+  prefStore.set('v2ex_notify_checkin_enabled', '1');
+  prefStore.set('v2ex_notify_quiet_hours_enabled', '0');
+
+  const p1 = runBackgroundAutoCheckin();
+  const p2 = runBackgroundAutoCheckin();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1, true);
+  assert.equal(r2, true);
+  assert.equal(apiState.checkinCalls, 1);
+  assert.equal(dailyWidgetCalls[dailyWidgetCalls.length - 1]?.status, 'checked_in');
+  assert.equal(notifyState.scheduled.length, 1);
+  assert.equal(notifyState.scheduled[0].content.title, '每日签到成功');
+  assert.match(notifyState.scheduled[0].content.body, /18 铜币/);
+
+  // Subsequent run same UTC day -> skips via in-memory completedUtcDayByAccount
+  assert.equal(await runBackgroundAutoCheckin(), false);
+  assert.equal(apiState.checkinCalls, 1);
+});
+
+test('notification preferences and quiet hours support legacy fallback and normalization', async () => {
+  // Legacy enabled without granular keys -> enables checkin, reply, collect but not hotTopics
+  prefStore.set('v2ex_bg_notifications_enabled', '1');
+  assert.deepEqual(await getNotificationPreferences(), {
+    checkin: true,
+    reply: true,
+    collect: true,
+    hotTopics: false,
+  });
+
+  // Granular keys override legacy flag
+  prefStore.set('v2ex_notify_checkin_enabled', '0');
+  prefStore.set('v2ex_notify_reply_enabled', '1');
+  prefStore.set('v2ex_notify_collect_enabled', '0');
+  prefStore.set('v2ex_notify_hot_topics_enabled', '1');
+  assert.deepEqual(await getNotificationPreferences(), {
+    checkin: false,
+    reply: true,
+    collect: false,
+    hotTopics: true,
+  });
+
+  // Quiet hours legacy fallback + normalization wrap-around
+  prefStore.set('v2ex_notify_hot_topics_quiet_hours_enabled', '1');
+  prefStore.set('v2ex_notify_hot_topics_quiet_start_minutes', '1380');
+  prefStore.set('v2ex_notify_hot_topics_quiet_end_minutes', '420');
+  assert.deepEqual(await getQuietHoursSettings(), {
+    enabled: true,
+    startMinutes: 1380,
+    endMinutes: 420,
+  });
+
+  // Out-of-range values preserve previous valid settings; valid decimals truncate
+  const outOfRange = await setQuietHoursSettings({ startMinutes: 1500, endMinutes: -30 });
+  assert.deepEqual(outOfRange, { enabled: true, startMinutes: 1380, endMinutes: 420 });
+
+  const truncated = await setQuietHoursSettings({ startMinutes: 90.9, endMinutes: 500.2 });
+  assert.deepEqual(truncated, { enabled: true, startMinutes: 90, endMinutes: 500 });
+});
+
+test('handleWebUnreadCount and sendCheckinSuccessNotification respect baseline, suppression, quiet hours, and permission', async () => {
+  prefStore.set('v2ex_notify_reply_enabled', '1');
+  prefStore.set('v2ex_notify_quiet_hours_enabled', '0');
+
+  // First call sets baseline -> does not notify
+  assert.equal(await handleWebUnreadCount(3), false);
+  assert.equal(prefStore.get('v2ex_last_notified_unread_count'), '3');
+  assert.deepEqual(notifyState.badgeCounts, [3]);
+  assert.equal(notifyState.scheduled.length, 0);
+
+  // Decreased/same count -> does not notify
+  assert.equal(await handleWebUnreadCount(2), false);
+  assert.equal(notifyState.scheduled.length, 0);
+
+  // Suppressed -> updates baseline & badge, does not schedule
+  assert.equal(await handleWebUnreadCount(4, { suppressNotification: true }), false);
+  assert.equal(notifyState.scheduled.length, 0);
+
+  // Increase with permission granted -> schedules notification
+  assert.equal(await handleWebUnreadCount(6), true);
+  assert.equal(notifyState.scheduled.length, 1);
+  assert.match(notifyState.scheduled[0].content.body, /6 条未读提醒/);
+
+  // Quiet hours blocks sendCheckinSuccessNotification
+  prefStore.set('v2ex_notify_checkin_enabled', '1');
+  await setQuietHoursSettings({ enabled: true, startMinutes: 0, endMinutes: 1439 });
+  assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), false);
+
+  await setQuietHoursSettings({ enabled: false });
+  notifyState.permissionStatus = 'denied';
+  assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), false);
+
+  notifyState.permissionStatus = 'granted';
+  assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), true);
+  assert.equal(notifyState.scheduled.length, 2);
+});
+
+test('checkV2Notifications seeds baseline, filters moderation, tracks token unread, and formats routes', async () => {
+  secureStore.set('v2ex_personal_access_token', 'tok_123');
+  prefStore.set('v2ex_notify_reply_enabled', '1');
+  prefStore.set('v2ex_notify_collect_enabled', '1');
+  prefStore.set('v2ex_notify_quiet_hours_enabled', '0');
+
+  apiState.v2Notifications = [
+    { id: 100, kind: 'reply', actorUsername: 'alice', topicId: 10, topicTitle: 'T1', payload: 'hi' },
+  ];
+
+  // First call records baseline ID 100 without pushing
+  assert.deepEqual(await checkV2Notifications({ trackTokenUnread: true }), {
+    hasNewItems: false,
+    notified: false,
+  });
+  assert.equal(prefStore.get('v2ex_last_notified_id'), '100');
+  assert.equal(getTokenUnreadCount(), 0);
+
+  // Second call: one moderated item (ignored) + two visible items (one reply, one collect)
+  moderated.blockedUsers.add('troll');
+  apiState.v2Notifications = [
+    { id: 103, kind: 'collect', actorUsername: 'bob', topicId: 20, topicTitle: 'Collected' },
+    { id: 102, kind: 'reply', actorUsername: 'carol', topicId: 21, payload: 'nice post' },
+    { id: 101, kind: 'reply', actorUsername: 'troll', topicId: 22, payload: 'spam' },
+    { id: 100, kind: 'reply', actorUsername: 'alice', topicId: 10, payload: 'old' },
+  ];
+
+  const multiRes = await checkV2Notifications({ trackTokenUnread: true });
+  assert.deepEqual(multiRes, { hasNewItems: true, notified: true });
+  assert.equal(getTokenUnreadCount(), 2);
+  assert.equal(notifyState.scheduled.length, 1);
+  assert.equal(notifyState.scheduled[0].content.data.route, '/notifications');
+  assert.equal(notifyState.scheduled[0].content.badge, 2);
+
+  // Third call during quiet hours: single reply tracks unread + syncs badge without scheduling banner
+  await setQuietHoursSettings({ enabled: true, startMinutes: 0, endMinutes: 1439 });
+  apiState.v2Notifications = [
+    { id: 104, kind: 'mention', actorUsername: 'dave', topicId: 55, payload: '@you check this' },
+  ];
+  const quietRes = await checkV2Notifications({ trackTokenUnread: true });
+  assert.deepEqual(quietRes, { hasNewItems: true, notified: false });
+  assert.equal(getTokenUnreadCount(), 3);
+  assert.equal(notifyState.badgeCounts[notifyState.badgeCounts.length - 1], 3);
+  assert.equal(notifyState.scheduled.length, 1);
+
+  await clearNotificationTrackingState();
+  assert.equal(getTokenUnreadCount(), 0);
+  assert.equal(prefStore.has('v2ex_last_notified_id'), false);
+});

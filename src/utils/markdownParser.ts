@@ -245,7 +245,10 @@ export function parseStandardMarkdown(input: string): MarkdownRange[] {
   while ((match = boldRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (isSpanExcluded(start, end)) continue;
+    if (isSpanExcluded(start, end)) {
+      boldRegex.lastIndex = start + 1;
+      continue;
+    }
     const inner = match[1] ?? '';
     pushRange('syntax', start, 2);
     pushRange('bold', start + 2, inner.length);
@@ -256,11 +259,12 @@ export function parseStandardMarkdown(input: string): MarkdownRange[] {
   while ((match = underlineBoldRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (isSpanExcluded(start, end)) continue;
     if (
+      isSpanExcluded(start, end) ||
       (start > 0 && isWordChar(input.charCodeAt(start - 1))) ||
       (end < textLen && isWordChar(input.charCodeAt(end)))
     ) {
+      underlineBoldRegex.lastIndex = start + 1;
       continue;
     }
     const inner = match[1] ?? '';
@@ -273,9 +277,14 @@ export function parseStandardMarkdown(input: string): MarkdownRange[] {
   while ((match = italicStarRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (start > 0 && input[start - 1] === '*') continue;
-    if (end < textLen && input[end] === '*') continue;
-    if (isSpanExcluded(start, end)) continue;
+    if (
+      (start > 0 && input[start - 1] === '*') ||
+      (end < textLen && input[end] === '*') ||
+      isSpanExcluded(start, end)
+    ) {
+      italicStarRegex.lastIndex = start + 1;
+      continue;
+    }
     const inner = match[1] ?? '';
     pushRange('syntax', start, 1);
     pushRange('italic', start + 1, inner.length);
@@ -286,10 +295,14 @@ export function parseStandardMarkdown(input: string): MarkdownRange[] {
   while ((match = italicUnderscoreRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (start > 0 && (input[start - 1] === '_' || isWordChar(input.charCodeAt(start - 1))))
+    if (
+      (start > 0 && (input[start - 1] === '_' || isWordChar(input.charCodeAt(start - 1)))) ||
+      (end < textLen && (input[end] === '_' || isWordChar(input.charCodeAt(end)))) ||
+      isSpanExcluded(start, end)
+    ) {
+      italicUnderscoreRegex.lastIndex = start + 1;
       continue;
-    if (end < textLen && (input[end] === '_' || isWordChar(input.charCodeAt(end)))) continue;
-    if (isSpanExcluded(start, end)) continue;
+    }
     const inner = match[1] ?? '';
     pushRange('syntax', start, 1);
     pushRange('italic', start + 1, inner.length);
@@ -300,7 +313,10 @@ export function parseStandardMarkdown(input: string): MarkdownRange[] {
   while ((match = strikeRegex.exec(input)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (isSpanExcluded(start, end)) continue;
+    if (isSpanExcluded(start, end)) {
+      strikeRegex.lastIndex = start + 1;
+      continue;
+    }
     const inner = match[1] ?? '';
     pushRange('syntax', start, 2);
     pushRange('strikethrough', start + 2, inner.length);

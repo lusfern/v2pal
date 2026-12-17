@@ -569,3 +569,30 @@ test('nodes.toggleFavorite, members.toggleFollow, notifications.remove, and topi
     unsub();
   }
 });
+
+test('topicPageCache evicts least-recently-used entries beyond MAX_TOPIC_PAGE_CACHE_SIZE (4)', async () => {
+  for (const id of [101, 102, 103, 104, 105]) {
+    responders.push(
+      new Response(makeTopicHtml({ topicId: id, once: `70${id}` }), { status: 200 }),
+    );
+    await web.topics.actionState(id);
+  }
+  assert.equal(requests.length, 5);
+
+  // Topics 102..105 remain cached -> 0 network requests
+  requests.length = 0;
+  for (const id of [102, 103, 104, 105]) {
+    const state = await web.topics.actionState(id);
+    assert.equal(state.once, `70${id}`);
+  }
+  assert.equal(requests.length, 0);
+
+  // Topic 101 was evicted as oldest -> triggers fresh request
+  responders.push(
+    new Response(makeTopicHtml({ topicId: 101, once: '80101' }), { status: 200 }),
+  );
+  const evictedState = await web.topics.actionState(101);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, '/t/101');
+  assert.equal(evictedState.once, '80101');
+});
