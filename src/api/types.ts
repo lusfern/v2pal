@@ -260,6 +260,7 @@ export interface WeeklyHotTopic extends TopicSummary {
   rank: number;
   imageUrl?: string;
   imageStatus?: string;
+  thumbhash?: string;
   firstHotAt?: number;
   lastHotAt?: number;
 }

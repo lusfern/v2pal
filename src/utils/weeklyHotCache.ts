@@ -91,6 +91,9 @@ export function trimWeeklyHotTopicForCache(raw: unknown): WeeklyHotTopic | null 
 
   const imageStatus = optionalNonEmptyString(candidate.imageStatus);
   const imageUrl = sanitizeImageUrlForPlatform(candidate.imageUrl, imageStatus);
+  const rawThumbhash = optionalNonEmptyString(candidate.thumbhash);
+  const thumbhash =
+    imageUrl && rawThumbhash && rawThumbhash.length <= 256 ? rawThumbhash : undefined;
   const rank =
     typeof candidate.rank === 'number' && Number.isFinite(candidate.rank) && candidate.rank > 0
       ? Math.trunc(candidate.rank)
@@ -142,6 +145,7 @@ export function trimWeeklyHotTopicForCache(raw: unknown): WeeklyHotTopic | null 
     ...(node ? { node } : {}),
     ...(imageUrl ? { imageUrl } : {}),
     ...(imageStatus ? { imageStatus } : {}),
+    ...(thumbhash ? { thumbhash } : {}),
     ...(firstHotAt !== undefined ? { firstHotAt } : {}),
     ...(lastHotAt !== undefined ? { lastHotAt } : {}),
   };

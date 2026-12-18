@@ -1,5 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList } from '@legendapp/list/react-native';
+import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -56,6 +57,7 @@ const HEADER_BACKDROP_HIDE_OFFSET = 8;
 const HEADER_BACKDROP_FEATHER_TAIL = 36;
 const ANDROID_HEADER_HEIGHT = 52;
 const LIST_DRAW_DISTANCE = 450;
+const COVER_PREFETCH_AHEAD_COUNT = 8;
 
 const keyExtractor = (item: WeeklyHotTopic) => String(item.id);
 
@@ -121,6 +123,9 @@ export default function WeeklyHotRankingScreen() {
   const restScrollOffsetYRef = useRef<number | null>(null);
   const lastScrollYRef = useRef<number | null>(null);
   const scrollDeltaRef = useRef(0);
+  const prefetchedCoverUrlsRef = useRef<Set<string>>(new Set());
+  const lastPrefetchedEndRef = useRef(0);
+  const lastTopicsLengthRef = useRef(0);
 
   const syncHeaderBackdropVisibility = useCallback(() => {
     const shouldShow =
@@ -172,6 +177,76 @@ export default function WeeklyHotRankingScreen() {
     };
   }, [headerBackdropVisibility, headerVisibility, numColumns]);
 
+  const {
+    data,
+    isLoading,
+    isRefetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    hasNextPage,
+    error,
+    refetch,
+    fetchNextPage,
+  } = useWeeklyHotTopics(WEEKLY_HOT_DEFAULT_LIMIT);
+
+  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
+    onRefresh: refetch,
+    getItemIds: () => extractQueryDataIds(data),
+    progressViewOffset: isAndroidFloatingHeader ? ANDROID_HEADER_HEIGHT : undefined,
+  });
+
+  const topics = useMemo<WeeklyHotTopic[]>(() => {
+    const all = data?.pages.flatMap((page) => page.items) ?? [];
+    const seen = new Set<number>();
+    return all.filter((item) => {
+      if (seen.has(item.id)) return false;
+      if (isTopicHidden(item.id)) return false;
+      if (isUserBlocked(item.member?.username, item.member?.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [data, isTopicHidden, isUserBlocked]);
+
+  const prefetchCoversInRange = useCallback(
+    (startIndex: number, count: number) => {
+      if (!showTopicThumbnails || topics.length === 0 || count <= 0) return;
+      const start = Math.max(0, startIndex);
+      const slice = topics.slice(start, start + count);
+      const urls: string[] = [];
+      for (const item of slice) {
+        const uri = item.imageUrl?.trim();
+        if (!uri || prefetchedCoverUrlsRef.current.has(uri)) continue;
+        prefetchedCoverUrlsRef.current.add(uri);
+        urls.push(uri);
+      }
+      if (urls.length > 0) {
+        void Image.prefetch(urls, 'memory-disk').catch(() => {});
+      }
+    },
+    [showTopicThumbnails, topics],
+  );
+
+  useEffect(() => {
+    if (!showTopicThumbnails) return;
+    if (topics.length === 0) {
+      lastTopicsLengthRef.current = 0;
+      lastPrefetchedEndRef.current = 0;
+      return;
+    }
+    if (lastTopicsLengthRef.current === 0 || topics.length < lastTopicsLengthRef.current) {
+      lastPrefetchedEndRef.current = Math.min(topics.length, COVER_PREFETCH_AHEAD_COUNT);
+      prefetchCoversInRange(0, COVER_PREFETCH_AHEAD_COUNT);
+    } else if (topics.length > lastTopicsLengthRef.current) {
+      const prevLen = lastTopicsLengthRef.current;
+      lastPrefetchedEndRef.current = Math.max(
+        lastPrefetchedEndRef.current,
+        Math.min(topics.length, prevLen + COVER_PREFETCH_AHEAD_COUNT),
+      );
+      prefetchCoversInRange(prevLen, COVER_PREFETCH_AHEAD_COUNT);
+    }
+    lastTopicsLengthRef.current = topics.length;
+  }, [prefetchCoversInRange, showTopicThumbnails, topics.length]);
+
   const handleScrollBeginDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = event.nativeEvent.contentOffset.y;
@@ -193,6 +268,18 @@ export default function WeeklyHotRankingScreen() {
       const restY = restScrollOffsetYRef.current ?? expectedRestY;
       const topInset = Math.max(0, -restY);
       const scrolledY = y - restY;
+
+      if (showTopicThumbnails && topics.length > 0) {
+        const estimatedRowHeight = isGrid ? 248 : 256;
+        const visibleBottomRows = Math.ceil(
+          Math.max(0, scrolledY + layoutMeasurement.height) / estimatedRowHeight,
+        );
+        const estimatedEndIndex = Math.min(topics.length, visibleBottomRows * numColumns);
+        if (estimatedEndIndex + COVER_PREFETCH_AHEAD_COUNT > lastPrefetchedEndRef.current) {
+          lastPrefetchedEndRef.current = estimatedEndIndex + COVER_PREFETCH_AHEAD_COUNT;
+          prefetchCoversInRange(estimatedEndIndex, COVER_PREFETCH_AHEAD_COUNT);
+        }
+      }
 
       if (contentSize.height + topInset <= layoutMeasurement.height + 24) {
         isScrolledPastTopRef.current = false;
@@ -252,7 +339,18 @@ export default function WeeklyHotRankingScreen() {
         scrollDeltaRef.current = 0;
       }
     },
-    [insets.bottom, insets.top, setHeaderHidden, syncHeaderBackdropVisibility, useFrostedIosHeader],
+    [
+      insets.bottom,
+      insets.top,
+      isGrid,
+      numColumns,
+      prefetchCoversInRange,
+      setHeaderHidden,
+      showTopicThumbnails,
+      syncHeaderBackdropVisibility,
+      topics.length,
+      useFrostedIosHeader,
+    ],
   );
 
   const handleScrollToTop = useCallback(() => {
@@ -261,36 +359,6 @@ export default function WeeklyHotRankingScreen() {
     setHeaderHidden(false);
     syncHeaderBackdropVisibility();
   }, [setHeaderHidden, syncHeaderBackdropVisibility]);
-
-  const {
-    data,
-    isLoading,
-    isRefetching,
-    isFetchingNextPage,
-    isFetchNextPageError,
-    hasNextPage,
-    error,
-    refetch,
-    fetchNextPage,
-  } = useWeeklyHotTopics(WEEKLY_HOT_DEFAULT_LIMIT);
-
-  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
-    onRefresh: refetch,
-    getItemIds: () => extractQueryDataIds(data),
-    progressViewOffset: isAndroidFloatingHeader ? ANDROID_HEADER_HEIGHT : undefined,
-  });
-
-  const topics = useMemo<WeeklyHotTopic[]>(() => {
-    const all = data?.pages.flatMap((page) => page.items) ?? [];
-    const seen = new Set<number>();
-    return all.filter((item) => {
-      if (seen.has(item.id)) return false;
-      if (isTopicHidden(item.id)) return false;
-      if (isUserBlocked(item.member?.username, item.member?.id)) return false;
-      seen.add(item.id);
-      return true;
-    });
-  }, [data, isTopicHidden, isUserBlocked]);
 
   const handleOpenTopic = useOpenTopic();
 

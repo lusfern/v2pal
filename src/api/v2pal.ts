@@ -23,6 +23,7 @@ interface WeeklyHotTopicRaw {
   title: string;
   status?: string | null;
   image_url?: string | null;
+  thumbhash?: string | null;
   content?: string | null;
   url?: string | null;
   node?: {
@@ -66,6 +67,13 @@ function resolveImageUrl(rawUrl?: string | null, status?: string | null): string
   return protocolOk ? trimmed : undefined;
 }
 
+function resolveThumbhash(rawThumbhash?: string | null, imageUrl?: string): string | undefined {
+  if (!imageUrl) return undefined;
+  const trimmed = rawThumbhash?.trim();
+  if (!trimmed || trimmed.length > 256) return undefined;
+  return trimmed;
+}
+
 function mapWeeklyErrorMessage(errorCode?: string): string | undefined {
   if (errorCode === 'invalid_page') return '分页参数无效';
   if (errorCode === 'invalid_limit') return '每页条数参数无效';
@@ -95,6 +103,9 @@ function normalizeWeeklyHotTopic(
       : fallbackRank;
   const created = parseIsoTimestampSeconds(raw.topic_created_at) ?? 0;
 
+  const imageUrl = resolveImageUrl(raw.image_url, raw.status);
+  const thumbhash = resolveThumbhash(raw.thumbhash, imageUrl);
+
   return {
     id: raw.id,
     rank,
@@ -115,8 +126,9 @@ function normalizeWeeklyHotTopic(
           title: raw.node.title || raw.node.name,
         }
       : undefined,
-    imageUrl: resolveImageUrl(raw.image_url, raw.status),
+    imageUrl,
     imageStatus: raw.status ?? undefined,
+    ...(thumbhash ? { thumbhash } : {}),
     firstHotAt: parseIsoTimestampSeconds(raw.first_hot_at),
     lastHotAt: parseIsoTimestampSeconds(raw.last_hot_at),
   };

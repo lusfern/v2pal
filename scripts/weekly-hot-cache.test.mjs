@@ -287,33 +287,53 @@ test('serializeWeeklyHotCache and parseWeeklyHotCache validate schema, age, page
     [1, 2, 3],
   );
 
-  // Trims long preview content, dedupes ids, and enforces iOS HTTPS-only image policy
+  // Trims long preview content, dedupes ids, and enforces iOS HTTPS-only image + thumbhash policy
   const messyPage = makePage(1, 20, {
     items: [
       makeTopic(1, {
         content: '  hello\n\n  world   ' + 'x'.repeat(400),
         imageUrl: 'https://cdn.example/ok.png',
+        thumbhash: '  1SgKE4IGpVlkl2iICWKcAsY=  ',
       }),
       makeTopic(1, { title: 'Duplicate id should be ignored' }),
-      makeTopic(2, { imageUrl: 'http://cdn.example/insecure.png', imageStatus: 'ready' }),
-      makeTopic(3, { imageUrl: 'https://cdn.example/pending.png', imageStatus: 'pending' }),
+      makeTopic(2, {
+        imageUrl: 'http://cdn.example/insecure.png',
+        imageStatus: 'ready',
+        thumbhash: '1SgKE4IGpVlkl2iICWKcAsY=',
+      }),
+      makeTopic(3, {
+        imageUrl: 'https://cdn.example/pending.png',
+        imageStatus: 'pending',
+        thumbhash: '1SgKE4IGpVlkl2iICWKcAsY=',
+      }),
+      makeTopic(4, {
+        imageUrl: 'https://cdn.example/no-hash.png',
+        imageStatus: 'ready',
+      }),
       { id: 0, title: 'Invalid id' },
     ],
   });
   const messyRaw = cache.serializeWeeklyHotCache(20, [messyPage], now);
   const iosParsed = cache.parseWeeklyHotCache(messyRaw, now);
-  assert.equal(iosParsed?.pages[0].items.length, 3);
+  assert.equal(iosParsed?.pages[0].items.length, 4);
   assert.equal(iosParsed?.pages[0].items[0].content?.length, cache.WEEKLY_HOT_MAX_PREVIEW_CHARS);
   assert.equal(iosParsed?.pages[0].items[0].imageUrl, 'https://cdn.example/ok.png');
+  assert.equal(iosParsed?.pages[0].items[0].thumbhash, '1SgKE4IGpVlkl2iICWKcAsY=');
   assert.equal(iosParsed?.pages[0].items[1].imageUrl, undefined);
+  assert.equal(iosParsed?.pages[0].items[1].thumbhash, undefined);
   assert.equal(iosParsed?.pages[0].items[2].imageUrl, undefined);
+  assert.equal(iosParsed?.pages[0].items[2].thumbhash, undefined);
+  assert.equal(iosParsed?.pages[0].items[3].imageUrl, 'https://cdn.example/no-hash.png');
+  assert.equal(iosParsed?.pages[0].items[3].thumbhash, undefined);
 
-  // Android permits http:// when status is ready
+  // Android permits http:// and preserves thumbhash when status is ready
   platformState.OS = 'android';
   const androidRaw = cache.serializeWeeklyHotCache(20, [messyPage], now);
   const androidParsed = cache.parseWeeklyHotCache(androidRaw, now);
   assert.equal(androidParsed?.pages[0].items[1].imageUrl, 'http://cdn.example/insecure.png');
+  assert.equal(androidParsed?.pages[0].items[1].thumbhash, '1SgKE4IGpVlkl2iICWKcAsY=');
   assert.equal(androidParsed?.pages[0].items[2].imageUrl, undefined);
+  assert.equal(androidParsed?.pages[0].items[2].thumbhash, undefined);
 
   const rawHttpJson = JSON.stringify({
     version: 1,

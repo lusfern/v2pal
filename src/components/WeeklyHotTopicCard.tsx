@@ -1,7 +1,17 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
 import type { WeeklyHotTopic } from '@/api';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -9,9 +19,51 @@ import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatRelativeTime } from '@/utils/format';
 
-const IMAGE_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+const AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+const COVER_IMAGE_TRANSITION = {
+  duration: 280,
+  effect: 'cross-dissolve',
+  skipOnCacheHit: 'all',
+} as const;
 const MEDIA_HEIGHT_SINGLE = 144;
 const MEDIA_HEIGHT_GRID = 132;
+
+function CoverLoadingPulse({ color }: { color: string }) {
+  const reducedMotion = useReducedMotion();
+  const opacity = useSharedValue(0.38);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      cancelAnimation(opacity);
+      opacity.set(0.45);
+      return;
+    }
+    opacity.set(
+      withRepeat(
+        withSequence(
+          withTiming(0.72, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+          withTiming(0.38, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+        ),
+        -1,
+        false,
+      ),
+    );
+    return () => {
+      cancelAnimation(opacity);
+    };
+  }, [opacity, reducedMotion]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: color }, animatedStyle]}
+    />
+  );
+}
 
 interface WeeklyHotTopicCardProps {
   topic: WeeklyHotTopic;
@@ -32,6 +84,7 @@ export function WeeklyHotTopicCard({
 }: WeeklyHotTopicCardProps) {
   const { colors, typography, showTopicPreview } = useAppTheme();
   const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
+  const [loadedImageUri, setLoadedImageUri] = useState<string | null>(null);
 
   const previewText =
     showTopicPreview && topic.content
@@ -98,7 +151,7 @@ export function WeeklyHotTopicCard({
           cachePolicy="memory-disk"
           style={[styles.avatar, { backgroundColor: colors.surface2 }]}
           contentFit="cover"
-          transition={IMAGE_TRANSITION}
+          transition={AVATAR_TRANSITION}
         />
       ) : null}
 
@@ -175,13 +228,19 @@ export function WeeklyHotTopicCard({
             },
           ]}
         >
+          {!topic.thumbhash && loadedImageUri !== topic.imageUrl ? (
+            <CoverLoadingPulse color={colors.divider} />
+          ) : null}
           <Image
             source={{ uri: topic.imageUrl }}
+            placeholder={topic.thumbhash ? { thumbhash: topic.thumbhash } : undefined}
+            placeholderContentFit="cover"
             recyclingKey={topic.imageUrl}
             cachePolicy="memory-disk"
             style={StyleSheet.absoluteFill}
             contentFit="cover"
-            transition={IMAGE_TRANSITION}
+            transition={COVER_IMAGE_TRANSITION}
+            onLoad={() => setLoadedImageUri(topic.imageUrl ?? null)}
             onError={() => setFailedImageUri(topic.imageUrl ?? null)}
           />
         </View>

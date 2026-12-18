@@ -7,7 +7,7 @@ import { foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
+import { Image, type ImageLoadEventData } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,6 +23,8 @@ import {
 } from 'react-native';
 import { useHeaderScrollY } from 'react-native-collapsible-tab';
 import Animated, {
+  cancelAnimation,
+  Easing,
   Extrapolation,
   interpolate,
   runOnJS,
@@ -30,7 +32,9 @@ import Animated, {
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { ScrollViewMarker } from 'react-native-screens/experimental';
@@ -71,7 +75,7 @@ const AUTO_SCROLL_TICK_MS = 500;
 const SKELETON_ITEMS = [0, 1];
 /** 前台有限指数退避：针对未生成封面图（404/失败）的热议卡片自动重试间隔 */
 const IMAGE_RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
-const POSTER_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+const POSTER_FADE_DURATION_MS = 260;
 /** 页面重新聚焦 / App 回前台触发失败图片重试的最小冷却时间 */
 const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
 /** 右侧渐进模糊在 Safe Area 左侧提前过渡的宽度，避免出现生硬边界 */
@@ -134,6 +138,7 @@ interface HotTopicCardProps {
   retrySignal: number;
   isRetryActive: boolean;
   shouldLoadImage: boolean;
+  isActive: boolean;
   onPress: (topic: TopicSummary) => void;
 }
 
@@ -148,9 +153,12 @@ function HotTopicCard({
   retrySignal,
   isRetryActive,
   shouldLoadImage,
+  isActive,
   onPress,
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
+  const reducedMotion = useReducedMotion();
+  const imageReveal = useSharedValue(0);
   const [prevInputs, setPrevInputs] = useState({ bgUri, retrySignal });
   const [imageState, setImageState] = useState<CardImageState>({
     uri: bgUri,
@@ -186,6 +194,14 @@ function HotTopicCard({
       ? imageState
       : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 };
   const imageStatus = effectiveImageState.status;
+
+  useEffect(() => {
+    cancelAnimation(imageReveal);
+    imageReveal.set(0);
+    return () => {
+      cancelAnimation(imageReveal);
+    };
+  }, [bgUri, imageReveal]);
 
   useEffect(() => {
     if (!shouldLoadImage || !bgUri || !isRetryActive || effectiveImageState.status !== 'error') {
@@ -246,6 +262,45 @@ function HotTopicCard({
     };
   });
 
+  const handleImageLoad = useCallback(
+    (event: ImageLoadEventData) => {
+      setImageState((prev) => ({
+        uri: bgUri,
+        status: 'loaded',
+        attempt: prev.uri === bgUri ? prev.attempt : 0,
+        backoffCount: 0,
+      }));
+      const fromCache = event.cacheType === 'memory' || event.cacheType === 'disk';
+      if (fromCache || reducedMotion) {
+        cancelAnimation(imageReveal);
+        imageReveal.set(1);
+      } else {
+        imageReveal.set(
+          withTiming(1, {
+            duration: POSTER_FADE_DURATION_MS,
+            easing: Easing.out(Easing.cubic),
+          }),
+        );
+      }
+    },
+    [bgUri, imageReveal, reducedMotion],
+  );
+
+  const handleImageError = useCallback(() => {
+    cancelAnimation(imageReveal);
+    imageReveal.set(0);
+    setImageState((prev) => ({
+      uri: bgUri,
+      status: 'error',
+      attempt: prev.uri === bgUri ? prev.attempt : 0,
+      backoffCount: prev.uri === bgUri ? prev.backoffCount : 0,
+    }));
+  }, [bgUri, imageReveal]);
+
+  const imageOverlayAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: imageReveal.value,
+  }));
+
   const isTopThree = rank <= 3;
   const shouldRenderImage = shouldLoadImage && Boolean(imageSource) && imageStatus !== 'error';
   const showImageBg = shouldLoadImage && Boolean(imageSource) && imageStatus === 'loaded';
@@ -269,128 +324,115 @@ function HotTopicCard({
           pressed && styles.cardPressed,
         ]}
       >
-        {shouldRenderImage && imageSource ? (
-          <Image
-            key={`${bgUri}#${effectiveImageState.attempt}`}
-            source={imageSource}
-            cachePolicy="memory-disk"
-            style={[StyleSheet.absoluteFill, !showImageBg && styles.hiddenImage]}
-            contentFit="cover"
-            transition={POSTER_TRANSITION}
-            onLoad={() =>
-              setImageState((prev) => ({
-                uri: bgUri,
-                status: 'loaded',
-                attempt: prev.uri === bgUri ? prev.attempt : 0,
-                backoffCount: 0,
-              }))
-            }
-            onError={() =>
-              setImageState((prev) => ({
-                uri: bgUri,
-                status: 'error',
-                attempt: prev.uri === bgUri ? prev.attempt : 0,
-                backoffCount: prev.uri === bgUri ? prev.backoffCount : 0,
-              }))
-            }
-          />
-        ) : null}
-        {showImageBg ? <View style={[StyleSheet.absoluteFill, styles.bgScrimGradient]} /> : null}
-
-        {showImageBg ? (
-          <>
-            <View style={styles.overlayTopRow}>
-              <View style={styles.overlayPill}>
-                <Text
-                  style={[styles.overlayRankText, isTopThree && styles.overlayTopRankText]}
-                  allowFontScaling={false}
-                >
-                  #{rank}
-                </Text>
-                <Text style={styles.overlayDotText} allowFontScaling={false}>
-                  ·
-                </Text>
-                <Text style={styles.overlayPillText} numberOfLines={1} allowFontScaling={false}>
-                  {nodeLabel}
-                </Text>
-              </View>
-
-              <View style={styles.overlayRepliesPill}>
-                <Ionicons name="chatbubble-outline" size={11} color="#FFFFFF" />
-                <Text style={styles.overlayRepliesText} allowFontScaling={false}>
-                  {formatCount(topic.replies)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.spacer} />
-
-            <Text style={styles.cardTitleOnImage} numberOfLines={2}>
-              {topic.title}
+        <View style={styles.cardTop}>
+          <View
+            style={[
+              styles.rankBadge,
+              {
+                backgroundColor: isTopThree ? `${colors.brand}1A` : colors.surface2,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.rankText,
+                {
+                  color: isTopThree ? colors.brand : colors.textSecondary,
+                },
+              ]}
+              allowFontScaling={false}
+            >
+              #{rank}
             </Text>
-          </>
-        ) : (
-          <>
-            <View style={styles.cardTop}>
-              <View
-                style={[
-                  styles.rankBadge,
-                  {
-                    backgroundColor: isTopThree ? `${colors.brand}1A` : colors.surface2,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.rankText,
-                    {
-                      color: isTopThree ? colors.brand : colors.textSecondary,
-                    },
-                  ]}
-                  allowFontScaling={false}
-                >
-                  #{rank}
-                </Text>
-              </View>
+          </View>
 
-              <View style={[styles.nodeBadge, { backgroundColor: colors.surface2 }]}>
-                <Text
-                  style={[styles.nodeBadgeText, { color: colors.textSecondary }]}
-                  numberOfLines={1}
-                  allowFontScaling={false}
-                >
-                  {nodeLabel}
-                </Text>
+          <View style={[styles.nodeBadge, { backgroundColor: colors.surface2 }]}>
+            <Text
+              style={[styles.nodeBadgeText, { color: colors.textSecondary }]}
+              numberOfLines={1}
+              allowFontScaling={false}
+            >
+              {nodeLabel}
+            </Text>
+          </View>
+
+          <View style={styles.spacer} />
+
+          <View style={styles.repliesWrap}>
+            <Ionicons name="chatbubble-outline" size={12} color={colors.iconInactive} />
+            <Text
+              style={[styles.metaText, { color: colors.textSecondary }]}
+              allowFontScaling={false}
+            >
+              {formatCount(topic.replies)}
+            </Text>
+          </View>
+        </View>
+
+        <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+          {topic.title}
+        </Text>
+
+        <View style={styles.cardFooter}>
+          <Text
+            style={[styles.metaText, { color: colors.textTertiary }]}
+            numberOfLines={1}
+            allowFontScaling={false}
+          >
+            {topic.member?.username ? `@${topic.member.username}` : nodeLabel}
+          </Text>
+        </View>
+
+        {shouldRenderImage && imageSource ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, imageOverlayAnimatedStyle]}
+          >
+            <Image
+              key={`${bgUri}#${effectiveImageState.attempt}`}
+              source={imageSource}
+              cachePolicy="memory-disk"
+              priority={isActive ? 'high' : 'normal'}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              transition={0}
+              onLoad={handleImageLoad}
+              onError={handleImageError}
+            />
+            <View style={[StyleSheet.absoluteFill, styles.bgScrimGradient]} />
+            <View style={[StyleSheet.absoluteFill, styles.imageOverlayContent]}>
+              <View style={styles.overlayTopRow}>
+                <View style={styles.overlayPill}>
+                  <Text
+                    style={[styles.overlayRankText, isTopThree && styles.overlayTopRankText]}
+                    allowFontScaling={false}
+                  >
+                    #{rank}
+                  </Text>
+                  <Text style={styles.overlayDotText} allowFontScaling={false}>
+                    ·
+                  </Text>
+                  <Text style={styles.overlayPillText} numberOfLines={1} allowFontScaling={false}>
+                    {nodeLabel}
+                  </Text>
+                </View>
+
+                <View style={styles.overlayRepliesPill}>
+                  <Ionicons name="chatbubble-outline" size={11} color="#FFFFFF" />
+                  <Text style={styles.overlayRepliesText} allowFontScaling={false}>
+                    {formatCount(topic.replies)}
+                  </Text>
+                </View>
               </View>
 
               <View style={styles.spacer} />
 
-              <View style={styles.repliesWrap}>
-                <Ionicons name="chatbubble-outline" size={12} color={colors.iconInactive} />
-                <Text
-                  style={[styles.metaText, { color: colors.textSecondary }]}
-                  allowFontScaling={false}
-                >
-                  {formatCount(topic.replies)}
-                </Text>
-              </View>
-            </View>
-
-            <Text style={[styles.cardTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-              {topic.title}
-            </Text>
-
-            <View style={styles.cardFooter}>
-              <Text
-                style={[styles.metaText, { color: colors.textTertiary }]}
-                numberOfLines={1}
-                allowFontScaling={false}
-              >
-                {topic.member?.username ? `@${topic.member.username}` : nodeLabel}
+              <Text style={styles.cardTitleOnImage} numberOfLines={2}>
+                {topic.title}
               </Text>
             </View>
-          </>
-        )}
+          </Animated.View>
+        ) : null}
       </Pressable>
     </Animated.View>
   );
@@ -834,6 +876,7 @@ export function HotTopicsHeader({
                 retrySignal={retrySignal}
                 isRetryActive={isRetryActive && shouldLoadImage}
                 shouldLoadImage={shouldLoadImage}
+                isActive={index === carouselWindow.activeIndex}
                 onPress={handlePressTopic}
               />
             );
@@ -1000,8 +1043,9 @@ const styles = StyleSheet.create({
     backgroundImage:
       'linear-gradient(to bottom, rgba(0, 0, 0, 0.18) 0%, rgba(0, 0, 0, 0.02) 30%, rgba(0, 0, 0, 0.6) 70%, rgba(0, 0, 0, 0.9) 100%)',
   },
-  hiddenImage: {
-    opacity: 0,
+  imageOverlayContent: {
+    padding: 12,
+    justifyContent: 'space-between',
   },
   overlayTopRow: {
     flexDirection: 'row',

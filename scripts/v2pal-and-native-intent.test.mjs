@@ -111,6 +111,7 @@ test('v2pal.hot.weekly sends no-store GET, normalizes items, and enforces platfo
             title: 'Valid HTTPS ready poster',
             status: 'ready',
             image_url: 'https://cdn.example/poster.png',
+            thumbhash: '  1SgKE4IGpVlkl2iICWKcAsY=  ',
             content: '  body text  ',
             author: 'alice',
             avatar: '//cdn.v2ex.com/avatar/a.png',
@@ -123,6 +124,7 @@ test('v2pal.hot.weekly sends no-store GET, normalizes items, and enforces platfo
             title: 'HTTP poster + pending image',
             status: 'ready',
             image_url: 'http://cdn.example/insecure.png',
+            thumbhash: '1SgKE4IGpVlkl2iICWKcAsY=',
             replies: null,
           },
           {
@@ -130,6 +132,7 @@ test('v2pal.hot.weekly sends no-store GET, normalizes items, and enforces platfo
             title: 'Non-ready poster status dropped',
             status: 'pending',
             image_url: 'https://cdn.example/not-ready.png',
+            thumbhash: '1SgKE4IGpVlkl2iICWKcAsY=',
           },
           {
             // Missing numeric id -> filtered out
@@ -163,20 +166,25 @@ test('v2pal.hot.weekly sends no-store GET, normalizes items, and enforces platfo
     node: { name: 'ios', title: 'iOS' },
     imageUrl: 'https://cdn.example/poster.png',
     imageStatus: 'ready',
+    thumbhash: '1SgKE4IGpVlkl2iICWKcAsY=',
     firstHotAt: undefined,
     lastHotAt: undefined,
   });
-  // iOS drops http:// poster images
+  // iOS drops http:// poster images and orphaned thumbhashes
   assert.equal(iosPage.items[1].imageUrl, undefined);
+  assert.equal(iosPage.items[1].thumbhash, undefined);
   assert.equal(iosPage.items[1].rank, 12);
   assert.equal(iosPage.items[1].replies, 0);
-  // Non-ready status drops imageUrl on both platforms
+  // Non-ready status drops imageUrl and thumbhash on both platforms
   assert.equal(iosPage.items[2].imageUrl, undefined);
+  assert.equal(iosPage.items[2].thumbhash, undefined);
 
-  // Android permits http:// poster images when status === 'ready'
+  // Android permits http:// poster images and thumbhash when status === 'ready'
   platformState.OS = 'android';
   const androidPage = await v2pal.hot.weekly(2, 10);
   assert.equal(androidPage.items[1].imageUrl, 'http://cdn.example/insecure.png');
+  assert.equal(androidPage.items[1].thumbhash, '1SgKE4IGpVlkl2iICWKcAsY=');
+  assert.equal(androidPage.items[2].thumbhash, undefined);
 });
 
 test('v2pal.hot.weekly maps HTTP, JSON parse, AbortError, and network failures to V2exApiError', async () => {
