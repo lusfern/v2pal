@@ -172,7 +172,7 @@ export default function NotificationSettingsScreen() {
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textTertiary }]}>
                     {autoCheckinEnabled
-                      ? '自动签到成功领取铜币后发送系统通知'
+                      ? '后台自动签到成功领取铜币后发送系统通知'
                       : '需先在设置中开启「自动签到」后生效'}
                   </Text>
                 </View>

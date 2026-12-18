@@ -649,6 +649,9 @@ test('handleWebUnreadCount and sendCheckinSuccessNotification respect baseline, 
   assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), false);
 
   notifyState.permissionStatus = 'granted';
+  appState.currentState = 'active';
+  assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), false);
+  appState.currentState = 'background';
   assert.equal(await sendCheckinSuccessNotification({ amount: 10, streakDays: 2 }), true);
   assert.equal(notifyState.scheduled.length, 2);
 });

@@ -375,9 +375,6 @@ export function useAutoCheckin(): void {
       }
 
       const targetAccount = state.accountKey;
-      if (!(await isWidgetInstalledAsync(DAILY_CHECKIN_WIDGET_NAME))) {
-        return;
-      }
       const utcDay = getUtcDateKey();
 
       if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
@@ -467,15 +464,14 @@ export function useAutoCheckin(): void {
 
         if (!result.alreadyCheckedIn && result.checkedIn && !flight.notified) {
           flight.notified = true;
-          const sentSystemNotification = await sendCheckinSuccessNotification(result).catch(
-            () => false,
-          );
-          if (!sentSystemNotification && AppState.currentState === 'active') {
+          if (AppState.currentState === 'active') {
             toastSuccess('自动签到成功', {
               message: buildCheckinSuccessMessage(result),
               iosIcon: 'checkmark.circle.fill',
               iosIconColor: current.successColor,
             });
+          } else {
+            void sendCheckinSuccessNotification(result).catch(() => false);
           }
         }
       } catch (err) {

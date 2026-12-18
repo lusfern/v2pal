@@ -334,13 +334,14 @@ export async function checkAndNotifyNewMessages(): Promise<boolean> {
 }
 
 /**
- * 每日签到成功后发送本地系统通知（受「签到成功通知」开关与系统通知权限控制）
+ * 每日签到成功后发送本地系统通知（仅在非前台时触发，且受「签到成功通知」开关与系统通知权限控制）
  */
 export async function sendCheckinSuccessNotification(result: {
   amount?: number;
   streakDays?: number;
 }): Promise<boolean> {
   if (Platform.OS === 'web') return false;
+  if (AppState.currentState === 'active') return false;
 
   const prefs = await getNotificationPreferences();
   if (!prefs.checkin) return false;
