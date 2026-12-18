@@ -14,6 +14,7 @@ import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-nati
 import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 
 import { auth } from '@/api';
+import { captureAuthCookieAfterLogin } from '@/api/authCookie';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SigninLegalFooter, signinSharedStyles } from '@/components/signin/SigninSharedUi';
 import {
@@ -162,10 +163,13 @@ export function WebViewSigninPane({ onBackToAccountForm }: WebViewSigninPaneProp
       }
 
       if (!isMountedRef.current) return;
+      const cookie = await captureAuthCookieAfterLogin();
+      if (!isMountedRef.current) return;
       await loginWithWebSession({
         username: resolvedUsername,
         avatar: resolvedAvatar,
         once: resolvedOnce,
+        cookie,
       });
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       if (isMountedRef.current) {

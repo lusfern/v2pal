@@ -211,6 +211,7 @@ const hooks = registerHooks({
             }
             export const v2exKeys = { me: () => ['me'], balance: () => ['balance'], checkinStatus: () => ['checkin'] };
             export function configureApiClient() {}
+            export async function ensureNativeAuthCookieSynced() { return { synced: false, restored: false, backfilled: false }; }
             export function useMyBalance() { return { data: null }; }
             export const members = {
               async checkin() {

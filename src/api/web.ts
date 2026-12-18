@@ -10,6 +10,7 @@ import {
   invalidateTopicPageCache,
   subscribeWebBalance,
   subscribeWebBlacklist,
+  verifyPassiveWebSession,
 } from '@/api/web/runtime';
 import { webSearch } from '@/api/web/search';
 import { webSettings } from '@/api/web/settings';
@@ -46,6 +47,7 @@ export {
   invalidateTopicPageCache,
   subscribeWebBalance,
   subscribeWebBlacklist,
+  verifyPassiveWebSession,
 };
 
 /**

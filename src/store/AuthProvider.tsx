@@ -9,6 +9,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 
 import {
   auth,
@@ -16,12 +17,14 @@ import {
   clearWebRuntimeCaches,
   configureApiClient,
   DEFAULT_API_HOST,
+  ensureNativeAuthCookieSynced,
   getApiToken,
   getWebSession,
   isWebSessionExpired,
   members,
   subscribeWebBalance,
   v2exKeys,
+  verifyPassiveWebSession,
   type ApiHost,
   type AuthMode,
   type BalanceInfo,
@@ -192,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
   const [webSession, setWebSession] = useState<WebSession | null>(null);
+  const webSessionRef = useRef<WebSession | null>(null);
   const [webSessionExpired, setWebSessionExpired] = useState(false);
   const [savedTokenAccounts, setSavedTokenAccounts] = useState<SavedTokenAccount[]>([]);
   const savedTokenAccountsRef = useRef<SavedTokenAccount[]>([]);
@@ -214,6 +218,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     configureApiClient({ token: null });
     void queryClient.invalidateQueries();
   }, [queryClient]);
+
+  const persistWebSessionCookie = useCallback(async (cookie: string) => {
+    const current = webSessionRef.current;
+    if (!current || loggingOutRef.current || current.cookie === cookie) {
+      return;
+    }
+
+    const updated: WebSession = {
+      ...current,
+      cookie,
+    };
+
+    const stillCurrent = () => {
+      const active = webSessionRef.current;
+      return (
+        !loggingOutRef.current &&
+        Boolean(active) &&
+        active?.username.toLowerCase() === current.username.toLowerCase() &&
+        active?.loggedInAt === current.loggedInAt
+      );
+    };
+
+    if (!stillCurrent()) return;
+    webSessionRef.current = updated;
+    setWebSession(updated);
+    configureApiClient({ webSession: updated });
+    await setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(updated));
+  }, []);
 
   const logoutToken = useCallback(
     async (choice: 'keep' | 'remove') => {
@@ -285,6 +317,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           clearHomeSnapshot(),
         ]);
         setToken(null);
+        webSessionRef.current = null;
         setWebSession(null);
         setWebSessionExpired(false);
         setRateLimitStore(null);
@@ -316,6 +349,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void queryClient.invalidateQueries({ queryKey: v2exKeys.checkinStatus() });
         void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
       },
+      onWebSessionCookieUpdated: (cookie) => {
+        void persistWebSessionCookie(cookie);
+      },
     });
 
     (async () => {
@@ -327,7 +363,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ]);
         if (!active) return;
 
-        const parsedWebSession = parseStoredWebSession(savedWebJson);
+        let parsedWebSession = parseStoredWebSession(savedWebJson);
+        if (parsedWebSession) {
+          let backfilledCookie: string | undefined;
+          await ensureNativeAuthCookieSynced(parsedWebSession, {
+            reason: 'cold_start',
+            onBackfillCookie: (cookie) => {
+              backfilledCookie = cookie;
+            },
+          });
+          if (!active) return;
+          if (backfilledCookie && backfilledCookie !== parsedWebSession.cookie) {
+            parsedWebSession = {
+              ...parsedWebSession,
+              cookie: backfilledCookie,
+            };
+            void setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(parsedWebSession));
+          }
+        }
 
         const parsedAccounts = parseSavedTokenAccounts(savedAccountsRaw);
 
@@ -341,6 +394,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setToken(savedToken);
         savedTokenAccountsRef.current = parsedAccounts;
         setSavedTokenAccounts(parsedAccounts);
+        webSessionRef.current = parsedWebSession;
         setWebSession(parsedWebSession);
         setHostState(DEFAULT_API_HOST);
 
@@ -373,7 +427,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [deactivateToken, queryClient, upsertSavedAccount]);
+  }, [deactivateToken, persistWebSessionCookie, queryClient, upsertSavedAccount]);
 
   const loginWithToken = useCallback(
     async (
@@ -487,6 +541,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       await setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(nextSession));
       configureApiClient({ webSession: nextSession });
+      webSessionRef.current = nextSession;
       setWebSession(nextSession);
       setWebSessionExpired(false);
 
@@ -543,6 +598,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           host: DEFAULT_API_HOST,
         });
         setToken(null);
+        webSessionRef.current = null;
         setWebSession(null);
         setWebSessionExpired(false);
         savedTokenAccountsRef.current = [];
@@ -572,6 +628,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const hasWeb = Boolean(webSession?.username);
   const authMode: AuthMode =
     hasToken && hasWeb ? 'hybrid' : hasToken ? 'token' : hasWeb ? 'web' : 'guest';
+
+  useEffect(() => {
+    if (!hasWeb || Platform.OS === 'web') return;
+
+    const FOREGROUND_SESSION_VERIFY_MIN_BG_MS = 10 * 60 * 1000;
+    let prevState = AppState.currentState;
+    let backgroundedAt: number | null = prevState === 'background' ? Date.now() : null;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const wasInactive = prevState === 'background' || prevState === 'inactive';
+      prevState = nextState;
+      if (nextState === 'background') {
+        backgroundedAt = Date.now();
+        return;
+      }
+      if (nextState === 'active' && wasInactive) {
+        const bgElapsedMs = backgroundedAt !== null ? Date.now() - backgroundedAt : 0;
+        backgroundedAt = null;
+        void ensureNativeAuthCookieSynced(getWebSession(), {
+          reason: 'foreground_resume',
+          onBackfillCookie: persistWebSessionCookie,
+        }).then(() => {
+          if (bgElapsedMs >= FOREGROUND_SESSION_VERIFY_MIN_BG_MS && !isWebSessionExpired()) {
+            return verifyPassiveWebSession({ reason: 'foreground_resume' });
+          }
+          return undefined;
+        });
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [hasWeb, persistWebSessionCookie]);
 
   useEffect(() => {
     if (!hasWeb) return;

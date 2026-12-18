@@ -20,6 +20,7 @@ import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
+import { SessionExpiredBanner } from '@/components/SessionExpiredBanner';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
 import { useHeaderlessScreenOptions } from '@/hooks/useHeaderlessScreenOptions';
@@ -69,7 +70,9 @@ export function HomeFeedContent({
   const usesDuoRail = !isSplitPrimary && isDuo && verticalBarEdge !== null;
   const extendHotTopicsRight = !isSplitPrimary && isDuo && insets.right > 0;
   const rightSafeInset = extendHotTopicsRight ? insets.right : 0;
-  const { isAuthenticated, token, savedTokenAccounts, webSession } = useAuth();
+  const { isAuthenticated, hasWebSession, webSessionExpired, token, savedTokenAccounts, webSession } =
+    useAuth();
+  const showExpiredDot = hasWebSession && webSessionExpired;
   const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
   const { data: member } = useCurrentMember({ deferOnColdStart: true });
   const navigation = useNavigation();
@@ -159,24 +162,40 @@ export function HomeFeedContent({
           hitSlop={8}
           onPress={handleOpenDrawer}
           accessibilityRole="button"
-          accessibilityLabel={isAuthenticated ? '打开用户菜单' : '登录和用户菜单'}
+          accessibilityLabel={
+            isAuthenticated
+              ? showExpiredDot
+                ? '打开用户菜单，网页登录已过期'
+                : '打开用户菜单'
+              : '登录和用户菜单'
+          }
           style={({ pressed }) => [styles.headerActionButton, pressed && { opacity: 0.7 }]}
         >
-          {isAuthenticated && memberAvatar ? (
-            <Image
-              source={{ uri: memberAvatar }}
-              style={[
-                styles.avatarImage,
-                { backgroundColor: colors.surface2, borderColor: colors.divider },
-              ]}
-              contentFit="cover"
-              transition={150}
-            />
-          ) : Platform.OS === 'ios' ? (
-            <SymbolView name="person.crop.circle" size={26} tintColor={colors.textPrimary} />
-          ) : (
-            <Ionicons name="person-circle-outline" size={28} color={colors.textPrimary} />
-          )}
+          <View style={styles.avatarWrap}>
+            {isAuthenticated && memberAvatar ? (
+              <Image
+                source={{ uri: memberAvatar }}
+                style={[
+                  styles.avatarImage,
+                  { backgroundColor: colors.surface2, borderColor: colors.divider },
+                ]}
+                contentFit="cover"
+                transition={150}
+              />
+            ) : Platform.OS === 'ios' ? (
+              <SymbolView name="person.crop.circle" size={26} tintColor={colors.textPrimary} />
+            ) : (
+              <Ionicons name="person-circle-outline" size={28} color={colors.textPrimary} />
+            )}
+            {showExpiredDot ? (
+              <View
+                style={[
+                  styles.avatarExpiredDot,
+                  { backgroundColor: colors.alert, borderColor: colors.card },
+                ]}
+              />
+            ) : null}
+          </View>
         </Pressable>
         {useCenteredHeaderTitle ? (
           <>
@@ -215,6 +234,7 @@ export function HomeFeedContent({
       </View>
     ),
     [
+      colors.alert,
       colors.card,
       colors.divider,
       colors.surface2,
@@ -225,6 +245,7 @@ export function HomeFeedContent({
       isSplitPrimary,
       memberAvatar,
       rightSafeInset,
+      showExpiredDot,
       typography.navTitle,
       useCenteredHeaderTitle,
     ],
@@ -234,6 +255,7 @@ export function HomeFeedContent({
     () => (
       <View style={{ backgroundColor: colors.card }}>
         <CollapsibleHomeTopBar>{homeHeaderRow}</CollapsibleHomeTopBar>
+        <SessionExpiredBanner rightSafeInset={rightSafeInset} compactBottom={showHotTopics} />
         {showHotTopics ? (
           <HotTopicsHeader
             onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
@@ -404,11 +426,25 @@ const styles = StyleSheet.create({
   homeHeaderSpacer: {
     flex: 1,
   },
+  avatarWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatarImage: {
     width: 28,
     height: 28,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  avatarExpiredDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    borderWidth: 1.5,
   },
   headerContainer: {
     shadowOpacity: 0,

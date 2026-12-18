@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["V2PalCookieStoreModule"]
+  },
+  "android": {
+    "modules": ["com.v2pal.cookiestore.V2PalCookieStoreModule"]
+  }
+}

@@ -69,7 +69,7 @@ export const webTopics = {
       if (requiresAuth) {
         assertWebLoggedIn(html);
       }
-      captureWebPageMeta(html);
+      captureWebPageMeta(html, { detectPassiveExpiry: !requiresAuth });
       const parsed = await parseWebTopicsAsync(html, 1);
       return {
         ...parsed,
@@ -93,7 +93,7 @@ export const webTopics = {
   async recent(page = 1, options?: { timeoutMs?: number }): Promise<PaginatedResult<TopicSummary>> {
     const task = (async () => {
       const html = await requestWeb(`/recent?p=${page}`, options);
-      captureWebPageMeta(html);
+      captureWebPageMeta(html, { detectPassiveExpiry: true });
       return parseWebTopicsAsync(html, page);
     })();
     return page === 1 && hasWebSession() ? trackSignedInMetaRequest(task) : task;
@@ -107,7 +107,7 @@ export const webTopics = {
   ): Promise<PaginatedResult<TopicSummary>> {
     const task = (async () => {
       const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`, options);
-      captureWebPageMeta(html);
+      captureWebPageMeta(html, { detectPassiveExpiry: true });
       return parseWebTopicsAsync(html, page, { name: nodeName });
     })();
     return page === 1 && hasWebSession() ? trackSignedInMetaRequest(task) : task;

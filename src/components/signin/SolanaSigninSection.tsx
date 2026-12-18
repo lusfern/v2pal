@@ -166,6 +166,7 @@ export function useSolanaSignin({
           username: result.session.username,
           avatar: result.session.avatar,
           once: result.session.once,
+          cookie: result.session.cookie,
         });
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         closeSignin();

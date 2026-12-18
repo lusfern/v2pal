@@ -1,4 +1,9 @@
-import { configureApiClient, DEFAULT_API_HOST, type WebSession } from '@/api';
+import {
+  configureApiClient,
+  DEFAULT_API_HOST,
+  ensureNativeAuthCookieSynced,
+  type WebSession,
+} from '@/api';
 import { parseStoredWebSession } from '@/store/sessionStorage';
 import { getSecureItem, STORAGE_KEYS } from '@/store/storage';
 
@@ -15,6 +20,10 @@ export async function hydrateBackgroundCredentials(): Promise<{
   ]);
 
   const webSession = parseStoredWebSession(savedWebJson);
+
+  if (webSession) {
+    await ensureNativeAuthCookieSynced(webSession, { reason: 'background_task' });
+  }
 
   configureApiClient({
     token: savedToken,
@@ -40,6 +49,10 @@ export async function hydrateBackgroundSession(): Promise<{
   ]);
 
   const webSession = parseStoredWebSession(savedWebJson);
+
+  if (webSession) {
+    await ensureNativeAuthCookieSynced(webSession, { reason: 'background_task' });
+  }
 
   let activeTokenUsername: string | undefined;
   if (savedToken && savedAccountsRaw) {

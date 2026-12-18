@@ -1,6 +1,11 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
+import {
+  extractA2CookieFromSetCookie,
+  extractA2CookiePair,
+  type ExtractedA2Cookie,
+} from '@/api/cookieParser';
 import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
 import {
   formatRateLimit,
@@ -30,6 +35,7 @@ function getNativeNetworkingModule(): NativeNetworkingModule | null {
 }
 
 export async function clearNativeCookies(): Promise<void> {
+  storedCookieOnlySessionRef = null;
   if (Platform.OS === 'web') return;
 
   const networking = getNativeNetworkingModule();
@@ -97,6 +103,7 @@ interface ClientRuntimeConfig {
   onUnauthorized?: () => void;
   onWebSessionExpired?: () => void;
   onWebSessionActive?: () => void;
+  onWebSessionCookieUpdated?: (cookie: string) => void;
 }
 
 const runtimeConfig: ClientRuntimeConfig = {
@@ -105,6 +112,26 @@ const runtimeConfig: ClientRuntimeConfig = {
   webSessionExpired: false,
   host: DEFAULT_API_HOST,
 };
+
+let storedCookieOnlySessionRef: WebSession | null = null;
+
+export function enableStoredCookieOnlyFallback(sessionRef: WebSession | null): void {
+  if (
+    sessionRef &&
+    sessionRef === runtimeConfig.webSession &&
+    Boolean(extractA2CookiePair(sessionRef.cookie))
+  ) {
+    storedCookieOnlySessionRef = sessionRef;
+  }
+}
+
+export function isStoredCookieOnlyFallbackActive(): boolean {
+  return (
+    storedCookieOnlySessionRef !== null &&
+    storedCookieOnlySessionRef === runtimeConfig.webSession &&
+    Boolean(extractA2CookiePair(runtimeConfig.webSession?.cookie))
+  );
+}
 
 let readGuard = new ReadGuard();
 // V1 / Web 的限流只暂停预测性预取，不改变用户主动请求的降级策略。
@@ -176,6 +203,7 @@ export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
       prevWeb?.loggedInAt === nextWeb?.loggedInAt;
     if (!isSameSession) {
       runtimeConfig.webSessionExpired = false;
+      storedCookieOnlySessionRef = null;
     }
   }
 }
@@ -503,6 +531,7 @@ export interface WebRequestOptions {
   isAjax?: boolean;
   includeOrigin?: boolean;
   skipStoredCookie?: boolean;
+  useStoredCookieOnly?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** 仅允许同属 v2ex.com 的 https origin（如登录页被 302 到 edge.v2ex.com 时保持同域提交） */
@@ -513,6 +542,7 @@ export interface WebRequestResult {
   html: string;
   finalOrigin: string;
   finalUrl: string;
+  capturedA2?: ExtractedA2Cookie;
 }
 
 function resolveTrustedV2exOrigin(candidate?: string): string {
@@ -547,6 +577,7 @@ interface NativeXhrResponse<T> {
   status: number;
   url: string;
   contentType: string;
+  setCookie?: string;
   data: T;
 }
 
@@ -561,6 +592,7 @@ function nativeXhrRequest<T extends string | Blob>(options: {
   headers: Record<string, string>;
   body?: string;
   responseType: 'text' | 'blob';
+  withCredentials?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<NativeXhrResponse<T>> {
@@ -595,7 +627,7 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     }
 
     xhr.open(options.method, options.url, true);
-    xhr.withCredentials = true;
+    xhr.withCredentials = options.withCredentials !== false;
     xhr.timeout = timeoutMs;
     if (options.responseType === 'blob') {
       xhr.responseType = 'blob';
@@ -612,6 +644,7 @@ function nativeXhrRequest<T extends string | Blob>(options: {
       settled = true;
       cleanup();
       const contentType = xhr.getResponseHeader('content-type') ?? '';
+      const setCookie = xhr.getResponseHeader('set-cookie') ?? undefined;
       if (xhr.status === 429) {
         publicPrefetchGuard.limit(
           new Headers({ 'Retry-After': xhr.getResponseHeader('Retry-After') ?? '' }),
@@ -623,6 +656,7 @@ function nativeXhrRequest<T extends string | Blob>(options: {
         status: xhr.status,
         url: finalUrl,
         contentType,
+        setCookie,
         data,
       });
     };
@@ -685,11 +719,21 @@ export async function requestWebWithMeta(
     headers['X-Requested-With'] = 'XMLHttpRequest';
   }
 
-  if (!options.skipStoredCookie) {
-    const storedCookie = runtimeConfig.webSession?.cookie;
-    if (storedCookie && /(?:^|;\s*)A2=/.test(storedCookie)) {
-      headers.Cookie = storedCookie;
+  const storedA2 = !options.skipStoredCookie ? extractA2CookiePair(runtimeConfig.webSession?.cookie) : null;
+  const useStoredCookieOnly =
+    Platform.OS !== 'web' &&
+    Boolean(storedA2) &&
+    (Boolean(options.useStoredCookieOnly) || isStoredCookieOnlyFallbackActive());
+
+  if (Platform.OS !== 'web') {
+    // React Native iOS `RCTNetworking.mm` 会在 `withCredentials = true` 时先把原生 Cookie 写入 Cookie 头，
+    // 再用 `addValue:forHTTPHeaderField:@"Cookie"` 以 `, ` 拼接额外 `Cookie` 头导致格式损坏；
+    // 因此常规请求只交给原生 `NSHTTPCookieStorage` / `CookieManager`，仅在显式/会话兜底时关闭 `withCredentials` 发送 `storedA2`。
+    if (useStoredCookieOnly && storedA2) {
+      headers.Cookie = storedA2;
     }
+  } else if (storedA2) {
+    headers.Cookie = storedA2;
   }
 
   let body: string | undefined;
@@ -708,6 +752,7 @@ export async function requestWebWithMeta(
   let status: number;
   let finalUrl: string;
   let responseText: string;
+  let setCookieHeader: string | undefined;
 
   const transport = Platform.OS !== 'web' ? 'xhr' : 'fetch';
   const reqLog = startRequestDebugLog('WEB', method, url, { transport });
@@ -720,12 +765,14 @@ export async function requestWebWithMeta(
         headers,
         body,
         responseType: 'text',
+        withCredentials: !useStoredCookieOnly,
         timeoutMs: options.timeoutMs,
         signal: options.signal,
       });
       status = xhrRes.status;
       finalUrl = xhrRes.url;
       responseText = xhrRes.data;
+      setCookieHeader = xhrRes.setCookie;
     } else {
       const res = await fetchWithTimeout(
         url,
@@ -742,6 +789,7 @@ export async function requestWebWithMeta(
       if (status === 429) publicPrefetchGuard.limit(res.headers);
       finalUrl = res.url || url;
       responseText = await res.text();
+      setCookieHeader = res.headers.get('set-cookie') ?? undefined;
     }
   } catch (err) {
     if (options.signal?.aborted && isAbortError(err)) {
@@ -801,10 +849,25 @@ export async function requestWebWithMeta(
 
   reqLog?.finish({ status, finalUrl, bytes: responseText.length });
   const finalOrigin = resolveTrustedV2exOrigin(finalUrl || origin);
+  const capturedA2 = extractA2CookieFromSetCookie(setCookieHeader);
+  if (
+    capturedA2 &&
+    !options.skipStoredCookie &&
+    hasWebSession() &&
+    runtimeConfig.webSession &&
+    runtimeConfig.webSession.cookie !== capturedA2.cookie
+  ) {
+    runtimeConfig.webSession = {
+      ...runtimeConfig.webSession,
+      cookie: capturedA2.cookie,
+    };
+    runtimeConfig.onWebSessionCookieUpdated?.(capturedA2.cookie);
+  }
   return {
     html: responseText,
     finalOrigin,
     finalUrl: finalUrl || url,
+    capturedA2: capturedA2 ?? undefined,
   };
 }
 

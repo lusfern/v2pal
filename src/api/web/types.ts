@@ -34,6 +34,7 @@ export interface WebSessionIdentity {
   username: string;
   avatar?: string;
   once?: string;
+  cookie?: string;
 }
 
 export type SigninResult =

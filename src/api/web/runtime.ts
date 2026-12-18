@@ -1,6 +1,15 @@
+import { Platform } from 'react-native';
+
 import {
+  ensureNativeAuthCookieSynced,
+  isNativeCookieStoreAvailable,
+  logSessionExpiredCookieDiagnostics,
+} from '@/api/authCookie';
+import {
+  enableStoredCookieOnlyFallback,
   getWebSession,
   hasWebSession,
+  isStoredCookieOnlyFallbackActive,
   isWebSessionExpired,
   notifyWebSessionActive,
   notifyWebSessionExpired,
@@ -8,6 +17,7 @@ import {
   V2exApiError,
   type WebRequestOptions,
 } from '@/api/client';
+import { extractA2CookiePair } from '@/api/cookieParser';
 import type { ParsedTopicPageBundle } from '@/api/nativeHtmlParser';
 import {
   parseBalanceFromHtml,
@@ -34,6 +44,7 @@ export const TOPIC_PAGE_CACHE_TTL_MS = 1_500;
 export const MAX_TOPIC_PAGE_CACHE_SIZE = 4;
 export const HOME_PAGE_CACHE_TTL_MS = 5_000;
 export const PASSIVE_META_TTL_MS = 15_000;
+export const PASSIVE_SESSION_VERIFY_COOLDOWN_MS = 60_000;
 export const REPLY_SUBMISSION_CACHE_TTL_MS = 10_000;
 
 interface TopicPageCacheEntry {
@@ -89,6 +100,14 @@ let latestPassiveBlacklist: PassiveBlacklistEntry | null = null;
 let activeSignedInMetaRequest: {
   sessionRef: ReturnType<typeof getWebSession>;
   promise: Promise<void>;
+} | null = null;
+let passiveSessionVerifyInFlight: {
+  sessionRef: ReturnType<typeof getWebSession>;
+  promise: Promise<void>;
+} | null = null;
+let lastPassiveSessionVerify: {
+  sessionRef: ReturnType<typeof getWebSession>;
+  at: number;
 } | null = null;
 let lastTopicReplySubmission: TopicReplySubmissionEntry | null = null;
 let webMutationQueue: Promise<unknown> = Promise.resolve();
@@ -161,6 +180,8 @@ export function clearWebRuntimeCaches(): void {
   latestPassiveBalance = null;
   latestPassiveBlacklist = null;
   activeSignedInMetaRequest = null;
+  passiveSessionVerifyInFlight = null;
+  lastPassiveSessionVerify = null;
   lastTopicReplySubmission = null;
   webMutationQueue = Promise.resolve();
 }
@@ -444,7 +465,17 @@ export function syncWebSessionHealthFromHtml(html: string): void {
   }
 }
 
-export function throwWebExpired(message: string): never {
+export function throwWebExpired(
+  message: string,
+  context?: { path?: string; finalUrl?: string },
+): never {
+  if (hasWebSession() && !isWebSessionExpired()) {
+    void logSessionExpiredCookieDiagnostics({
+      path: context?.path,
+      finalUrl: context?.finalUrl,
+      hasStoredA2: Boolean(extractA2CookiePair(getWebSession()?.cookie)),
+    });
+  }
   notifyWebSessionExpired();
   throw new V2exApiError(message, 401, 'UNAUTHORIZED');
 }
@@ -471,6 +502,27 @@ export async function requestSignedInWeb(
     !isTwoFactorPage(html) &&
     isSigninPageHtml(html)
   ) {
+    const syncResult = await ensureNativeAuthCookieSynced(getWebSession(), {
+      reason: 'request_signed_in_retry',
+    });
+    if (syncResult.restored) {
+      return requestWeb(path, options);
+    }
+
+    if (
+      Platform.OS !== 'web' &&
+      !isNativeCookieStoreAvailable() &&
+      !options?.useStoredCookieOnly &&
+      !isStoredCookieOnlyFallbackActive() &&
+      extractA2CookiePair(getWebSession()?.cookie)
+    ) {
+      const retryHtml = await requestWeb(path, { ...options, useStoredCookieOnly: true });
+      if (isSignedInHtml(retryHtml)) {
+        enableStoredCookieOnlyFallback(getWebSession());
+      }
+      return retryHtml;
+    }
+
     return requestWeb(path, options);
   }
   return html;
@@ -592,12 +644,104 @@ export function emitWebBlacklistIfPresent(
   return snapshot;
 }
 
+export async function verifyPassiveWebSession(options?: {
+  force?: boolean;
+  reason?: string;
+}): Promise<void> {
+  if (!hasWebSession() || isWebSessionExpired()) {
+    return;
+  }
+
+  const sessionRef = getWebSession();
+  if (passiveSessionVerifyInFlight && passiveSessionVerifyInFlight.sessionRef === sessionRef) {
+    return passiveSessionVerifyInFlight.promise;
+  }
+
+  const now = Date.now();
+  if (
+    !options?.force &&
+    lastPassiveSessionVerify &&
+    lastPassiveSessionVerify.sessionRef === sessionRef &&
+    now - lastPassiveSessionVerify.at < PASSIVE_SESSION_VERIFY_COOLDOWN_MS
+  ) {
+    return;
+  }
+
+  lastPassiveSessionVerify = { sessionRef, at: now };
+
+  const task = (async () => {
+    try {
+      await ensureNativeAuthCookieSynced(sessionRef, {
+        reason: options?.reason ?? 'passive_browse_detect',
+      });
+      if (getWebSession() !== sessionRef || !hasWebSession() || isWebSessionExpired()) {
+        return;
+      }
+
+      const checkHtml =
+        homePageInFlight && homePageInFlight.sessionRef === sessionRef
+          ? await homePageInFlight.promise
+          : await requestSignedInWeb('/');
+
+      if (getWebSession() !== sessionRef || !hasWebSession() || isWebSessionExpired()) {
+        return;
+      }
+
+      if (isCloudflareChallenge(checkHtml)) {
+        return;
+      }
+
+      if (isTwoFactorPage(checkHtml) || isSigninPageHtml(checkHtml)) {
+        void logSessionExpiredCookieDiagnostics({
+          path: '/',
+          hasStoredA2: Boolean(extractA2CookiePair(sessionRef?.cookie)),
+        });
+        notifyWebSessionExpired();
+        return;
+      }
+
+      if (isSignedInHtml(checkHtml)) {
+        syncWebSessionHealthFromHtml(checkHtml);
+        captureWebPageMeta(checkHtml);
+      }
+    } catch {
+      // Swallow transient network or abort errors during passive background verification
+    }
+  })();
+
+  const entry = {
+    sessionRef,
+    promise: task.finally(() => {
+      if (passiveSessionVerifyInFlight === entry) {
+        passiveSessionVerifyInFlight = null;
+      }
+    }),
+  };
+
+  passiveSessionVerifyInFlight = entry;
+  return entry.promise;
+}
+
 export function captureWebPageMeta(
   html: string,
-  preParsed?: { blacklist?: WebBlacklistSnapshot; once?: string; skipBalance?: boolean },
+  preParsed?: {
+    blacklist?: WebBlacklistSnapshot;
+    once?: string;
+    skipBalance?: boolean;
+    detectPassiveExpiry?: boolean;
+  },
 ): { blacklist: WebBlacklistSnapshot; once?: string; balance: BalanceInfo | null } {
   const blacklist = emitWebBlacklistIfPresent(html, preParsed?.blacklist);
   if (!isSignedInHtml(html)) {
+    if (
+      preParsed?.detectPassiveExpiry &&
+      hasWebSession() &&
+      !isWebSessionExpired() &&
+      !isCloudflareChallenge(html) &&
+      (isTwoFactorPage(html) || isSigninPageHtml(html))
+    ) {
+      void verifyPassiveWebSession({ reason: 'passive_browse_detect' });
+    }
     return { blacklist, once: undefined, balance: null };
   }
 

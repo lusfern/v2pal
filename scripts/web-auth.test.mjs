@@ -27,6 +27,8 @@ const stubs = {
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',
   '../../modules/v2pal-html-parser':
     'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
+  '../../modules/v2pal-cookie-store':
+    'export const isCookieStoreNativeAvailable = () => false, getV2exAuthCookieSnapshotNative = async () => null, setV2exAuthCookieNative = async () => false;',
 };
 
 globalThis.__WA_PLATFORM__ = platformState;
