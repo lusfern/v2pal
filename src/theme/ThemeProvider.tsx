@@ -50,6 +50,8 @@ interface AppThemeContextValue {
   setThemeMode: (mode: ThemeMode) => void;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
+  showTopicPreview: boolean;
+  setShowTopicPreview: (enabled: boolean) => void;
   showHotTopics: boolean;
   setShowHotTopics: (enabled: boolean) => void;
   fullWidthImages: boolean;
@@ -74,6 +76,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setThemeMode: () => {},
   viewMode: 'card',
   setViewMode: () => {},
+  showTopicPreview: false,
+  setShowTopicPreview: () => {},
   showHotTopics: true,
   setShowHotTopics: () => {},
   fullWidthImages: false,
@@ -98,6 +102,7 @@ const MIGRATABLE_THEME_KEYS = [
 const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.THEME_MODE,
   STORAGE_KEYS.VIEW_MODE,
+  STORAGE_KEYS.SHOW_TOPIC_PREVIEW,
   STORAGE_KEYS.SHOW_HOT_TOPICS,
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
@@ -188,6 +193,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [themeMode, setThemeModeState] = useState<ThemeMode>('system');
   const [preferredViewMode, setViewModeState] = useState<ViewMode | null>(null);
   const viewMode = preferredViewMode ?? defaultViewMode;
+  const [showTopicPreview, setShowTopicPreviewState] = useState(false);
   const [showHotTopics, setShowHotTopicsState] = useState(true);
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
@@ -198,6 +204,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const applyDeviceThemePrefs = useCallback((prefs: Map<string, string | null>) => {
     const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
     const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
+    const savedTopicPreview = prefs.get(STORAGE_KEYS.SHOW_TOPIC_PREVIEW);
     const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
@@ -211,6 +218,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         : 'system',
     );
     setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
+    setShowTopicPreviewState(savedTopicPreview === '1');
     setShowHotTopicsState(savedShowHotTopics !== '0');
     setFullWidthImagesState(savedFullWidthImages === '1');
     setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
@@ -285,6 +293,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.VIEW_MODE, mode);
   }, []);
 
+  const setShowTopicPreview = useCallback((enabled: boolean) => {
+    setShowTopicPreviewState(enabled);
+    void setPrefItem(STORAGE_KEYS.SHOW_TOPIC_PREVIEW, enabled ? '1' : '0');
+  }, []);
+
   const setShowHotTopics = useCallback((enabled: boolean) => {
     setShowHotTopicsState(enabled);
     void setPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS, enabled ? '1' : '0');
@@ -331,6 +344,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
     setViewModeState(null);
+    setShowTopicPreviewState(false);
     setShowHotTopicsState(true);
     setFullWidthImagesState(false);
     resetSplitMode();
@@ -367,6 +381,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setThemeMode,
       viewMode,
       setViewMode,
+      showTopicPreview,
+      setShowTopicPreview,
       showHotTopics,
       setShowHotTopics,
       fullWidthImages,
@@ -389,6 +405,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeMode,
     viewMode,
     setViewMode,
+    showTopicPreview,
+    setShowTopicPreview,
     showHotTopics,
     setShowHotTopics,
     fullWidthImages,

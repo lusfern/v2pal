@@ -30,10 +30,13 @@ export function WeeklyHotTopicCard({
   onPressNode,
   onPressMember,
 }: WeeklyHotTopicCardProps) {
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, showTopicPreview } = useAppTheme();
   const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
 
-  const previewText = topic.content ? topic.content.slice(0, 320).replace(/\s+/g, ' ').trim() : '';
+  const previewText =
+    showTopicPreview && topic.content
+      ? topic.content.slice(0, 320).replace(/\s+/g, ' ').trim()
+      : '';
   const relativeTime = formatRelativeTime(topic.created);
   const shouldShowCover = Boolean(
     showThumbnail && topic.imageUrl && failedImageUri !== topic.imageUrl,
@@ -100,7 +103,7 @@ export function WeeklyHotTopicCard({
       ) : null}
 
       <Text
-        style={[compactMetaStyle, styles.authorName, { color: colors.textPrimary }]}
+        style={[compactMetaStyle, { color: colors.textSecondary }]}
         numberOfLines={1}
         allowFontScaling={false}
       >
@@ -187,9 +190,10 @@ export function WeeklyHotTopicCard({
           <View
             style={[
               styles.mediaTextBlock,
-              inGrid
-                ? { minHeight: titleLineHeight * 2 + compactMetaLineHeight * 2 + 4 }
-                : undefined,
+              inGrid && {
+                minHeight:
+                  titleLineHeight * 2 + (showTopicPreview ? compactMetaLineHeight * 2 + 4 : 0),
+              },
             ]}
           >
             <Text style={[compactTitleStyle, { color: colors.textPrimary }]} numberOfLines={2}>
@@ -289,9 +293,6 @@ const styles = StyleSheet.create({
     width: 15,
     height: 15,
     borderRadius: 7.5,
-  },
-  authorName: {
-    fontWeight: '600',
   },
   dot: {
     fontSize: 11,

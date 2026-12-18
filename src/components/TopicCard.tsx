@@ -34,16 +34,15 @@ export function TopicCard({
   timestampLabel,
   selected = false,
 }: TopicCardProps) {
-  const { colors, viewMode, typography } = useAppTheme();
+  const { colors, viewMode, typography, showTopicPreview } = useAppTheme();
   const isCard = viewMode === 'card';
-  const previewText = showPreview
-    ? (topic.content
-        ? topic.content.slice(0, 320)
-        : stripHtml(topic.contentRendered).slice(0, 320)
-      )
-        .replace(/\s+/g, ' ')
-        .trim()
-    : '';
+  const previewText =
+    showTopicPreview && showPreview
+      ? (topic.content || stripHtml(topic.contentRendered))
+          .slice(0, 320)
+          .replace(/\s+/g, ' ')
+          .trim()
+      : '';
 
   return (
     <Pressable
@@ -111,7 +110,7 @@ export function TopicCard({
           )}
 
           <Text
-            style={[typography.username, { color: colors.textPrimary }]}
+            style={[typography.username, { color: colors.textSecondary, fontWeight: '400' }]}
             numberOfLines={1}
             allowFontScaling={false}
           >
@@ -197,7 +196,7 @@ export function TopicCard({
 
 const styles = StyleSheet.create({
   base: {
-    gap: spacing.sm,
+    gap: 5,
   },
   cardContainer: {
     marginHorizontal: spacing.lg,

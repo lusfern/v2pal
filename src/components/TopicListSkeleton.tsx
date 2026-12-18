@@ -64,7 +64,7 @@ export function TopicListSkeleton({
   style,
   accessibilityLabel = '正在加载主题列表',
 }: TopicListSkeletonProps) {
-  const { colors, viewMode } = useAppTheme();
+  const { colors, viewMode, showTopicPreview } = useAppTheme();
   const isCard = viewMode === 'card';
   const animatedPulseStyle = useSkeletonPulseStyle();
 
@@ -113,8 +113,7 @@ export function TopicListSkeleton({
                 />
               </View>
 
-              {/* Preview line (card mode) */}
-              {isCard && showPreview ? (
+              {showTopicPreview && showPreview ? (
                 <View style={[styles.previewLine, { backgroundColor: colors.surface2 }]} />
               ) : null}
 
@@ -190,7 +189,7 @@ const styles = StyleSheet.create({
   },
   base: {},
   inner: {
-    gap: spacing.sm,
+    gap: 5,
   },
   cardContainer: {
     marginHorizontal: spacing.lg,

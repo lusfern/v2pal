@@ -90,6 +90,7 @@ export default function OnboardingScreen() {
     typography: scaledTypography,
     viewMode,
     setViewMode,
+    showTopicPreview,
     fontSizeMode,
     setFontSizeMode,
   } = useAppTheme();
@@ -554,10 +555,7 @@ export default function OnboardingScreen() {
                         >
                           <View style={styles.previewMetaRow}>
                             <Text
-                              style={[
-                                scaledTypography.metadata,
-                                { color: colors.textSecondary, fontWeight: '500' },
-                              ]}
+                              style={[scaledTypography.metadata, { color: colors.textSecondary }]}
                               numberOfLines={1}
                             >
                               {item.author}
@@ -585,7 +583,7 @@ export default function OnboardingScreen() {
                             {item.title}
                           </Text>
 
-                          {!isCompact && item.snippet ? (
+                          {showTopicPreview && item.snippet ? (
                             <Text
                               style={[scaledTypography.metadata, { color: colors.textSecondary }]}
                               numberOfLines={1}

@@ -45,6 +45,15 @@ export default function SettingsScreen() {
           />
           <SettingsDivider />
           <SettingsNavRow
+            icon="home-outline"
+            title="首页设置"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push('/home-settings');
+            }}
+          />
+          <SettingsDivider />
+          <SettingsNavRow
             icon="book-outline"
             title="阅读与排版"
             onPress={() => {

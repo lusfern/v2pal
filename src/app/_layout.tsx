@@ -273,6 +273,16 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="home-settings"
+          options={{
+            title: '首页设置',
+            presentation: 'modal',
+            headerTransparent: true,
+            headerStyle: { backgroundColor: 'transparent' },
+            headerShadowVisible: false,
+          }}
+        />
+        <Stack.Screen
           name="reading"
           options={{
             title: '阅读与排版',

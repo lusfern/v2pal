@@ -220,12 +220,7 @@ function MemberTopicsTab({
         ]}
         refreshControl={topicsPullRefresh.refreshControl}
         renderItem={({ item }) => (
-          <TopicCard
-            topic={item}
-            onPress={onOpenTopic}
-            onPressNode={onOpenNode}
-            showPreview={false}
-          />
+          <TopicCard topic={item} onPress={onOpenTopic} onPressNode={onOpenNode} />
         )}
         onEndReached={() => {
           if (topicsPageCount > 1 && hasWebSession && hasMoreTopics && !isFetchingMoreTopics) {
@@ -246,7 +241,7 @@ function MemberTopicsTab({
               }}
             />
           ) : showInitialLoading ? (
-            <TopicListSkeleton count={6} showPreview={false} />
+            <TopicListSkeleton count={6} />
           ) : topicsError ? (
             <EmptyState
               icon="cloud-offline-outline"
@@ -270,11 +265,7 @@ function MemberTopicsTab({
         ListFooterComponent={
           showTopicsV1FooterAction ? (
             hasWebSession && isFetchingMoreTopics ? (
-              <TopicListSkeleton
-                count={2}
-                showPreview={false}
-                accessibilityLabel="正在加载更多主题"
-              />
+              <TopicListSkeleton count={2} accessibilityLabel="正在加载更多主题" />
             ) : (
               <View style={styles.v1FooterContainer}>
                 {hasWebSession ? (

@@ -565,6 +565,22 @@ test('重启后恢复待上传操作，保留其他账号的修改且不发送�
   assert.deepEqual(cloud.protected, {});
 });
 
+test('列表摘要偏好随外观同步，关闭时也能覆盖另一台设备的选择', async (t) => {
+  const cloud = server();
+  const a = await device(t, cloud);
+  const b = await device(t, cloud);
+  const key = a.store.STORAGE_KEYS.SHOW_TOPIC_PREVIEW;
+  for (const value of ['1', '0']) {
+    b.refreshed.length = 0;
+    await a.store.setPrefItem(key, value);
+    await a.synchronize();
+    await b.synchronize();
+    assert.equal(cloud.field(key), value);
+    assert.equal(b.raw.get(key), value);
+    assert.deepEqual(b.refreshed, ['appearance']);
+  }
+});
+
 test('下载落盘失败后重试，补发界面刷新且不反向覆盖远端', async (t) => {
   const cloud = server(),
     a = await device(t, cloud, { [theme]: 'dark' }),

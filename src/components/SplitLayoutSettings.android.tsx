@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { setSplitMode, useSplitMode } from '@/hooks/useDeviceLayout.android';
+import { setSplitMode, useSplitMetrics, useSplitMode } from '@/hooks/useDeviceLayout.android';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 
@@ -19,6 +19,13 @@ const options = [
   },
   { key: 'off', label: '始终关闭', hint: '首页和节点始终使用单栏。' },
 ] as const;
+
+export function useReadingPreviewLayout() {
+  const mode = useSplitMode();
+  const { split } = useSplitMetrics();
+  const option = options.find((item) => item.key === mode)!;
+  return { split, label: `${option.label} · 当前${split ? '双栏' : '单栏'}` };
+}
 
 export function SplitLayoutSettings() {
   const { colors } = useAppTheme();

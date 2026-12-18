@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   API_HOST: 'v2ex_api_host',
   THEME_MODE: 'v2ex_theme_mode',
   VIEW_MODE: 'v2ex_view_mode',
+  SHOW_TOPIC_PREVIEW: 'v2ex_show_topic_preview',
   SHOW_HOT_TOPICS: 'v2ex_show_hot_topics',
   FULL_WIDTH_IMAGES: 'v2ex_full_width_images',
   REPLY_QUOTE_MODE: 'v2ex_reply_quote_mode',
