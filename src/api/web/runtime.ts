@@ -95,6 +95,11 @@ let homePageInFlight: {
   sessionRef: ReturnType<typeof getWebSession>;
   promise: Promise<string>;
 } | null = null;
+let dailyMissionPageCache: HomePageCacheEntry | null = null;
+let dailyMissionPageInFlight: {
+  sessionRef: ReturnType<typeof getWebSession>;
+  promise: Promise<string>;
+} | null = null;
 let latestPassiveBalance: PassiveBalanceEntry | null = null;
 let latestPassiveBlacklist: PassiveBlacklistEntry | null = null;
 let activeSignedInMetaRequest: {
@@ -177,6 +182,8 @@ export function clearWebRuntimeCaches(): void {
   cachedSessionOnce = null;
   homePageCache = null;
   homePageInFlight = null;
+  dailyMissionPageCache = null;
+  dailyMissionPageInFlight = null;
   latestPassiveBalance = null;
   latestPassiveBlacklist = null;
   activeSignedInMetaRequest = null;
@@ -316,6 +323,54 @@ export async function fetchHomePageHtml(options?: { bypassCache?: boolean }): Pr
 
   if (!options?.bypassCache) {
     homePageInFlight = entry;
+  }
+  return entry.promise;
+}
+
+export async function fetchDailyMissionPageHtml(options?: {
+  bypassCache?: boolean;
+}): Promise<string> {
+  const sessionRef = getWebSession();
+  const cached = !options?.bypassCache ? dailyMissionPageCache : null;
+  if (
+    cached &&
+    cached.sessionRef === sessionRef &&
+    Date.now() - cached.fetchedAt < HOME_PAGE_CACHE_TTL_MS
+  ) {
+    return cached.html;
+  }
+
+  if (
+    !options?.bypassCache &&
+    dailyMissionPageInFlight &&
+    dailyMissionPageInFlight.sessionRef === sessionRef
+  ) {
+    return dailyMissionPageInFlight.promise;
+  }
+
+  const rawTask = requestSignedInWeb('/mission/daily').then((html) => {
+    assertNotCloudflare(html);
+    assertWebLoggedIn(html);
+    dailyMissionPageCache = {
+      html,
+      fetchedAt: Date.now(),
+      sessionRef,
+    };
+    captureWebPageMeta(html);
+    return html;
+  });
+
+  const entry = {
+    sessionRef,
+    promise: rawTask.finally(() => {
+      if (dailyMissionPageInFlight === entry) {
+        dailyMissionPageInFlight = null;
+      }
+    }),
+  };
+
+  if (!options?.bypassCache) {
+    dailyMissionPageInFlight = entry;
   }
   return entry.promise;
 }

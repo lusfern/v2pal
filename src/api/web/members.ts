@@ -19,6 +19,7 @@ import {
   assertWebLoggedIn,
   captureWebPageMeta,
   emitWebBlacklistIfPresent,
+  fetchDailyMissionPageHtml,
   fetchHomePageHtml,
   getActiveSignedInMetaRequest,
   getLatestPassiveBalance,
@@ -310,7 +311,7 @@ export const webMembers = {
     });
   },
 
-  /** GET / 或 /balance 解析当前账号金/银/铜币余额 */
+  /** GET /mission/daily 或 /balance 解析当前账号金/银/铜币余额与未读提醒数 */
   async balance(options?: { force?: boolean }): Promise<BalanceInfo | null> {
     const sessionRef = getWebSession();
     const readFreshPassiveBalance = (): BalanceInfo | null => {
@@ -344,13 +345,12 @@ export const webMembers = {
       }
     }
 
-    const homeHtml = await fetchHomePageHtml({ bypassCache: options?.force });
-    assertNotCloudflare(homeHtml);
-    assertWebLoggedIn(homeHtml);
-    const { balance: fromMeta } = captureWebPageMeta(homeHtml);
-    const fromHome = fromMeta ?? parseBalanceFromHtml(homeHtml);
-    if (fromHome) {
-      return fromHome;
+    const dailyMissionHtml = await fetchDailyMissionPageHtml({ bypassCache: options?.force });
+    assertNotCloudflare(dailyMissionHtml);
+    assertWebLoggedIn(dailyMissionHtml);
+    const fromDailyMission = parseBalanceFromHtml(dailyMissionHtml);
+    if (fromDailyMission) {
+      return fromDailyMission;
     }
 
     const balanceHtml = await requestSignedInWeb('/balance');

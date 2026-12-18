@@ -123,7 +123,7 @@ function formatMessageNotification(items: NotificationItem[]): {
 }
 
 /**
- * 处理仅网页登录态下的未读提醒数变化（供前台 useMyBalance 与后台任务复用，避免重复请求 GET /）
+ * 处理仅网页登录态下的未读提醒数变化（供前台 useMyBalance 与后台任务复用，避免重复请求 GET /mission/daily）
  */
 export async function handleWebUnreadCount(
   unread: number,
@@ -323,7 +323,7 @@ export async function checkAndNotifyNewMessages(): Promise<boolean> {
     return outcome.notified;
   }
 
-  // 2. 仅网页登录态：通过 GET / 解析未读提醒数（不访问 /notifications，避免提前清零未读）
+  // 2. 仅网页登录态：通过 GET /mission/daily 解析未读提醒数（不访问 /notifications，避免提前清零未读）
   if (webSession) {
     const balance = await web.members.balance();
     const unread = balance?.unreadNotifications ?? 0;

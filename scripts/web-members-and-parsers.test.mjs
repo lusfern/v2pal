@@ -366,17 +366,23 @@ test('web.members covers replies, favorites, actionState, toggleBlock, resetBloc
   const blCached = await web.members.blacklist();
   assert.deepEqual(blCached.ignoredTopicIds, [9]);
 
-  // balance: home lacks balance -> falls back to /balance, then passive cache hits
+  // balance: /mission/daily lacks balance -> falls back to /balance, then passive cache hits
+  const reqCountBeforeBalance = requests.length;
   responses.push(
-    new Response(signedInWrap('<div>home no balance</div>'), { status: 200 }),
+    new Response(signedInWrap('<div>daily mission no balance</div>'), { status: 200 }),
     new Response(signedInWrap('<div class="balance_area">2 <img src="/static/img/silver.png"></div>'), {
       status: 200,
     }),
   );
   const bal = await web.members.balance({ force: true });
   assert.equal(bal?.silver, 2);
+  assert.deepEqual(
+    requests.slice(reqCountBeforeBalance).map((r) => r[0]),
+    ['/mission/daily', '/balance'],
+  );
   const balCached = await web.members.balance();
   assert.equal(balCached?.silver, 2);
+  assert.equal(requests.length, reqCountBeforeBalance + 2);
 });
 
 test('web.nodes, web.notifications, and web.search cover all primary and fallback paths', async () => {

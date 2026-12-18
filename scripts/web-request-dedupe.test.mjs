@@ -428,14 +428,63 @@ test('reply reuses cached once & replyParentFieldName in 1 POST, handles multi-p
   assert.equal(requests.length, 2);
 });
 
-test('cold-start balance and blacklist dedupe GET / and passively reuse /?tab=all', async () => {
+function makeDailyMissionHtml({
+  once = '90001',
+  gold = 2,
+  silver = 15,
+  bronze = 80,
+  unread = 4,
+} = {}) {
+  return `
+    <html>
+      <head>
+        <title>日常任务 - V2EX</title>
+      </head>
+      <body>
+        <a href="/member/tester" class="top">tester</a>
+        <a href="/notifications">${unread} 条未读提醒</a>
+        <div class="balance_area">
+          ${gold} <img src="/static/img/gold@2x.png" />
+          ${silver} <img src="/static/img/silver@2x.png" />
+          ${bronze} <img src="/static/img/bronze@2x.png" />
+        </div>
+        <a href="/signout?once=${once}">登出</a>
+        <input type="button" onclick="location.href = '/mission/daily/redeem?once=${once}';" value="领取 X 铜币" />
+      </body>
+    </html>
+  `;
+}
+
+test('balance dedupes GET /mission/daily, reuses in-flight GET / and /?tab=all, and preserves blacklist isolation', async () => {
   const balances = [];
   const blacklists = [];
   const unsubBalance = subscribeWebBalance((b) => balances.push(b));
   const unsubBlacklist = subscribeWebBlacklist((bl) => blacklists.push(bl));
 
   try {
-    // 1. Concurrent balance() + blacklist() share a single GET /
+    // 1. Concurrent balance() calls share a single GET /mission/daily without triggering blacklist listeners
+    responders.push(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return new Response(makeDailyMissionHtml({ once: '50000', gold: 1, silver: 2, bronze: 3, unread: 4 }), {
+        status: 200,
+      });
+    });
+
+    const [bal0a, bal0b] = await Promise.all([web.members.balance(), web.members.balance()]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].path, '/mission/daily');
+    assert.deepEqual(bal0a, { gold: 1, silver: 2, bronze: 3, unreadNotifications: 4 });
+    assert.deepEqual(bal0b, { gold: 1, silver: 2, bronze: 3, unreadNotifications: 4 });
+    assert.equal(getCachedWebOnce(), '50000');
+    assert.equal(balances.length, 1);
+    assert.equal(blacklists.length, 0);
+
+    // 2. Concurrent blacklist() + balance() share a single GET / without hitting /mission/daily
+    clearWebRuntimeCaches();
+    requests.length = 0;
+    balances.length = 0;
+    blacklists.length = 0;
+
     responders.push(async () => {
       await new Promise((r) => setTimeout(r, 15));
       return new Response(makeHomeHtml({ once: '50001', gold: 3, silver: 4, bronze: 5, unread: 7 }), {
@@ -443,14 +492,14 @@ test('cold-start balance and blacklist dedupe GET / and passively reuse /?tab=al
       });
     });
 
-    const [bal1, bl1] = await Promise.all([web.members.balance(), web.members.blacklist()]);
+    const [bl1, bal1] = await Promise.all([web.members.blacklist(), web.members.balance()]);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].path, '/');
     assert.deepEqual(bal1, { gold: 3, silver: 4, bronze: 5, unreadNotifications: 7 });
     assert.deepEqual(bl1.blockedMemberIds, [101, 202]);
     assert.deepEqual(bl1.ignoredTopicIds, [303]);
 
-    // 2. Passive capture from in-flight /?tab=all satisfies both balance() and blacklist() with 0 GET /
+    // 3. Passive capture from in-flight /?tab=all satisfies both balance() and blacklist() with 0 extra requests
     clearWebRuntimeCaches();
     requests.length = 0;
     balances.length = 0;
@@ -486,15 +535,15 @@ test('cold-start balance and blacklist dedupe GET / and passively reuse /?tab=al
     assert.equal(blacklists.length, 1);
     assert.equal(getCachedWebOnce(), '50002');
 
-    // 3. force: true bypasses passive cache
+    // 4. force: true bypasses passive cache and fetches GET /mission/daily
     responders.push(
-      new Response(makeHomeHtml({ once: '50003', gold: 9, silver: 0, bronze: 1, unread: 0 }), {
+      new Response(makeDailyMissionHtml({ once: '50003', gold: 9, silver: 0, bronze: 1, unread: 0 }), {
         status: 200,
       }),
     );
     const balForced = await web.members.balance({ force: true });
     assert.equal(requests.length, 2);
-    assert.equal(requests[1].path, '/');
+    assert.equal(requests[1].path, '/mission/daily');
     assert.deepEqual(balForced, { gold: 9, silver: 0, bronze: 1, unreadNotifications: 0 });
   } finally {
     unsubBalance();
