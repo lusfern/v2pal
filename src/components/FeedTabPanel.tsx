@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopicsFeed, V2exApiError, v2exKeys, type TopicSummary } from '@/api';
 import { AdjacentFeedPrefetch } from '@/components/AdjacentFeedPrefetch';
 import { EmptyState } from '@/components/EmptyState';
+import { renderFeedScrollView } from '@/components/FeedScrollView';
 import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
@@ -120,6 +121,7 @@ export function FeedTabPanel({
 
   const list = (
     <TabLegendList
+      renderScrollComponent={renderFeedScrollView}
       data={topics}
       extraData={selectedTopicId}
       keyExtractor={(item) => String(item.id)}
