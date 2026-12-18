@@ -5,7 +5,7 @@ import {
 } from '@expo/ui/swift-ui';
 import { foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { onlineManager } from '@tanstack/react-query';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
@@ -35,7 +35,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { ScrollViewMarker } from 'react-native-screens/experimental';
 
-import { useHotTopicsApi, type TopicSummary } from '@/api';
+import {
+  collectWeeklyHotCoverUrls,
+  hydrateWeeklyHotQueryFromDisk,
+  prefetchWeeklyHotTopics,
+  useHotTopicsApi,
+  WEEKLY_HOT_DEFAULT_LIMIT,
+  type TopicSummary,
+} from '@/api';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -69,6 +76,8 @@ const POSTER_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
 /** 右侧渐进模糊在 Safe Area 左侧提前过渡的宽度，避免出现生硬边界 */
 const RIGHT_BLUR_LEAD_IN = 20;
+const WEEKLY_HOT_DISK_WARMUP_DELAY_MS = 1_500;
+const WEEKLY_HOT_PREFETCH_COVER_LIMIT = 6;
 
 const RIGHT_BLUR_MATERIAL_MODIFIERS = [foregroundStyle({ type: 'material', material: 'thin' })];
 const RIGHT_BLUR_MASK_MODIFIERS = [
@@ -438,9 +447,21 @@ export function HotTopicsHeader({
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
 
+  const queryClient = useQueryClient();
   const { data, dataUpdatedAt, isLoading, isRefetching } = useHotTopicsApi();
-  const { getTopicImageUrl } = useImageService();
+  const { enabled: showTopicThumbnails, getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      void hydrateWeeklyHotQueryFromDisk(queryClient, WEEKLY_HOT_DEFAULT_LIMIT, () => active);
+    }, WEEKLY_HOT_DISK_WARMUP_DELAY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [queryClient]);
 
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollX = useSharedValue(0);
@@ -723,8 +744,15 @@ export function HotTopicsHeader({
   const handleOpenHotRanking = useCallback(() => {
     if (isDrawerGestureBlockingTap()) return;
     void Haptics.selectionAsync();
+    const cachedPages = prefetchWeeklyHotTopics(queryClient, WEEKLY_HOT_DEFAULT_LIMIT);
+    if (showTopicThumbnails && cachedPages?.length) {
+      const coverUrls = collectWeeklyHotCoverUrls(cachedPages, WEEKLY_HOT_PREFETCH_COVER_LIMIT);
+      if (coverUrls.length > 0) {
+        void Image.prefetch(coverUrls, 'memory-disk').catch(() => {});
+      }
+    }
     router.push('/hot-ranking');
-  }, []);
+  }, [queryClient, showTopicThumbnails]);
 
   const showSkeleton = (isLoading || isRefetching) && hotTopics.length === 0;
   const rightFadeGradient = useMemo(
@@ -841,7 +869,7 @@ export function HotTopicsHeader({
             style={[styles.rankingButtonText, { color: colors.textSecondary }]}
             allowFontScaling={false}
           >
-            近期热议
+            查看更多
           </Text>
           <Ionicons name="chevron-forward" size={13} color={colors.textTertiary} />
         </Pressable>

@@ -55,6 +55,9 @@ const HEADER_BACKDROP_SHOW_OFFSET = 16;
 const HEADER_BACKDROP_HIDE_OFFSET = 8;
 const HEADER_BACKDROP_FEATHER_TAIL = 36;
 const ANDROID_HEADER_HEIGHT = 52;
+const LIST_DRAW_DISTANCE = 450;
+
+const keyExtractor = (item: WeeklyHotTopic) => String(item.id);
 
 function resolveGridColumns(availableWidth: number): number {
   if (availableWidth >= 1200) return 4;
@@ -92,7 +95,7 @@ export default function WeeklyHotRankingScreen() {
   const { colors } = useAppTheme();
   const { enabled: showTopicThumbnails } = useImageService();
   const { isTopicHidden, isUserBlocked } = useModeration();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
 
@@ -332,10 +335,12 @@ export default function WeeklyHotRankingScreen() {
       data={topics}
       numColumns={numColumns}
       columnWrapperStyle={isGrid ? styles.gridColumnWrapper : undefined}
-      keyExtractor={(item) => String(item.id)}
+      keyExtractor={keyExtractor}
       getItemType={(item) => (showTopicThumbnails && Boolean(item.imageUrl) ? 'media' : 'text')}
       recycleItems
       estimatedItemSize={showTopicThumbnails ? (isGrid ? 248 : 256) : 104}
+      estimatedListSize={{ width: availableWidth, height: windowHeight }}
+      drawDistance={LIST_DRAW_DISTANCE}
       contentInsetAdjustmentBehavior={useFrostedIosHeader ? 'automatic' : 'never'}
       onScroll={handleScroll}
       onScrollBeginDrag={handleScrollBeginDrag}

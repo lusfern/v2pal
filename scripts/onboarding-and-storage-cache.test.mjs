@@ -290,8 +290,10 @@ test('storageCache inspects disk + query cache and clears non-protected caches c
   assert.equal(fsState.entries.has('file:///cache/exponentasset-font.bin'), true);
   assert.equal(storageCache.getLastStorageBreakdown()?.imageCacheBytes, 0);
 
+  fsState.entries.set('file:///cache/weekly-hot-cache-v1.json', { size: 64, content: '{}' });
   await storageCache.clearOtherCache();
   assert.equal(fsState.entries.has('file:///cache/http-temp.dat'), false);
+  assert.equal(fsState.entries.has('file:///cache/weekly-hot-cache-v1.json'), false);
   assert.equal(fsState.entries.has('file:///cache/custom-font.ttf'), true);
 
   fsState.entries.set('file:///cache/all-nodes-cache-v1.json', {
@@ -302,14 +304,26 @@ test('storageCache inspects disk + query cache and clears non-protected caches c
       items: [{ name: 'python', title: 'Python', topics: 100 }],
     }),
   });
+  fsState.entries.set('file:///cache/weekly-hot-cache-v1.json', {
+    size: 64,
+    content: JSON.stringify({
+      version: 1,
+      limit: 20,
+      savedAt: Date.now(),
+      pages: [],
+    }),
+  });
   storageCache.clearQueryCache(mockQueryClient);
   assert.equal(queryClearCalls, 1);
   assert.equal(fsState.entries.has('file:///cache/all-nodes-cache-v1.json'), false);
+  assert.equal(fsState.entries.has('file:///cache/weekly-hot-cache-v1.json'), false);
   assert.equal(storageCache.getLastStorageBreakdown()?.queryCacheCount, 0);
 
   fsState.entries.set('file:///cache/all-nodes-cache-v1.json', { size: 64, content: '{}' });
+  fsState.entries.set('file:///cache/weekly-hot-cache-v1.json', { size: 64, content: '{}' });
   await storageCache.clearAllCaches(mockQueryClient);
   assert.equal(fsState.entries.has('file:///cache/all-nodes-cache-v1.json'), false);
+  assert.equal(fsState.entries.has('file:///cache/weekly-hot-cache-v1.json'), false);
   assert.deepEqual(storageCache.getLastStorageBreakdown(), storageCache.EMPTY_STORAGE_BREAKDOWN);
 });
 

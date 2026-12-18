@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 import { clearImageLoadCaches } from '@/components/rich-content/types';
 import { clearAllNodesCache } from '@/utils/allNodesCache';
 import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { clearWeeklyHotCache } from '@/utils/weeklyHotCache';
 
 export const IMAGE_CACHE_MAX_MEMORY_COST = 120 * 1024 * 1024;
 export const IMAGE_CACHE_MAX_DISK_SIZE = 200 * 1024 * 1024;
@@ -286,6 +287,7 @@ export async function clearImageCache(): Promise<void> {
 
 export async function clearOtherCache(): Promise<void> {
   clearAllNodesCache();
+  clearWeeklyHotCache();
   const baseUri = getNormalizedCacheBaseUri();
   if (baseUri) {
     try {
@@ -312,6 +314,7 @@ export async function clearOtherCache(): Promise<void> {
 export function clearQueryCache(queryClient: QueryClient): void {
   queryClient.clear();
   clearAllNodesCache();
+  clearWeeklyHotCache();
   void clearHomeSnapshot();
   updateCachedBreakdownAfterClear({ queryCacheBytes: 0, queryCacheCount: 0 });
 }

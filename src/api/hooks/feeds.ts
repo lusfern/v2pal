@@ -11,7 +11,8 @@ import { QUERY_STALE_TIME, WEEKLY_HOT_DEFAULT_LIMIT } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
 import { feedOptions, hotApiOptions, hotWebOptions, refreshFirstPage } from '@/api/readingQueries';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
-import { clampWeeklyHotLimit, v2pal } from '@/api/v2pal';
+import { clampWeeklyHotLimit } from '@/api/v2pal';
+import { refreshWeeklyHotFirstPage, weeklyHotOptions } from '@/api/weeklyHotQueries';
 import type { SearchSortMode } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
 
@@ -47,17 +48,30 @@ export function useHotTopicsWeb(enabled = true, subscribed = true) {
   });
 }
 
-/** 获取 V2Pal 按周热门榜单（分页无限滚动） */
+/** 获取 V2Pal 按周热门榜单（分页无限滚动，支持本地持久化缓存与单页强制刷新） */
 export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
+  const queryClient = useQueryClient();
   const safeLimit = clampWeeklyHotLimit(limit);
-  return useInfiniteQuery({
-    queryKey: v2exKeys.hotWeekly(safeLimit),
-    queryFn: ({ pageParam }) => v2pal.hot.weekly(pageParam, safeLimit),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.hasMore && lastPage.nextPage !== null ? lastPage.nextPage : undefined,
-    staleTime: QUERY_STALE_TIME.FEED,
-  });
+  const options = useMemo(() => weeklyHotOptions(safeLimit), [safeLimit]);
+  const query = useInfiniteQuery(options);
+
+  const refetch = useCallback(
+    () => refreshWeeklyHotFirstPage(queryClient, safeLimit),
+    [queryClient, safeLimit],
+  );
+
+  return useMemo(
+    () =>
+      new Proxy(query, {
+        get(target, prop) {
+          if (prop === 'refetch') {
+            return refetch;
+          }
+          return Reflect.get(target, prop, target);
+        },
+      }) as Omit<typeof query, 'refetch'> & { refetch: typeof refetch },
+    [query, refetch],
+  );
 }
 
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {

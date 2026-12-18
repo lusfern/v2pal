@@ -109,6 +109,7 @@ export function getDefaultHomeTabs(accountKey?: string | null): FeedTabConfig[] 
 
 export const QUERY_STALE_TIME = {
   FEED: 2 * 60 * 1000,
+  WEEKLY_HOT: 60 * 60 * 1000,
   TOPIC_DETAIL: 60 * 1000,
   REPLIES: 60 * 1000,
   NOTIFICATIONS: 60 * 1000,
