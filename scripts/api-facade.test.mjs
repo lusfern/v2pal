@@ -5,6 +5,9 @@ import { after, beforeEach, test } from 'node:test';
 
 const mockState = {
   calls: [],
+  v2palConfigured: false,
+  v2palDaily: [],
+  v2palDailyError: null,
   v1Hot: [{ id: 1, title: 'H1', replies: 5, created: 100, member: { username: 'a' } }],
   v1Latest: [{ id: 2, title: 'L1', replies: 1, created: 200 }],
   v1Member: { id: 10, username: 'alice', avatar: 'av.png' },
@@ -94,6 +97,30 @@ const hooks = registerHooks({
           encodeURIComponent(
             'export async function syncNodeTopicsToWidget(n, items) { globalThis.__AF_STATE__.nodeWidgetCalls.push({ n, items }); }',
           ),
+      };
+    }
+    if (name === '@/api/v2pal') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            const rec = (m, ...args) => globalThis.__AF_STATE__.calls.push([m, ...args]);
+            export function hasV2palHost() {
+              return globalThis.__AF_STATE__.v2palConfigured;
+            }
+            export const v2pal = {
+              hot: {
+                async daily() {
+                  rec('v2pal.hot.daily');
+                  if (globalThis.__AF_STATE__.v2palDailyError) {
+                    throw globalThis.__AF_STATE__.v2palDailyError;
+                  }
+                  return globalThis.__AF_STATE__.v2palDaily;
+                },
+              },
+            };
+          `),
       };
     }
     if (name === '@/api/v1') {
@@ -254,6 +281,9 @@ beforeEach(() => {
   afFiles.clear();
   resetAllNodesCacheForTests();
   mockState.calls.length = 0;
+  mockState.v2palConfigured = false;
+  mockState.v2palDaily = [];
+  mockState.v2palDailyError = null;
   mockState.v1Hot = [{ id: 1, title: 'H1', replies: 5, created: 100, member: { username: 'a' } }];
   mockState.v1Latest = [{ id: 2, title: 'L1', replies: 1, created: 200 }];
   mockState.v1Member = { id: 10, username: 'alice', avatar: 'av.png' };
@@ -429,4 +459,43 @@ test('nodes, topics, members, notifications, search, and settings facades cover 
   await notifications.remove(9, '99');
   await settings.getReplyThreadStyle();
   await settings.setReplyThreadStyle('flat');
+});
+
+test('topics.hot prefers v2pal.hot.daily and falls back to v1.topics.hot on error or empty result', async () => {
+  // 1. Primary v2pal.hot.daily succeeds -> skips v1.topics.hot and keeps thumbhash/imageUrl
+  mockState.v2palConfigured = true;
+  mockState.v2palDaily = [
+    {
+      id: 1265743,
+      title: 'Daily hot topic',
+      replies: 102,
+      created: 1797582575,
+      imageUrl: 'https://v2ex-hot-image.wowlusitong.workers.dev/images/1265743',
+      imageStatus: 'ready',
+      thumbhash: 'LAkOE4JAh2h8iHh4Q7AFVGg=',
+    },
+  ];
+  const dailyRes = await topics.hot();
+  assert.equal(dailyRes.items.length, 1);
+  assert.equal(dailyRes.items[0].thumbhash, 'LAkOE4JAh2h8iHh4Q7AFVGg=');
+  assert.ok(mockState.calls.some(([m]) => m === 'v2pal.hot.daily'));
+  assert.ok(!mockState.calls.some(([m]) => m === 'v1.topics.hot'));
+  assert.equal(mockState.hotWidgetCalls.length, 1);
+  assert.equal(mockState.seenHotCalls.length, 1);
+
+  // 2. Primary throws -> falls back to v1.topics.hot({ force: true })
+  mockState.calls.length = 0;
+  mockState.v2palDailyError = new Error('daily timeout');
+  const fallbackOnError = await topics.hot();
+  assert.equal(fallbackOnError.items[0].id, 1);
+  assert.ok(mockState.calls.some(([m]) => m === 'v2pal.hot.daily'));
+  assert.ok(mockState.calls.some(([m, opts]) => m === 'v1.topics.hot' && opts?.force === true));
+
+  // 3. Primary returns empty array -> falls back to v1.topics.hot({ force: true })
+  mockState.calls.length = 0;
+  mockState.v2palDailyError = null;
+  mockState.v2palDaily = [];
+  const fallbackOnEmpty = await topics.hot();
+  assert.equal(fallbackOnEmpty.items[0].id, 1);
+  assert.ok(mockState.calls.some(([m]) => m === 'v1.topics.hot'));
 });

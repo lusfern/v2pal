@@ -119,6 +119,15 @@ export function trimTopicForSnapshot(topic: unknown): TopicSummary | null {
   const lastTouched = finiteNumber(candidate.lastTouched);
   const url = optionalNonEmptyString(candidate.url);
   const lastReplyBy = optionalNonEmptyString(candidate.lastReplyBy);
+  const imageStatus = optionalNonEmptyString(candidate.imageStatus);
+  const rawImageUrl = optionalNonEmptyString(candidate.imageUrl);
+  const imageUrl =
+    rawImageUrl && /^https?:\/\//i.test(rawImageUrl) && (!imageStatus || imageStatus === 'ready')
+      ? rawImageUrl
+      : undefined;
+  const rawThumbhash = optionalNonEmptyString(candidate.thumbhash);
+  const thumbhash =
+    imageUrl && rawThumbhash && rawThumbhash.length <= 256 ? rawThumbhash : undefined;
 
   let member: TopicSummary['member'];
   if (candidate.member && typeof candidate.member === 'object') {
@@ -161,6 +170,9 @@ export function trimTopicForSnapshot(topic: unknown): TopicSummary | null {
     ...(lastReplyBy ? { lastReplyBy } : {}),
     ...(member ? { member } : {}),
     ...(node ? { node } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(imageStatus ? { imageStatus } : {}),
+    ...(thumbhash ? { thumbhash } : {}),
   };
 }
 

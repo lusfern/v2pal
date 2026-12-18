@@ -88,6 +88,9 @@ export interface TopicSummary {
     title: string;
     avatar?: string;
   };
+  imageUrl?: string;
+  imageStatus?: string;
+  thumbhash?: string;
 }
 
 export interface TopicDetail extends TopicSummary {
@@ -258,9 +261,6 @@ export interface PaginatedResult<T> {
 
 export interface WeeklyHotTopic extends TopicSummary {
   rank: number;
-  imageUrl?: string;
-  imageStatus?: string;
-  thumbhash?: string;
   firstHotAt?: number;
   lastHotAt?: number;
 }

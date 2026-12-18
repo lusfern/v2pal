@@ -28,6 +28,7 @@ import type {
 import { READ_TIMEOUT_MS } from '@/api/readPolicy';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
+import { hasV2palHost, v2pal } from '@/api/v2pal';
 import { recordSeenHotTopics } from '@/services/backgroundNotifications';
 import { loadAllNodesWithCache, type LoadAllNodesOptions } from '@/utils/allNodesCache';
 import { syncHotTopicsToWidget, syncLatestTopicsToWidget } from '@/widgets/syncHotTopicsWidget';
@@ -314,9 +315,22 @@ export function mergeHotTopics(apiItems: TopicSummary[], webItems: TopicSummary[
 }
 
 export const topics = {
-  /** 获取今日热议主题（API v1） */
+  /** 获取今日热议主题（优先 V2Pal /api/hot/daily，失败自动回退 V2EX 官方 API v1） */
   async hot(): Promise<PaginatedResult<TopicSummary>> {
-    const items = await v1.topics.hot({ force: true });
+    let items: TopicSummary[] | null = null;
+    if (hasV2palHost()) {
+      try {
+        const dailyItems = await v2pal.hot.daily();
+        if (dailyItems.length > 0) {
+          items = dailyItems;
+        }
+      } catch {
+        // 请求失败或超时自动回退官方 API v1
+      }
+    }
+    if (!items) {
+      items = await v1.topics.hot({ force: true });
+    }
     if (items.length > 0) {
       syncHotTopicsToWidget(items);
       void recordSeenHotTopics(items);

@@ -76,6 +76,11 @@ const SKELETON_ITEMS = [0, 1];
 /** 前台有限指数退避：针对未生成封面图（404/失败）的热议卡片自动重试间隔 */
 const IMAGE_RETRY_BACKOFF_MS = [30_000, 2 * 60_000, 5 * 60_000] as const;
 const POSTER_FADE_DURATION_MS = 260;
+const POSTER_THUMBHASH_TRANSITION = {
+  duration: 280,
+  effect: 'cross-dissolve',
+  skipOnCacheHit: 'all',
+} as const;
 /** 页面重新聚焦 / App 回前台触发失败图片重试的最小冷却时间 */
 const IMAGE_EVENT_RETRY_COOLDOWN_MS = 30_000;
 /** 右侧渐进模糊在 Safe Area 左侧提前过渡的宽度，避免出现生硬边界 */
@@ -131,6 +136,7 @@ interface HotTopicCardProps {
   topic: TopicSummary;
   rank: number;
   bgUri?: string;
+  thumbhash?: string;
   cardWidth: number;
   targetOffset: number;
   snapInterval: number;
@@ -146,6 +152,7 @@ function HotTopicCard({
   topic,
   rank,
   bgUri,
+  thumbhash,
   cardWidth,
   targetOffset,
   snapInterval,
@@ -158,7 +165,6 @@ function HotTopicCard({
 }: HotTopicCardProps) {
   const { colors } = useAppTheme();
   const reducedMotion = useReducedMotion();
-  const imageReveal = useSharedValue(0);
   const [prevInputs, setPrevInputs] = useState({ bgUri, retrySignal });
   const [imageState, setImageState] = useState<CardImageState>({
     uri: bgUri,
@@ -194,14 +200,16 @@ function HotTopicCard({
       ? imageState
       : { uri: bgUri, status: 'idle', attempt: 0, backoffCount: 0 };
   const imageStatus = effectiveImageState.status;
+  const hasThumbhash = Boolean(thumbhash && shouldLoadImage && bgUri && imageStatus !== 'error');
+  const imageReveal = useSharedValue(hasThumbhash ? 1 : 0);
 
   useEffect(() => {
     cancelAnimation(imageReveal);
-    imageReveal.set(0);
+    imageReveal.set(hasThumbhash ? 1 : 0);
     return () => {
       cancelAnimation(imageReveal);
     };
-  }, [bgUri, imageReveal]);
+  }, [bgUri, hasThumbhash, imageReveal]);
 
   useEffect(() => {
     if (!shouldLoadImage || !bgUri || !isRetryActive || effectiveImageState.status !== 'error') {
@@ -271,7 +279,7 @@ function HotTopicCard({
         backoffCount: 0,
       }));
       const fromCache = event.cacheType === 'memory' || event.cacheType === 'disk';
-      if (fromCache || reducedMotion) {
+      if (hasThumbhash || fromCache || reducedMotion) {
         cancelAnimation(imageReveal);
         imageReveal.set(1);
       } else {
@@ -283,7 +291,7 @@ function HotTopicCard({
         );
       }
     },
-    [bgUri, imageReveal, reducedMotion],
+    [bgUri, hasThumbhash, imageReveal, reducedMotion],
   );
 
   const handleImageError = useCallback(() => {
@@ -303,7 +311,8 @@ function HotTopicCard({
 
   const isTopThree = rank <= 3;
   const shouldRenderImage = shouldLoadImage && Boolean(imageSource) && imageStatus !== 'error';
-  const showImageBg = shouldLoadImage && Boolean(imageSource) && imageStatus === 'loaded';
+  const showImageBorder =
+    (shouldLoadImage && Boolean(imageSource) && imageStatus === 'loaded') || hasThumbhash;
   const nodeLabel = topic.node?.title || topic.node?.name || 'V2EX';
 
   return (
@@ -315,7 +324,7 @@ function HotTopicCard({
           {
             width: cardWidth,
             backgroundColor: pressed ? colors.surface2 : colors.canvas,
-            borderColor: showImageBg
+            borderColor: showImageBorder
               ? colors.isDark
                 ? 'rgba(255, 255, 255, 0.14)'
                 : 'rgba(0, 0, 0, 0.08)'
@@ -391,11 +400,13 @@ function HotTopicCard({
             <Image
               key={`${bgUri}#${effectiveImageState.attempt}`}
               source={imageSource}
+              placeholder={hasThumbhash && thumbhash ? { thumbhash } : undefined}
+              placeholderContentFit="cover"
               cachePolicy="memory-disk"
               priority={isActive ? 'high' : 'normal'}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
-              transition={0}
+              transition={hasThumbhash ? POSTER_THUMBHASH_TRANSITION : 0}
               onLoad={handleImageLoad}
               onError={handleImageError}
             />
@@ -491,7 +502,7 @@ export function HotTopicsHeader({
 
   const queryClient = useQueryClient();
   const { data, dataUpdatedAt, isLoading, isRefetching } = useHotTopicsApi();
-  const { enabled: showTopicThumbnails, getTopicImageUrl } = useImageService();
+  const { enabled: showTopicThumbnails, useCustomServer, getTopicImageUrl } = useImageService();
   const { isUserBlocked, isTopicHidden } = useModeration();
 
   useEffect(() => {
@@ -859,8 +870,16 @@ export function HotTopicsHeader({
             </View>
           ))
         : hotTopics.map(({ topic, rank }, index) => {
+            const customBgUri = getBackgroundUri?.(topic, index);
+            const useBuiltInPoster = !customBgUri && showTopicThumbnails && !useCustomServer;
             const bgUri =
-              getBackgroundUri?.(topic, index) ?? getTopicImageUrl(topic.id) ?? undefined;
+              customBgUri ??
+              (useBuiltInPoster
+                ? (topic.imageUrl ?? getTopicImageUrl(topic.id) ?? undefined)
+                : showTopicThumbnails
+                  ? (getTopicImageUrl(topic.id) ?? undefined)
+                  : undefined);
+            const thumbhash = useBuiltInPoster && bgUri ? topic.thumbhash : undefined;
             const targetOffset = snapOffsets[index] ?? index * snapInterval;
             const shouldLoadImage = isCarouselImageEnabled(activeImageMask, index);
             return (
@@ -869,6 +888,7 @@ export function HotTopicsHeader({
                 topic={topic}
                 rank={rank}
                 bgUri={bgUri}
+                thumbhash={thumbhash}
                 cardWidth={cardWidth}
                 targetOffset={targetOffset}
                 snapInterval={snapInterval}

@@ -7,15 +7,28 @@ import {
   WEEKLY_HOT_MAX_LIMIT,
   WEEKLY_HOT_MAX_PAGE,
 } from '@/api/config';
+import { normalizeTopic, type RawTopic } from '@/api/normalizers';
 import { parseContentLength, startRequestDebugLog } from '@/api/requestDebugLogger';
-import type { WeeklyHotTopic, WeeklyHotTopicsPage } from '@/api/types';
+import type { TopicSummary, WeeklyHotTopic, WeeklyHotTopicsPage } from '@/api/types';
 import { normalizeAvatarUrl } from '@/utils/format';
 
 const REQUEST_TIMEOUT_MS = 12_000;
+const DAILY_HOT_TIMEOUT_MS = 6_000;
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, max-age=0',
   Pragma: 'no-cache',
 } as const;
+
+export function hasV2palHost(): boolean {
+  return Boolean(V2PAL_API_HOST);
+}
+
+interface DailyHotTopicRaw extends RawTopic {
+  status?: string | null;
+  image_url?: string | null;
+  thumbhash?: string | null;
+  version?: number | null;
+}
 
 interface WeeklyHotTopicRaw {
   rank?: number;
@@ -134,8 +147,131 @@ function normalizeWeeklyHotTopic(
   };
 }
 
+async function fetchV2palJson<T>(
+  url: string,
+  timeoutMs: number,
+  labels: {
+    requestFailed: string;
+    parseFailed: string;
+    mapErrorCode?: (errorCode?: string) => string | undefined;
+  },
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const reqLog = startRequestDebugLog('V2PAL', 'GET', url);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      credentials: 'omit',
+      headers: {
+        Accept: 'application/json',
+        ...NO_STORE_HEADERS,
+      },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      const timeoutErr = new V2exApiError(
+        `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
+        0,
+        'NETWORK_ERROR',
+      );
+      reqLog?.fail(timeoutErr);
+      throw timeoutErr;
+    }
+    reqLog?.fail(err);
+    throw new V2exApiError(
+      err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败，请检查网络连接',
+      0,
+      'NETWORK_ERROR',
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const headerBytes = parseContentLength(res.headers);
+
+  if (!res.ok) {
+    let message = `${labels.requestFailed} (${res.status})`;
+    try {
+      const errJson = (await res.json()) as { error?: string; message?: string };
+      message =
+        labels.mapErrorCode?.(errJson?.error) || errJson?.message || errJson?.error || message;
+    } catch {
+      // ignore non-json error body
+    }
+    reqLog?.finish({ status: res.status, bytes: headerBytes, note: message });
+    throw new V2exApiError(message, res.status, 'API_ERROR');
+  }
+
+  try {
+    const json = (await res.json()) as T;
+    reqLog?.finish({ status: res.status, bytes: headerBytes });
+    return json;
+  } catch {
+    reqLog?.finish({ status: res.status, bytes: headerBytes, note: 'INVALID_JSON' });
+    throw new V2exApiError(labels.parseFailed, 502, 'API_ERROR');
+  }
+}
+
 export const v2pal = {
   hot: {
+    /** GET /api/hot/daily */
+    async daily(options?: { timeoutMs?: number }): Promise<TopicSummary[]> {
+      if (!V2PAL_API_HOST) {
+        throw new V2exApiError('未配置热议服务地址', 0, 'API_ERROR');
+      }
+
+      const timeoutMs = options?.timeoutMs ?? DAILY_HOT_TIMEOUT_MS;
+      const url = `${V2PAL_API_HOST}/api/hot/daily`;
+      const json = await fetchV2palJson<unknown>(url, timeoutMs, {
+        requestFailed: '今日热议接口请求失败',
+        parseFailed: '今日热议接口响应解析失败，请稍后重试',
+      });
+
+      if (!Array.isArray(json)) {
+        throw new V2exApiError('今日热议接口响应格式无效', 502, 'API_ERROR');
+      }
+
+      const items: TopicSummary[] = [];
+      for (const entry of json) {
+        if (!entry || typeof entry !== 'object') continue;
+        const raw = entry as Partial<DailyHotTopicRaw>;
+        if (
+          typeof raw.id !== 'number' ||
+          !Number.isSafeInteger(raw.id) ||
+          raw.id <= 0 ||
+          typeof raw.title !== 'string' ||
+          !raw.title.trim()
+        ) {
+          continue;
+        }
+        const normalized = normalizeTopic({
+          ...(raw as DailyHotTopicRaw),
+          created:
+            typeof raw.created === 'number' && Number.isFinite(raw.created) ? raw.created : 0,
+        });
+        const imageUrl = resolveImageUrl(raw.image_url, raw.status);
+        const imageStatus =
+          typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : undefined;
+        const thumbhash = resolveThumbhash(raw.thumbhash, imageUrl);
+        items.push({
+          ...normalized,
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(imageStatus ? { imageStatus } : {}),
+          ...(thumbhash ? { thumbhash } : {}),
+        });
+      }
+
+      if (items.length === 0) {
+        throw new V2exApiError('今日热议接口未返回有效主题', 502, 'API_ERROR');
+      }
+
+      return items;
+    },
+
     /** GET /api/hot/random?page=:page&limit=:limit */
     async weekly(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
       if (!V2PAL_API_HOST) {
@@ -146,65 +282,11 @@ export const v2pal = {
       const safeLimit = clampWeeklyHotLimit(limit);
       const url = `${V2PAL_API_HOST}/api/hot/random?page=${safePage}&limit=${safeLimit}`;
 
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      const reqLog = startRequestDebugLog('V2PAL', 'GET', url);
-
-      let res: Response;
-      try {
-        res = await fetch(url, {
-          method: 'GET',
-          credentials: 'omit',
-          headers: {
-            Accept: 'application/json',
-            ...NO_STORE_HEADERS,
-          },
-          signal: controller.signal,
-        });
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') {
-          const timeoutErr = new V2exApiError(
-            `请求超时（${Math.round(REQUEST_TIMEOUT_MS / 1000)}s），请检查网络连接后重试`,
-            0,
-            'NETWORK_ERROR',
-          );
-          reqLog?.fail(timeoutErr);
-          throw timeoutErr;
-        }
-        reqLog?.fail(err);
-        throw new V2exApiError(
-          err instanceof Error ? `网络请求失败：${err.message}` : '网络请求失败，请检查网络连接',
-          0,
-          'NETWORK_ERROR',
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-
-      const headerBytes = parseContentLength(res.headers);
-
-      if (!res.ok) {
-        let message = `热议接口请求失败 (${res.status})`;
-        try {
-          const errJson = (await res.json()) as { error?: string; message?: string };
-          message =
-            mapWeeklyErrorMessage(errJson?.error) || errJson?.message || errJson?.error || message;
-        } catch {
-          // ignore non-json error body
-        }
-        reqLog?.finish({ status: res.status, bytes: headerBytes, note: message });
-        throw new V2exApiError(message, res.status, 'API_ERROR');
-      }
-
-      let json: WeeklyHotTopicsResponseRaw;
-      try {
-        json = (await res.json()) as WeeklyHotTopicsResponseRaw;
-      } catch {
-        reqLog?.finish({ status: res.status, bytes: headerBytes, note: 'INVALID_JSON' });
-        throw new V2exApiError('热议接口响应解析失败，请稍后重试', 502, 'API_ERROR');
-      }
-
-      reqLog?.finish({ status: res.status, bytes: headerBytes });
+      const json = await fetchV2palJson<WeeklyHotTopicsResponseRaw>(url, REQUEST_TIMEOUT_MS, {
+        requestFailed: '热议接口请求失败',
+        parseFailed: '热议接口响应解析失败，请稍后重试',
+        mapErrorCode: mapWeeklyErrorMessage,
+      });
 
       const resolvedPage =
         typeof json.page === 'number' && Number.isInteger(json.page) && json.page >= 1

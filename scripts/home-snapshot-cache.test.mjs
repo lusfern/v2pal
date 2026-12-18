@@ -390,3 +390,34 @@ test('persistence lifecycle: preload deduplication, signature skip, and clearHom
   assert.equal(afterClear, null);
   assert.equal(cache.getPreloadedHomeSnapshot().snapshot, null);
 });
+
+test('trimTopicForSnapshot preserves ready imageUrl/thumbhash and drops orphaned thumbhash', () => {
+  const ready = cache.trimTopicForSnapshot(
+    makeTopic(901, {
+      imageUrl: 'https://v2ex-hot-image.wowlusitong.workers.dev/images/901',
+      imageStatus: 'ready',
+      thumbhash: '  LAkOE4JAh2h8iHh4Q7AFVGg=  ',
+    }),
+  );
+  assert.equal(ready?.imageUrl, 'https://v2ex-hot-image.wowlusitong.workers.dev/images/901');
+  assert.equal(ready?.imageStatus, 'ready');
+  assert.equal(ready?.thumbhash, 'LAkOE4JAh2h8iHh4Q7AFVGg=');
+
+  const pending = cache.trimTopicForSnapshot(
+    makeTopic(902, {
+      imageUrl: 'https://v2ex-hot-image.wowlusitong.workers.dev/images/902',
+      imageStatus: 'pending',
+      thumbhash: 'LAkOE4JAh2h8iHh4Q7AFVGg=',
+    }),
+  );
+  assert.equal(pending?.imageUrl, undefined);
+  assert.equal(pending?.imageStatus, 'pending');
+  assert.equal(pending?.thumbhash, undefined);
+
+  const noImage = cache.trimTopicForSnapshot(
+    makeTopic(903, {
+      thumbhash: 'LAkOE4JAh2h8iHh4Q7AFVGg=',
+    }),
+  );
+  assert.equal(noImage?.thumbhash, undefined);
+});

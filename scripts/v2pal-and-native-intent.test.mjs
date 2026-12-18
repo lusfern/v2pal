@@ -34,7 +34,9 @@ const hooks = registerHooks({
   },
 });
 
-const { v2pal, clampWeeklyHotPage, clampWeeklyHotLimit } = await import('../src/api/v2pal.ts');
+const { v2pal, hasV2palHost, clampWeeklyHotPage, clampWeeklyHotLimit } = await import(
+  '../src/api/v2pal.ts'
+);
 const { V2exApiError } = await import('../src/api/client.ts');
 const { WEEKLY_HOT_DEFAULT_LIMIT, WEEKLY_HOT_MAX_LIMIT, WEEKLY_HOT_MAX_PAGE } = await import(
   '../src/api/config.ts'
@@ -90,6 +92,146 @@ test('clampWeeklyHotPage and clampWeeklyHotLimit enforce valid bounds', () => {
   assert.equal(clampWeeklyHotLimit(0), 1);
   assert.equal(clampWeeklyHotLimit(7.8), 7);
   assert.equal(clampWeeklyHotLimit(WEEKLY_HOT_MAX_LIMIT + 99), WEEKLY_HOT_MAX_LIMIT);
+});
+
+test('v2pal.hot.daily sends no-store GET, normalizes V2EX hot.json shape + thumbhash, and enforces platform image policy', async () => {
+  assert.equal(hasV2palHost(), true);
+  const seenRequests = [];
+  globalThis.fetch = async (url, init) => {
+    seenRequests.push({ url, init });
+    return new Response(
+      JSON.stringify([
+        {
+          id: 1265743,
+          title: 'Daily hot with ready poster',
+          url: 'https://www.v2ex.com/t/1265743',
+          content: 'Body text',
+          content_rendered: '<p>Body text</p>',
+          replies: 102,
+          created: 1797582575,
+          last_modified: 1797582620,
+          last_touched: 1797611560,
+          last_reply_by: 'laminux29',
+          member: {
+            id: 407984,
+            username: 'stark123',
+            avatar_large: 'https://cdn.v2ex.com/avatar/a_large.png',
+          },
+          node: {
+            name: 'libido',
+            title: '情感问题',
+            avatar_large: 'https://cdn.v2ex.com/navatar/n_large.png',
+          },
+          status: 'ready',
+          image_url: 'https://v2ex-hot-image.wowlusitong.workers.dev/images/1265743',
+          thumbhash: '  LAkOE4JAh2h8iHh4Q7AFVGg=  ',
+          version: 1,
+        },
+        {
+          id: 1265630,
+          title: 'HTTP poster on iOS vs Android',
+          created: 1797561687,
+          replies: 98,
+          status: 'ready',
+          image_url: 'http://cdn.example/insecure.webp',
+          thumbhash: 'XikGC4KdBSjadyWYb4UEFbY=',
+        },
+        {
+          id: 1265631,
+          title: 'Pending poster',
+          created: 1797561688,
+          replies: 10,
+          status: 'pending',
+          image_url: 'https://cdn.example/pending.webp',
+          thumbhash: 'XikGC4KdBSjadyWYb4UEFbY=',
+        },
+        {
+          id: 0,
+          title: 'Invalid topic id',
+        },
+      ]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const iosItems = await v2pal.hot.daily();
+  assert.equal(seenRequests.length, 1);
+  assert.equal(seenRequests[0].url, 'https://api.v2pal.test/api/hot/daily');
+  assert.equal(seenRequests[0].init.method, 'GET');
+  assert.equal(seenRequests[0].init.credentials, 'omit');
+  assert.equal(seenRequests[0].init.headers['Cache-Control'], 'no-cache, no-store, max-age=0');
+
+  assert.equal(iosItems.length, 3);
+  assert.equal(iosItems[0].id, 1265743);
+  assert.equal(iosItems[0].lastReplyBy, 'laminux29');
+  assert.equal(iosItems[0].lastTouched, 1797611560);
+  assert.equal(iosItems[0].member?.username, 'stark123');
+  assert.equal(iosItems[0].node?.name, 'libido');
+  assert.equal(
+    iosItems[0].imageUrl,
+    'https://v2ex-hot-image.wowlusitong.workers.dev/images/1265743',
+  );
+  assert.equal(iosItems[0].imageStatus, 'ready');
+  assert.equal(iosItems[0].thumbhash, 'LAkOE4JAh2h8iHh4Q7AFVGg=');
+
+  // iOS drops http:// poster and orphaned thumbhash
+  assert.equal(iosItems[1].imageUrl, undefined);
+  assert.equal(iosItems[1].thumbhash, undefined);
+  // Pending status drops imageUrl and thumbhash while keeping imageStatus='pending'
+  assert.equal(iosItems[2].imageUrl, undefined);
+  assert.equal(iosItems[2].imageStatus, 'pending');
+  assert.equal(iosItems[2].thumbhash, undefined);
+
+  platformState.OS = 'android';
+  const androidItems = await v2pal.hot.daily();
+  assert.equal(androidItems[1].imageUrl, 'http://cdn.example/insecure.webp');
+  assert.equal(androidItems[1].thumbhash, 'XikGC4KdBSjadyWYb4UEFbY=');
+});
+
+test('v2pal.hot.daily maps invalid shape, empty list, HTTP error, JSON parse, timeout, and network failures to V2exApiError', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) => err instanceof V2exApiError && err.status === 502 && err.message.includes('格式无效'),
+  );
+
+  globalThis.fetch = async () => new Response(JSON.stringify([]), { status: 200 });
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) => err instanceof V2exApiError && err.status === 502 && err.message.includes('有效主题'),
+  );
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ message: 'upstream down' }), { status: 503 });
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) => err instanceof V2exApiError && err.status === 503 && err.message === 'upstream down',
+  );
+
+  globalThis.fetch = async () => new Response('not json', { status: 200 });
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) => err instanceof V2exApiError && err.status === 502 && err.message.includes('解析失败'),
+  );
+
+  globalThis.fetch = async () => {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  };
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) => err instanceof V2exApiError && err.code === 'NETWORK_ERROR' && err.message.includes('超时'),
+  );
+
+  globalThis.fetch = async () => {
+    throw new Error('ENOTFOUND');
+  };
+  await assert.rejects(
+    () => v2pal.hot.daily(),
+    (err) =>
+      err instanceof V2exApiError && err.code === 'NETWORK_ERROR' && err.message.includes('ENOTFOUND'),
+  );
 });
 
 test('v2pal.hot.weekly sends no-store GET, normalizes items, and enforces platform image URL policy', async () => {
