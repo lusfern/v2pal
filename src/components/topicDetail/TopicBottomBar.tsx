@@ -45,7 +45,7 @@ export function TopicBottomBar({
     return {
       paddingBottom: Math.max(bottomSafeInset, kbHeight + extraGap),
     };
-  }, [bottomSafeInset]);
+  });
 
   if (useLiquidGlass) {
     return (

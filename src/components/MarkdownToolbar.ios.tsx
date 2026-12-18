@@ -511,7 +511,7 @@ function IphoneAnimatedFloatingToolbar(
     return {
       bottom: Math.max(props.bottomSafeInset, kbHeight + gap),
     };
-  }, [props.bottomSafeInset]);
+  });
 
   return (
     <Animated.View pointerEvents="box-none" style={[styles.floatingOverlay, animatedStyle]}>

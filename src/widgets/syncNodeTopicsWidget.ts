@@ -2,7 +2,7 @@ import type { WidgetConfigurationEnum } from 'expo-widgets';
 import { Platform } from 'react-native';
 
 import type { NodeSummary, TopicSummary } from '@/api/types';
-import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
+import { isTopicModeratedSnapshot } from '@/store/moderationSnapshot';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 

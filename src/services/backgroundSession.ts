@@ -1,9 +1,7 @@
-import {
-  configureApiClient,
-  DEFAULT_API_HOST,
-  ensureNativeAuthCookieSynced,
-  type WebSession,
-} from '@/api';
+import { ensureNativeAuthCookieSynced } from '@/api/authCookie';
+import { configureApiClient } from '@/api/client';
+import { DEFAULT_API_HOST } from '@/api/config';
+import type { WebSession } from '@/api/types';
 import { parseStoredWebSession } from '@/store/sessionStorage';
 import { getSecureItem, STORAGE_KEYS } from '@/store/storage';
 

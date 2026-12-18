@@ -236,12 +236,9 @@ export default function ImageViewerScreen() {
   const hasCopyableUrl = Boolean(copyableUrl);
   const hasActiveUri = Boolean(activeUri);
 
-  const backdropStyle = useAnimatedStyle(
-    () => ({
-      opacity: backdropOpacity.value,
-    }),
-    [backdropOpacity],
-  );
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.value,
+  }));
 
   if (!hasValidSession) {
     return (

@@ -243,7 +243,7 @@ export default function NotificationsScreen() {
   if (!isAuthenticated) {
     return (
       <SafeScreen>
-        <Stack.Screen options={{ title: '消息' }} />
+        <Stack.Screen options={{ title: '消息', headerBackButtonDisplayMode: 'minimal' }} />
         {toolbar}
         <EmptyState
           icon="notifications-off-outline"
@@ -258,7 +258,7 @@ export default function NotificationsScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '消息' }} />
+      <Stack.Screen options={{ title: '消息', headerBackButtonDisplayMode: 'minimal' }} />
       {toolbar}
 
       <Tabs.Container

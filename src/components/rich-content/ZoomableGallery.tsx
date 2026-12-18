@@ -178,7 +178,7 @@ const ZoomableGalleryItem = memo(function ZoomableGalleryItem({
         { scale: scale.value },
       ],
     };
-  }, [index, currentIndex, translateX, translateY, scale]);
+  });
 
   const handleLoad = useCallback(
     (e: ImageLoadEventData) => {
@@ -939,13 +939,13 @@ export const ZoomableGallery = forwardRef<ZoomableGalleryRef, ZoomableGalleryPro
       return {
         transform: [{ translateY: dismissTranslateY.value }],
       };
-    }, [dismissTranslateY]);
+    });
 
     const pagerTrackStyle = useAnimatedStyle(() => {
       return {
         transform: [{ translateX: pagerOffset.value }],
       };
-    }, [pagerOffset]);
+    });
 
     const stride = windowWidth + gap;
 

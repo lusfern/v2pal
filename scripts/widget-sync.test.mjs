@@ -141,7 +141,7 @@ const hooks = registerHooks({
           `),
       };
     }
-    if (name === '@/store/ModerationProvider') {
+    if (name === '@/store/ModerationProvider' || name === '@/store/moderationSnapshot') {
       return {
         shortCircuit: true,
         url:

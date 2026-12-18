@@ -58,13 +58,6 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
-        name="notifications"
-        options={{
-          title: '消息',
-          headerBackButtonDisplayMode: 'minimal',
-        }}
-      />
-      <Stack.Screen
         name="settings"
         options={{
           title: '设置',

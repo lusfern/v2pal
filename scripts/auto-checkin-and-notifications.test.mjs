@@ -192,6 +192,8 @@ const hooks = registerHooks({
     if (
       name === '@/api' ||
       name === '@/api/client' ||
+      name === '@/api/config' ||
+      name === '@/api/authCookie' ||
       name === '@/api/v1' ||
       name === '@/api/v2' ||
       name === '@/api/web'
@@ -259,7 +261,7 @@ const hooks = registerHooks({
           ),
       };
     }
-    if (name === '@/store/ModerationProvider') {
+    if (name === '@/store/ModerationProvider' || name === '@/store/moderationSnapshot') {
       return {
         shortCircuit: true,
         url:

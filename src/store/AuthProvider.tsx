@@ -11,27 +11,24 @@ import React, {
 } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { auth, members } from '@/api/api';
+import { ensureNativeAuthCookieSynced } from '@/api/authCookie';
 import {
-  auth,
   clearNativeCookies,
-  clearWebRuntimeCaches,
   configureApiClient,
-  DEFAULT_API_HOST,
-  ensureNativeAuthCookieSynced,
   getApiToken,
   getWebSession,
   isWebSessionExpired,
-  members,
+} from '@/api/client';
+import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
+import type { BalanceInfo } from '@/api/parsers';
+import { v2exKeys } from '@/api/queryKeys';
+import type { AuthMode, Member, RateLimitInfo, WebSession } from '@/api/types';
+import {
+  clearWebRuntimeCaches,
   subscribeWebBalance,
-  v2exKeys,
   verifyPassiveWebSession,
-  type ApiHost,
-  type AuthMode,
-  type BalanceInfo,
-  type Member,
-  type RateLimitInfo,
-  type WebSession,
-} from '@/api';
+} from '@/api/web';
 import {
   clearNotificationTrackingState,
   disableBackgroundNotifications,

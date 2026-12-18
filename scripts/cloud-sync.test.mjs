@@ -395,15 +395,23 @@ async function tokenLoginFixture(t) {
   const cache = new Map();
   const { loginWithToken, logout } = load('store/AuthProvider.tsx', {
     ...d.sources,
-    '@/api': {
-      clearNativeCookies() {},
-      clearWebRuntimeCaches() {},
+    '@/api/api': {
       auth: {
         tokenInfo: async (token) => ({ token }),
         me: (token) => new Promise((resolve) => pending.set(token, resolve)),
       },
+    },
+    '@/api/authCookie': {},
+    '@/api/client': {
+      clearNativeCookies() {},
       configureApiClient: ({ token }) => configured.push(token),
+    },
+    '@/api/config': {},
+    '@/api/queryKeys': {
       v2exKeys: load('api/queryKeys.ts').v2exKeys,
+    },
+    '@/api/web': {
+      clearWebRuntimeCaches() {},
     },
     '@tanstack/react-query': {
       useQueryClient: () => ({
@@ -486,12 +494,20 @@ test('恢复 Token 时第二次 Keychain 写入失败，保留原账号并且不
   const { loginWithToken } = load('store/AuthProvider.tsx', {
     ...b.sources,
     react: { ...react, useEffect: (fn) => fn() },
-    '@/api': {
-      ...api,
+    '@/api/api': {
+      auth: api.auth,
+    },
+    '@/api/authCookie': {},
+    '@/api/client': {
       configureApiClient: ({ token }) => {
         if (token) loggedIn = true;
       },
     },
+    '@/api/config': {},
+    '@/api/queryKeys': {
+      v2exKeys: api.v2exKeys,
+    },
+    '@/api/web': {},
     '@tanstack/react-query': {
       useQueryClient: () => ({ setQueryData() {}, invalidateQueries() {} }),
     },

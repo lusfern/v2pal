@@ -32,14 +32,19 @@ export function useHeaderlessScreenOptions(title: string, enabled = true): Stack
   const navigation = useNavigation() as unknown as HeaderlessStackNavigation;
   const active = Platform.OS === 'ios' && enabled;
 
-  const [keepTransparentForReturn, setKeepTransparentForReturn] = useState(
-    () => active && (navigation.getState()?.routes?.length ?? 0) > 1,
-  );
+  const [keepTransparentForReturn, setKeepTransparentForReturn] = useState(false);
 
   useEffect(() => {
     if (!active) {
       return;
     }
+
+    let initialSyncCancelled = false;
+    queueMicrotask(() => {
+      if (!initialSyncCancelled) {
+        setKeepTransparentForReturn((navigation.getState()?.routes?.length ?? 0) > 1);
+      }
+    });
 
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const clearFallbackTimer = () => {
@@ -50,6 +55,7 @@ export function useHeaderlessScreenOptions(title: string, enabled = true): Stack
     };
 
     const unsubscribeBlur = navigation.addListener('blur', () => {
+      initialSyncCancelled = true;
       clearFallbackTimer();
       if ((navigation.getState()?.routes?.length ?? 0) > 1) {
         setKeepTransparentForReturn(true);
@@ -58,12 +64,14 @@ export function useHeaderlessScreenOptions(title: string, enabled = true): Stack
 
     const unsubscribeTransitionEnd = navigation.addListener('transitionEnd', (event) => {
       if (event.data?.closing === false) {
+        initialSyncCancelled = true;
         clearFallbackTimer();
         setKeepTransparentForReturn(false);
       }
     });
 
     const unsubscribeFocus = navigation.addListener('focus', () => {
+      initialSyncCancelled = true;
       clearFallbackTimer();
       if ((navigation.getState()?.routes?.length ?? 0) <= 1) {
         fallbackTimer = setTimeout(() => {
@@ -77,6 +85,7 @@ export function useHeaderlessScreenOptions(title: string, enabled = true): Stack
     });
 
     return () => {
+      initialSyncCancelled = true;
       clearFallbackTimer();
       unsubscribeBlur();
       unsubscribeTransitionEnd();

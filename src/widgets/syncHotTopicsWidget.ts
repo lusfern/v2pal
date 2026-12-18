@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import type { TopicSummary } from '@/api/types';
 import { v1 } from '@/api/v1';
-import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
+import { isTopicModeratedSnapshot } from '@/store/moderationSnapshot';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicsWidget } from './HotTopicsWidget';

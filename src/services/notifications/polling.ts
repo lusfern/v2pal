@@ -42,7 +42,7 @@ import {
   type NotificationPreferences,
 } from '@/services/notifications/preferences';
 import { isInQuietHours } from '@/services/quietHours';
-import { loadModerationSnapshot } from '@/store/ModerationProvider';
+import { loadModerationSnapshot } from '@/store/moderationSnapshot';
 import { deletePrefItem, getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { syncHotTopicsFromBackground } from '@/widgets/syncHotTopicsWidget';
 

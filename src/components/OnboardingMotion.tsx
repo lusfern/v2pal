@@ -160,7 +160,7 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
     const g = f[1] + (to[1] - f[1]) * t;
     const b = f[2] + (to[2] - f[2]) * t;
     return WASH_CURVE.map((factor) => rgbaOf(r, g, b, washPeak * factor));
-  }, [washPeak]);
+  });
 
   const primaryColors = useDerivedValue(() => {
     const t = colorProgress.value;
@@ -170,7 +170,7 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
     const g = f[1] + (to[1] - f[1]) * t;
     const b = f[2] + (to[2] - f[2]) * t;
     return PRIMARY_RADIAL_CURVE.map((factor) => rgbaOf(r, g, b, primaryPeak * factor));
-  }, [primaryPeak]);
+  });
 
   const secondaryColors = useDerivedValue(() => {
     const t = colorProgress.value;
@@ -181,7 +181,7 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
     const g = Math.min(255, f[1] + (to[1] - f[1]) * t + (isDark ? 18 : 12));
     const b = Math.min(255, f[2] + (to[2] - f[2]) * t + (isDark ? 18 : 12));
     return SECONDARY_RADIAL_CURVE.map((factor) => rgbaOf(r, g, b, secondaryPeak * factor));
-  }, [secondaryPeak, isDark]);
+  });
 
   if (Platform.OS === 'web') {
     const [r, g, b] = parseHexRgb(brandColor);

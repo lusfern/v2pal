@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 
 import type { TopicSummary } from '@/api/types';
 import { buildTopicImageUrl, loadImageServiceSnapshot } from '@/store/ImageServiceProvider';
-import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
+import { isTopicModeratedSnapshot } from '@/store/moderationSnapshot';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicPosterWidget } from './HotTopicPosterWidget';
