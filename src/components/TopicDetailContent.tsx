@@ -301,7 +301,7 @@ export function TopicDetailContent({
     isThankingTopic,
     promptWebLoginForAction,
     handleOpenAppendTopic,
-    handleReplyMore,
+    handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,
     handleThankReply,
@@ -443,6 +443,7 @@ export function TopicDetailContent({
     () => ({
       actionState,
       isSelfAuthor,
+      webUsername: webSession?.username,
       replyQuoteMode,
       pageThreadStyle,
       highlightedReplyId,
@@ -457,6 +458,7 @@ export function TopicDetailContent({
     [
       actionState,
       isSelfAuthor,
+      webSession?.username,
       replyQuoteMode,
       pageThreadStyle,
       highlightedReplyId,
@@ -951,7 +953,8 @@ export function TopicDetailContent({
               onReplyToReply={handleReplyToReply}
               onThankReply={handleThankReply}
               onPressMember={handleOpenMember}
-              onMore={handleReplyMore}
+              currentUsername={webSession?.username}
+              onMoreAction={handleReplyMoreAction}
             />
           )}
           onEndReached={() => {

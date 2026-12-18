@@ -6,6 +6,7 @@ import {
   dedupeAndFilterReplies,
   resolveTopicSupplements,
 } from '../src/components/topicDetail/replyListUtils.ts';
+import { buildReplyMoreMenuConfig } from '../src/components/topicDetail/replyMoreMenuUtils.ts';
 
 test('resolveTopicSupplements chooses longer actionSupplements or falls back to topicSupplements', () => {
   const s1 = { id: 1, content: 'sup 1' };
@@ -74,4 +75,36 @@ test('computeReplyItemType classifies style prefixes and media/quote/text bucket
   );
   assert.equal(computeReplyItemType({ content: '@alice thanks' }, 'strip', true), 'flat-quote');
   assert.equal(computeReplyItemType({ content: 'plain text' }, undefined, false), 'flat-text');
+});
+
+test('buildReplyMoreMenuConfig includes report and block for other users and omits block for self', () => {
+  const otherUserMenu = buildReplyMoreMenuConfig('alice', 'bob');
+  assert.equal(otherUserMenu.title, 'alice');
+  assert.deepEqual(otherUserMenu.options, [
+    {
+      id: 'report',
+      label: '举报此回复',
+      icon: 'exclamationmark.bubble',
+    },
+    {
+      id: 'block',
+      label: '屏蔽用户',
+      icon: 'hand.raised',
+      destructive: true,
+    },
+  ]);
+
+  const selfCaseInsensitiveMenu = buildReplyMoreMenuConfig('Alice', 'alice');
+  assert.equal(selfCaseInsensitiveMenu.title, 'Alice');
+  assert.deepEqual(selfCaseInsensitiveMenu.options, [
+    {
+      id: 'report',
+      label: '举报此回复',
+      icon: 'exclamationmark.bubble',
+    },
+  ]);
+
+  const guestMenu = buildReplyMoreMenuConfig('alice', undefined);
+  assert.equal(guestMenu.options.length, 2);
+  assert.equal(guestMenu.options[1]?.id, 'block');
 });

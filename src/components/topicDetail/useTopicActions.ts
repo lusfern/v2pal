@@ -20,10 +20,10 @@ import { getErrorMessage } from '@/utils/errors';
 import { openExternalUrl } from '@/utils/externalLink';
 import {
   promptSubmitModerationReport,
-  showActionMenu,
   showReportReasonSheet,
 } from '@/utils/moderationActions';
 import { toastError, toastSuccess } from '@/utils/toast';
+import type { ReplyMoreActionId } from './replyMoreMenuUtils';
 
 async function shareTopicLink(title: string | undefined, topicUrl: string): Promise<void> {
   try {
@@ -74,7 +74,7 @@ export function useTopicActions({
   onLeaveTopic,
 }: UseTopicActionsOptions) {
   const { colors } = useAppTheme();
-  const { hasWebSession, webSession } = useAuth();
+  const { hasWebSession } = useAuth();
   const { blockUser, hideTopic, hideReply } = useModeration();
 
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
@@ -227,60 +227,46 @@ export function useTopicActions({
     topicId,
   ]);
 
-  const handleReplyMore = (reply: Reply) => {
-    const authorName = reply.member.username;
-    const isSelfReplyAuthor = Boolean(
-      webSession?.username && authorName.toLowerCase() === webSession.username.toLowerCase(),
-    );
+  const handleReplyMoreAction = useCallback(
+    (reply: Reply, action: ReplyMoreActionId) => {
+      const authorName = reply.member.username;
 
-    const options = [
-      {
-        label: '举报此回复',
-        onPress: () => {
-          showReportReasonSheet('回复', (reason) => {
-            void hideReply(reply.id);
-            promptSubmitModerationReport({
-              targetType: 'reply',
-              targetId: `#${reply.id}（主题 #${topicId}）`,
-              targetTitle: topic?.title,
-              authorUsername: authorName,
-              v2exUrl: `https://www.v2ex.com/t/${topicId}#r_${reply.id}`,
-              reason,
-            });
+      if (action === 'report') {
+        showReportReasonSheet('回复', (reason) => {
+          void hideReply(reply.id);
+          promptSubmitModerationReport({
+            targetType: 'reply',
+            targetId: `#${reply.id}（主题 #${topicId}）`,
+            targetTitle: topic?.title,
+            authorUsername: authorName,
+            v2exUrl: `https://www.v2ex.com/t/${topicId}#r_${reply.id}`,
+            reason,
           });
-        },
-      },
-    ];
+        });
+        return;
+      }
 
-    if (!isSelfReplyAuthor) {
-      options.push({
-        label: `屏蔽用户 @${authorName}`,
-        destructive: true,
-        onPress: () => {
-          Alert.alert(
-            `屏蔽 @${authorName}`,
-            '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
-            [
-              { text: '取消', style: 'cancel' },
-              {
-                text: '确认屏蔽',
-                style: 'destructive',
-                onPress: () => {
-                  void blockUser(authorName, { memberId: reply.member.id });
-                  toastSuccess(`已屏蔽 @${authorName}`, {
-                    iosIcon: 'hand.raised.fill',
-                    iosIconColor: colors.brand,
-                  });
-                },
-              },
-            ],
-          );
-        },
-      } as (typeof options)[number]);
-    }
-
-    showActionMenu(`@${authorName} 的回复`, undefined, options);
-  };
+      Alert.alert(
+        `屏蔽 @${authorName}`,
+        '屏蔽后将立即隐藏该用户的全部主题与回复，你可随时在「设置 → 屏蔽管理」中取消屏蔽。',
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '确认屏蔽',
+            style: 'destructive',
+            onPress: () => {
+              void blockUser(authorName, { memberId: reply.member.id });
+              toastSuccess(`已屏蔽 @${authorName}`, {
+                iosIcon: 'hand.raised.fill',
+                iosIconColor: colors.brand,
+              });
+            },
+          },
+        ],
+      );
+    },
+    [blockUser, colors.brand, hideReply, topic?.title, topicId],
+  );
 
   const handleToggleFavorite = async () => {
     if (!hasWebSession) {
@@ -376,7 +362,7 @@ export function useTopicActions({
     isThankingTopic: thankTopicMutation.isPending,
     promptWebLoginForAction,
     handleOpenAppendTopic,
-    handleReplyMore,
+    handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,
     handleThankReply,

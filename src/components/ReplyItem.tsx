@@ -10,6 +10,8 @@ import { getReplyLineColor, ReplyMetroGutter } from '@/components/ReplyMetroGutt
 import { ReplyQuoteBlock } from '@/components/ReplyQuoteBlock';
 import { ReplyTreeGutter } from '@/components/ReplyTreeGutter';
 import { RichContent } from '@/components/RichContent';
+import { ReplyMoreMenu } from '@/components/topicDetail/ReplyMoreMenu';
+import type { ReplyMoreActionId } from '@/components/topicDetail/replyMoreMenuUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
@@ -56,7 +58,8 @@ interface ReplyItemProps {
   onReplyToReply?: (reply: Reply) => void;
   onThankReply?: (reply: Reply) => void;
   onPressMember?: (username: string) => void;
-  onMore?: (reply: Reply) => void;
+  currentUsername?: string;
+  onMoreAction?: (reply: Reply, action: ReplyMoreActionId) => void;
 }
 
 const TREE_AVATAR_SIZE = 20;
@@ -93,7 +96,8 @@ export function ReplyItem({
   onReplyToReply,
   onThankReply,
   onPressMember,
-  onMore,
+  currentUsername,
+  onMoreAction,
 }: ReplyItemProps) {
   const { colors, typography } = useAppTheme();
   const displayThanks = thanksCount ?? reply.thanks ?? 0;
@@ -541,7 +545,7 @@ export function ReplyItem({
         </View>
       ) : null}
 
-      {onReplyToReply || onReplyToUser || onThankReply || onMore ? (
+      {onReplyToReply || onReplyToUser || onThankReply || onMoreAction ? (
         <View style={styles.actions}>
           {onReplyToReply || onReplyToUser ? (
             <Pressable
@@ -596,20 +600,14 @@ export function ReplyItem({
             </Pressable>
           ) : null}
 
-          {onMore ? (
+          {onMoreAction ? (
             <>
               <View style={styles.spacer} />
-              <Pressable
-                hitSlop={10}
-                accessibilityLabel="更多操作"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onMore(reply);
-                }}
-                style={({ pressed }) => [styles.replyAction, pressed ? { opacity: 0.65 } : null]}
-              >
-                <Ionicons name="ellipsis-horizontal" size={15} color={colors.iconInactive} />
-              </Pressable>
+              <ReplyMoreMenu
+                reply={reply}
+                currentUsername={currentUsername}
+                onAction={onMoreAction}
+              />
             </>
           ) : null}
         </View>
