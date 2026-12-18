@@ -14,6 +14,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
+import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useNodeHistory } from '@/store/NodeHistoryProvider';
@@ -232,20 +233,28 @@ export function NodesListContent({
 }: NodesListContentProps) {
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography } = useAppTheme();
-  const { hasWebSession } = useAuth();
+  const { hasWebSession, accountKey } = useAuth();
+  const { isFocused, hasVisited } = useHasVisitedScreen(
+    `${accountKey}|${hasWebSession ? 1 : 0}`,
+  );
   const { items: nodeHistoryItems, removeNodeHistoryItem, clearNodeHistory } = useNodeHistory();
   const insets = useSafeAreaInsets();
   const [category, setCategory] = useState<NodeCategoryKey>('hot');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(NODES_PAGE_SIZE);
 
-  const { data: allNodes = [], isLoading, error, refetch } = useAllNodes();
+  const { data: allNodesData, isLoading, error, refetch } = useAllNodes(hasVisited);
+  const allNodes = useMemo(() => allNodesData ?? [], [allNodesData]);
   const {
-    data: favoriteNodes = [],
+    data: favoriteNodesData,
     isLoading: isLoadingFavorites,
     error: favoritesError,
     refetch: refetchFavorites,
-  } = useFavoriteNodes(hasWebSession);
+  } = useFavoriteNodes(hasWebSession && hasVisited);
+  const favoriteNodes = useMemo(() => favoriteNodesData ?? [], [favoriteNodesData]);
+  const isNodesLoading = !hasVisited || isLoading || (!allNodesData && !error);
+  const isFavoritesLoading =
+    !hasVisited || isLoadingFavorites || (hasWebSession && !favoriteNodesData && !favoritesError);
 
   const searchableAllNodes = useMemo(
     () =>
@@ -383,11 +392,11 @@ export function NodesListContent({
   const hadVisibleNodesRef = useRef(visibleNodes.length > 0);
   useEffect(() => {
     const hasNodes = visibleNodes.length > 0;
-    if (!isSplitPrimary && hasNodes && !hadVisibleNodesRef.current) {
+    if (!isSplitPrimary && isFocused && hasNodes && !hadVisibleNodesRef.current) {
       scheduleTabBarScrollSync();
     }
     hadVisibleNodesRef.current = hasNodes;
-  }, [isSplitPrimary, visibleNodes.length]);
+  }, [isFocused, isSplitPrimary, visibleNodes.length]);
 
   const handleLoadMore = useCallback(() => {
     if (hasMoreNodes) {
@@ -673,7 +682,7 @@ export function NodesListContent({
           actionLabel="去登录"
           onAction={() => router.push({ pathname: '/web-signin', params: { mode: 'web' } })}
         />
-      ) : isFavoritesCategory && isLoadingFavorites && enrichedFavoriteNodes.length === 0 ? (
+      ) : isFavoritesCategory && isFavoritesLoading && enrichedFavoriteNodes.length === 0 ? (
         <EmptyState loading title="正在加载已关注节点..." />
       ) : isFavoritesCategory && favoritesError && enrichedFavoriteNodes.length === 0 ? (
         <EmptyState
@@ -685,7 +694,7 @@ export function NodesListContent({
           actionLabel="重试"
           onAction={() => void refetchFavorites()}
         />
-      ) : !isFavoritesCategory && isLoading && allNodes.length === 0 ? (
+      ) : !isFavoritesCategory && isNodesLoading && allNodes.length === 0 ? (
         <EmptyState loading title="正在加载节点列表..." />
       ) : !isFavoritesCategory && error && allNodes.length === 0 ? (
         <EmptyState

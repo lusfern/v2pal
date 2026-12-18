@@ -24,6 +24,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
+import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import {
@@ -57,10 +58,13 @@ function matchesTab(kind: NotificationKind, tab: NotificationTabKey): boolean {
 
 export default function NotificationsScreen() {
   const { colors, viewMode } = useAppTheme();
-  const { isAuthenticated, hasWebSession } = useAuth();
+  const { isHydrated, isAuthenticated, hasWebSession, hasToken, accountKey } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
+  const { hasVisited } = useHasVisitedScreen(
+    `${accountKey}|${hasWebSession ? 1 : 0}|${hasToken ? 1 : 0}`,
+  );
 
   const {
     data,
@@ -71,7 +75,7 @@ export default function NotificationsScreen() {
     error,
     refetch,
     fetchNextPage,
-  } = useNotifications();
+  } = useNotifications(hasVisited);
 
   const handlePullRefresh = useCallback(
     () => refreshFirstPage(queryClient, notificationsOptions()),
@@ -85,7 +89,7 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!isAuthenticated) return;
+      if (!isHydrated || !isAuthenticated) return;
       let active = true;
 
       void (async () => {
@@ -104,7 +108,9 @@ export default function NotificationsScreen() {
           return;
         }
 
-        const result = await refreshFirstPage(queryClient, notificationsOptions());
+        const result = await refreshFirstPage(queryClient, notificationsOptions(), {
+          reuseInFlight: true,
+        });
         if (!active || result.isError || result.isPaused || !result.data) return;
 
         clearTokenUnreadCount();
@@ -138,7 +144,7 @@ export default function NotificationsScreen() {
       return () => {
         active = false;
       };
-    }, [isAuthenticated, hasWebSession, queryClient]),
+    }, [isHydrated, isAuthenticated, hasWebSession, queryClient]),
   );
 
   const deleteMutation = useDeleteNotification();
@@ -295,7 +301,7 @@ export default function NotificationsScreen() {
                 }}
                 onEndReachedThreshold={0.4}
                 ListEmptyComponent={
-                  isLoading ? (
+                  isLoading || !hasVisited || (!data && !error) ? (
                     <EmptyState loading title="正在加载提醒..." />
                   ) : error && allNotifications.length === 0 ? (
                     <EmptyState

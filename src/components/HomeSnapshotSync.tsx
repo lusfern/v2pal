@@ -10,6 +10,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import { QUERY_STALE_TIME, v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
 import { feedOptions, hotApiOptions, hotWebOptions } from '@/api/readingQueries';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -95,27 +96,29 @@ export function HomeSnapshotSync() {
       );
     };
 
-    if (defaultTabKey === 'hot' || defaultTabKey === 'tab:hot') {
-      if (shouldPrefetch(hotApiOptions.queryKey)) {
+    withRequestDebugSource('HomeSnapshotSync', () => {
+      if (defaultTabKey === 'hot' || defaultTabKey === 'tab:hot') {
+        if (shouldPrefetch(hotApiOptions.queryKey)) {
+          void queryClient.prefetchQuery(hotApiOptions);
+        }
+        const hw = hotWebOptions(webUsername);
+        if (shouldPrefetch(hw.queryKey)) {
+          void queryClient.prefetchQuery(hw);
+        }
+        return;
+      }
+
+      if (!((defaultTabKey === 'tab:members' || defaultTabKey === 'tab:nodes') && !webUsername)) {
+        const opts = feedOptions(defaultTabKey, { hasToken, accountKey }, webUsername);
+        if (shouldPrefetch(opts.queryKey)) {
+          void queryClient.prefetchInfiniteQuery({ ...opts, pages: 1 });
+        }
+      }
+
+      if (showHotTopics && shouldPrefetch(hotApiOptions.queryKey)) {
         void queryClient.prefetchQuery(hotApiOptions);
       }
-      const hw = hotWebOptions(webUsername);
-      if (shouldPrefetch(hw.queryKey)) {
-        void queryClient.prefetchQuery(hw);
-      }
-      return;
-    }
-
-    if (!((defaultTabKey === 'tab:members' || defaultTabKey === 'tab:nodes') && !webUsername)) {
-      const opts = feedOptions(defaultTabKey, { hasToken, accountKey }, webUsername);
-      if (shouldPrefetch(opts.queryKey)) {
-        void queryClient.prefetchInfiniteQuery({ ...opts, pages: 1 });
-      }
-    }
-
-    if (showHotTopics && shouldPrefetch(hotApiOptions.queryKey)) {
-      void queryClient.prefetchQuery(hotApiOptions);
-    }
+    });
   }, [
     accountKey,
     defaultTabKey,

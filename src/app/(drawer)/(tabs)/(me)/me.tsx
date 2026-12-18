@@ -14,6 +14,7 @@ import { MemberProfileContent } from '@/components/MemberProfileContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
@@ -21,11 +22,13 @@ import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatViewedTime } from '@/utils/format';
+import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { showActionMenu } from '@/utils/moderationActions';
 import { toastSuccess } from '@/utils/toast';
 
 export default function MeScreen() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, accountKey, hasWebSession, hasToken, token, savedTokenAccounts, webSession } =
+    useAuth();
   const {
     items: rawHistoryItems,
     isLoaded: isHistoryLoaded,
@@ -36,7 +39,22 @@ export default function MeScreen() {
   const { colors, viewMode } = useAppTheme();
   const insets = useSafeAreaInsets();
 
-  const { data: member, isLoading: isLoadingMe, refetch: refetchMe } = useCurrentMember();
+  const { hasVisited } = useHasVisitedScreen(
+    `${accountKey}|${hasWebSession ? 1 : 0}|${hasToken ? 1 : 0}`,
+  );
+  const cachedTokenAccount = token
+    ? savedTokenAccounts.find((account) => account.token === token)
+    : undefined;
+  const activeUsername = cachedTokenAccount?.username ?? webSession?.username;
+  const localAvatar = cachedTokenAccount?.avatar ?? webSession?.avatar;
+
+  const {
+    data: rawMember,
+    isLoading: isLoadingMe,
+    refetch: refetchMe,
+  } = useCurrentMember({ enabled: hasVisited });
+  const member = matchMemberForUsername(rawMember, activeUsername);
+  const resolvedUsername = member?.username ?? activeUsername;
 
   const historyItems = useMemo<BrowsingHistoryItem[]>(
     () =>
@@ -236,14 +254,17 @@ export default function MeScreen() {
 
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: member?.username || '我的' }} />
+      <Stack.Screen options={{ title: resolvedUsername || '我的' }} />
       {toolbar}
       <MemberProfileContent
-        username={member?.username}
+        key={accountKey}
+        username={resolvedUsername}
         member={member}
+        fallbackAvatar={localAvatar}
         isLoadingMember={isLoadingMe}
         onRefreshMember={() => refetchMe()}
         isSelf
+        enabled={hasVisited}
       />
     </SafeScreen>
   );

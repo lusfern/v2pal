@@ -11,6 +11,7 @@ import {
   type TopicSummary,
 } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { isWidgetPlatform } from '@/widgets/shared';
@@ -26,7 +27,7 @@ import {
 
 const FOREGROUND_NODE_SYNC_LIMIT = 2;
 const NODE_QUERY_STALE_MS = 5 * 60 * 1000;
-const INITIAL_WIDGET_SYNC_DEFER_MS = 4_000;
+const INITIAL_WIDGET_SYNC_DEFER_MS = 9_000;
 
 /**
  * 管理「节点主题」桌面小组件的动态节点选择项同步与前台自动刷新：
@@ -177,15 +178,19 @@ export function useNodeTopicsWidgetSync(): void {
 
             const query = queryClient.getQueryCache().find({ queryKey });
             if (query && query.getObserversCount() > 0) {
-              await queryClient.refetchQueries({ queryKey, type: 'active' });
+              await withRequestDebugSource('NodeWidgetSync', () =>
+                queryClient.refetchQueries({ queryKey, type: 'active' }),
+              );
             } else {
-              await queryClient.prefetchInfiniteQuery({
-                queryKey,
-                queryFn: () => nodes.topics(nodeName, 1),
-                initialPageParam: 1,
-                getNextPageParam: () => undefined,
-                staleTime: NODE_QUERY_STALE_MS,
-              });
+              await withRequestDebugSource('NodeWidgetSync', () =>
+                queryClient.prefetchInfiniteQuery({
+                  queryKey,
+                  queryFn: () => nodes.topics(nodeName, 1),
+                  initialPageParam: 1,
+                  getNextPageParam: () => undefined,
+                  staleTime: NODE_QUERY_STALE_MS,
+                }),
+              );
             }
           } catch (error) {
             if (

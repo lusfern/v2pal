@@ -32,6 +32,7 @@ import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { HotTopicListSkeleton, TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -68,6 +69,7 @@ function extractTopicId(query: string): number {
 export default function SearchScreen() {
   const { colors, viewMode } = useAppTheme();
   const { accountKey, isHydrated } = useAuth();
+  const { hasVisited } = useHasVisitedScreen();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const searchBarRef = useRef<SearchBarCommands | null>(null);
   const [inputText, setInputText] = useState('');
@@ -172,13 +174,24 @@ export default function SearchScreen() {
     fetchNextPage: fetchMoreTopics,
   } = useSearchTopics(scope === 'nodes' ? '' : activeQuery, sortMode);
 
-  const { data: allNodes = [], isLoading: isLoadingNodes, refetch: refetchNodes } = useAllNodes();
+  const {
+    data: allNodesData,
+    isLoading: isLoadingNodes,
+    error: nodesError,
+    refetch: refetchNodes,
+  } = useAllNodes(hasVisited);
+  const allNodes = useMemo(() => allNodesData ?? [], [allNodesData]);
 
   const {
     data: hotTopicsData,
     isLoading: isLoadingHotTopics,
+    error: hotTopicsError,
     refetch: refetchHotTopics,
-  } = useHotTopicsApi();
+  } = useHotTopicsApi(hasVisited);
+
+  const showNodesLoading = !hasVisited || isLoadingNodes || (!allNodesData && !nodesError);
+  const showHotTopicsLoading =
+    !hasVisited || isLoadingHotTopics || (!hotTopicsData && !hotTopicsError);
 
   const hotNodes = useMemo<NodeSummary[]>(() => allNodes.slice(0, HOT_NODES_LIMIT), [allNodes]);
 
@@ -402,7 +415,7 @@ export default function SearchScreen() {
               </Pressable>
             </View>
 
-            {isLoadingNodes && hotNodes.length === 0 ? (
+            {showNodesLoading && hotNodes.length === 0 ? (
               <View style={styles.inlineLoading}>
                 <ActivityIndicator size="small" color={colors.brand} />
               </View>
@@ -458,7 +471,7 @@ export default function SearchScreen() {
               </View>
             </View>
 
-            {isLoadingHotTopics && hotTopics.length === 0 ? (
+            {showHotTopicsLoading && hotTopics.length === 0 ? (
               <HotTopicListSkeleton count={5} />
             ) : hotTopics.length > 0 ? (
               <View
@@ -528,7 +541,7 @@ export default function SearchScreen() {
           }}
           onEndReachedThreshold={0.4}
           ListEmptyComponent={
-            isLoadingNodes ? (
+            showNodesLoading ? (
               <EmptyState loading align="top" title="正在加载节点..." />
             ) : (
               <EmptyState

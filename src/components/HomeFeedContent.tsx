@@ -30,6 +30,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
+import { matchMemberForUsername, shouldFetchCurrentMemberForHome } from '@/utils/memberProfilePolicy';
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
 const HOME_HEADER_HEIGHT = 44;
@@ -74,7 +75,16 @@ export function HomeFeedContent({
     useAuth();
   const showExpiredDot = hasWebSession && webSessionExpired;
   const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
-  const { data: member } = useCurrentMember({ deferOnColdStart: true });
+  const cachedTokenAccount = token
+    ? savedTokenAccounts.find((account) => account.token === token)
+    : undefined;
+  const localAvatar = cachedTokenAccount?.avatar ?? webSession?.avatar;
+  const activeUsername = cachedTokenAccount?.username ?? webSession?.username;
+  const { data: rawMember } = useCurrentMember({
+    enabled: shouldFetchCurrentMemberForHome(localAvatar),
+    deferOnColdStart: true,
+  });
+  const member = matchMemberForUsername(rawMember, activeUsername);
   const navigation = useNavigation();
 
   const tabsSignature = useMemo(() => tabs.map((t) => t.key).join('|'), [tabs]);
@@ -142,10 +152,7 @@ export function HomeFeedContent({
   }, []);
 
   const useCenteredHeaderTitle = !isSplitPrimary && !usesDuoRail && Platform.OS === 'ios';
-  const cachedTokenAvatar = token
-    ? savedTokenAccounts.find((account) => account.token === token)?.avatar
-    : undefined;
-  const memberAvatar = member?.avatar ?? cachedTokenAvatar ?? webSession?.avatar;
+  const memberAvatar = member?.avatar ?? localAvatar;
 
   const homeHeaderRow = useMemo(
     () => (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { topics, v2exKeys, type PaginatedResult, type TopicSummary } from '@/api';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
 import { getBuiltInImageServiceTemplate, useImageService } from '@/store/ImageServiceProvider';
@@ -29,7 +30,7 @@ import {
 /** App 切回前台时，距上次更新超过该阈值则静默刷新今日热议与最新（同时更新首页与桌面小组件） */
 const HOT_FOREGROUND_REFRESH_MS = 5 * 60 * 1000;
 const HISTORY_WIDGET_SYNC_DEBOUNCE_MS = 800;
-const INITIAL_HOT_WIDGET_SYNC_DEFER_MS = 3_000;
+const INITIAL_HOT_WIDGET_SYNC_DEFER_MS = 8_000;
 
 function parseTabTarget(target: string): HotTopicsWidgetTab | null {
   if (target === 'tab_hot') return 'hot';
@@ -129,9 +130,11 @@ export function useHotTopicsWidgetSync(): void {
 
       const query = queryClient.getQueryCache().find({ queryKey });
       if (query && query.getObserversCount() > 0) {
-        void queryClient.refetchQueries({ queryKey, type: 'active' });
+        void withRequestDebugSource('HotWidgetSync', () =>
+          queryClient.refetchQueries({ queryKey, type: 'active' }),
+        );
       } else {
-        void prefetch();
+        void withRequestDebugSource('HotWidgetSync', prefetch);
       }
     };
 

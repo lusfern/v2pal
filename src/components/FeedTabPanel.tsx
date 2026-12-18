@@ -46,6 +46,7 @@ export function FeedTabPanel({
   const {
     data,
     isLoading,
+    isFetching,
     isRefetching,
     isFetchingNextPage,
     hasNextPage,
@@ -54,7 +55,7 @@ export function FeedTabPanel({
     fetchNextPage,
   } = useTopicsFeed(feedKey);
 
-  const ready = Boolean(data) && !error && !isRefetching && !isFetchingNextPage;
+  const ready = Boolean(data) && !error && !isFetching;
 
   const handleRefresh = useCallback(async () => {
     const tasks: Promise<unknown>[] = [refetch()];

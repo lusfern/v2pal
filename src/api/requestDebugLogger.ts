@@ -32,7 +32,32 @@ const SENSITIVE_QUERY_KEYS = new Set([
 const SENSITIVE_QUERY_REGEX =
   /([?&](?:once|token|access_token|key|api_key|secret|code|password|client_id)=)([^&#]*)/gi;
 
+const APP_START_TIME_MS = Date.now();
 let nextRequestId = 1;
+let activeDebugSource: string | undefined;
+
+/**
+ * 为当前同步调用链标记轻量请求来源标签（仅开发日志启用时生效）。
+ */
+export function withRequestDebugSource<T>(
+  source: string,
+  fn: () => T,
+  options?: { onlyIfUnset?: boolean },
+): T {
+  if (!isRequestDebugLoggingEnabled()) {
+    return fn();
+  }
+  if (options?.onlyIfUnset && activeDebugSource) {
+    return fn();
+  }
+  const prev = activeDebugSource;
+  activeDebugSource = source;
+  try {
+    return fn();
+  } finally {
+    activeDebugSource = prev;
+  }
+}
 
 /** 检查当前是否允许输出开发态网络请求日志（支持控制台设置 __V2PAL_REQUEST_LOG__ = false 静音）。 */
 export function isRequestDebugLoggingEnabled(): boolean {
@@ -92,7 +117,7 @@ export function startRequestDebugLog(
   channel: RequestDebugChannel,
   method: string,
   url: string,
-  options?: { transport?: 'fetch' | 'xhr'; note?: string },
+  options?: { transport?: 'fetch' | 'xhr'; note?: string; source?: string },
 ): RequestDebugHandle | null {
   if (!isRequestDebugLoggingEnabled()) {
     return null;
@@ -100,6 +125,9 @@ export function startRequestDebugLog(
 
   const id = nextRequestId++;
   const startedAt = Date.now();
+  const startOffsetText = `+${Math.max(0, startedAt - APP_START_TIME_MS)}ms`;
+  const resolvedSource = options?.source ?? activeDebugSource;
+  const prefix = `[REQ #${id}][${startOffsetText}]${resolvedSource ? `[${resolvedSource}]` : ''}[${channel}]`;
   const normalizedMethod = method.toUpperCase();
   const safeUrl = sanitizeUrlForLog(url);
   let settled = false;
@@ -112,7 +140,7 @@ export function startRequestDebugLog(
     const resolvedNote = note ?? options?.note;
     if (resolvedNote) details.push(resolvedNote);
     console.log(
-      `[REQ #${id}][${channel}] ${normalizedMethod} ${safeUrl} -> ABORTED (${details.join(', ')})`,
+      `${prefix} ${normalizedMethod} ${safeUrl} -> ABORTED (${details.join(', ')})`,
     );
   };
 
@@ -132,7 +160,7 @@ export function startRequestDebugLog(
 
       const safeFinalUrl = meta.finalUrl ? sanitizeUrlForLog(meta.finalUrl) : undefined;
       const redirectSuffix = safeFinalUrl && safeFinalUrl !== safeUrl ? ` => ${safeFinalUrl}` : '';
-      const line = `[REQ #${id}][${channel}] ${normalizedMethod} ${safeUrl} -> ${meta.status} (${details.join(', ')})${redirectSuffix}`;
+      const line = `${prefix} ${normalizedMethod} ${safeUrl} -> ${meta.status} (${details.join(', ')})${redirectSuffix}`;
 
       if (meta.status >= 200 && meta.status < 300) {
         console.log(line);
@@ -173,7 +201,7 @@ export function startRequestDebugLog(
       const detail = nativeDetail ? `${message} (${nativeDetail})` : message;
 
       console.warn(
-        `[REQ #${id}][${channel}] ${normalizedMethod} ${safeUrl} -> ERROR (${details.join(', ')}): ${detail}`,
+        `${prefix} ${normalizedMethod} ${safeUrl} -> ERROR (${details.join(', ')}): ${detail}`,
       );
     },
   };

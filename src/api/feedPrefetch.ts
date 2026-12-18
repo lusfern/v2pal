@@ -3,6 +3,7 @@ import { noop, onlineManager, type QueryClient, type QueryKey } from '@tanstack/
 import { canPrefetchFeed, getWebSession } from '@/api/client';
 import { QUERY_STALE_TIME, type FeedTabConfig } from '@/api/config';
 import { feedOptions, hotApiOptions, hotWebOptions, type ReadScope } from '@/api/readingQueries';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 
 // 切换标签时旧请求可能已被前台列表复用，不取消它。等它结束后再检查新任务。
 let pending = Promise.resolve();
@@ -14,9 +15,16 @@ export function prefetchAdjacentFeeds(
   scope: ReadScope,
   webUsername: string | undefined,
   isActive: () => boolean,
+  options?: { maxNeighbors?: number },
 ) {
   const index = tabs.findIndex((tab) => tab.key === currentKey);
   if (index < 0) return Promise.resolve();
+
+  const neighbors = [tabs[index + 1], tabs[index - 1]].filter((tab): tab is FeedTabConfig =>
+    Boolean(tab),
+  );
+  const limit = options?.maxNeighbors ?? neighbors.length;
+  const targets = neighbors.slice(0, Math.max(0, limit));
 
   const canStart = () =>
     isActive() &&
@@ -34,23 +42,28 @@ export function prefetchAdjacentFeeds(
 
   pending = pending
     .then(async () => {
-      for (const tab of [tabs[index + 1], tabs[index - 1]]) {
-        if (!tab) continue;
+      for (const tab of targets) {
         if (!canStart()) return;
         if (tab.type === 'hot') {
           if (shouldFetch(hotApiOptions.queryKey)) {
-            await client.query({ ...hotApiOptions, retry: false }).catch(noop);
+            await withRequestDebugSource('AdjacentPrefetch', () =>
+              client.query({ ...hotApiOptions, retry: false }),
+            ).catch(noop);
           }
           if (!canStart()) return;
           const web = hotWebOptions(webUsername);
-          if (shouldFetch(web.queryKey)) await client.query(web).catch(noop);
+          if (shouldFetch(web.queryKey)) {
+            await withRequestDebugSource('AdjacentPrefetch', () => client.query(web)).catch(noop);
+          }
         } else {
           if (!webUsername && (tab.key === 'tab:members' || tab.key === 'tab:nodes')) continue;
-          const options = feedOptions(tab.key, scope, webUsername);
-          if (!shouldFetch(options.queryKey)) continue;
-          const cached = client.getQueryData(options.queryKey);
+          const feedOpts = feedOptions(tab.key, scope, webUsername);
+          if (!shouldFetch(feedOpts.queryKey)) continue;
+          const cached = client.getQueryData(feedOpts.queryKey);
           if (cached && cached.pages.length > 1) continue;
-          await client.infiniteQuery({ ...options, pages: 1, retry: false }).catch(noop);
+          await withRequestDebugSource('AdjacentPrefetch', () =>
+            client.infiniteQuery({ ...feedOpts, pages: 1, retry: false }),
+          ).catch(noop);
         }
       }
     })

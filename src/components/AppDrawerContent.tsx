@@ -28,6 +28,7 @@ import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { getErrorMessage } from '@/utils/errors';
+import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
@@ -50,14 +51,16 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     authMode,
     accountKey,
   } = useAuth();
-  const { data: member } = useCurrentMember({ deferOnColdStart: true });
+  const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
+  const { data: rawMember } = useCurrentMember({ enabled: isDrawerOpen });
   const cachedTokenAccount = token
     ? savedTokenAccounts.find((account) => account.token === token)
     : undefined;
+  const activeUsername = cachedTokenAccount?.username ?? webSession?.username;
+  const member = matchMemberForUsername(rawMember, activeUsername);
   const displayAvatar = member?.avatar ?? cachedTokenAccount?.avatar ?? webSession?.avatar;
-  const displayUsername = member?.username ?? cachedTokenAccount?.username ?? webSession?.username;
+  const displayUsername = member?.username ?? activeUsername;
   const { data: myBalance } = useMyBalance();
-  const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
   const { data: checkinStatus, refetch: refetchCheckinStatus } =
     useDailyCheckinStatus(isDrawerOpen);
   const checkinMutation = useDailyCheckin();

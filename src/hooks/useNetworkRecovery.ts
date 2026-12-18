@@ -10,6 +10,11 @@ function isNetworkOnline(state: Network.NetworkState): boolean {
 }
 
 let onlineListenerRegistered = false;
+let currentNetworkType: Network.NetworkStateType | undefined;
+
+export function isCellularNetwork(): boolean {
+  return currentNetworkType === Network.NetworkStateType.CELLULAR;
+}
 
 /**
  * 将 expo-network 接入 TanStack Query 的 onlineManager：
@@ -24,6 +29,7 @@ export function ensureNetworkOnlineListener(): void {
   onlineManager.setEventListener((setOnline) => {
     void Network.getNetworkStateAsync()
       .then((state) => {
+        currentNetworkType = state.type;
         setOnline(isNetworkOnline(state));
       })
       .catch(() => {
@@ -31,6 +37,7 @@ export function ensureNetworkOnlineListener(): void {
       });
 
     const subscription = Network.addNetworkStateListener((state) => {
+      currentNetworkType = state.type;
       setOnline(isNetworkOnline(state));
     });
 
@@ -122,6 +129,7 @@ export function useNetworkRecovery(): void {
         if (prevState !== 'active' && nextState === 'active') {
           void Network.getNetworkStateAsync()
             .then((state) => {
+              currentNetworkType = state.type;
               const online = isNetworkOnline(state);
               onlineManager.setOnline(online);
               if (online) {

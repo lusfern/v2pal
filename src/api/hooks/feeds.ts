@@ -18,6 +18,7 @@ import { useAuth } from '@/store/AuthProvider';
 export interface TopicsFeedQueryResult {
   data: InfiniteData<PaginatedResult<TopicSummary>> | undefined;
   isLoading: boolean;
+  isFetching: boolean;
   isRefetching: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
@@ -120,6 +121,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
     return {
       data: standardFeed.data,
       isLoading: standardFeed.isLoading || (!isHydrated && !standardFeed.data),
+      isFetching: standardFeed.isFetching,
       isRefetching: standardFeed.isRefetching,
       isFetchingNextPage: standardFeed.isFetchingNextPage,
       hasNextPage: Boolean(standardFeed.hasNextPage),
@@ -135,6 +137,7 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   return {
     data: mergedHotData,
     isLoading: hasAnyItems ? false : !isHydrated || hotApiQuery.isLoading || hotWebQuery.isLoading,
+    isFetching: hotApiQuery.isFetching || hotWebQuery.isFetching,
     isRefetching: hotApiQuery.isRefetching || (!hasApiItems && hotWebQuery.isRefetching),
     isFetchingNextPage: hasApiItems && hotWebQuery.isLoading && !hotApiQuery.isRefetching,
     hasNextPage: false,

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 import { useMyBalance, v2exKeys } from '@/api';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import {
   checkV2Notifications,
   clearTokenUnreadCount,
@@ -91,11 +92,13 @@ export function useForegroundNotificationSync(): void {
     if (!state.messageNotifyEnabled && !shouldTrackTokenUnread) return;
 
     try {
-      const outcome = await checkV2Notifications({
-        skipHydrate: true,
-        suppressNotification: state.isOnNotificationsScreen || !state.messageNotifyEnabled,
-        trackTokenUnread: shouldTrackTokenUnread,
-      });
+      const outcome = await withRequestDebugSource('ForegroundNotify', () =>
+        checkV2Notifications({
+          skipHydrate: true,
+          suppressNotification: state.isOnNotificationsScreen || !state.messageNotifyEnabled,
+          trackTokenUnread: shouldTrackTokenUnread,
+        }),
+      );
       if (outcome.hasNewItems) {
         void queryClient.invalidateQueries({ queryKey: v2exKeys.notifications() });
       }

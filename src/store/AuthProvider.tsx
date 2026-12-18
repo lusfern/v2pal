@@ -216,6 +216,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(null);
     setRateLimitStore(null);
     configureApiClient({ token: null });
+    queryClient.removeQueries?.({ queryKey: v2exKeys.me() });
+    queryClient.removeQueries?.({ queryKey: v2exKeys.token() });
     void queryClient.invalidateQueries();
   }, [queryClient]);
 
@@ -679,6 +681,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     });
   }, [hasWeb, queryClient]);
+
+  useEffect(() => {
+    const queryCache = queryClient.getQueryCache?.();
+    if (!queryCache) return;
+    const meKey = v2exKeys.me();
+    return queryCache.subscribe((event) => {
+      const eventKey = event.query.queryKey;
+      if (
+        loggingOutRef.current ||
+        event.type !== 'updated' ||
+        event.action.type !== 'success' ||
+        eventKey.length !== meKey.length ||
+        eventKey[0] !== meKey[0] ||
+        eventKey[1] !== meKey[1]
+      ) {
+        return;
+      }
+
+      const member = event.query.state.data as Member | undefined;
+      if (!member?.username || !member.avatar) return;
+      const memberUsernameLower = member.username.toLowerCase();
+
+      const currentWeb = webSessionRef.current;
+      if (
+        currentWeb &&
+        currentWeb.username.toLowerCase() === memberUsernameLower &&
+        currentWeb.avatar !== member.avatar
+      ) {
+        const updatedWeb: WebSession = { ...currentWeb, avatar: member.avatar };
+        webSessionRef.current = updatedWeb;
+        setWebSession(updatedWeb);
+        configureApiClient({ webSession: updatedWeb });
+        void setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(updatedWeb));
+      }
+
+      const activeToken = getApiToken();
+      if (activeToken && !tokenWriteRef.current) {
+        const accounts = savedTokenAccountsRef.current;
+        const idx = accounts.findIndex(
+          (item) =>
+            item.token === activeToken && item.username.toLowerCase() === memberUsernameLower,
+        );
+        if (idx >= 0 && accounts[idx].avatar !== member.avatar) {
+          const updatedAccounts = accounts.map((item, i) =>
+            i === idx ? { ...item, avatar: member.avatar } : item,
+          );
+          savedTokenAccountsRef.current = updatedAccounts;
+          setSavedTokenAccounts(updatedAccounts);
+          void writeSavedTokenAccounts(JSON.stringify(updatedAccounts));
+        }
+      }
+    });
+  }, [queryClient]);
 
   const activeTokenAccount = token
     ? savedTokenAccounts.find((acc) => acc.token === token)

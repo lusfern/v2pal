@@ -34,6 +34,7 @@ const {
   isRequestDebugLoggingEnabled,
   sanitizeUrlForLog,
   startRequestDebugLog,
+  withRequestDebugSource,
 } = await import('../src/api/requestDebugLogger.ts');
 const { configureApiClient, requestV2, requestWebWithMeta } = await import('../src/api/client.ts');
 hooks.deregister();
@@ -155,7 +156,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 0);
   assert.match(
     logs[0][0],
-    /^\[REQ #\d+\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/1\?once=\*\*\* -> 200 \(\d+ms, 4\.0KB, xhr, rl:99\/100\) => https:\/\/www\.v2ex\.com\/t\/1\?p=2&token=\*\*\*$/,
+    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/1\?once=\*\*\* -> 200 \(\d+ms, 4\.0KB, xhr, rl:99\/100\) => https:\/\/www\.v2ex\.com\/t\/1\?p=2&token=\*\*\*$/,
   );
 
   const warnHandle = startRequestDebugLog('WEB', 'POST', 'https://www.v2ex.com/signin');
@@ -168,7 +169,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 1);
   assert.match(
     warns[0][0],
-    /^\[REQ #\d+\]\[WEB\] POST https:\/\/www\.v2ex\.com\/signin -> 403 \(\d+ms, 300B, CF_CHALLENGE\)$/,
+    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] POST https:\/\/www\.v2ex\.com\/signin -> 403 \(\d+ms, 300B, CF_CHALLENGE\)$/,
   );
   assert.deepEqual(warns[0][1], { bodySnippet: '<title>Just a moment...</title>' });
 
@@ -177,7 +178,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   abortErr.name = 'AbortError';
   abortHandle.fail(abortErr);
   assert.equal(logs.length, 2);
-  assert.match(logs[1][0], /-> ABORTED \(\d+ms\)$/);
+  assert.match(logs[1][0], /^\[REQ #\d+\]\[\+\d+ms\]\[V2\] .* -> ABORTED \(\d+ms\)$/);
 
   const errHandle = startRequestDebugLog('WEB', 'GET', 'https://www.v2ex.com/mission/daily', {
     transport: 'xhr',
@@ -189,8 +190,48 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 2);
   assert.match(
     warns[1][0],
-    /-> ERROR \(\d+ms, xhr\): 网页请求失败，请检查网络连接 \(The Internet connection appears to be offline\.\)$/,
+    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] .* -> ERROR \(\d+ms, xhr\): 网页请求失败，请检查网络连接 \(The Internet connection appears to be offline\.\)$/,
   );
+});
+
+test('withRequestDebugSource and options.source tag requests and restore outer scopes cleanly', () => {
+  const outer = withRequestDebugSource('HomeSnapshotSync', () => {
+    const h1 = startRequestDebugLog('V1', 'GET', 'https://www.v2ex.com/api/topics/hot.json');
+    h1?.finish({ status: 200 });
+
+    withRequestDebugSource(
+      'FallbackTag',
+      () => {
+        const h2 = startRequestDebugLog('WEB', 'GET', 'https://www.v2ex.com/?tab=hot');
+        h2?.finish({ status: 200 });
+      },
+      { onlyIfUnset: true },
+    );
+
+    const h3 = startRequestDebugLog('WEB', 'GET', 'https://www.v2ex.com/?tab=tech', {
+      source: 'ExplicitSource',
+    });
+    h3?.finish({ status: 200 });
+    return 'done';
+  });
+
+  assert.equal(outer, 'done');
+
+  const h4 = startRequestDebugLog('V1', 'GET', 'https://www.v2ex.com/api/nodes/all.json');
+  h4?.finish({ status: 200 });
+
+  assert.equal(logs.length, 4);
+  assert.match(logs[0][0], /^\[REQ #\d+\]\[\+\d+ms\]\[HomeSnapshotSync\]\[V1\] GET /);
+  assert.match(logs[1][0], /^\[REQ #\d+\]\[\+\d+ms\]\[HomeSnapshotSync\]\[WEB\] GET /);
+  assert.match(logs[2][0], /^\[REQ #\d+\]\[\+\d+ms\]\[ExplicitSource\]\[WEB\] GET /);
+  assert.match(logs[3][0], /^\[REQ #\d+\]\[\+\d+ms\]\[V1\] GET /);
+
+  globalThis.__DEV__ = false;
+  const skipped = withRequestDebugSource('Hidden', () =>
+    startRequestDebugLog('V1', 'GET', 'https://www.v2ex.com/api/topics/hot.json'),
+  );
+  assert.equal(skipped, null);
+  assert.equal(logs.length, 4);
 });
 
 test('requestV2 and requestWebWithMeta emit __DEV__ request logs without altering return values', async () => {
@@ -246,10 +287,10 @@ test('requestV2 and requestWebWithMeta emit __DEV__ request logs without alterin
   assert.equal(logs.length, 2);
   assert.match(
     logs[0][0],
-    /\[V2\] GET https:\/\/www\.v2ex\.com\/api\/v2\/topics\/42 -> 200 .*rl:599\/600/,
+    /^\[REQ #\d+\]\[\+\d+ms\]\[V2\] GET https:\/\/www\.v2ex\.com\/api\/v2\/topics\/42 -> 200 .*rl:599\/600/,
   );
   assert.match(
     logs[1][0],
-    /\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/42\?once=\*\*\* -> 200 .*xhr\) => https:\/\/www\.v2ex\.com\/t\/42\?p=1$/,
+    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/42\?once=\*\*\* -> 200 .*xhr\) => https:\/\/www\.v2ex\.com\/t\/42\?p=1$/,
   );
 });

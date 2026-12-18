@@ -1,33 +1,61 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { nodes } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
 import { nodeTopicsOptions } from '@/api/readingQueries';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { NodeSummary } from '@/api/types';
 import { getCachedWebOnce, type NodeActionState } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
+import { readAllNodesDiskCache } from '@/utils/allNodesCache';
 
+const ALL_NODES_DISK_WARMUP_DELAY_MS = 1_200;
 let pendingForceAllNodesRefresh = false;
 
-export function useAllNodes() {
+export function useAllNodes(enabled = true) {
   const { isHydrated } = useAuth();
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    if (!isHydrated || enabled || queryClient.getQueryData(v2exKeys.allNodes())) {
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void readAllNodesDiskCache().then((entry) => {
+        if (!active || !entry || entry.items.length === 0) return;
+        if (queryClient.getQueryData(v2exKeys.allNodes())) return;
+        queryClient.setQueryData<NodeSummary[]>(v2exKeys.allNodes(), entry.items, {
+          updatedAt: entry.isFresh ? Date.now() : entry.savedAt,
+        });
+      });
+    }, ALL_NODES_DISK_WARMUP_DELAY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [enabled, isHydrated, queryClient]);
 
   const query = useQuery({
     queryKey: v2exKeys.allNodes(),
     queryFn: () => {
       const force = pendingForceAllNodesRefresh;
       pendingForceAllNodesRefresh = false;
-      return nodes.list({
-        force,
-        onRevalidated: (freshNodes) => {
-          queryClient.setQueryData<NodeSummary[]>(v2exKeys.allNodes(), freshNodes);
-        },
-      });
+      return withRequestDebugSource(
+        'AllNodes',
+        () =>
+          nodes.list({
+            force,
+            onRevalidated: (freshNodes) => {
+              queryClient.setQueryData<NodeSummary[]>(v2exKeys.allNodes(), freshNodes);
+            },
+          }),
+        { onlyIfUnset: true },
+      );
     },
-    enabled: isHydrated,
+    enabled: isHydrated && enabled,
     staleTime: QUERY_STALE_TIME.NODE,
   });
 

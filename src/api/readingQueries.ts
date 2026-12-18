@@ -12,6 +12,7 @@ import {
 import { nextReadPage, nodes, notifications, topics, type ReadPage } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
+import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type {
   NotificationItem,
   PaginatedResult,
@@ -113,6 +114,7 @@ export async function refreshFirstPage<
 >(
   queryClient: QueryClient,
   options: FetchInfiniteQueryOptions<T, Error, T, TQueryKey, TPageParam>,
+  config?: { reuseInFlight?: boolean },
 ): Promise<RefreshFirstPageResult<T, TPageParam>> {
   if (!onlineManager.isOnline()) {
     return {
@@ -123,7 +125,12 @@ export async function refreshFirstPage<
     };
   }
 
-  if (queryClient.getQueryState(options.queryKey)?.fetchStatus === 'fetching') {
+  const state = queryClient.getQueryState(options.queryKey);
+  const isFetching = state?.fetchStatus === 'fetching';
+  const isFetchingMore = Boolean(
+    (state?.fetchMeta as { fetchMore?: unknown } | null)?.fetchMore,
+  );
+  if (isFetching && (!config?.reuseInFlight || isFetchingMore)) {
     await queryClient.cancelQueries({ queryKey: options.queryKey });
   }
 
@@ -176,7 +183,10 @@ export function nodeTopicsOptions(nodeName: string, { hasToken, accountKey }: Re
 export function notificationsOptions() {
   return infiniteQueryOptions({
     queryKey: v2exKeys.notifications(),
-    queryFn: ({ pageParam }) => notifications.list(pageParam),
+    queryFn: ({ pageParam }) =>
+      withRequestDebugSource('Notifications', () => notifications.list(pageParam), {
+        onlyIfUnset: true,
+      }),
     initialPageParam: 1,
     getNextPageParam: (lastPage: PaginatedResult<NotificationItem>) =>
       lastPage.hasMore ? lastPage.page + 1 : undefined,

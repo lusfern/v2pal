@@ -12,11 +12,11 @@ import { notificationsOptions } from '@/api/readingQueries';
 import type { NotificationItem, PaginatedResult, ReplyThreadStyle } from '@/api/types';
 import { useAuth } from '@/store/AuthProvider';
 
-export function useNotifications() {
-  const { isAuthenticated } = useAuth();
+export function useNotifications(enabled = true) {
+  const { isHydrated, isAuthenticated } = useAuth();
   return useInfiniteQuery({
     ...notificationsOptions(),
-    enabled: isAuthenticated,
+    enabled: isHydrated && isAuthenticated && enabled,
   });
 }
 
