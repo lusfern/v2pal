@@ -78,6 +78,30 @@ export function parseMemberRepliesHtml(html: string, page: number): MemberReplie
   };
 }
 
+// 节点页的可见时间是最近活动时间，真正的发帖时间在 JSON-LD 中。
+export function parseNodeTopicPublishedTimes(html: string): Map<number, number> {
+  const times = new Map<number, number>();
+  const scripts = /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  for (const [, json] of html.matchAll(scripts)) {
+    let entries;
+    try {
+      entries = JSON.parse(json)?.mainEntity?.itemListElement;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      const url = entry?.item?.url ?? entry?.url;
+      const published = entry?.item?.datePublished;
+      if (typeof url !== 'string' || typeof published !== 'string') continue;
+      const id = Number(url.match(/\/t\/(\d+)\/?$/)?.[1]);
+      const created = parseV2exTimestamp(published);
+      if (id > 0 && created > 0) times.set(id, created);
+    }
+  }
+  return times;
+}
+
 /**
  * 解析 V2EX 网页主题列表（适用于 `/?tab=<tab>`、`/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
  * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页及网页首页标签页（如 `hot`、`all`）解析。

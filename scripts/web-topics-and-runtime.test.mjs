@@ -131,6 +131,25 @@ after(() => {
   globalThis.XMLHttpRequest = originalXhr;
 });
 
+test('node pages match publication times by topic ID and retain the visible activity time', async () => {
+  const cell = (id) => `<div class="cell item">
+    <span class="item_title"><a href="/t/${id}#reply2">Topic ${id}</a></span>
+    <span class="topic_info"><span title="2026-07-20 10:18:28 +08:00">Jul 20</span></span>
+  </div>`;
+  const html = signedInWrap(`<script type="application/ld+json">{"mainEntity":{"itemListElement":[
+    {"url":"https://www.v2ex.com/t/3","item":{"datePublished":"2026-01-01T00:00:00Z"}},
+    {"url":"https://www.v2ex.com/t/2","item":{"datePublished":"2026-06-26T03:10:42Z"}},
+    {"url":"https://www.v2ex.com/t/1","item":{"datePublished":"invalid"}}
+  ]}}</script>${cell(1)}${cell(2)}`);
+  responses.push(new Response(html));
+  const { items } = await web.topics.byNode('python', 2);
+  const activity = Date.parse('2026-07-20T02:18:28Z') / 1000;
+  assert.deepEqual(items.map((item) => item.id), [1, 2]);
+  assert.equal(items[0].created, activity);
+  assert.equal(items[1].created, Date.parse('2026-06-26T03:10:42Z') / 1000);
+  assert.equal(items[1].lastTouched, activity);
+});
+
 test('web.topics covers hot, all, tab auth guard, byUsername, get auth gates, and create', async () => {
   // Auth-required tab without session -> 401
   configureApiClient({ webSession: null });

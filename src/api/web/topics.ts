@@ -9,6 +9,7 @@ import { parseTopicPageAsync, parseWebTopicsAsync } from '@/api/nativeHtmlParser
 import {
   parseAppendTopicFormHtml,
   parseCanAppendFromTopicHtml,
+  parseNodeTopicPublishedTimes,
   parseOnceFromHtml,
   parseProblemFromHtml,
   parseTopicDetailHtml,
@@ -108,7 +109,12 @@ export const webTopics = {
     const task = (async () => {
       const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`, options);
       captureWebPageMeta(html, { detectPassiveExpiry: true });
-      return parseWebTopicsAsync(html, page, { name: nodeName });
+      const result = await parseWebTopicsAsync(html, page, { name: nodeName });
+      const published = parseNodeTopicPublishedTimes(html);
+      for (const topic of result.items) {
+        topic.created = published.get(topic.id) ?? topic.created;
+      }
+      return result;
     })();
     return page === 1 && hasWebSession() ? trackSignedInMetaRequest(task) : task;
   },

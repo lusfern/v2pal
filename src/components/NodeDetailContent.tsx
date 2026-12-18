@@ -33,7 +33,7 @@ import { useNodeHistoryActions } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { getErrorMessage } from '@/utils/errors';
-import { formatCount } from '@/utils/format';
+import { formatCount, formatRelativeTime } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { toastError, toastSuccess } from '@/utils/toast';
 import { markWidgetPriorityNode, updateWidgetNodeTitle } from '@/widgets/syncNodeTopicsWidget';
@@ -288,6 +288,7 @@ export function NodeDetailContent({
         renderItem={({ item }) => (
           <TopicCard
             topic={item}
+            timestampLabel={formatRelativeTime(item.created || item.lastTouched)}
             selected={selectedTopicId === item.id}
             onPress={handleOpenTopic}
             onPressMember={handleOpenMember}

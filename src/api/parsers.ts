@@ -33,6 +33,7 @@ export {
   parseCanAppendFromTopicHtml,
   parseMemberRepliesHtml,
   parseMyNodesHtml,
+  parseNodeTopicPublishedTimes,
   parseTopicDetailHtml,
   parseTopicSupplementsHtml,
   parseWebTopicsHtml,

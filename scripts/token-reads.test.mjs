@@ -55,7 +55,7 @@ const { configureApiClient, shouldRetryQuery } = await import('../src/api/client
 const { resetAllNodesCacheForTests } = await import('../src/utils/allNodesCache.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
 const { parseTopicSupplementsHtml } = await import('../src/api/parsers.ts');
-const { prefetchTopic, topicOptions, replyOptions, feedOptions, hotWebOptions } =
+const { prefetchTopic, topicOptions, replyOptions, feedOptions, hotWebOptions, nodeTopicsOptions } =
   await import('../src/api/readingQueries.ts');
 const { prefetchAdjacentFeeds } = await import('../src/api/feedPrefetch.ts');
 hooks.deregister();
@@ -231,6 +231,24 @@ test('V1 to HTML pagination keeps extra page-one topics and skips duplicates', a
     [42],
   );
   assert.equal(nextReadPage(next).page, 2);
+});
+test('guest node pagination fills the gap between 10 API rows and 20 web rows', async () => {
+  configureApiClient({ token: null });
+  const items = Array.from({ length: 20 }, (_, i) => ({ ...topic, id: i + 1 }));
+  responses.push(Response.json(items.slice(0, 10)));
+  v2exApi.web.topics.byNode = async (name, page) => ({
+    items: page === 1 ? items : [topic],
+    source: 'web',
+    page,
+    hasMore: page === 1,
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const result = await client.fetchInfiniteQuery({
+    ...nodeTopicsOptions('qna', { hasToken: false, accountKey: 'guest' }),
+    pages: 3,
+  });
+  assert.deepEqual(result.pages.flatMap((p) => p.items.map((t) => t.id)), [...items, topic].map((t) => t.id));
+  client.clear();
 });
 test('failed refresh preserves cached data, V2 page 2 never silently switches source', async () => {
   const client = new QueryClient({

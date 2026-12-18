@@ -139,11 +139,11 @@ export type ReadPage = number | { page: number; source: 'web' | 'v2'; seen?: num
 
 export function nextReadPage<T extends { id: number }>(
   last: PaginatedResult<T>,
-  tokenMode = true,
+  resumeFromWebFirstPage = true,
 ): ReadPage | undefined {
   if (!last.hasMore) return undefined;
   if (last.source === 'v1') {
-    if (!tokenMode) return { source: 'web', page: last.page + 1 };
+    if (!resumeFromWebFirstPage) return { source: 'web', page: last.page + 1 };
     return { source: 'web', page: 1, seen: last.items.map((item) => item.id) };
   }
   return { page: last.page + 1, source: last.source };
