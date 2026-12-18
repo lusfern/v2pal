@@ -2,7 +2,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -23,11 +23,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ToolbarActionButton } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
-import {
-  ReplyComposer,
-  type ReplyComposerHandle,
-  type ReplyComposerIntent,
-} from '@/components/ReplyComposer';
+import { type ReplyComposerIntent } from '@/components/ReplyComposer';
 import { ReplyItem } from '@/components/ReplyItem';
 import { ReplyListSkeleton } from '@/components/ReplyListSkeleton';
 import { ReplyPreviewModal } from '@/components/ReplyPreviewModal';
@@ -37,7 +33,7 @@ import {
   dedupeAndFilterReplies,
   resolveTopicSupplements,
 } from '@/components/topicDetail/replyListUtils';
-import { JustPostedReplyBanner, TopicBottomBar } from '@/components/topicDetail/TopicBottomBar';
+import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
 import { TopicMoreMenu } from '@/components/topicDetail/TopicMoreMenu';
@@ -130,8 +126,7 @@ export function TopicDetailContent({
   const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
+  const [duoComposerOpen, setDuoComposerOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
   const [justPostedReplies, setJustPostedReplies] = useState<Reply[]>([]);
   const [justPostedBanner, setJustPostedBanner] = useState<{
@@ -155,8 +150,7 @@ export function TopicDetailContent({
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
-    setComposerOpen(false);
-    setComposerSeed(null);
+    setDuoComposerOpen(false);
     setHighlightedReplyId(null);
     setJustPostedReplies([]);
     setJustPostedBanner(null);
@@ -167,7 +161,7 @@ export function TopicDetailContent({
     setListStyleEpoch(0);
   }
 
-  const composerRef = useRef<ReplyComposerHandle>(null);
+  const bottomBarRef = useRef<TopicBottomBarHandle>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -749,26 +743,10 @@ export function TopicDetailContent({
       promptWebLoginForAction('发表回复');
       return;
     }
-    const composer = composerRef.current;
-    if (composerOpen && composer) {
-      if (intent) {
-        composer.apply(intent);
-      } else {
-        composer.focus();
-      }
-      return;
-    }
-    setComposerSeed(intent);
-    setComposerOpen(true);
+    bottomBarRef.current?.open(intent);
   };
 
   const handleOpenComposer = () => openComposerWith(null);
-
-  const handleCloseComposer = () => {
-    setComposerOpen(false);
-    setComposerSeed(null);
-    Keyboard.dismiss();
-  };
 
   const handleReplyToUser = (username: string) => {
     openComposerWith({ type: 'mention', username });
@@ -788,9 +766,7 @@ export function TopicDetailContent({
         parentReplyId,
       })
       .then(({ reply, insertedIntoList }) => {
-        setComposerOpen(false);
-        setComposerSeed(null);
-        Keyboard.dismiss();
+        bottomBarRef.current?.close();
 
         if (insertedIntoList) {
           dismissJustPostedBanner();
@@ -884,22 +860,8 @@ export function TopicDetailContent({
       void fetchNextPage({ cancelRefetch: false });
     }
   }, [fetchNextPage, hasNextPage, isFetchingNextPage, isRefetchingReplies]);
-  const showInlineBottomBar = !isTopicModerated && (!isDuo || embedded || composerOpen);
-  const bannerBottomOffset = showInlineBottomBar ? bottomSafeInset + 58 : bottomSafeInset + 12;
-  const expandedComposerContent = (
-    <ReplyComposer
-      ref={composerRef}
-      initialIntent={composerSeed}
-      replies={composerReplies}
-      opUsername={topic?.member?.username}
-      hasMoreReplies={Boolean(hasNextPage) && !repliesError}
-      isLoadingMoreReplies={isFetchingNextPage}
-      onLoadMoreReplies={handleLoadMoreMentionReplies}
-      isSubmitting={createReplyMutation.isPending}
-      onClose={handleCloseComposer}
-      onSubmit={handleSubmitReply}
-    />
-  );
+  const hideIdleBottomBar = isDuo && !embedded;
+  const bannerBottomOffset = hideIdleBottomBar ? bottomSafeInset + 12 : bottomSafeInset + 58;
 
   const getReplyItemType = useCallback(
     (item: Reply) =>
@@ -951,8 +913,8 @@ export function TopicDetailContent({
           ListHeaderComponent={headerComponent}
           contentContainerStyle={[
             styles.listContent,
-            useLiquidGlass && showInlineBottomBar
-              ? { paddingBottom: Math.max(insets.bottom, spacing.md) + (composerOpen ? 120 : 76) }
+            useLiquidGlass && !hideIdleBottomBar
+              ? { paddingBottom: Math.max(insets.bottom, spacing.md) + 84 }
               : null,
           ]}
           refreshControl={refreshControl}
@@ -1029,32 +991,34 @@ export function TopicDetailContent({
         />
       )}
 
-      {/* Bottom action / reply bar: shows compact Reply + Favorite + Thank until user taps Reply */}
-      {showInlineBottomBar ? (
+      {/* Bottom action / reply bar: owns composer open state to avoid full-screen re-renders */}
+      {!isTopicModerated ? (
         <TopicBottomBar
+          ref={bottomBarRef}
+          topicId={topicId}
           useLiquidGlass={useLiquidGlass}
           glassColorScheme={glassColorScheme}
           bottomSafeInset={bottomSafeInset}
-          composerOpen={composerOpen}
+          hideIdleBar={hideIdleBottomBar}
           isCollected={isCollected}
           isTopicThanked={isTopicThanked}
           isTogglingFavorite={isTogglingFavorite}
           isThankingTopic={isThankingTopic}
-          expandedComposerContent={expandedComposerContent}
-          onOpenComposer={handleOpenComposer}
+          replies={composerReplies}
+          opUsername={topic?.member?.username}
+          hasMoreReplies={Boolean(hasNextPage) && !repliesError}
+          isLoadingMoreReplies={isFetchingNextPage}
+          onLoadMoreReplies={handleLoadMoreMentionReplies}
+          isSubmittingReply={createReplyMutation.isPending}
+          justPostedBanner={justPostedBanner}
+          bannerBottomOffset={bannerBottomOffset}
+          onViewJustPostedReply={handleViewJustPostedReply}
+          onDismissJustPostedBanner={dismissJustPostedBanner}
+          onRequestOpenComposer={handleOpenComposer}
+          onSubmitReply={handleSubmitReply}
+          onComposerOpenChange={hideIdleBottomBar ? setDuoComposerOpen : undefined}
           onToggleFavorite={() => void handleToggleFavorite()}
           onThankTopic={handleThankTopic}
-        />
-      ) : null}
-
-      {justPostedBanner && !composerOpen ? (
-        <JustPostedReplyBanner
-          banner={justPostedBanner}
-          bottomOffset={bannerBottomOffset}
-          useLiquidGlass={useLiquidGlass}
-          glassColorScheme={glassColorScheme}
-          onView={handleViewJustPostedReply}
-          onDismiss={dismissJustPostedBanner}
         />
       ) : null}
 
@@ -1108,7 +1072,7 @@ export function TopicDetailContent({
     <SafeScreen>
       <Stack.Screen options={stackScreenOptions} />
       {moreMenu}
-      {!isTopicModerated && isDuo && !composerOpen ? (
+      {!isTopicModerated && isDuo && !duoComposerOpen ? (
         <Stack.Toolbar
           placement="bottom"
           tintColor={colors.textPrimary}

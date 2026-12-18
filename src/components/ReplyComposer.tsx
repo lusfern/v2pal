@@ -1,7 +1,14 @@
 import MarkdownTextInput from '@expensify/react-native-live-markdown/src/MarkdownTextInput';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -135,10 +142,20 @@ export function ReplyComposer({
     initialIntent ? applyIntent(EMPTY_DRAFT, initialIntent) : EMPTY_DRAFT,
   );
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
+  const [mentionModalMounted, setMentionModalMounted] = useState(false);
   const [mentionModalOpen, setMentionModalOpen] = useState(false);
   const inputRef = useRef<TextInputInstance>(null);
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const pendingMentionFocusRef = useRef(false);
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   useImperativeHandle(
     ref,
@@ -311,7 +328,6 @@ export function ReplyComposer({
         parser={parseMentions}
         markdownStyle={mentionStyle}
         ref={inputRef}
-        autoFocus
         value={displayText}
         onChangeText={handleTextChange}
         onSelectionChange={(e) => {
@@ -369,6 +385,7 @@ export function ReplyComposer({
             onPress={() => {
               void Haptics.selectionAsync();
               pendingMentionFocusRef.current = false;
+              setMentionModalMounted(true);
               setMentionModalOpen(true);
             }}
             accessibilityRole="button"
@@ -432,31 +449,35 @@ export function ReplyComposer({
           )}
         </Pressable>
       </View>
-      <Base64EncodeModal
-        visible={encodeModalOpen}
-        onClose={() => setEncodeModalOpen(false)}
-        onConfirm={(encoded) => {
-          setDraft((prev) => ({
-            ...prev,
-            text:
-              prev.text && !/\s$/.test(prev.text)
-                ? `${prev.text} ${encoded}`
-                : `${prev.text}${encoded}`,
-          }));
-          setTimeout(() => inputRef.current?.focus(), 60);
-        }}
-      />
-      <ReplyMentionModal
-        visible={mentionModalOpen}
-        candidates={mentionCandidates}
-        mentionedUsernames={mentionedUsernames}
-        hasMoreReplies={hasMoreReplies}
-        isLoadingMoreReplies={isLoadingMoreReplies}
-        onLoadMoreReplies={onLoadMoreReplies}
-        onConfirm={handleConfirmMentions}
-        onClose={handleCloseMentionModal}
-        onDismiss={handleMentionModalDismiss}
-      />
+      {encodeModalOpen ? (
+        <Base64EncodeModal
+          visible={encodeModalOpen}
+          onClose={() => setEncodeModalOpen(false)}
+          onConfirm={(encoded) => {
+            setDraft((prev) => ({
+              ...prev,
+              text:
+                prev.text && !/\s$/.test(prev.text)
+                  ? `${prev.text} ${encoded}`
+                  : `${prev.text}${encoded}`,
+            }));
+            setTimeout(() => inputRef.current?.focus(), 60);
+          }}
+        />
+      ) : null}
+      {mentionModalMounted ? (
+        <ReplyMentionModal
+          visible={mentionModalOpen}
+          candidates={mentionCandidates}
+          mentionedUsernames={mentionedUsernames}
+          hasMoreReplies={hasMoreReplies}
+          isLoadingMoreReplies={isLoadingMoreReplies}
+          onLoadMoreReplies={onLoadMoreReplies}
+          onConfirm={handleConfirmMentions}
+          onClose={handleCloseMentionModal}
+          onDismiss={handleMentionModalDismiss}
+        />
+      ) : null}
     </>
   );
 }

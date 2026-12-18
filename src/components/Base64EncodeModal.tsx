@@ -51,6 +51,10 @@ export function Base64EncodeModal({ visible, onClose, onConfirm }: Base64EncodeM
     onClose();
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
     <Modal
       visible={visible}

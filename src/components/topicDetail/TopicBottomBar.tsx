@@ -1,45 +1,130 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassContainer, GlassView } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useImperativeHandle, useRef, useState } from 'react';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
 
+import type { Reply } from '@/api';
+import {
+  ReplyComposer,
+  type ReplyComposerHandle,
+  type ReplyComposerIntent,
+} from '@/components/ReplyComposer';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
+export interface TopicBottomBarHandle {
+  open: (intent: ReplyComposerIntent | null) => void;
+  close: () => void;
+}
+
 interface TopicBottomBarProps {
+  ref?: React.Ref<TopicBottomBarHandle>;
+  topicId: number;
   useLiquidGlass: boolean;
   glassColorScheme: 'dark' | 'light';
   bottomSafeInset: number;
-  composerOpen: boolean;
+  hideIdleBar?: boolean;
   isCollected: boolean;
   isTopicThanked: boolean;
   isTogglingFavorite: boolean;
   isThankingTopic: boolean;
-  expandedComposerContent: React.ReactNode;
-  onOpenComposer: () => void;
+  replies?: readonly Reply[];
+  opUsername?: string;
+  hasMoreReplies: boolean;
+  isLoadingMoreReplies: boolean;
+  onLoadMoreReplies: () => void;
+  isSubmittingReply: boolean;
+  justPostedBanner: { replyId: number; floor?: number } | null;
+  bannerBottomOffset: number;
+  onViewJustPostedReply: (replyId: number) => void;
+  onDismissJustPostedBanner: () => void;
+  onRequestOpenComposer: () => void;
+  onSubmitReply: (payload: string, parentReplyId?: number) => void;
+  onComposerOpenChange?: (open: boolean) => void;
   onToggleFavorite: () => void;
   onThankTopic: () => void;
 }
 
 export function TopicBottomBar({
+  ref,
+  topicId,
   useLiquidGlass,
   glassColorScheme,
   bottomSafeInset,
-  composerOpen,
+  hideIdleBar = false,
   isCollected,
   isTopicThanked,
   isTogglingFavorite,
   isThankingTopic,
-  expandedComposerContent,
-  onOpenComposer,
+  replies,
+  opUsername,
+  hasMoreReplies,
+  isLoadingMoreReplies,
+  onLoadMoreReplies,
+  isSubmittingReply,
+  justPostedBanner,
+  bannerBottomOffset,
+  onViewJustPostedReply,
+  onDismissJustPostedBanner,
+  onRequestOpenComposer,
+  onSubmitReply,
+  onComposerOpenChange,
   onToggleFavorite,
   onThankTopic,
 }: TopicBottomBarProps) {
   const { colors } = useAppTheme();
+  const [prevTopicId, setPrevTopicId] = useState(topicId);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
+  const composerRef = useRef<ReplyComposerHandle>(null);
+
+  if (!Object.is(prevTopicId, topicId)) {
+    setPrevTopicId(topicId);
+    setComposerOpen(false);
+    setComposerSeed(null);
+  }
+
+  const handleCloseComposer = useCallback(() => {
+    setComposerOpen(false);
+    setComposerSeed(null);
+    onComposerOpenChange?.(false);
+    Keyboard.dismiss();
+  }, [onComposerOpenChange]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open: (intent) => {
+        const composer = composerRef.current;
+        if (composer) {
+          if (intent) {
+            composer.apply(intent);
+          } else {
+            composer.focus();
+          }
+          return;
+        }
+        setComposerSeed(intent);
+        setComposerOpen(true);
+        onComposerOpenChange?.(true);
+      },
+      close: handleCloseComposer,
+    }),
+    [handleCloseComposer, onComposerOpenChange],
+  );
+
   const keyboard = useAnimatedKeyboard();
-  const composerAnimatedStyle = useAnimatedStyle(() => {
+  const glassKeyboardStyle = useAnimatedStyle(() => {
+    const kbHeight = keyboard.height.value;
+    const extraGap = Math.min(1, kbHeight / 24) * spacing.md;
+    const lift = Math.max(0, kbHeight + extraGap - bottomSafeInset);
+    return {
+      transform: [{ translateY: -lift }],
+    };
+  });
+  const solidKeyboardStyle = useAnimatedStyle(() => {
     const kbHeight = keyboard.height.value;
     const extraGap = Math.min(1, kbHeight / 24) * spacing.md;
     return {
@@ -47,165 +132,207 @@ export function TopicBottomBar({
     };
   });
 
-  if (useLiquidGlass) {
-    return (
-      <Animated.View
-        pointerEvents="box-none"
-        style={[styles.glassComposerOverlay, composerAnimatedStyle]}
-      >
-        {composerOpen ? (
-          <GlassView
-            glassEffectStyle="regular"
-            isInteractive
-            colorScheme={glassColorScheme}
-            style={styles.glassComposerCard}
-          >
-            {expandedComposerContent}
-          </GlassView>
-        ) : (
-          <GlassContainer spacing={8} style={styles.glassIdleRow}>
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              colorScheme={glassColorScheme}
-              style={styles.glassCircleBtn}
-            >
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onOpenComposer();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="回复"
-                style={({ pressed }) => [styles.glassCirclePress, { opacity: pressed ? 0.72 : 1 }]}
-              >
-                <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
-              </Pressable>
-            </GlassView>
-
-            <GlassView
-              glassEffectStyle="regular"
-              isInteractive
-              colorScheme={glassColorScheme}
-              style={styles.glassActionsPill}
-            >
-              <Pressable
-                hitSlop={6}
-                disabled={isTogglingFavorite}
-                onPress={onToggleFavorite}
-                accessibilityRole="button"
-                accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                style={({ pressed }) => [styles.glassActionItem, { opacity: pressed ? 0.65 : 1 }]}
-              >
-                <Ionicons
-                  name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                  size={20}
-                  color={isCollected ? colors.brand : colors.textPrimary}
-                />
-              </Pressable>
-              <Pressable
-                hitSlop={6}
-                disabled={isTopicThanked || isThankingTopic}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onThankTopic();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                style={({ pressed }) => [
-                  styles.glassActionItem,
-                  { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                ]}
-              >
-                <Ionicons
-                  name={isTopicThanked ? 'heart' : 'heart-outline'}
-                  size={21}
-                  color={isTopicThanked ? colors.brand : colors.textPrimary}
-                />
-              </Pressable>
-            </GlassView>
-          </GlassContainer>
-        )}
-      </Animated.View>
-    );
-  }
+  const showBottomBar = !hideIdleBar || composerOpen;
+  const expandedComposerContent = composerOpen ? (
+    <ReplyComposer
+      ref={composerRef}
+      initialIntent={composerSeed}
+      replies={replies}
+      opUsername={opUsername}
+      hasMoreReplies={hasMoreReplies}
+      isLoadingMoreReplies={isLoadingMoreReplies}
+      onLoadMoreReplies={onLoadMoreReplies}
+      isSubmitting={isSubmittingReply}
+      onClose={handleCloseComposer}
+      onSubmit={onSubmitReply}
+    />
+  ) : null;
 
   return (
-    <Animated.View
-      style={[
-        styles.composer,
-        {
-          backgroundColor: colors.card,
-          borderTopColor: colors.divider,
-        },
-        composerAnimatedStyle,
-      ]}
-    >
-      {composerOpen ? (
-        <View style={[styles.solidComposerCard, { backgroundColor: colors.surface2 }]}>
-          {expandedComposerContent}
-        </View>
-      ) : (
-        <View style={styles.composerRow}>
-          <View style={styles.solidIdleRow}>
-            <Pressable
-              hitSlop={6}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                onOpenComposer();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="回复"
-              style={({ pressed }) => [
-                styles.bottomActionBtn,
-                {
-                  backgroundColor: colors.surface2,
-                  opacity: pressed ? 0.72 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
-            </Pressable>
-            <View style={styles.solidIdleRight}>
-              <Pressable
-                hitSlop={6}
-                disabled={isTogglingFavorite}
-                onPress={onToggleFavorite}
-                accessibilityRole="button"
-                accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                style={({ pressed }) => [styles.bottomActionBtn, { opacity: pressed ? 0.65 : 1 }]}
+    <>
+      {showBottomBar ? (
+        useLiquidGlass ? (
+          <Animated.View
+            pointerEvents="box-none"
+            style={[
+              styles.glassComposerOverlay,
+              { paddingBottom: bottomSafeInset },
+              glassKeyboardStyle,
+            ]}
+          >
+            {composerOpen ? (
+              <GlassView
+                glassEffectStyle="regular"
+                isInteractive
+                colorScheme={glassColorScheme}
+                style={styles.glassComposerCard}
               >
-                <Ionicons
-                  name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                  size={21}
-                  color={isCollected ? colors.brand : colors.textSecondary}
-                />
-              </Pressable>
-              <Pressable
-                hitSlop={6}
-                disabled={isTopicThanked || isThankingTopic}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onThankTopic();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                style={({ pressed }) => [
-                  styles.bottomActionBtn,
-                  { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                ]}
-              >
-                <Ionicons
-                  name={isTopicThanked ? 'heart' : 'heart-outline'}
-                  size={22}
-                  color={isTopicThanked ? colors.brand : colors.textSecondary}
-                />
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      )}
-    </Animated.View>
+                {expandedComposerContent}
+              </GlassView>
+            ) : (
+              <GlassContainer spacing={8} style={styles.glassIdleRow}>
+                <GlassView
+                  glassEffectStyle="regular"
+                  isInteractive
+                  colorScheme={glassColorScheme}
+                  style={styles.glassCircleBtn}
+                >
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onRequestOpenComposer();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="回复"
+                    style={({ pressed }) => [
+                      styles.glassCirclePress,
+                      { opacity: pressed ? 0.72 : 1 },
+                    ]}
+                  >
+                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
+                  </Pressable>
+                </GlassView>
+
+                <GlassView
+                  glassEffectStyle="regular"
+                  isInteractive
+                  colorScheme={glassColorScheme}
+                  style={styles.glassActionsPill}
+                >
+                  <Pressable
+                    hitSlop={6}
+                    disabled={isTogglingFavorite}
+                    onPress={onToggleFavorite}
+                    accessibilityRole="button"
+                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
+                    style={({ pressed }) => [
+                      styles.glassActionItem,
+                      { opacity: pressed ? 0.65 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
+                      size={20}
+                      color={isCollected ? colors.brand : colors.textPrimary}
+                    />
+                  </Pressable>
+                  <Pressable
+                    hitSlop={6}
+                    disabled={isTopicThanked || isThankingTopic}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onThankTopic();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
+                    style={({ pressed }) => [
+                      styles.glassActionItem,
+                      { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
+                    ]}
+                  >
+                    <Ionicons
+                      name={isTopicThanked ? 'heart' : 'heart-outline'}
+                      size={21}
+                      color={isTopicThanked ? colors.brand : colors.textPrimary}
+                    />
+                  </Pressable>
+                </GlassView>
+              </GlassContainer>
+            )}
+          </Animated.View>
+        ) : (
+          <Animated.View
+            style={[
+              styles.composer,
+              {
+                backgroundColor: colors.card,
+                borderTopColor: colors.divider,
+              },
+              solidKeyboardStyle,
+            ]}
+          >
+            {composerOpen ? (
+              <View style={[styles.solidComposerCard, { backgroundColor: colors.surface2 }]}>
+                {expandedComposerContent}
+              </View>
+            ) : (
+              <View style={styles.composerRow}>
+                <View style={styles.solidIdleRow}>
+                  <Pressable
+                    hitSlop={6}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onRequestOpenComposer();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="回复"
+                    style={({ pressed }) => [
+                      styles.bottomActionBtn,
+                      {
+                        backgroundColor: colors.surface2,
+                        opacity: pressed ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
+                  </Pressable>
+                  <View style={styles.solidIdleRight}>
+                    <Pressable
+                      hitSlop={6}
+                      disabled={isTogglingFavorite}
+                      onPress={onToggleFavorite}
+                      accessibilityRole="button"
+                      accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
+                      style={({ pressed }) => [
+                        styles.bottomActionBtn,
+                        { opacity: pressed ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isCollected ? 'bookmark' : 'bookmark-outline'}
+                        size={21}
+                        color={isCollected ? colors.brand : colors.textSecondary}
+                      />
+                    </Pressable>
+                    <Pressable
+                      hitSlop={6}
+                      disabled={isTopicThanked || isThankingTopic}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        onThankTopic();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
+                      style={({ pressed }) => [
+                        styles.bottomActionBtn,
+                        { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
+                      ]}
+                    >
+                      <Ionicons
+                        name={isTopicThanked ? 'heart' : 'heart-outline'}
+                        size={22}
+                        color={isTopicThanked ? colors.brand : colors.textSecondary}
+                      />
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            )}
+          </Animated.View>
+        )
+      ) : null}
+
+      {justPostedBanner && !composerOpen ? (
+        <JustPostedReplyBanner
+          banner={justPostedBanner}
+          bottomOffset={bannerBottomOffset}
+          useLiquidGlass={useLiquidGlass}
+          glassColorScheme={glassColorScheme}
+          onView={onViewJustPostedReply}
+          onDismiss={onDismissJustPostedBanner}
+        />
+      ) : null}
+    </>
   );
 }
 
