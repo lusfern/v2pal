@@ -707,7 +707,7 @@ export function ReplyItem({
           avatarGap={TREE_AVATAR_GAP}
           topPadding={topPadding}
           avatarCenterY={avatarCenterY}
-          lineColor={colors.divider}
+          colors={colors}
           knobBgColor={rowBg}
           onToggleFold={onToggleTreeFold}
         />

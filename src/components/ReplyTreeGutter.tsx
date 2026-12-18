@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import type { AppColors } from '@/theme/tokens';
 import type { ReplyTreeRow } from '@/utils/replyTreeLayout';
 
 export interface ReplyTreeGutterProps {
@@ -11,7 +12,7 @@ export interface ReplyTreeGutterProps {
   avatarGap: number;
   topPadding: number;
   avatarCenterY: number;
-  lineColor: string;
+  colors: Pick<AppColors, 'isDark' | 'brand'>;
   knobBgColor: string;
   onToggleFold: (ownerId: number) => void;
 }
@@ -19,6 +20,15 @@ export interface ReplyTreeGutterProps {
 // Odd width so a 1px centered stroke sits at an exact integer pixel offset: (19 - 1) / 2 = 9.
 const HIT_WIDTH = 19;
 const HIT_HALF = 9;
+const KNOB_SIZE = 14;
+const TREE_COLORS = {
+  light: { branch: '#A8AFB8', ancestor: '#CDD2D8', knob: '#878E98' },
+  dark: { branch: '#737B85', ancestor: '#50565E', knob: '#929BA6' },
+} as const;
+
+function renderStroke(backgroundColor: string) {
+  return <View style={[styles.verticalStroke, { backgroundColor }]} />;
+}
 
 /**
  * Style `d`（树形缩进）左侧引导线与点击折叠热区：
@@ -32,15 +42,34 @@ export function ReplyTreeGutter({
   avatarGap,
   topPadding,
   avatarCenterY,
-  lineColor,
+  colors,
   knobBgColor,
   onToggleFold,
 }: ReplyTreeGutterProps) {
+  const { branch, ancestor, knob } = colors.isDark ? TREE_COLORS.dark : TREE_COLORS.light;
   const columnLeft = (level: number) => Math.round(baseLeft + level * indentStep);
   const lineLeft = (level: number) => Math.round(columnLeft(level) + avatarSize / 2);
   const currentLineX = lineLeft(row.visualDepth);
   const childAvatarTop = Math.round(topPadding);
   const centerY = Math.round(avatarCenterY);
+  const parentLineX = lineLeft(row.visualDepth - 1);
+
+  const renderCurve = (left: number, borderColor: string) => (
+    <View
+      pointerEvents="none"
+      style={[
+        styles.lCurve,
+        {
+          left,
+          top: 0,
+          width: Math.max(6, columnLeft(row.visualDepth) - parentLineX - 3),
+          height: centerY + 1,
+          borderBottomLeftRadius: Math.min(8, Math.max(4, indentStep - 12)),
+          borderColor,
+        },
+      ]}
+    />
+  );
 
   return (
     <View style={styles.root} pointerEvents="box-none">
@@ -60,7 +89,7 @@ export function ReplyTreeGutter({
             },
           ]}
         >
-          <View style={[styles.verticalStroke, { backgroundColor: lineColor }]} />
+          {({ pressed }) => renderStroke(pressed ? colors.brand : ancestor)}
         </Pressable>
       ))}
 
@@ -69,6 +98,8 @@ export function ReplyTreeGutter({
         row.isStraight ? (
           <Pressable
             disabled={!row.parentOwnerId}
+            accessibilityRole="button"
+            accessibilityLabel="折叠父分支回复"
             onPress={() => {
               if (row.parentOwnerId) onToggleFold(row.parentOwnerId);
             }}
@@ -81,48 +112,27 @@ export function ReplyTreeGutter({
               },
             ]}
           >
-            <View style={[styles.verticalStroke, { backgroundColor: lineColor }]} />
+            {({ pressed }) => renderStroke(pressed ? colors.brand : branch)}
+          </Pressable>
+        ) : row.parentContinuesBelow && row.parentOwnerId ? (
+          <Pressable
+            onPress={() => onToggleFold(row.parentOwnerId!)}
+            accessibilityRole="button"
+            accessibilityLabel="折叠父分支回复"
+            style={[styles.lineHitBox, { left: parentLineX - HIT_HALF, top: 0, bottom: 0 }]}
+          >
+            {({ pressed }) => {
+              const color = pressed ? colors.brand : branch;
+              return (
+                <>
+                  {renderStroke(color)}
+                  {renderCurve(HIT_HALF, color)}
+                </>
+              );
+            }}
           </Pressable>
         ) : (
-          <>
-            {/* 若直接父级还有后续同级分支，先画整段贯穿竖线 */}
-            {row.parentContinuesBelow && row.parentOwnerId ? (
-              <Pressable
-                onPress={() => onToggleFold(row.parentOwnerId!)}
-                accessibilityRole="button"
-                accessibilityLabel="折叠父分支回复"
-                style={[
-                  styles.lineHitBox,
-                  {
-                    left: lineLeft(row.visualDepth - 1) - HIT_HALF,
-                    top: 0,
-                    bottom: 0,
-                  },
-                ]}
-              >
-                <View style={[styles.verticalStroke, { backgroundColor: lineColor }]} />
-              </Pressable>
-            ) : null}
-
-            {/* L 型圆角接入线：left 与父竖线左侧精确对齐 */}
-            <View
-              pointerEvents="none"
-              style={[
-                styles.lCurve,
-                {
-                  left: lineLeft(row.visualDepth - 1),
-                  top: 0,
-                  width: Math.max(
-                    6,
-                    columnLeft(row.visualDepth) - lineLeft(row.visualDepth - 1) - 3,
-                  ),
-                  height: centerY + 1,
-                  borderBottomLeftRadius: Math.min(8, Math.max(4, indentStep - 12)),
-                  borderColor: lineColor,
-                },
-              ]}
-            />
-          </>
+          renderCurve(parentLineX, branch)
         )
       ) : null}
 
@@ -138,7 +148,7 @@ export function ReplyTreeGutter({
                 top: childAvatarTop + avatarSize + 3,
                 bottom: 16,
                 width: Math.max(10, Math.round(avatarSize / 2) + avatarGap - 3),
-                borderColor: lineColor,
+                borderColor: branch,
               },
             ]}
           />
@@ -156,18 +166,22 @@ export function ReplyTreeGutter({
               },
             ]}
           >
-            <View style={[styles.verticalStroke, { backgroundColor: lineColor }]} />
-            <View
-              style={[
-                styles.foldKnob,
-                {
-                  backgroundColor: knobBgColor,
-                  borderColor: lineColor,
-                },
-              ]}
-            >
-              <View style={[styles.foldKnobMinus, { backgroundColor: lineColor }]} />
-            </View>
+            {({ pressed }) => {
+              const knobColor = pressed ? colors.brand : knob;
+              return (
+                <>
+                  {renderStroke(pressed ? colors.brand : branch)}
+                  <View
+                    style={[
+                      styles.foldKnob,
+                      { backgroundColor: knobBgColor, borderColor: knobColor },
+                    ]}
+                  >
+                    <View style={[styles.foldKnobMinus, { backgroundColor: knobColor }]} />
+                  </View>
+                </>
+              );
+            }}
           </Pressable>
         )
       ) : null}
@@ -206,16 +220,16 @@ const styles = StyleSheet.create({
   foldKnob: {
     position: 'absolute',
     top: 2,
-    left: 4,
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
+    left: (HIT_WIDTH - KNOB_SIZE) / 2,
+    width: KNOB_SIZE,
+    height: KNOB_SIZE,
+    borderRadius: KNOB_SIZE / 2,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   foldKnobMinus: {
-    width: 5,
+    width: 7,
     height: 1,
   },
 });
