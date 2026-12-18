@@ -55,8 +55,16 @@ const { configureApiClient, shouldRetryQuery } = await import('../src/api/client
 const { resetAllNodesCacheForTests } = await import('../src/utils/allNodesCache.ts');
 const { topics, nodes, nextReadPage, v2exApi, notifications } = await import('../src/api/api.ts');
 const { parseTopicSupplementsHtml } = await import('../src/api/parsers.ts');
-const { prefetchTopic, topicOptions, replyOptions, feedOptions, hotWebOptions, nodeTopicsOptions } =
-  await import('../src/api/readingQueries.ts');
+const {
+  prefetchTopic,
+  topicOptions,
+  replyOptions,
+  feedOptions,
+  hotWebOptions,
+  nodeDetailOptions,
+  nodeTopicsOptions,
+} = await import('../src/api/readingQueries.ts');
+const { v2exKeys } = await import('../src/api/queryKeys.ts');
 const { prefetchAdjacentFeeds } = await import('../src/api/feedPrefetch.ts');
 hooks.deregister();
 const originalFetch = globalThis.fetch;
@@ -273,7 +281,6 @@ test('failed refresh preserves cached data, V2 page 2 never silently switches so
 });
 
 test('guest and token reads have separate cache keys and guest pagination remains unchanged', async () => {
-  const { v2exKeys } = await import('../src/api/queryKeys.ts');
   assert.notDeepEqual(v2exKeys.topic(42, true, 'user:a'), v2exKeys.topic(42, true, 'user:b'));
   assert.notDeepEqual(
     v2exKeys.topicReplies(42, true, 'user:a'),
@@ -502,6 +509,54 @@ const tabs = [
   { key: 'tab:tech', type: 'tab' },
 ];
 const page = { items: [topic], page: 1, hasMore: true, source: 'v2' };
+
+test('点击节点立即缓存列表信息，详情共用一次请求，重开保留完整数据', async (t) => {
+  const client = new QueryClient();
+  t.after(() => client.clear());
+  const node = { name: 'python', title: 'Python', avatar: 'py.png', header: '列表描述', topics: 12 };
+  const slow = Promise.withResolvers();
+  responses.push(slow.promise);
+  const opening = client.query(nodeDetailOptions(client, node, scope));
+  const detail = nodeDetailOptions(client, node.name, scope);
+  assert.deepEqual(client.getQueryData(detail.queryKey), node);
+  const observer = new QueryObserver(client, detail);
+  t.after(observer.subscribe(() => {}));
+  assert.deepEqual(observer.getCurrentResult().data, node);
+  assert.equal(observer.getCurrentResult().isRefetching, true);
+  assert.equal(client.getQueryData(v2exKeys.nodeDetail(node.name, true, 'user:other')), undefined);
+  assert.equal(client.getQueryData(v2exKeys.nodeDetail(node.name, false, scope.accountKey)), undefined);
+  slow.resolve(ok({ ...node, header: '最新描述', stars: 50 }));
+  await opening;
+  assert.equal(observer.getCurrentResult().data.header, '最新描述');
+  const reopened = await client.query(nodeDetailOptions(client, node, scope));
+  assert.equal(reopened.stars, 50);
+  assert.deepEqual(requests.map(([path]) => path), ['/api/v2/nodes/python']);
+});
+
+test('按名称打开时复用全站或收藏节点，分屏切换和请求失败时保留对应节点', async (t) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  t.after(() => client.clear());
+  const python = { name: 'python', title: 'Python', header: '描述' };
+  const rust = { name: 'rust', title: 'Rust', avatar: 'rust.png' };
+  client.setQueryData(v2exKeys.allNodes(), [python]);
+  client.setQueryData(v2exKeys.favoriteNodes(), [rust]);
+  const webScope = { ...scope, webUsername: 'example' };
+  const slow = Promise.withResolvers();
+  responses.push(slow.promise, fail(404));
+  const observer = new QueryObserver(client, nodeDetailOptions(client, 'Python', webScope));
+  t.after(observer.subscribe(() => {}));
+  assert.deepEqual(observer.getCurrentResult().data, python);
+  observer.setOptions(nodeDetailOptions(client, 'rust', webScope));
+  assert.deepEqual(observer.getCurrentResult().data, rust);
+  slow.resolve(ok({ ...python, stars: 45 }));
+  await flush();
+  assert.equal(observer.getCurrentResult().isRefetchError, true);
+  assert.deepEqual(observer.getCurrentResult().data, rust);
+  const guest = { hasToken: false, accountKey: 'guest' };
+  const uncached = new QueryObserver(client, nodeDetailOptions(client, 'rust', guest));
+  assert.equal(uncached.getCurrentResult().data, undefined);
+  assert.equal(uncached.getCurrentResult().isPending, true);
+});
 
 test('点击与详情页复用请求，摘要不替代正式详情，切帖和切账号隔离', async (t) => {
   const client = new QueryClient();

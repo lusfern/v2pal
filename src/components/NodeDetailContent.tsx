@@ -246,6 +246,8 @@ export function NodeDetailContent({
       {node.avatar ? (
         <Image
           source={{ uri: node.avatar }}
+          recyclingKey={node.avatar}
+          cachePolicy="memory-disk"
           style={[styles.avatar, { backgroundColor: colors.surface2 }]}
           contentFit="cover"
         />

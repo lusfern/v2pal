@@ -4,7 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { nodes } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
-import { nodeTopicsOptions } from '@/api/readingQueries';
+import { nodeDetailOptions, nodeTopicsOptions } from '@/api/readingQueries';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { NodeSummary } from '@/api/types';
 import { getCachedWebOnce, type NodeActionState } from '@/api/web';
@@ -85,12 +85,15 @@ export function useAllNodes(enabled = true) {
 }
 
 export function useNodeDetail(nodeName: string) {
-  const { isHydrated, hasToken, accountKey } = useAuth();
+  const client = useQueryClient();
+  const { isHydrated, hasToken, accountKey, webSession } = useAuth();
   return useQuery({
-    queryKey: v2exKeys.nodeDetail(nodeName, hasToken, accountKey),
-    queryFn: () => nodes.get(nodeName),
+    ...nodeDetailOptions(client, nodeName, {
+      hasToken,
+      accountKey,
+      webUsername: webSession?.username,
+    }),
     enabled: isHydrated && Boolean(nodeName),
-    staleTime: QUERY_STALE_TIME.NODE,
   });
 }
 

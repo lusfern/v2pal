@@ -14,6 +14,7 @@ import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type {
+  NodeSummary,
   NotificationItem,
   PaginatedResult,
   Reply,
@@ -160,6 +161,33 @@ export async function refreshFirstPage<
       isPaused: false,
     };
   }
+}
+
+export function nodeDetailOptions(
+  client: QueryClient,
+  node: NodeSummary | string,
+  { hasToken, accountKey, webUsername }: ReadScope,
+) {
+  const name = typeof node === 'string' ? node : node.name;
+  return queryOptions({
+    queryKey: v2exKeys.nodeDetail(name, hasToken, accountKey),
+    queryFn: () => nodes.get(name),
+    initialData: () => {
+      if (typeof node !== 'string') return node;
+      // 搜索、帖子等入口只传节点名，直接复用已加载的列表。
+      const lower = name.toLowerCase();
+      const matches = (item: NodeSummary) => item.name.toLowerCase() === lower;
+      return (
+        client.getQueryData<NodeSummary[]>(v2exKeys.allNodes())?.find(matches) ??
+        (webUsername
+          ? client.getQueryData<NodeSummary[]>(v2exKeys.favoriteNodes())?.find(matches)
+          : undefined)
+      );
+    },
+    // 列表摘要可立即展示，但不能阻止首次请求完整详情。
+    initialDataUpdatedAt: 0,
+    staleTime: QUERY_STALE_TIME.NODE,
+  });
 }
 
 export function nodeTopicsOptions(nodeName: string, { hasToken, accountKey }: ReadScope) {

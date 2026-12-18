@@ -1,5 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList } from '@legendapp/list/react-native';
+import { noop, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
@@ -8,6 +9,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAllNodes, useFavoriteNodes, type NodeSummary } from '@/api';
+import { nodeDetailOptions } from '@/api/readingQueries';
 import { EmptyState } from '@/components/EmptyState';
 import { FilterPills, type FilterPillOption } from '@/components/FilterPills';
 import { ListFooter } from '@/components/ListFooter';
@@ -233,7 +235,8 @@ export function NodesListContent({
 }: NodesListContentProps) {
   const isSplitPrimary = mode === 'split-primary';
   const { colors, typography } = useAppTheme();
-  const { hasWebSession, accountKey } = useAuth();
+  const { hasWebSession, accountKey, hasToken, isHydrated } = useAuth();
+  const queryClient = useQueryClient();
   const { isFocused, hasVisited } = useHasVisitedScreen(
     `${accountKey}|${hasWebSession ? 1 : 0}`,
   );
@@ -430,13 +433,18 @@ export function NodesListContent({
     (node: NodeSummary) => {
       if (isDrawerGestureBlockingTap()) return;
       void Haptics.selectionAsync();
+      if (isHydrated) {
+        void queryClient
+          .query(nodeDetailOptions(queryClient, node, { hasToken, accountKey }))
+          .catch(noop);
+      }
       if (isSplitPrimary && onSelectNode) {
         onSelectNode(node);
         return;
       }
       router.push({ pathname: '/node/[name]', params: { name: node.name } });
     },
-    [isSplitPrimary, onSelectNode],
+    [isHydrated, queryClient, hasToken, accountKey, isSplitPrimary, onSelectNode],
   );
 
   const handleLongPressHistoryNode = useCallback(
@@ -505,6 +513,7 @@ export function NodesListContent({
         {node.avatar ? (
           <Image
             source={{ uri: node.avatar }}
+            cachePolicy="memory-disk"
             style={[styles.favChipAvatar, { backgroundColor: colors.card }]}
             contentFit="cover"
             transition={100}
