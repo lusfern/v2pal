@@ -23,6 +23,9 @@ export {
 } from '@/api/parsers/common';
 export {
   detectNotificationKind,
+  detectNotificationTargetKind,
+  extractNotificationActionText,
+  extractWebNotificationHeaderHtml,
   parseNotification,
   parseUnreadNotificationsFromHtml,
   parseWebNotificationsHtml,

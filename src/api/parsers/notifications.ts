@@ -1,11 +1,69 @@
 import { decodeHtmlEntities, stripHtml } from '@/api/parsers/common';
+import { findBalancedElementByClass, removeBalancedElementsByClass } from '@/api/parsers/dom';
 import type {
   NotificationItem,
   NotificationKind,
+  NotificationTargetKind,
   PaginatedResult,
   RawNotification,
 } from '@/api/types';
 import { normalizeAvatarUrl } from '@/utils/format';
+
+const ACTOR_OR_TOPIC_LINK_REGEX =
+  /<a\b[^>]*\bhref\s*=\s*(?:"(?:https?:\/\/[^"]*)?\/(?:member|t)\/[^"]*"|'(?:https?:\/\/[^']*)?\/(?:member|t)\/[^']*')[^>]*>[\s\S]*?<\/a>/gi;
+
+const DELETE_NOTIFICATION_LINK_REGEX =
+  /<a\b[^>]*\bonclick\s*=\s*(?:"[^"]*deleteNotification[^"]*"|'[^']*deleteNotification[^']*')[^>]*>[\s\S]*?<\/a>/gi;
+
+const DELETE_NOTIFICATION_HREF_REGEX =
+  /<a\b[^>]*\bhref\s*=\s*(?:"[^"]*\/delete\/notification\/[^"]*"|'[^']*\/delete\/notification\/[^']*')[^>]*>[\s\S]*?<\/a>/gi;
+
+const MEMBER_OR_TOPIC_LINK_TEST_REGEX =
+  /\bhref\s*=\s*["'](?:https?:\/\/[^"']*)?\/(?:member|t)\//i;
+
+export function extractWebNotificationHeaderHtml(blockHtml: string): string {
+  const fadeSpan = findBalancedElementByClass(blockHtml, 'span', 'fade');
+  let candidate = blockHtml;
+  if (fadeSpan) {
+    const fadeHasLinks = MEMBER_OR_TOPIC_LINK_TEST_REGEX.test(fadeSpan.innerHtml);
+    const blockHasLinks = MEMBER_OR_TOPIC_LINK_TEST_REGEX.test(blockHtml);
+    if (fadeHasLinks || !blockHasLinks) {
+      candidate = fadeSpan.innerHtml;
+    }
+  }
+
+  let cleaned = removeBalancedElementsByClass(candidate, 'div', 'payload');
+  cleaned = removeBalancedElementsByClass(cleaned, 'span', 'snow');
+  cleaned = removeBalancedElementsByClass(cleaned, 'div', 'sep5');
+  cleaned = cleaned
+    .replace(DELETE_NOTIFICATION_LINK_REGEX, ' ')
+    .replace(DELETE_NOTIFICATION_HREF_REGEX, ' ');
+  return cleaned;
+}
+
+export function extractNotificationActionText(html: string): string {
+  return stripHtml(html.replace(ACTOR_OR_TOPIC_LINK_REGEX, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function detectNotificationTargetKind(
+  actionText: string,
+  kind: NotificationKind,
+  hasPayload: boolean,
+): NotificationTargetKind | undefined {
+  const lower = actionText.toLowerCase();
+  if (kind === 'thank') {
+    if (actionText.includes('回复') || lower.includes('reply')) return 'reply';
+    if (actionText.includes('主题') || lower.includes('topic')) return 'topic';
+    return hasPayload ? 'reply' : 'topic';
+  }
+  if (kind === 'collect') {
+    if (actionText.includes('回复') || lower.includes('reply')) return 'reply';
+    return 'topic';
+  }
+  return undefined;
+}
 
 export function detectNotificationKind(plainText: string): NotificationKind {
   const lower = plainText.toLowerCase();
@@ -21,14 +79,19 @@ export function detectNotificationKind(plainText: string): NotificationKind {
 export function parseNotification(raw: RawNotification): NotificationItem {
   const html = raw.text ?? '';
   const plainText = stripHtml(html).replace(/\s+/g, ' ').trim();
-  const kind = detectNotificationKind(plainText);
+  const actionText = extractNotificationActionText(html);
+  const kind = detectNotificationKind(actionText);
 
-  const memberMatch = html.match(/href="\/member\/([^"#?]+)"/i);
+  const memberMatch = html.match(/href=["'](?:https?:\/\/[^"']*)?\/member\/([^"'#?]+)["']/i);
   const actorUsername = raw.member?.username || memberMatch?.[1] || 'V2EX 用户';
 
-  const topicMatch = html.match(/href="\/t\/(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+  const topicMatch = html.match(
+    /href=["'](?:https?:\/\/[^"']*)?\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i,
+  );
   const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
-  const topicTitle = topicMatch ? stripHtml(topicMatch[2]) : undefined;
+  const topicTitle = topicMatch
+    ? stripHtml(topicMatch[2]).replace(/\s+/g, ' ').trim() || undefined
+    : undefined;
 
   const payload = raw.payload
     ? decodeHtmlEntities(raw.payload).trim()
@@ -36,9 +99,12 @@ export function parseNotification(raw: RawNotification): NotificationItem {
       ? stripHtml(raw.payload_rendered)
       : undefined;
 
+  const targetKind = detectNotificationTargetKind(actionText, kind, Boolean(payload));
+
   return {
     id: raw.id,
     kind,
+    ...(targetKind ? { targetKind } : {}),
     actorUsername,
     actorMemberId: raw.member_id,
     actorAvatar: normalizeAvatarUrl(raw.member?.avatar),
@@ -81,16 +147,22 @@ export function parseWebNotificationsHtml(
     const tableEndIdx = rawBlock.indexOf('</table>');
     const blockHtml = tableEndIdx !== -1 ? rawBlock.slice(0, tableEndIdx + 8) : rawBlock;
 
-    const fadeMatch = blockHtml.match(
-      /<span[^>]+class=["'][^"']*\bfade\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
-    );
-    const fadeHtml = fadeMatch?.[1] ?? blockHtml;
-    const summary = stripHtml(fadeHtml).replace(/\s+/g, ' ').trim();
-    const kind = detectNotificationKind(summary);
+    const payloadSpan = findBalancedElementByClass(blockHtml, 'div', 'payload');
+    const payload = payloadSpan ? stripHtml(payloadSpan.innerHtml) : undefined;
+
+    const timeSpan = findBalancedElementByClass(blockHtml, 'span', 'snow');
+    const timeText = timeSpan
+      ? stripHtml(timeSpan.innerHtml).replace(/\s+/g, ' ').trim() || undefined
+      : undefined;
+
+    const headerHtml = extractWebNotificationHeaderHtml(blockHtml);
+    const summary = stripHtml(headerHtml).replace(/\s+/g, ' ').trim();
+    const actionText = extractNotificationActionText(headerHtml);
+    const kind = detectNotificationKind(actionText);
 
     const memberMatch =
-      fadeHtml.match(/href=["']\/member\/([^"'#?]+)["']/i) ||
-      blockHtml.match(/href=["']\/member\/([^"'#?]+)["']/i);
+      headerHtml.match(/href=["'](?:https?:\/\/[^"']*)?\/member\/([^"'#?]+)["']/i) ||
+      blockHtml.match(/href=["'](?:https?:\/\/[^"']*)?\/member\/([^"'#?]+)["']/i);
     const actorUsername = memberMatch?.[1] || 'V2EX 用户';
 
     const avatarMatch =
@@ -101,29 +173,21 @@ export function parseWebNotificationsHtml(
       );
     const actorAvatar = normalizeAvatarUrl(avatarMatch?.[1]);
 
-    const topicMatch =
-      fadeHtml.match(/href=["']\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i) ||
-      blockHtml.match(/href=["']\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i);
-    const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
-    const topicTitle = topicMatch ? stripHtml(topicMatch[2]) : undefined;
-
-    const payloadMatch =
-      blockHtml.match(
-        /<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>\s*<\/td>/i,
-      ) ||
-      blockHtml.match(/<div[^>]+class=["'][^"']*\bpayload\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
-    const payload = payloadMatch ? stripHtml(payloadMatch[1]) : undefined;
-
-    const timeMatch = blockHtml.match(
-      /<span[^>]+class=["'][^"']*\bsnow\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i,
+    const topicMatch = headerHtml.match(
+      /href=["'](?:https?:\/\/[^"']*)?\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i,
     );
-    const timeText = timeMatch ? stripHtml(timeMatch[1]).trim() || undefined : undefined;
+    const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
+    const topicTitle = topicMatch
+      ? stripHtml(topicMatch[2]).replace(/\s+/g, ' ').trim() || undefined
+      : undefined;
 
     const onceMatch = blockHtml.match(/deleteNotification\(\d+,\s*['"]?(\d+)['"]?\)/i);
+    const targetKind = detectNotificationTargetKind(actionText, kind, Boolean(payload));
 
     items.push({
       id,
       kind,
+      ...(targetKind ? { targetKind } : {}),
       actorUsername,
       actorAvatar,
       topicId,
@@ -132,7 +196,7 @@ export function parseWebNotificationsHtml(
       payload: payload || undefined,
       created: 0,
       timeText,
-      rawText: fadeHtml,
+      rawText: headerHtml,
       once: onceMatch?.[1],
     });
   }

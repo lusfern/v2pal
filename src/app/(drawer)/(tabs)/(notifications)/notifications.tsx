@@ -300,6 +300,7 @@ export default function NotificationsScreen() {
                 renderItem={({ item }) => (
                   <NotificationRow
                     item={item}
+                    hideKindBadge={tab.key === 'collect' || tab.key === 'thank'}
                     onPress={handlePressItem}
                     onPressMember={handlePressMember}
                     onDelete={() => handleDelete(item)}

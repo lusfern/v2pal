@@ -200,6 +200,7 @@ export interface Reply {
 }
 
 export type NotificationKind = 'reply' | 'mention' | 'collect' | 'thank' | 'other';
+export type NotificationTargetKind = 'topic' | 'reply';
 
 export interface RawNotification {
   id: number;
@@ -218,6 +219,7 @@ export interface RawNotification {
 export interface NotificationItem {
   id: number;
   kind: NotificationKind;
+  targetKind?: NotificationTargetKind;
   actorUsername: string;
   actorMemberId?: number;
   actorAvatar?: string;

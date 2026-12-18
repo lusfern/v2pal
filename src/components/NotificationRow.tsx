@@ -8,11 +8,13 @@ import type { NotificationItem, NotificationKind } from '@/api';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
+import { resolveNotificationDisplay } from '@/utils/notificationDisplay';
 
 const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
 
 interface NotificationRowProps {
   item: NotificationItem;
+  hideKindBadge?: boolean;
   onPress: (item: NotificationItem) => void;
   onPressMember?: (username: string) => void;
   onDelete: (id: number) => void;
@@ -33,7 +35,13 @@ const KIND_META: Record<
   other: { icon: 'notifications-outline', label: '提醒', colorKey: 'iconInactive' },
 };
 
-export function NotificationRow({ item, onPress, onPressMember, onDelete }: NotificationRowProps) {
+export function NotificationRow({
+  item,
+  hideKindBadge = false,
+  onPress,
+  onPressMember,
+  onDelete,
+}: NotificationRowProps) {
   const { colors, viewMode, typography: scaledTypography } = useAppTheme();
   const isCard = viewMode === 'card';
   const meta = KIND_META[item.kind];
@@ -43,122 +51,8 @@ export function NotificationRow({ item, onPress, onPressMember, onDelete }: Noti
   const canOpenMember = Boolean(
     onPressMember && item.actorUsername && item.actorUsername !== 'V2EX 用户',
   );
-
-  if (isReplyOrMention) {
-    const replyText = item.payload?.trim() || item.summary;
-
-    return (
-      <Pressable
-        onPress={() => onPress(item)}
-        style={({ pressed }) => [
-          styles.base,
-          isCard ? styles.cardContainer : styles.classicContainer,
-          {
-            backgroundColor: pressed ? colors.surface2 : colors.card,
-            borderBottomColor: colors.divider,
-          },
-        ]}
-      >
-        <View style={styles.topRow}>
-          <Pressable
-            hitSlop={6}
-            disabled={!canOpenMember}
-            onPress={() => {
-              if (canOpenMember) {
-                void Haptics.selectionAsync();
-                onPressMember?.(item.actorUsername);
-              }
-            }}
-            style={({ pressed }) => [
-              styles.authorTrigger,
-              pressed && canOpenMember ? { opacity: 0.65 } : null,
-            ]}
-          >
-            {item.actorAvatar ? (
-              <Image
-                source={{ uri: item.actorAvatar }}
-                recyclingKey={item.actorAvatar}
-                cachePolicy="memory-disk"
-                style={[styles.avatar, { backgroundColor: colors.surface2 }]}
-                contentFit="cover"
-                transition={AVATAR_TRANSITION}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.avatar,
-                  styles.avatarPlaceholder,
-                  { backgroundColor: colors.surface2 },
-                ]}
-              >
-                <Ionicons name="person" size={11} color={colors.textSecondary} />
-              </View>
-            )}
-
-            <Text
-              style={[typography.username, styles.authorName, { color: colors.textPrimary }]}
-              numberOfLines={1}
-              allowFontScaling={false}
-            >
-              {item.actorUsername}
-            </Text>
-          </Pressable>
-
-          <View style={[styles.compactKindBadge, { backgroundColor: `${badgeColor}18` }]}>
-            <Ionicons name={meta.icon} size={12} color={badgeColor} />
-            <Text style={[typography.nodePill, { color: badgeColor }]} allowFontScaling={false}>
-              {meta.label}
-            </Text>
-          </View>
-
-          {timeLabel ? (
-            <>
-              <Text style={[styles.dot, { color: colors.textTertiary }]} allowFontScaling={false}>
-                •
-              </Text>
-              <Text
-                style={[typography.metadata, { color: colors.textTertiary }]}
-                allowFontScaling={false}
-              >
-                {timeLabel}
-              </Text>
-            </>
-          ) : null}
-
-          <View style={styles.spacer} />
-
-          <Pressable
-            hitSlop={10}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              onDelete(item.id);
-            }}
-            style={styles.deleteBtn}
-          >
-            <Ionicons name="trash-outline" size={16} color={colors.iconInactive} />
-          </Pressable>
-        </View>
-
-        <Text style={[scaledTypography.body, { color: colors.textPrimary }]} numberOfLines={6}>
-          {replyText}
-        </Text>
-
-        {item.topicTitle ? (
-          <View style={[styles.topicContextBox, { backgroundColor: colors.surface2 }]}>
-            <Ionicons
-              name="document-text-outline"
-              size={14}
-              color={colors.textTertiary}
-              style={styles.topicIcon}
-            />
-            <Text style={[styles.topicTitle, { color: colors.textSecondary }]} numberOfLines={2}>
-              {item.topicTitle}
-            </Text>
-          </View>
-        ) : null}
-      </Pressable>
-    );
-  }
+  const display = resolveNotificationDisplay(item);
+  const emphasizedTopicFontSize = Math.max(14, (scaledTypography.body.fontSize ?? 16) - 1);
 
   return (
     <Pressable
@@ -173,28 +67,66 @@ export function NotificationRow({ item, onPress, onPressMember, onDelete }: Noti
       ]}
     >
       <View style={styles.topRow}>
-        <View style={[styles.kindBadge, { backgroundColor: `${badgeColor}18` }]}>
-          <Ionicons name={meta.icon} size={13} color={badgeColor} />
-          <Text style={[typography.nodePill, { color: badgeColor }]} allowFontScaling={false}>
-            {meta.label}
-          </Text>
-        </View>
-
-        <Text
-          style={[typography.username, styles.authorName, { color: colors.textPrimary }]}
-          numberOfLines={1}
-          allowFontScaling={false}
+        <Pressable
+          hitSlop={6}
+          disabled={!canOpenMember}
+          onPress={() => {
+            if (canOpenMember) {
+              void Haptics.selectionAsync();
+              onPressMember?.(item.actorUsername);
+            }
+          }}
+          style={({ pressed }) => [
+            styles.authorTrigger,
+            pressed && canOpenMember ? { opacity: 0.65 } : null,
+          ]}
         >
-          {item.actorUsername}
-        </Text>
+          {item.actorAvatar ? (
+            <Image
+              source={{ uri: item.actorAvatar }}
+              recyclingKey={item.actorAvatar}
+              cachePolicy="memory-disk"
+              style={[styles.avatar, { backgroundColor: colors.surface2 }]}
+              contentFit="cover"
+              transition={AVATAR_TRANSITION}
+            />
+          ) : (
+            <View
+              style={[
+                styles.avatar,
+                styles.avatarPlaceholder,
+                { backgroundColor: colors.surface2 },
+              ]}
+            >
+              <Ionicons name="person" size={11} color={colors.textSecondary} />
+            </View>
+          )}
+
+          <Text
+            style={[typography.username, styles.authorName, { color: colors.textPrimary }]}
+            numberOfLines={1}
+            allowFontScaling={false}
+          >
+            {item.actorUsername}
+          </Text>
+        </Pressable>
+
+        {!hideKindBadge ? (
+          <View style={[styles.compactKindBadge, { backgroundColor: `${badgeColor}18` }]}>
+            <Ionicons name={meta.icon} size={12} color={badgeColor} />
+            <Text style={[typography.nodePill, { color: badgeColor }]} allowFontScaling={false}>
+              {meta.label}
+            </Text>
+          </View>
+        ) : null}
 
         {timeLabel ? (
           <>
-            <Text style={[styles.dot, { color: colors.textSecondary }]} allowFontScaling={false}>
+            <Text style={[styles.dot, { color: colors.textTertiary }]} allowFontScaling={false}>
               •
             </Text>
             <Text
-              style={[typography.metadata, { color: colors.textSecondary }]}
+              style={[typography.metadata, { color: colors.textTertiary }]}
               allowFontScaling={false}
             >
               {timeLabel}
@@ -216,25 +148,63 @@ export function NotificationRow({ item, onPress, onPressMember, onDelete }: Noti
         </Pressable>
       </View>
 
-      <Text style={[typography.body, { color: colors.textPrimary }]} numberOfLines={3}>
-        {item.summary}
-      </Text>
+      {display.actionLabel ? (
+        <Text style={[scaledTypography.metadata, { color: colors.textSecondary }]} numberOfLines={1}>
+          {display.actionLabel}
+        </Text>
+      ) : null}
 
-      {item.payload ? (
-        <View
-          style={[
-            styles.payloadBox,
-            {
-              backgroundColor: colors.surface2,
-            },
-          ]}
+      {display.bodyText ? (
+        <Text
+          style={[scaledTypography.body, { color: colors.textPrimary }]}
+          numberOfLines={isReplyOrMention ? 6 : 4}
         >
+          {display.bodyText}
+        </Text>
+      ) : null}
+
+      {display.quoteText ? (
+        <View style={[styles.payloadBox, { backgroundColor: colors.surface2 }]}>
           <View style={[styles.payloadAccentBar, { backgroundColor: badgeColor }]} />
           <Text
-            style={[typography.body, styles.payloadText, { color: colors.textSecondary }]}
+            style={[scaledTypography.body, styles.payloadText, { color: colors.textSecondary }]}
             numberOfLines={4}
           >
-            {item.payload}
+            {display.quoteText}
+          </Text>
+        </View>
+      ) : null}
+
+      {display.topicTitle ? (
+        <View
+          style={[
+            styles.topicContextBox,
+            display.emphasizeTopicTitle ? styles.topicContextBoxEmphasized : null,
+            { backgroundColor: colors.surface2 },
+          ]}
+        >
+          <Ionicons
+            name="document-text-outline"
+            size={display.emphasizeTopicTitle ? 15 : 14}
+            color={display.emphasizeTopicTitle ? colors.textSecondary : colors.textTertiary}
+            style={styles.topicIcon}
+          />
+          <Text
+            style={
+              display.emphasizeTopicTitle
+                ? [
+                    styles.topicTitleEmphasized,
+                    {
+                      color: colors.textPrimary,
+                      fontSize: emphasizedTopicFontSize,
+                      lineHeight: Math.round(emphasizedTopicFontSize * 1.4),
+                    },
+                  ]
+                : [styles.topicTitle, { color: colors.textSecondary }]
+            }
+            numberOfLines={display.emphasizeTopicTitle ? 3 : 2}
+          >
+            {display.topicTitle}
           </Text>
         </View>
       ) : null}
@@ -282,14 +252,6 @@ const styles = StyleSheet.create({
   authorName: {
     flexShrink: 1,
   },
-  kindBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: radius.soft,
-  },
   compactKindBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -316,6 +278,9 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderCurve: 'continuous',
   },
+  topicContextBoxEmphasized: {
+    paddingVertical: spacing.sm,
+  },
   topicIcon: {
     flexShrink: 0,
   },
@@ -323,6 +288,10 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     lineHeight: 18,
+  },
+  topicTitleEmphasized: {
+    flex: 1,
+    fontWeight: '500',
   },
   payloadBox: {
     flexDirection: 'row',

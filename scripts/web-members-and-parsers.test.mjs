@@ -200,6 +200,152 @@ test('notification parsers cover detectNotificationKind, parseNotification, pars
   assert.equal(parseUnreadNotificationsFromHtml('<a href="/notifications">暂无未读</a>'), 0);
 });
 
+test('notification parsers handle real V2EX HTML without span.fade and avoid kind misclassification from titles/payloads', () => {
+  const realV2exHtml = `
+    <div id="n_201" class="cell">
+      <table cellpadding="0" cellspacing="0" border="0" width="100%">
+        <tr>
+          <td width="32" align="left" valign="top"><a href="/member/SerendotyCoisini"><img src="//cdn/s.png" class="avatar" /></a></td>
+          <td valign="middle">
+            <a href="/member/SerendotyCoisini"><strong>SerendotyCoisini</strong></a> 收藏了你发布的主题 &rsaquo; <a href="/t/100001">免费开源的 V2EX 客户端上架了</a>
+            &nbsp; <span class="snow">2 天前</span> &nbsp; <a href="#;" onclick="deleteNotification(201, 7771)" class="node">删除</a>
+          </td>
+        </tr>
+      </table>
+    </div>
+    <div id="n_202" class="cell">
+      <table cellpadding="0" cellspacing="0" border="0" width="100%">
+        <tr>
+          <td width="32" align="left" valign="top"><a href="/member/Retas"><img src="//cdn/r.png" class="avatar" /></a></td>
+          <td valign="middle">
+            <a href="/member/Retas"><strong>Retas</strong></a> 感谢了你在主题 &rsaquo; <a href="/t/100002">🎉 V2Pal 发布 v1.8.1，支持 phantom 登录</a> 里的回复
+            &nbsp; <span class="snow">1 天前</span> &nbsp; <a href="#;" onclick="deleteNotification(202, 7772)" class="node">删除</a>
+            <div class="sep5"></div>
+            <div class="payload">@Retas 好建议，会在阅读与排版里面加个是否只显示标题的配置。</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+    <div id="n_203" class="cell">
+      <table cellpadding="0" cellspacing="0" border="0" width="100%">
+        <tr>
+          <td width="32" align="left" valign="top"><a href="/member/alice"><img src="//cdn/a.png" class="avatar" /></a></td>
+          <td valign="middle">
+            <a href="/member/alice"><strong>alice</strong></a> 感谢了你发布的主题 &rsaquo; <a href="/t/100003">我的分享帖子</a>
+            &nbsp; <span class="snow">2 天前</span> &nbsp; <a href="#;" onclick="deleteNotification(203, 7773)" class="node">删除</a>
+          </td>
+        </tr>
+      </table>
+    </div>
+    <div id="n_204" class="cell">
+      <table cellpadding="0" cellspacing="0" border="0" width="100%">
+        <tr>
+          <td width="32" align="left" valign="top"><a href="/member/Retas"><img src="//cdn/r.png" class="avatar" /></a></td>
+          <td valign="middle">
+            <a href="/member/Retas"><strong>Retas</strong></a> 在 <a href="/t/100002#reply5">🎉 V2Pal 发布 v1.8.1，支持 phantom 登录</a> 里回复了你
+            &nbsp; <span class="snow">1 天前</span> &nbsp; <a href="#;" onclick="deleteNotification(204, 7774)" class="node">删除</a>
+            <div class="sep5"></div>
+            <div class="payload">感谢分享，性能很赞。顺便推荐看看 <a href="/t/999999">其他主题</a></div>
+          </td>
+        </tr>
+      </table>
+    </div>
+    <div id="n_205" class="cell">
+      <table cellpadding="0" cellspacing="0" border="0" width="100%">
+        <tr>
+          <td width="32" align="left" valign="top"><a href="/member/bob"><img src="//cdn/b.png" class="avatar" /></a></td>
+          <td valign="middle">
+            <span class="fade">
+              <a href="/member/bob">bob</a> 在回复 <a href="/t/100005">感谢与收藏功能讨论</a> 时提到了你
+              <span class="snow">3 小时前</span>
+              <a href="#;" onclick="deleteNotification(205, 7775)">删除</a>
+            </span>
+            <div class="payload">看看这个</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+  `;
+
+  const parsed = parseWebNotificationsHtml(realV2exHtml, 1);
+  assert.equal(parsed.items.length, 5);
+
+  const [collectTopic, thankReply, thankTopic, replyWithThankPayload, mentionWithTitleKeywords] =
+    parsed.items;
+
+  assert.equal(collectTopic.kind, 'collect');
+  assert.equal(collectTopic.targetKind, 'topic');
+  assert.equal(collectTopic.actorUsername, 'SerendotyCoisini');
+  assert.equal(collectTopic.topicId, 100001);
+  assert.equal(collectTopic.topicTitle, '免费开源的 V2EX 客户端上架了');
+  assert.equal(collectTopic.timeText, '2 天前');
+  assert.equal(collectTopic.once, '7771');
+  assert.equal(collectTopic.summary.includes('2 天前'), false);
+  assert.equal(collectTopic.summary.includes('删除'), false);
+
+  assert.equal(thankReply.kind, 'thank');
+  assert.equal(thankReply.targetKind, 'reply');
+  assert.equal(thankReply.topicId, 100002);
+  assert.equal(thankReply.topicTitle, '🎉 V2Pal 发布 v1.8.1，支持 phantom 登录');
+  assert.equal(thankReply.payload, '@Retas 好建议，会在阅读与排版里面加个是否只显示标题的配置。');
+  assert.equal(thankReply.summary.includes('1 天前'), false);
+  assert.equal(thankReply.summary.includes('删除'), false);
+  assert.equal(thankReply.summary.includes('@Retas 好建议'), false);
+
+  assert.equal(thankTopic.kind, 'thank');
+  assert.equal(thankTopic.targetKind, 'topic');
+  assert.equal(thankTopic.payload, undefined);
+  assert.equal(thankTopic.topicId, 100003);
+  assert.equal(thankTopic.topicTitle, '我的分享帖子');
+
+  assert.equal(replyWithThankPayload.kind, 'reply');
+  assert.equal(replyWithThankPayload.targetKind, undefined);
+  assert.equal(replyWithThankPayload.topicId, 100002);
+  assert.equal(
+    replyWithThankPayload.topicTitle,
+    '🎉 V2Pal 发布 v1.8.1，支持 phantom 登录',
+  );
+  assert.equal(replyWithThankPayload.payload?.includes('感谢分享，性能很赞'), true);
+
+  assert.equal(mentionWithTitleKeywords.kind, 'mention');
+  assert.equal(mentionWithTitleKeywords.topicId, 100005);
+  assert.equal(mentionWithTitleKeywords.topicTitle, '感谢与收藏功能讨论');
+  assert.equal(mentionWithTitleKeywords.timeText, '3 小时前');
+  assert.equal(mentionWithTitleKeywords.summary.includes('3 小时前'), false);
+  assert.equal(mentionWithTitleKeywords.summary.includes('删除'), false);
+
+  const v2Reply = parseNotification({
+    id: 301,
+    text: '<a href="https://www.v2ex.com/member/alice">alice</a> 在 <a href="https://www.v2ex.com/t/888#reply2">感谢与收藏指南</a> 里回复了你',
+    payload: '感谢回复！',
+    created: 1700000100,
+    member: { username: 'alice' },
+  });
+  assert.equal(v2Reply.kind, 'reply');
+  assert.equal(v2Reply.targetKind, undefined);
+  assert.equal(v2Reply.topicId, 888);
+  assert.equal(v2Reply.topicTitle, '感谢与收藏指南');
+
+  const v2ThankReply = parseNotification({
+    id: 302,
+    text: '<a href="/member/bob">bob</a> 感谢了你在主题 <a href="/t/889">Test</a> 里的回复',
+    payload: '好回答',
+    created: 1700000200,
+    member: { username: 'bob' },
+  });
+  assert.equal(v2ThankReply.kind, 'thank');
+  assert.equal(v2ThankReply.targetKind, 'reply');
+
+  const v2ThankTopic = parseNotification({
+    id: 303,
+    text: '<a href="/member/carol">carol</a> 感谢了你发布的主题 <a href="/t/890">Topic</a>',
+    created: 1700000300,
+    member: { username: 'carol' },
+  });
+  assert.equal(v2ThankTopic.kind, 'thank');
+  assert.equal(v2ThankTopic.targetKind, 'topic');
+});
+
 test('parseMemberRepliesHtml and parseMyNodesHtml parse public/private replies and favorite nodes', () => {
   const repliesHtml = `
     <div class="dock_area">

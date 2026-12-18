@@ -182,8 +182,8 @@ test('trimming deduplicates, caps length, preserves empty lists, and strips Noti
     items: [
       makeNotification(1, { kind: 'reply', payload: longPayload, once: 'secret-once-1' }),
       makeNotification(1, { kind: 'reply' }),
-      makeNotification(2, { kind: 'collect', once: 'secret-once-2' }),
-      makeNotification(3, { kind: 'thank' }),
+      makeNotification(2, { kind: 'collect', targetKind: 'topic', once: 'secret-once-2' }),
+      makeNotification(3, { kind: 'thank', targetKind: 'invalid' }),
     ],
     page: 4,
     hasMore: true,
@@ -196,6 +196,8 @@ test('trimming deduplicates, caps length, preserves empty lists, and strips Noti
   assert.equal('once' in (notificationsPage?.items[0] ?? {}), false);
   assert.equal(notificationsPage?.items[0].once, undefined);
   assert.equal(notificationsPage?.items[1].once, undefined);
+  assert.equal(notificationsPage?.items[1].targetKind, 'topic');
+  assert.equal('targetKind' in (notificationsPage?.items[2] ?? {}), false);
 });
 
 test('parseUserListsSnapshot validates version, TTL, future skew, corrupt JSON, and empty snapshots', () => {

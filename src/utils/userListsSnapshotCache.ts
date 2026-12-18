@@ -7,6 +7,7 @@ import type {
   NodeSummary,
   NotificationItem,
   NotificationKind,
+  NotificationTargetKind,
   PaginatedResult,
   TopicSummary,
 } from '@/api/types';
@@ -233,6 +234,10 @@ export function trimNotificationItemForSnapshot(raw: unknown): NotificationItem 
   }
 
   const actorMemberId = optionalPositiveSafeInt(candidate.actorMemberId);
+  const targetKind: NotificationTargetKind | undefined =
+    candidate.targetKind === 'topic' || candidate.targetKind === 'reply'
+      ? candidate.targetKind
+      : undefined;
   const actorAvatar = optionalNonEmptyString(candidate.actorAvatar);
   const topicId = optionalPositiveSafeInt(candidate.topicId);
   const topicTitle = optionalNonEmptyString(candidate.topicTitle);
@@ -243,6 +248,7 @@ export function trimNotificationItemForSnapshot(raw: unknown): NotificationItem 
   return {
     id,
     kind: kind as NotificationKind,
+    ...(targetKind ? { targetKind } : {}),
     actorUsername,
     ...(actorMemberId !== undefined ? { actorMemberId } : {}),
     ...(actorAvatar ? { actorAvatar } : {}),
