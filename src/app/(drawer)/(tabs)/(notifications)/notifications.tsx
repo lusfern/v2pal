@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { Alert, StyleSheet } from 'react-native';
 import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
@@ -24,6 +24,7 @@ import { ListFooter } from '@/components/ListFooter';
 import { NotificationRow } from '@/components/NotificationRow';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
+import { USER_LISTS_SNAPSHOT_KEY_BUILDERS } from '@/components/UserListsSnapshotSync';
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -40,6 +41,7 @@ import { spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
+import { hydrateUserListsSnapshotIfNeeded } from '@/utils/userListsSnapshotCache';
 
 type NotificationTabKey = 'reply' | 'collect' | 'thank';
 
@@ -65,6 +67,15 @@ export default function NotificationsScreen() {
   const { hasVisited } = useHasVisitedScreen(
     `${accountKey}|${hasWebSession ? 1 : 0}|${hasToken ? 1 : 0}`,
   );
+
+  useEffect(() => {
+    if (!isHydrated || !isAuthenticated || accountKey === 'guest' || !hasVisited) return;
+    hydrateUserListsSnapshotIfNeeded(
+      queryClient,
+      { accountKey, hasWebSession },
+      USER_LISTS_SNAPSHOT_KEY_BUILDERS,
+    );
+  }, [accountKey, hasVisited, hasWebSession, isAuthenticated, isHydrated, queryClient]);
 
   const {
     data,

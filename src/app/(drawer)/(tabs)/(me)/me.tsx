@@ -1,8 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { LegendList } from '@legendapp/list/react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,6 +15,7 @@ import { MemberProfileContent } from '@/components/MemberProfileContent';
 import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { USER_LISTS_SNAPSHOT_KEY_BUILDERS } from '@/components/UserListsSnapshotSync';
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
@@ -25,6 +27,7 @@ import { formatViewedTime } from '@/utils/format';
 import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { showActionMenu } from '@/utils/moderationActions';
 import { toastSuccess } from '@/utils/toast';
+import { hydrateUserListsSnapshotIfNeeded } from '@/utils/userListsSnapshotCache';
 
 export default function MeScreen() {
   const { isAuthenticated, accountKey, hasWebSession, hasToken, token, savedTokenAccounts, webSession } =
@@ -38,6 +41,7 @@ export default function MeScreen() {
   const { isTopicHidden, isUserBlocked } = useModeration();
   const { colors, viewMode } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
 
   const { hasVisited } = useHasVisitedScreen(
     `${accountKey}|${hasWebSession ? 1 : 0}|${hasToken ? 1 : 0}`,
@@ -55,6 +59,15 @@ export default function MeScreen() {
   } = useCurrentMember({ enabled: hasVisited });
   const member = matchMemberForUsername(rawMember, activeUsername);
   const resolvedUsername = member?.username ?? activeUsername;
+
+  useEffect(() => {
+    if (!isAuthenticated || accountKey === 'guest' || !hasVisited) return;
+    hydrateUserListsSnapshotIfNeeded(
+      queryClient,
+      { accountKey, username: resolvedUsername, hasWebSession },
+      USER_LISTS_SNAPSHOT_KEY_BUILDERS,
+    );
+  }, [accountKey, hasVisited, hasWebSession, isAuthenticated, queryClient, resolvedUsername]);
 
   const historyItems = useMemo<BrowsingHistoryItem[]>(
     () =>

@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 import { clearImageLoadCaches } from '@/components/rich-content/types';
 import { clearAllNodesCache } from '@/utils/allNodesCache';
 import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { clearUserListsSnapshot } from '@/utils/userListsSnapshotCache';
 import { clearWeeklyHotCache } from '@/utils/weeklyHotCache';
 
 export const IMAGE_CACHE_MAX_MEMORY_COST = 120 * 1024 * 1024;
@@ -316,6 +317,7 @@ export function clearQueryCache(queryClient: QueryClient): void {
   clearAllNodesCache();
   clearWeeklyHotCache();
   void clearHomeSnapshot();
+  void clearUserListsSnapshot();
   updateCachedBreakdownAfterClear({ queryCacheBytes: 0, queryCacheCount: 0 });
 }
 

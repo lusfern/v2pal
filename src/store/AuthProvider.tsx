@@ -44,6 +44,7 @@ import {
   writeSavedTokenAccounts,
 } from '@/store/storage';
 import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { clearUserListsSnapshot } from '@/utils/userListsSnapshotCache';
 
 export interface SavedTokenAccount {
   token: string;
@@ -314,6 +315,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           deleteSecureItem(STORAGE_KEYS.WEB_SESSION),
           clearNotificationTrackingState(),
           clearHomeSnapshot(),
+          clearUserListsSnapshot(),
         ]);
         setToken(null);
         webSessionRef.current = null;
@@ -590,6 +592,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           disableBackgroundNotifications(),
           clearAllStorage(),
           clearHomeSnapshot(),
+          clearUserListsSnapshot(),
         ]);
         configureApiClient({
           token: null,

@@ -8,8 +8,6 @@ import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import { getCachedWebOnce, type MemberActionState } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
-import { parseFavoriteNodesCache, serializeFavoriteNodesCache } from '@/utils/favoriteNodesCache';
 
 export function useTokenInfo() {
   const { hasToken } = useAuth();
@@ -94,56 +92,15 @@ export function useFavoriteTopics(enabled = true) {
   });
 }
 
-const FAVORITE_NODES_CACHE_WARMUP_DELAY_MS = 1_200;
-const FAVORITE_NODES_CACHE_STALE_UPDATED_AT = 1;
-
 export function useFavoriteNodes(enabled = true) {
-  const { isHydrated, hasWebSession, accountKey } = useAuth();
-  const queryClient = useQueryClient();
-
-  useEffect(() => {
-    if (
-      !isHydrated ||
-      !hasWebSession ||
-      accountKey === 'guest' ||
-      enabled ||
-      queryClient.getQueryData(v2exKeys.favoriteNodes())
-    ) {
-      return;
-    }
-    let active = true;
-    const timer = setTimeout(() => {
-      void getScopedPrefItem(STORAGE_KEYS.FAVORITE_NODES_CACHE, accountKey).then((raw) => {
-        if (!active) return;
-        const parsed = parseFavoriteNodesCache(raw);
-        if (!parsed) return;
-        if (queryClient.getQueryData(v2exKeys.favoriteNodes())) return;
-        queryClient.setQueryData(v2exKeys.favoriteNodes(), parsed, {
-          updatedAt: FAVORITE_NODES_CACHE_STALE_UPDATED_AT,
-        });
-      });
-    }, FAVORITE_NODES_CACHE_WARMUP_DELAY_MS);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [accountKey, enabled, hasWebSession, isHydrated, queryClient]);
+  const { isHydrated, hasWebSession } = useAuth();
 
   return useQuery({
     queryKey: v2exKeys.favoriteNodes(),
-    queryFn: async () => {
-      const items = await withRequestDebugSource('FavoriteNodes', () => members.favoriteNodes(), {
+    queryFn: () =>
+      withRequestDebugSource('FavoriteNodes', () => members.favoriteNodes(), {
         onlyIfUnset: true,
-      });
-      if (accountKey !== 'guest') {
-        void setScopedPrefItem(
-          STORAGE_KEYS.FAVORITE_NODES_CACHE,
-          accountKey,
-          serializeFavoriteNodesCache(items),
-        );
-      }
-      return items;
-    },
+      }),
     enabled: isHydrated && hasWebSession && enabled,
     staleTime: QUERY_STALE_TIME.NODE,
   });

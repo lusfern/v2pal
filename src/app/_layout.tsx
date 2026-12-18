@@ -26,6 +26,7 @@ import { shouldRetryQuery } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
+import { UserListsSnapshotSync } from '@/components/UserListsSnapshotSync';
 import { useDuo } from '@/hooks/useDuo';
 import { useForegroundNotificationSync } from '@/hooks/useForegroundNotificationSync';
 import { ensureNetworkOnlineListener, useNetworkRecovery } from '@/hooks/useNetworkRecovery';
@@ -384,6 +385,7 @@ export default function RootLayout() {
                           <AppThemeProvider>
                             {Platform.OS === 'ios' && <CloudStartup />}
                             <HomeSnapshotSync />
+                            <UserListsSnapshotSync />
                             <RootNavigator />
                           </AppThemeProvider>
                         </ModerationProvider>

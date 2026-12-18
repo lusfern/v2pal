@@ -201,10 +201,8 @@ function MemberTopicsTab({
     topicsPageCount === 1 && topics.length >= 10 && Boolean(hasMoreTopics);
   const showInitialLoading =
     !enabled ||
-    isLoadingMember ||
-    isLoadingTopics ||
-    isRefetchingTopics ||
-    (Boolean(username) && !topicsData && !topicsError);
+    (!topicsData &&
+      (isLoadingMember || isLoadingTopics || isRefetchingTopics || (Boolean(username) && !topicsError)));
 
   return (
     <>
@@ -392,9 +390,8 @@ function MemberRepliesTab({
 
   const showInitialLoading =
     !enabled ||
-    isLoadingMember ||
-    isLoadingReplies ||
-    (Boolean(username) && !repliesData && !repliesError);
+    (!repliesData &&
+      (isLoadingMember || isLoadingReplies || (Boolean(username) && !repliesError)));
 
   return (
     <>
@@ -519,7 +516,8 @@ function FavoriteTopicsTab({ enabled, onOpenTopic, onOpenNode }: FavoriteTopicsT
 
   const showInitialLoading =
     hasWebSession &&
-    (!enabled || isLoadingFavTopics || isRefetchingFavTopics || (!favTopicsData && !favTopicsError));
+    (!enabled ||
+      (!favTopicsData && (isLoadingFavTopics || isRefetchingFavTopics || !favTopicsError)));
 
   return (
     <>
