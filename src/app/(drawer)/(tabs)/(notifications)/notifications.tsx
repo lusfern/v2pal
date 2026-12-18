@@ -64,9 +64,14 @@ export default function NotificationsScreen() {
   const { isUserBlocked, isTopicHidden } = useModeration();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { hasVisited } = useHasVisitedScreen(
+  const { isFocused, hasVisited } = useHasVisitedScreen(
     `${accountKey}|${hasWebSession ? 1 : 0}|${hasToken ? 1 : 0}`,
   );
+
+  useEffect(() => {
+    if (!isFocused || !isAuthenticated) return;
+    scheduleTabBarScrollSync({ force: true });
+  }, [isAuthenticated, isFocused]);
 
   useEffect(() => {
     if (!isHydrated || !isAuthenticated || accountKey === 'guest' || !hasVisited) return;

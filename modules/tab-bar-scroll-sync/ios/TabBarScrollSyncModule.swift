@@ -2,27 +2,36 @@ import ExpoModulesCore
 import UIKit
 
 public class TabBarScrollSyncModule: Module {
+  @MainActor
+  private static weak var lastSyncedTabVC: UIViewController?
+  @MainActor
+  private static weak var lastSyncedScreenVC: UIViewController?
+  @MainActor
+  private static weak var lastSyncedScrollView: UIScrollView?
+
   public func definition() -> ModuleDefinition {
     Name("TabBarScrollSync")
 
     Function("syncActiveScrollView") {
       DispatchQueue.main.async {
-        Self.syncActiveScrollViewOnMain()
+        Self.syncActiveScrollViewOnMain(forceRebind: false)
+      }
+    }
+
+    Function("forceSyncActiveScrollView") {
+      DispatchQueue.main.async {
+        Self.syncActiveScrollViewOnMain(forceRebind: true)
       }
     }
   }
 
   @MainActor
-  private static func syncActiveScrollViewOnMain() {
+  private static func syncActiveScrollViewOnMain(forceRebind: Bool) {
     guard #available(iOS 15.0, *) else {
       return
     }
 
-    guard let window = activeKeyWindow(), let rootVC = window.rootViewController else {
-      return
-    }
-
-    guard let tabBarController = findTabBarController(from: rootVC) else {
+    guard let (window, tabBarController) = findActiveAppTabBarController() else {
       return
     }
 
@@ -36,8 +45,18 @@ public class TabBarScrollSyncModule: Module {
       }
     }
 
-    guard let selectedVC = tabBarController.selectedViewController else {
+    guard let selectedVC = selectedTabViewController(in: tabBarController) else {
       return
+    }
+
+    if let previousTabVC = lastSyncedTabVC, previousTabVC !== selectedVC {
+      previousTabVC.setContentScrollView(nil, for: .bottom)
+      if let previousScreenVC = lastSyncedScreenVC, previousScreenVC !== previousTabVC {
+        previousScreenVC.setContentScrollView(nil, for: .bottom)
+      }
+      lastSyncedTabVC = nil
+      lastSyncedScreenVC = nil
+      lastSyncedScrollView = nil
     }
 
     let navVC = findNavigationController(from: selectedVC)
@@ -54,34 +73,110 @@ public class TabBarScrollSyncModule: Module {
       return
     }
 
-    activeScreenVC.setContentScrollView(targetScrollView, for: .bottom)
+    let isActivelyScrolling =
+      targetScrollView.isTracking || targetScrollView.isDragging || targetScrollView.isDecelerating
+    let didTargetChange =
+      lastSyncedTabVC !== selectedVC || lastSyncedScrollView !== targetScrollView
+    let shouldResetBeforeBind = !isActivelyScrolling && (forceRebind || didTargetChange)
+
+    bindContentScrollView(targetScrollView, to: activeScreenVC, resetIfSame: shouldResetBeforeBind)
     if selectedVC !== activeScreenVC {
-      selectedVC.setContentScrollView(targetScrollView, for: .bottom)
+      bindContentScrollView(targetScrollView, to: selectedVC, resetIfSame: shouldResetBeforeBind)
     }
+
+    lastSyncedTabVC = selectedVC
+    lastSyncedScreenVC = activeScreenVC
+    lastSyncedScrollView = targetScrollView
   }
 
   @MainActor
-  private static func activeKeyWindow() -> UIWindow? {
+  private static func selectedTabViewController(in tabBarController: UITabBarController) -> UIViewController? {
+    if #available(iOS 18.0, *), let tabVC = tabBarController.selectedTab?.viewController {
+      return tabVC
+    }
+    return tabBarController.selectedViewController
+  }
+
+  @MainActor
+  @available(iOS 15.0, *)
+  private static func bindContentScrollView(
+    _ scrollView: UIScrollView,
+    to viewController: UIViewController,
+    resetIfSame: Bool
+  ) {
+    if resetIfSame && viewController.contentScrollView(for: .bottom) === scrollView {
+      viewController.setContentScrollView(nil, for: .bottom)
+    }
+    viewController.setContentScrollView(scrollView, for: .bottom)
+  }
+
+  @MainActor
+  private static func activeWindows() -> [UIWindow] {
     let scenes = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .filter { $0.activationState == .foregroundActive }
 
-    return scenes
-      .flatMap { $0.windows }
-      .first { $0.isKeyWindow } ?? scenes.first?.windows.first
+    let allWindows = scenes.flatMap { $0.windows }
+    let keyWindows = allWindows.filter { $0.isKeyWindow }
+    let otherWindows = allWindows.filter { !$0.isKeyWindow }
+    return keyWindows + otherWindows
   }
 
   @MainActor
-  private static func findTabBarController(from viewController: UIViewController) -> UITabBarController? {
-    if let tabBarController = viewController as? UITabBarController {
-      return tabBarController
-    }
-    for child in viewController.children {
-      if let found = findTabBarController(from: child) {
-        return found
+  private static func findActiveAppTabBarController() -> (UIWindow, UITabBarController)? {
+    let windows = activeWindows()
+    var fallbackMatch: (UIWindow, UITabBarController)?
+
+    for window in windows {
+      guard let rootVC = window.rootViewController else { continue }
+      var controllers: [UITabBarController] = []
+      var visited = Set<ObjectIdentifier>()
+      collectTabBarControllers(from: rootVC, visited: &visited, into: &controllers)
+
+      if let rnsMatch = controllers.first(where: { isRNSTabBarController($0) }) {
+        return (window, rnsMatch)
+      }
+
+      if fallbackMatch == nil,
+         let visibleNonHosting = controllers.first(where: { controller in
+           !isHostingTabBarController(controller) &&
+             controller.viewIfLoaded?.window != nil &&
+             !(controller.viewIfLoaded?.isHidden ?? true)
+         }) {
+        fallbackMatch = (window, visibleNonHosting)
       }
     }
-    return nil
+
+    return fallbackMatch
+  }
+
+  @MainActor
+  private static func collectTabBarControllers(
+    from viewController: UIViewController,
+    visited: inout Set<ObjectIdentifier>,
+    into results: inout [UITabBarController]
+  ) {
+    let identifier = ObjectIdentifier(viewController)
+    guard visited.insert(identifier).inserted else {
+      return
+    }
+    if let tabBarController = viewController as? UITabBarController {
+      results.append(tabBarController)
+    }
+    for child in viewController.children {
+      collectTabBarControllers(from: child, visited: &visited, into: &results)
+    }
+    if let presented = viewController.presentedViewController {
+      collectTabBarControllers(from: presented, visited: &visited, into: &results)
+    }
+  }
+
+  private static func isRNSTabBarController(_ controller: UITabBarController) -> Bool {
+    NSStringFromClass(type(of: controller)).contains("RNSTabBarController")
+  }
+
+  private static func isHostingTabBarController(_ controller: UITabBarController) -> Bool {
+    NSStringFromClass(type(of: controller)).contains("HostingController")
   }
 
   @MainActor
@@ -143,7 +238,7 @@ public class TabBarScrollSyncModule: Module {
       return
     }
 
-    if let scrollView = view as? UIScrollView, scrollView.window != nil {
+    if let scrollView = view as? UIScrollView, scrollView.window != nil, scrollView.isScrollEnabled {
       if !isHorizontalOnlyScrollView(scrollView) {
         let rectInWindow = scrollView.convert(scrollView.bounds, to: window)
         let visibleRect = rectInWindow.intersection(window.bounds)

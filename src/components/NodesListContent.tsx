@@ -25,7 +25,10 @@ import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { showActionMenu } from '@/utils/moderationActions';
 import { extractQueryDataIds } from '@/utils/refreshResult';
-import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
+import {
+  isNodesListScrollMounted,
+  scheduleTabBarScrollSync,
+} from '@/utils/tabBarScrollSync';
 import { toastSuccess } from '@/utils/toast';
 
 type NodeCategoryKey =
@@ -391,15 +394,41 @@ export function NodesListContent({
     [displayedNodes, visibleCount],
   );
   const hasMoreNodes = visibleNodes.length < displayedNodes.length;
+  const isFavoritesCategory = trimmedQuery.length === 0 && category === 'favorites';
+  const isListMounted = isNodesListScrollMounted({
+    isFavoritesCategory,
+    hasWebSession,
+    isFavoritesLoading,
+    enrichedFavoriteCount: enrichedFavoriteNodes.length,
+    hasFavoritesError: Boolean(favoritesError),
+    isNodesLoading,
+    allNodesCount: allNodes.length,
+    hasNodesError: Boolean(error),
+  });
+  const canSyncTabBarScroll = !isSplitPrimary && isFocused && isListMounted;
 
-  const hadVisibleNodesRef = useRef(visibleNodes.length > 0);
+  const wasSyncEligibleRef = useRef(false);
+  const hasSyncedLayoutRef = useRef(false);
+  const prevSyncQueryKeyRef = useRef<string | null>(null);
+  const syncQueryKey = `${category}|${trimmedQuery}`;
   useEffect(() => {
-    const hasNodes = visibleNodes.length > 0;
-    if (!isSplitPrimary && isFocused && hasNodes && !hadVisibleNodesRef.current) {
-      scheduleTabBarScrollSync();
+    if (!canSyncTabBarScroll) {
+      wasSyncEligibleRef.current = false;
+      hasSyncedLayoutRef.current = false;
+      prevSyncQueryKeyRef.current = null;
+      return;
     }
-    hadVisibleNodesRef.current = hasNodes;
-  }, [isFocused, isSplitPrimary, visibleNodes.length]);
+
+    const becameEligible = !wasSyncEligibleRef.current;
+    const queryChanged = prevSyncQueryKeyRef.current !== syncQueryKey;
+    wasSyncEligibleRef.current = true;
+    prevSyncQueryKeyRef.current = syncQueryKey;
+
+    if (becameEligible || queryChanged) {
+      hasSyncedLayoutRef.current = false;
+      scheduleTabBarScrollSync({ force: true });
+    }
+  }, [canSyncTabBarScroll, syncQueryKey]);
 
   const handleLoadMore = useCallback(() => {
     if (hasMoreNodes) {
@@ -485,7 +514,6 @@ export function NodesListContent({
   }, [clearNodeHistory, enrichedHistoryNodes.length]);
 
   const activeSelectedNode = isSplitPrimary ? selectedNodeName : null;
-  const isFavoritesCategory = trimmedQuery.length === 0 && category === 'favorites';
   const showHotFavoritesHeader =
     trimmedQuery.length === 0 &&
     category === 'hot' &&
@@ -716,11 +744,22 @@ export function NodesListContent({
       ) : (
         <View style={styles.splitContainer}>
           <LegendList
+            style={styles.splitContainer}
             data={visibleNodes}
             extraData={activeSelectedNode}
             keyExtractor={(item) => item.name}
             estimatedItemSize={64}
             recycleItems
+            onLayout={(event) => {
+              if (
+                canSyncTabBarScroll &&
+                !hasSyncedLayoutRef.current &&
+                event.nativeEvent.layout.height > 0
+              ) {
+                hasSyncedLayoutRef.current = true;
+                scheduleTabBarScrollSync({ force: true });
+              }
+            }}
             contentInsetAdjustmentBehavior={isSplitPrimary ? 'never' : 'automatic'}
             keyboardDismissMode="on-drag"
             ListHeaderComponent={listHeaderComponent}

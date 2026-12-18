@@ -43,6 +43,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
+import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type SearchScope = 'sumup' | 'created' | 'nodes';
 
@@ -69,7 +70,7 @@ function extractTopicId(query: string): number {
 export default function SearchScreen() {
   const { colors, viewMode } = useAppTheme();
   const { accountKey, isHydrated } = useAuth();
-  const { hasVisited } = useHasVisitedScreen();
+  const { isFocused, hasVisited } = useHasVisitedScreen();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const searchBarRef = useRef<SearchBarCommands | null>(null);
   const [inputText, setInputText] = useState('');
@@ -162,6 +163,12 @@ export default function SearchScreen() {
   const sortMode: SearchSortMode = scope === 'created' ? 'created' : 'sumup';
   const activeQuery = inputText.trim() ? submittedQuery.trim() : '';
   const directTopicId = useMemo(() => extractTopicId(activeQuery), [activeQuery]);
+  const searchSurfaceKey = activeQuery.length === 0 ? 'discovery' : scope;
+
+  useEffect(() => {
+    if (!isFocused) return;
+    scheduleTabBarScrollSync({ force: true });
+  }, [isFocused, searchSurfaceKey]);
 
   const {
     data: topicsData,

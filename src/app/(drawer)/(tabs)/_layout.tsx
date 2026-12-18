@@ -81,7 +81,7 @@ export default function TabsLayout() {
   const isTabsActive = segments[1] === '(tabs)';
   useEffect(() => {
     if (!isTabsActive || isTabBarHidden) return;
-    scheduleTabBarScrollSync();
+    scheduleTabBarScrollSync({ force: true });
   }, [isTabsActive, isTabBarHidden, routeSignature]);
 
   const inactiveColor = colors.isDark ? '#6E7176' : '#A6AAB2';
