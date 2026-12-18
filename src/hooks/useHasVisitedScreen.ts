@@ -1,5 +1,5 @@
 import { useIsFocused } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 const DEFAULT_VISITED_KEY = '__visited__';
 
@@ -28,13 +28,10 @@ export function useHasVisitedScreen(resetKey?: string): {
     isFocused ? targetKey : null,
   );
 
-  const hasVisited = resolveHasVisited(isFocused, visitedKey, resetKey);
+  // 仅在当前身份首次聚焦时记录，避免页面提交后再触发一次更新。
+  if (isFocused && visitedKey !== targetKey) {
+    setVisitedKey(targetKey);
+  }
 
-  useEffect(() => {
-    if (isFocused && visitedKey !== targetKey) {
-      setVisitedKey(targetKey);
-    }
-  }, [isFocused, targetKey, visitedKey]);
-
-  return { isFocused, hasVisited };
+  return { isFocused, hasVisited: resolveHasVisited(isFocused, visitedKey, resetKey) };
 }

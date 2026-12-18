@@ -70,6 +70,35 @@ const {
 } = config;
 const { resolveHomeTabs } = homeTabsModule;
 
+test('useHasVisitedScreen remembers focus without waiting for an effect and isolates accounts', () => {
+  let focused = false;
+  let visitedKey;
+  const { useHasVisitedScreen } = load('hooks/useHasVisitedScreen.ts', {
+    'expo-router': { useIsFocused: () => focused },
+    react: {
+      ...reactStub,
+      useState(initial) {
+        if (visitedKey === undefined) [visitedKey] = reactStub.useState(initial);
+        const setVisitedKey = (next) => {
+          visitedKey = next;
+        };
+        return [visitedKey, setVisitedKey];
+      },
+    },
+  });
+
+  assert.equal(useHasVisitedScreen('alice').hasVisited, false);
+  focused = true;
+  assert.equal(useHasVisitedScreen('alice').hasVisited, true);
+  focused = false;
+  assert.equal(useHasVisitedScreen('alice').hasVisited, true);
+  assert.equal(useHasVisitedScreen('bob').hasVisited, false);
+  focused = true;
+  assert.equal(useHasVisitedScreen('bob').hasVisited, true);
+  focused = false;
+  assert.equal(useHasVisitedScreen('bob').hasVisited, true);
+});
+
 test('getDefaultHomeTabs keeps guest tabs unchanged and appends 关注 at the end for logged-in accounts', () => {
   for (const guestKey of ['guest', null, undefined, '']) {
     const guestTabs = getDefaultHomeTabs(guestKey);
