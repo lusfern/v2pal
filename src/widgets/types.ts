@@ -80,7 +80,6 @@ export const DEFAULT_WIDGET_NODES: readonly { name: string; value: string }[] = 
   { name: '酷工作', value: 'jobs' },
   { name: '分享发现', value: 'share' },
   { name: '二手交易', value: 'all4all' },
-  { name: '人工智能', value: 'ai' },
   { name: 'Python', value: 'python' },
   { name: 'iOS', value: 'ios' },
   { name: 'macOS', value: 'macos' },

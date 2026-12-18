@@ -25,7 +25,11 @@ const hooks = registerHooks({
     if (name === 'react-native') {
       return {
         shortCircuit: true,
-        url: 'data:text/javascript,' + encodeURIComponent('export const Platform = globalThis.__WT_PLATFORM__;'),
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            "export const Platform = globalThis.__WT_PLATFORM__; export const AppState = { currentState: 'active' };",
+          ),
       };
     }
     if (name === 'expo-widgets') {
@@ -159,6 +163,29 @@ const hooks = registerHooks({
             export async function getPrefItem(k) { return globalThis.__WT_PREF__.get(k) ?? null; }
             export async function setPrefItem(k, v) { globalThis.__WT_PREF__.set(k, v); }
           `),
+      };
+    }
+    if (name === '../../modules/v2pal-widget-status') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export function isWidgetStatusNativeAvailable() { return false; }
+            export async function getInstalledWidgetsNative() { return null; }
+          `),
+      };
+    }
+    if (name === './installedWidgets') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/widgets/installedWidgets.ts', import.meta.url).href,
+      };
+    }
+    if (name === './shared') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/widgets/shared.ts', import.meta.url).href,
       };
     }
     if (name === './types') {
@@ -500,13 +527,20 @@ test('syncNodeTopicsWidget hydrates safely, prunes non-protected nodes, prioriti
   });
   assert.equal(nodeCalls.pickerEnums.length, 1);
 
-  // Stale refresh skips freshly synced nodes and returns missing ones first
-  const stale = await nodeMod.getStaleWidgetNodesToRefresh({
-    favoriteNodeNames: ['rust', 'apple'],
-    homeTabNodeNames: ['go'],
-    maxCount: 2,
-  });
-  assert.deepEqual(stale, ['rust', 'go']);
+  // Stale refresh skips freshly synced priority/default nodes and never sweeps DEFAULT_WIDGET_NODES
+  assert.deepEqual(await nodeMod.getStaleWidgetNodesToRefresh(), []);
+
+  // Adding uncached priority nodes: iOS caps at default 2 while Android only refreshes defaultNodeName
+  await nodeMod.markWidgetPriorityNode('rust', 'Rust');
+  assert.deepEqual(await nodeMod.getStaleWidgetNodesToRefresh(), ['rust']);
+
+  await nodeMod.markWidgetPriorityNode('go', 'Go');
+  await nodeMod.markWidgetPriorityNode('swift', 'Swift');
+  assert.deepEqual(await nodeMod.getStaleWidgetNodesToRefresh(), ['swift', 'go']);
+
+  platformState.OS = 'android';
+  assert.deepEqual(await nodeMod.getStaleWidgetNodesToRefresh(), ['swift']);
+  platformState.OS = 'ios';
 
   // Moderation resync drops blocked topic IDs from already cached buckets
   moderatedSet.add(1);
@@ -514,4 +548,8 @@ test('syncNodeTopicsWidget hydrates safely, prunes non-protected nodes, prioriti
   const snapAfterMod = nodeCalls.snapshots[nodeCalls.snapshots.length - 1];
   assert.equal(snapAfterMod.nodesByName.apple.topics.length, 0);
   assert.ok(DEFAULT_WIDGET_NODES.length > 0);
+  assert.equal(
+    DEFAULT_WIDGET_NODES.some((item) => item.value === 'ai'),
+    false,
+  );
 });

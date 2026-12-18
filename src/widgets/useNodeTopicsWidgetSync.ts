@@ -1,10 +1,9 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import {
   nodes,
-  useFavoriteNodes,
   V2exApiError,
   v2exKeys,
   type NodeSummary,
@@ -16,6 +15,8 @@ import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { isWidgetPlatform } from '@/widgets/shared';
 
+import { useInstalledWidgets } from './installedWidgets';
+
 import {
   getStaleWidgetNodesToRefresh,
   resyncNodeTopicsWidgetForModeration,
@@ -23,11 +24,9 @@ import {
   syncNodeWidgetPickerOptions,
 } from './syncNodeTopicsWidget';
 
-const FOREGROUND_NODE_SYNC_LIMIT = 5;
+const FOREGROUND_NODE_SYNC_LIMIT = 2;
 const NODE_QUERY_STALE_MS = 5 * 60 * 1000;
 const INITIAL_WIDGET_SYNC_DEFER_MS = 4_000;
-const FAVORITE_NODES_COLD_START_DEFER_MS = 3_500;
-let favoriteNodesColdStartReady = false;
 
 /**
  * 管理「节点主题」桌面小组件的动态节点选择项同步与前台自动刷新：
@@ -37,8 +36,10 @@ let favoriteNodesColdStartReady = false;
  */
 export function useNodeTopicsWidgetSync(): void {
   const enabledPlatform = isWidgetPlatform();
+  const { nodeTopics: isNodeWidgetInstalled } = useInstalledWidgets();
+  const syncEnabled = enabledPlatform && isNodeWidgetInstalled;
   const queryClient = useQueryClient();
-  const { accountKey, hasToken, isHydrated } = useAuth();
+  const { accountKey, hasToken, hasWebSession, isHydrated } = useAuth();
   const { tabs, isLoaded: tabsLoaded } = useHomeTabs();
   const {
     blockedUsers,
@@ -50,41 +51,57 @@ export function useNodeTopicsWidgetSync(): void {
   const [allNodes, setAllNodes] = useState<NodeSummary[] | undefined>(() =>
     queryClient.getQueryData<NodeSummary[]>(v2exKeys.allNodes()),
   );
-  const [favoriteNodesReady, setFavoriteNodesReady] = useState(() => favoriteNodesColdStartReady);
+  const [favoriteNodes, setFavoriteNodes] = useState<NodeSummary[] | undefined>(() =>
+    hasWebSession ? queryClient.getQueryData<NodeSummary[]>(v2exKeys.favoriteNodes()) : undefined,
+  );
 
   useEffect(() => {
-    if (!enabledPlatform || !isHydrated || favoriteNodesReady) return;
-    const timer = setTimeout(() => {
-      favoriteNodesColdStartReady = true;
-      setFavoriteNodesReady(true);
-    }, FAVORITE_NODES_COLD_START_DEFER_MS);
-    return () => clearTimeout(timer);
-  }, [enabledPlatform, favoriteNodesReady, isHydrated]);
-
-  const { data: favoriteNodes } = useFavoriteNodes(enabledPlatform && favoriteNodesReady);
-
-  useEffect(() => {
-    if (!enabledPlatform) return;
+    if (!syncEnabled) return;
     const allNodesKey = v2exKeys.allNodes();
+    const favoriteNodesKey = v2exKeys.favoriteNodes();
+
     const syncCachedNodes = () => {
       const cached = queryClient.getQueryData<NodeSummary[]>(allNodesKey);
       if (cached) {
         setAllNodes((prev) => (prev === cached ? prev : cached));
       }
     };
+
+    const syncCachedFavorites = () => {
+      if (!hasWebSession) {
+        setFavoriteNodes(undefined);
+        return;
+      }
+      const cached = queryClient.getQueryData<NodeSummary[]>(favoriteNodesKey);
+      setFavoriteNodes((prev) => (prev === cached ? prev : cached));
+    };
+
     syncCachedNodes();
+    syncCachedFavorites();
+
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' && event.type !== 'removed') {
+        return;
+      }
+      const key = event.query.queryKey;
+      if (key[0] === allNodesKey[0] && key[1] === allNodesKey[1] && key[2] === allNodesKey[2]) {
+        if (event.type === 'updated' && event.query.state.status === 'success') {
+          syncCachedNodes();
+        }
+        return;
+      }
       if (
-        event.type === 'updated' &&
-        event.query.queryKey[0] === allNodesKey[0] &&
-        event.query.queryKey[1] === allNodesKey[1] &&
-        event.query.state.status === 'success'
+        key[0] === favoriteNodesKey[0] &&
+        key[1] === favoriteNodesKey[1] &&
+        key[2] === favoriteNodesKey[2]
       ) {
-        syncCachedNodes();
+        if (event.type === 'removed' || event.query.state.status === 'success') {
+          syncCachedFavorites();
+        }
       }
     });
     return unsubscribe;
-  }, [enabledPlatform, queryClient]);
+  }, [hasWebSession, queryClient, syncEnabled]);
 
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
   const inFlightRefreshRef = useRef(false);
@@ -102,7 +119,7 @@ export function useNodeTopicsWidgetSync(): void {
 
   // 1. 保持系统「编辑小组件 -> 节点」动态选项与节点标题表最新
   useEffect(() => {
-    if (!enabledPlatform || !isHydrated || !tabsLoaded) {
+    if (!syncEnabled || !isHydrated || !tabsLoaded) {
       return;
     }
 
@@ -111,17 +128,15 @@ export function useNodeTopicsWidgetSync(): void {
       homeTabNodes,
       allNodes,
     });
-  }, [allNodes, enabledPlatform, favoriteNodes, homeTabNodes, isHydrated, tabsLoaded]);
+  }, [allNodes, favoriteNodes, homeTabNodes, isHydrated, syncEnabled, tabsLoaded]);
 
   // 2. 启动与回到前台时静默同步重点节点（与 React Query 缓存共享，不产生重复请求）
   useEffect(() => {
-    if (!enabledPlatform || !isHydrated || !tabsLoaded || !moderationLoaded) {
+    if (!syncEnabled || !isHydrated || !tabsLoaded || !moderationLoaded) {
       return;
     }
 
     let active = true;
-    const homeTabNodeNames = homeTabNodes.map((item) => item.name);
-    const favoriteNodeNames = (favoriteNodes ?? []).map((item) => item.name);
 
     const refreshStaleNodes = async () => {
       if (!active || inFlightRefreshRef.current || !onlineManager.isOnline()) {
@@ -131,9 +146,7 @@ export function useNodeTopicsWidgetSync(): void {
       inFlightRefreshRef.current = true;
       try {
         const staleNodeNames = await getStaleWidgetNodesToRefresh({
-          homeTabNodeNames,
-          favoriteNodeNames,
-          maxCount: FOREGROUND_NODE_SYNC_LIMIT,
+          maxCount: Platform.OS === 'android' ? 1 : FOREGROUND_NODE_SYNC_LIMIT,
         });
 
         for (const nodeName of staleNodeNames) {
@@ -209,30 +222,28 @@ export function useNodeTopicsWidgetSync(): void {
       subscription.remove();
     };
   }, [
-    enabledPlatform,
-    favoriteNodes,
     accountKey,
     hasToken,
-    homeTabNodes,
     isHydrated,
     moderationLoaded,
     queryClient,
+    syncEnabled,
     tabsLoaded,
   ]);
 
   // 3. 屏蔽用户或隐藏主题规则更新时立即过滤小组件缓存
   useEffect(() => {
-    if (!enabledPlatform || !isHydrated || !moderationLoaded) {
+    if (!syncEnabled || !isHydrated || !moderationLoaded) {
       return;
     }
     void resyncNodeTopicsWidgetForModeration();
   }, [
     blockedUsers,
-    enabledPlatform,
     hiddenTopics,
     syncedBlockedMemberIds,
     syncedIgnoredTopicIds,
     isHydrated,
     moderationLoaded,
+    syncEnabled,
   ]);
 }

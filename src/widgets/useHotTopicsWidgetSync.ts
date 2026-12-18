@@ -9,6 +9,7 @@ import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHi
 import { getBuiltInImageServiceTemplate, useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
 
+import { useInstalledWidgets } from './installedWidgets';
 import {
   stepHotTopicPosterWidgetIndex,
   syncHotTopicPosterWidget,
@@ -44,6 +45,9 @@ function parseTabTarget(target: string): HotTopicsWidgetTab | null {
  * - 监听小组件交互事件，保持用户当前选中的标签页状态。
  */
 export function useHotTopicsWidgetSync(): void {
+  const { hotTopics: isHotTopicsInstalled, hotTopicPoster: isPosterInstalled } =
+    useInstalledWidgets();
+  const needsHotApi = isHotTopicsInstalled || isPosterInstalled;
   const queryClient = useQueryClient();
   const { accountKey, hasToken, isHydrated } = useAuth();
   const { items: historyItems, isLoaded: historyLoaded } = useBrowsingHistory();
@@ -104,7 +108,7 @@ export function useHotTopicsWidgetSync(): void {
   }, []);
 
   useEffect(() => {
-    if (!isHydrated) {
+    if (!isHydrated || !needsHotApi) {
       return;
     }
 
@@ -142,15 +146,17 @@ export function useHotTopicsWidgetSync(): void {
           staleTime: HOT_FOREGROUND_REFRESH_MS,
         }),
       );
-      refreshIfStale(latestKey, () =>
-        queryClient.prefetchInfiniteQuery({
-          queryKey: latestKey,
-          queryFn: () => topics.latest(1),
-          initialPageParam: 1,
-          getNextPageParam: () => undefined,
-          staleTime: HOT_FOREGROUND_REFRESH_MS,
-        }),
-      );
+      if (isHotTopicsInstalled) {
+        refreshIfStale(latestKey, () =>
+          queryClient.prefetchInfiniteQuery({
+            queryKey: latestKey,
+            queryFn: () => topics.latest(1),
+            initialPageParam: 1,
+            getNextPageParam: () => undefined,
+            staleTime: HOT_FOREGROUND_REFRESH_MS,
+          }),
+        );
+      }
     };
 
     // 启动时延迟兜底（避免与首屏默认 Tab / 热议请求争抢，同时兼顾深链直达详情页时的预热）
@@ -173,11 +179,11 @@ export function useHotTopicsWidgetSync(): void {
       clearTimeout(initialTimer);
       subscription.remove();
     };
-  }, [accountKey, hasToken, isHydrated, queryClient]);
+  }, [accountKey, hasToken, isHotTopicsInstalled, isHydrated, needsHotApi, queryClient]);
 
   // Re-sync cached hot & latest topics to widget immediately when moderation filters load or change
   useEffect(() => {
-    if (!isHydrated || !moderationLoaded) {
+    if (!isHydrated || !moderationLoaded || !isHotTopicsInstalled) {
       return;
     }
     const hotKey = v2exKeys.hotApi();
@@ -202,13 +208,14 @@ export function useHotTopicsWidgetSync(): void {
     moderationLoaded,
     accountKey,
     hasToken,
+    isHotTopicsInstalled,
     isHydrated,
     queryClient,
   ]);
 
   // Sync browsing history to widget whenever history or moderation filters load or change (debounced)
   useEffect(() => {
-    if (!historyLoaded || !moderationLoaded) {
+    if (!historyLoaded || !moderationLoaded || !isHotTopicsInstalled) {
       return;
     }
     pendingHistoryRef.current = historyItems;
@@ -235,6 +242,7 @@ export function useHotTopicsWidgetSync(): void {
     hiddenTopics,
     syncedBlockedMemberIds,
     syncedIgnoredTopicIds,
+    isHotTopicsInstalled,
     moderationLoaded,
   ]);
 
@@ -252,7 +260,7 @@ export function useHotTopicsWidgetSync(): void {
 
   // Re-sync poster widget when image service settings load or change
   useEffect(() => {
-    if (!isHydrated || !moderationLoaded || !imageServiceLoaded) {
+    if (!isHydrated || !moderationLoaded || !imageServiceLoaded || !isPosterInstalled) {
       return;
     }
     const hotKey = v2exKeys.hotApi();
@@ -281,6 +289,7 @@ export function useHotTopicsWidgetSync(): void {
     moderationLoaded,
     hasToken,
     isHydrated,
+    isPosterInstalled,
     queryClient,
   ]);
 }

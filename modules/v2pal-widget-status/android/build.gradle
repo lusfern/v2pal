@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.v2pal.widgetstatus'
+version = '1.0.0'
+
+android {
+  namespace 'com.v2pal.widgetstatus'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

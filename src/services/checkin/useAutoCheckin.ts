@@ -46,7 +46,9 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { shouldThrottleReadOnlyCheckinSync } from '@/utils/checkinThrottle';
 import { getUtcDateKey } from '@/utils/date';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { isWidgetInstalledAsync, useInstalledWidgets } from '@/widgets/installedWidgets';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
+import { DAILY_CHECKIN_WIDGET_NAME } from '@/widgets/types';
 
 const COLD_START_AUTO_CHECKIN_DEFER_MS = 2_500;
 let inFlightStatusSync: Promise<void> | null = null;
@@ -76,6 +78,7 @@ function navigateToHomeForWidgetCheckin(): void {
 export function useAutoCheckin(): void {
   const { isHydrated, hasWebSession, webSession, accountKey } = useAuth();
   const { enabled, isLoaded } = useAutoCheckinPreference();
+  const { dailyCheckin: isDailyCheckinWidgetInstalled } = useInstalledWidgets();
   const { data: myBalance } = useMyBalance();
   const { colors } = useAppTheme();
   const queryClient = useQueryClient();
@@ -241,6 +244,9 @@ export function useAutoCheckin(): void {
       }
 
       const targetAccount = state.accountKey;
+      if (!(await isWidgetInstalledAsync(DAILY_CHECKIN_WIDGET_NAME))) {
+        return;
+      }
       const utcDay = getUtcDateKey();
 
       if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
@@ -369,6 +375,9 @@ export function useAutoCheckin(): void {
       }
 
       const targetAccount = state.accountKey;
+      if (!(await isWidgetInstalledAsync(DAILY_CHECKIN_WIDGET_NAME))) {
+        return;
+      }
       const utcDay = getUtcDateKey();
 
       if (completedUtcDayByAccount.get(targetAccount) === utcDay) {
@@ -662,7 +671,7 @@ export function useAutoCheckin(): void {
 
   // 余额更新后同步刷新小组件上的金/银/铜币显示（不触发额外签到请求）
   useEffect(() => {
-    if (!isHydrated || !hasWebSession || !myBalance) {
+    if (!isHydrated || !hasWebSession || !myBalance || !isDailyCheckinWidgetInstalled) {
       return;
     }
     const cachedStatus = queryClient.getQueryData<DailyCheckinStatus | null>(
@@ -684,10 +693,35 @@ export function useAutoCheckin(): void {
     accountKey,
     getLatestAvatarUrl,
     hasWebSession,
+    isDailyCheckinWidgetInstalled,
     isHydrated,
     myBalance,
     queryClient,
     webSession?.username,
+  ]);
+
+  const prevDailyCheckinWidgetInstalledRef = useRef(isDailyCheckinWidgetInstalled);
+  useEffect(() => {
+    const wasInstalled = prevDailyCheckinWidgetInstalledRef.current;
+    prevDailyCheckinWidgetInstalledRef.current = isDailyCheckinWidgetInstalled;
+    if (
+      !wasInstalled &&
+      isDailyCheckinWidgetInstalled &&
+      isHydrated &&
+      isLoaded &&
+      hasWebSession &&
+      !enabled &&
+      AppState.currentState === 'active'
+    ) {
+      void syncReadOnlyStatusToWidget();
+    }
+  }, [
+    enabled,
+    hasWebSession,
+    isDailyCheckinWidgetInstalled,
+    isHydrated,
+    isLoaded,
+    syncReadOnlyStatusToWidget,
   ]);
 
   // 未登录网页会话 / 退出登录时清理会话签到状态并同步小组件为「未登录」

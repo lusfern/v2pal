@@ -6,8 +6,14 @@ import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicsWidget } from './HotTopicsWidget';
+import { getCachedWidgetInstalled, isWidgetInstalledAsync } from './installedWidgets';
 import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
-import type { HotTopicsWidgetTab, WidgetHotTopic } from './types';
+import {
+  HOT_TOPIC_POSTER_WIDGET_NAME,
+  HOT_TOPICS_WIDGET_NAME,
+  type HotTopicsWidgetTab,
+  type WidgetHotTopic,
+} from './types';
 
 const SYNC_THROTTLE_MS = 5 * 60 * 1000;
 const MAX_WIDGET_TOPICS = 10;
@@ -89,14 +95,28 @@ function pushMergedHotTopicsWidget(): Promise<void> {
     return Promise.resolve();
   }
 
+  const installed = getCachedWidgetInstalled(HOT_TOPICS_WIDGET_NAME);
+  if (installed === false) {
+    return Promise.resolve();
+  }
+
   const seq = ++latestPushSeq;
   const hotSnapshot = cachedHotTopics;
   const historySnapshot = cachedHistoryTopics;
   const latestSnapshot = cachedLatestTopics;
 
-  return resolveStoredWidgetState()
+  const checkReady =
+    installed === true ? Promise.resolve(true) : isWidgetInstalledAsync(HOT_TOPICS_WIDGET_NAME);
+
+  return checkReady
+    .then((isInstalled) => {
+      if (!isInstalled || seq !== latestPushSeq) {
+        return null;
+      }
+      return resolveStoredWidgetState();
+    })
     .then((stored) => {
-      if (seq !== latestPushSeq) {
+      if (!stored || seq !== latestPushSeq) {
         return;
       }
       const now = new Date();
@@ -145,6 +165,10 @@ export function syncHotTopicsToWidget(topics: TopicSummary[]): void {
  */
 export async function syncHotTopicsFromBackground(topics: TopicSummary[]): Promise<void> {
   if (!isWidgetPlatform()) {
+    return;
+  }
+
+  if (!(await isWidgetInstalledAsync(HOT_TOPICS_WIDGET_NAME))) {
     return;
   }
 
@@ -198,6 +222,12 @@ export function fetchAndSyncHotTopicsWidget(options?: { force?: boolean }): Prom
     return Promise.resolve();
   }
 
+  const hotInstalled = getCachedWidgetInstalled(HOT_TOPICS_WIDGET_NAME);
+  const posterInstalled = getCachedWidgetInstalled(HOT_TOPIC_POSTER_WIDGET_NAME);
+  if (hotInstalled === false && posterInstalled === false) {
+    return Promise.resolve();
+  }
+
   const force = options?.force ?? false;
   if (!force && lastSyncedAt > 0 && Date.now() - lastSyncedAt < SYNC_THROTTLE_MS) {
     return Promise.resolve();
@@ -207,21 +237,38 @@ export function fetchAndSyncHotTopicsWidget(options?: { force?: boolean }): Prom
     return inFlightSync;
   }
 
-  inFlightSync = v1.topics
-    .hot()
-    .then((items) => {
+  const runFetch = () =>
+    v1.topics.hot().then((items) => {
       if (items.length > 0) {
         syncHotTopicsToWidget(items);
       }
-    })
+    });
+
+  const task =
+    hotInstalled === true || posterInstalled === true
+      ? runFetch()
+      : Promise.all([
+          isWidgetInstalledAsync(HOT_TOPICS_WIDGET_NAME),
+          isWidgetInstalledAsync(HOT_TOPIC_POSTER_WIDGET_NAME),
+        ]).then(([hasHot, hasPoster]) => {
+          if (!hasHot && !hasPoster) {
+            return;
+          }
+          return runFetch();
+        });
+
+  const wrapped = task
     .catch((error) => {
       if (__DEV__) {
         console.warn('[HotTopicsWidget] Failed to fetch hot topics for widget:', error);
       }
     })
     .finally(() => {
-      inFlightSync = null;
+      if (inFlightSync === wrapped) {
+        inFlightSync = null;
+      }
     });
 
-  return inFlightSync;
+  inFlightSync = wrapped;
+  return wrapped;
 }

@@ -8,7 +8,12 @@ import { isTopicModeratedSnapshot } from '@/store/ModerationProvider';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicPosterWidget } from './HotTopicPosterWidget';
-import type { HotTopicPosterWidgetProps, WidgetPosterTopic } from './types';
+import { isWidgetInstalledAsync } from './installedWidgets';
+import {
+  HOT_TOPIC_POSTER_WIDGET_NAME,
+  type HotTopicPosterWidgetProps,
+  type WidgetPosterTopic,
+} from './types';
 
 const MAX_POSTER_TOPICS = 6;
 const ROTATION_INTERVAL_MS = 15 * 60 * 1000;
@@ -343,6 +348,10 @@ export async function syncHotTopicPosterWidget(
   }
 
   const seq = ++latestSyncSeq;
+  if (!(await isWidgetInstalledAsync(HOT_TOPIC_POSTER_WIDGET_NAME)) || seq !== latestSyncSeq) {
+    return;
+  }
+
   const config = options?.imageService ?? (await loadImageServiceSnapshot());
   if (seq !== latestSyncSeq) {
     return;

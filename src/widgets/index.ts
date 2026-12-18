@@ -58,5 +58,15 @@ export {
   type WidgetNodeTopic,
   type WidgetPosterTopic,
 } from './types';
+export {
+  ALL_WIDGET_NAMES,
+  getCachedWidgetInstalled,
+  getInstalledWidgetsSnapshot,
+  isWidgetInstalledAsync,
+  refreshInstalledWidgets,
+  useInstalledWidgets,
+  type InstalledWidgetsState,
+  type WidgetKindName,
+} from './installedWidgets';
 export { useHotTopicsWidgetSync } from './useHotTopicsWidgetSync';
 export { useNodeTopicsWidgetSync } from './useNodeTopicsWidgetSync';

@@ -6,7 +6,13 @@ import { getUtcDateKey } from '@/utils/date';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { DailyCheckinWidget } from './DailyCheckinWidget';
-import type { CheckinWidgetStatus, DailyCheckinWidgetProps, WidgetBalance } from './types';
+import { getCachedWidgetInstalled, isWidgetInstalledAsync } from './installedWidgets';
+import {
+  DAILY_CHECKIN_WIDGET_NAME,
+  type CheckinWidgetStatus,
+  type DailyCheckinWidgetProps,
+  type WidgetBalance,
+} from './types';
 
 function normalizeAvatarUrl(rawUrl?: string): string | undefined {
   if (!rawUrl) return undefined;
@@ -191,20 +197,7 @@ function pushWidgetState(input: SyncDailyCheckinWidgetInput, avatarUri?: string)
   }
 }
 
-/**
- * 将每日签到状态同步到桌面小组件：
- * - 已签到：在 iOS 上写入 2 条 Timeline Entry，当前展示「已签到」，
- *   到达次日 UTC 00:00:05（北京时间 08:00:05）时自动翻转为「未签到」；
- * - 未签到 / 未登录：立即刷新快照；
- * - 已登录且有头像 URL 时，自动将头像缓存至 `widgetsDirectory` 供原生小组件读取。
- */
-export function syncDailyCheckinWidget(input: SyncDailyCheckinWidgetInput): void {
-  if (!isWidgetPlatform()) {
-    return;
-  }
-
-  const seq = ++latestSyncSeq;
-
+function runDailyCheckinSync(input: SyncDailyCheckinWidgetInput, seq: number): void {
   if (input.status === 'logged_out') {
     pushWidgetState(input, undefined);
     return;
@@ -229,4 +222,33 @@ export function syncDailyCheckinWidget(input: SyncDailyCheckinWidgetInput): void
       }
     });
   }
+}
+
+/**
+ * 将每日签到状态同步到桌面小组件：
+ * - 已签到：在 iOS 上写入 2 条 Timeline Entry，当前展示「已签到」，
+ *   到达次日 UTC 00:00:05（北京时间 08:00:05）时自动翻转为「未签到」；
+ * - 未签到 / 未登录：立即刷新快照；
+ * - 已登录且有头像 URL 时，自动将头像缓存至 `widgetsDirectory` 供原生小组件读取。
+ */
+export function syncDailyCheckinWidget(input: SyncDailyCheckinWidgetInput): void {
+  if (!isWidgetPlatform()) {
+    return;
+  }
+
+  const seq = ++latestSyncSeq;
+  const installed = getCachedWidgetInstalled(DAILY_CHECKIN_WIDGET_NAME);
+  if (installed === false) {
+    return;
+  }
+  if (installed === true) {
+    runDailyCheckinSync(input, seq);
+    return;
+  }
+
+  void isWidgetInstalledAsync(DAILY_CHECKIN_WIDGET_NAME).then((isInstalled) => {
+    if (isInstalled && seq === latestSyncSeq) {
+      runDailyCheckinSync(input, seq);
+    }
+  });
 }

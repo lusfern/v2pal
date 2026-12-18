@@ -486,19 +486,24 @@ export async function syncNodeWidgetPickerOptions(
 
 /**
  * 返回当前需要主动刷新（未缓存或超过过期阈值）的节点列表。
+ * Android 仅检查 defaultNodeName（最多 1 个）；
+ * iOS 仅检查用户主动置顶/点进过的 priorityNodes 与 defaultNodeName（默认最多 2 个），不再批量扫描默认节点列表。
  */
-export async function getStaleWidgetNodesToRefresh(options: {
-  homeTabNodeNames?: string[];
-  favoriteNodeNames?: string[];
-  maxCount?: number;
-}): Promise<string[]> {
+export async function getStaleWidgetNodesToRefresh(
+  options: { maxCount?: number } = {},
+): Promise<string[]> {
   if (!isWidgetPlatform()) {
     return [];
   }
 
   await ensureHydrated();
 
-  const maxCount = options.maxCount ?? 6;
+  const defaultMaxCount = Platform.OS === 'android' ? 1 : 2;
+  const maxCount = Math.max(0, options.maxCount ?? defaultMaxCount);
+  if (maxCount === 0) {
+    return [];
+  }
+
   const now = Date.now();
   const ordered: string[] = [];
   const seen = new Set<string>();
@@ -512,18 +517,13 @@ export async function getStaleWidgetNodesToRefresh(options: {
     ordered.push(name);
   };
 
-  for (const name of memoryState.priorityNodes) {
-    addCandidate(name);
-  }
-  addCandidate(DEFAULT_WIDGET_NODE_NAME);
-  for (const name of options.favoriteNodeNames ?? []) {
-    addCandidate(name);
-  }
-  for (const name of options.homeTabNodeNames ?? []) {
-    addCandidate(name);
-  }
-  for (const item of DEFAULT_WIDGET_NODES) {
-    addCandidate(item.value);
+  if (Platform.OS === 'android') {
+    addCandidate(memoryState.defaultNodeName || DEFAULT_WIDGET_NODE_NAME);
+  } else {
+    for (const name of memoryState.priorityNodes) {
+      addCandidate(name);
+    }
+    addCandidate(memoryState.defaultNodeName || DEFAULT_WIDGET_NODE_NAME);
   }
 
   const stale: string[] = [];
