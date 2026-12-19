@@ -240,14 +240,19 @@ export function ReplyItem({
           >
             {reply.member.username}
           </Text>
-          {reply.member.isPro ? <ProBadge tier={reply.member.proTier} /> : null}
         </Pressable>
 
-        {isOp ? (
-          <View style={[styles.opBadge, { backgroundColor: colors.brand }]}>
-            <Text style={styles.opText} allowFontScaling={false}>
-              OP
-            </Text>
+        {isOp || reply.member.isPro ? (
+          <View style={styles.authorBadges}>
+            {isOp ? (
+              <View style={[styles.opBadge, { backgroundColor: colors.brand }]}>
+                <Text style={styles.opText} numberOfLines={1} allowFontScaling={false}>
+                  OP
+                </Text>
+              </View>
+            ) : null}
+
+            {reply.member.isPro ? <ProBadge tier={reply.member.proTier} /> : null}
           </View>
         ) : null}
 
@@ -777,15 +782,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  authorBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
   opBadge: {
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
     paddingVertical: 1,
     borderRadius: radius.soft,
+    justifyContent: 'center',
   },
   opText: {
     color: '#FFFFFF',
-    fontSize: 10,
+    fontSize: 8,
+    lineHeight: 10,
     fontWeight: '700',
+    letterSpacing: 0.4,
+    includeFontPadding: false,
   },
   badgePill: {
     paddingHorizontal: 6,
