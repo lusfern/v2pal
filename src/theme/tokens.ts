@@ -272,9 +272,13 @@ function scaleTextStyle<T extends TextStyle>(style: T, scale: number): T {
   };
 }
 
+const scaledTypographyCache = new Map<number, AppTypography>();
+
 export function getScaledTypography(scale: number): AppTypography {
   if (scale === 1) return typography;
-  return {
+  const cached = scaledTypographyCache.get(scale);
+  if (cached) return cached;
+  const scaled: AppTypography = {
     largeTitle: scaleTextStyle(typography.largeTitle, scale),
     navTitle: scaleTextStyle(typography.navTitle, scale),
     postTitle: scaleTextStyle(typography.postTitle, scale),
@@ -286,4 +290,6 @@ export function getScaledTypography(scale: number): AppTypography {
     sectionHeader: scaleTextStyle(typography.sectionHeader, scale),
     code: scaleTextStyle(typography.code, scale),
   };
+  scaledTypographyCache.set(scale, scaled);
+  return scaled;
 }

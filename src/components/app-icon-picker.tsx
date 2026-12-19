@@ -156,7 +156,7 @@ export function AppIconPicker() {
                 ) : null}
                 {selected && !pending ? (
                   <View style={[styles.badge, { backgroundColor: colors.card }]}>
-                    <Ionicons name="checkmark-circle" size={20} color={colors.brand} />
+                    <Ionicons name="checkmark-circle" size={18} color={colors.brand} />
                   </View>
                 ) : null}
               </View>
@@ -193,17 +193,17 @@ const styles = StyleSheet.create({
   },
   tile: {
     flex: 1,
-    minWidth: 56,
-    maxWidth: 80,
-    padding: 4,
+    minWidth: 48,
+    maxWidth: 64,
+    padding: 3,
     borderWidth: 2,
-    borderRadius: 20,
+    borderRadius: 17,
     borderCurve: 'continuous',
   },
   iconWrap: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: 16,
+    borderRadius: 13,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
@@ -219,11 +219,11 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    right: 4,
-    bottom: 4,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    right: 3,
+    bottom: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },

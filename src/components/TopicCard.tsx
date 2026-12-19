@@ -6,8 +6,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { stripHtml, type TopicSummary } from '@/api';
 import { ProBadge } from '@/components/ProBadge';
-import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius, spacing } from '@/theme/tokens';
+import { useAppTheme, type ViewMode } from '@/theme/ThemeProvider';
+import { radius, spacing, type AppTypography } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatCount, formatRelativeTime } from '@/utils/format';
 
@@ -22,6 +22,9 @@ interface TopicCardProps {
   showPreview?: boolean;
   timestampLabel?: string;
   selected?: boolean;
+  typographyOverride?: AppTypography;
+  viewModeOverride?: ViewMode;
+  showTopicPreviewOverride?: boolean;
 }
 
 export function TopicCard({
@@ -33,8 +36,15 @@ export function TopicCard({
   showPreview = true,
   timestampLabel,
   selected = false,
+  typographyOverride,
+  viewModeOverride,
+  showTopicPreviewOverride,
 }: TopicCardProps) {
-  const { colors, viewMode, typography, showTopicPreview } = useAppTheme();
+  const theme = useAppTheme();
+  const colors = theme.colors;
+  const viewMode = viewModeOverride ?? theme.viewMode;
+  const typography = typographyOverride ?? theme.typography;
+  const showTopicPreview = showTopicPreviewOverride ?? theme.showTopicPreview;
   const isCard = viewMode === 'card';
   const previewText =
     showTopicPreview && showPreview

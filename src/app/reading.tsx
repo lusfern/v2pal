@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import {
@@ -7,7 +8,28 @@ import {
 } from '@/components/PersonalizationScreen';
 import { ReadingPreview } from '@/components/ReadingPreview';
 import { SplitLayoutSettings } from '@/components/SplitLayoutSettings';
-import { useAppTheme } from '@/theme/ThemeProvider';
+import { useAppTheme, type FontSizeMode, type ViewMode } from '@/theme/ThemeProvider';
+
+function useOptimisticPreference<T>(committedValue: T, commit: (next: T) => void) {
+  const [draft, setDraft] = useState<T | null>(null);
+  const value = draft ?? committedValue;
+
+  useEffect(() => {
+    if (draft !== null && committedValue === draft) {
+      setDraft(null);
+    }
+  }, [committedValue, draft]);
+
+  const onChange = useCallback(
+    (next: T) => {
+      setDraft(next);
+      commit(next);
+    },
+    [commit],
+  );
+
+  return [value, onChange] as const;
+}
 
 export default function ReadingSettingsScreen() {
   const {
@@ -22,6 +44,23 @@ export default function ReadingSettingsScreen() {
     setFontSizeMode,
   } = useAppTheme();
 
+  const [activeViewMode, handleViewModeChange] = useOptimisticPreference<ViewMode>(
+    viewMode,
+    setViewMode,
+  );
+  const [activeShowTopicPreview, handleShowTopicPreviewChange] = useOptimisticPreference<boolean>(
+    showTopicPreview,
+    setShowTopicPreview,
+  );
+  const [activeFullWidthImages, handleFullWidthImagesChange] = useOptimisticPreference<boolean>(
+    fullWidthImages,
+    setFullWidthImages,
+  );
+  const [activeFontSizeMode, handleFontSizeModeChange] = useOptimisticPreference<FontSizeMode>(
+    fontSizeMode,
+    setFontSizeMode,
+  );
+
   const divider = <View style={[shared.divider, { backgroundColor: colors.divider }]} />;
 
   return (
@@ -34,8 +73,8 @@ export default function ReadingSettingsScreen() {
             ['classic', '经典紧凑'],
             ['card', '卡片视图'],
           ]}
-          value={viewMode}
-          onChange={setViewMode}
+          value={activeViewMode}
+          onChange={handleViewModeChange}
         />
         {divider}
 
@@ -46,8 +85,8 @@ export default function ReadingSettingsScreen() {
             [false, '仅标题'],
             [true, '标题与摘要'],
           ]}
-          value={showTopicPreview}
-          onChange={setShowTopicPreview}
+          value={activeShowTopicPreview}
+          onChange={handleShowTopicPreviewChange}
         />
         {divider}
         <SplitLayoutSettings />
@@ -59,8 +98,8 @@ export default function ReadingSettingsScreen() {
             [false, '默认'],
             [true, '占满宽度'],
           ]}
-          value={fullWidthImages}
-          onChange={setFullWidthImages}
+          value={activeFullWidthImages}
+          onChange={handleFullWidthImagesChange}
         />
         {divider}
 
@@ -73,11 +112,16 @@ export default function ReadingSettingsScreen() {
             ['large', '大'],
             ['xlarge', '特大'],
           ]}
-          value={fontSizeMode}
-          onChange={setFontSizeMode}
+          value={activeFontSizeMode}
+          onChange={handleFontSizeModeChange}
         />
       </View>
-      <ReadingPreview />
+      <ReadingPreview
+        viewMode={activeViewMode}
+        showTopicPreview={activeShowTopicPreview}
+        fullWidthImages={activeFullWidthImages}
+        fontSizeMode={activeFontSizeMode}
+      />
     </PersonalizationScreen>
   );
 }

@@ -5,8 +5,8 @@ import type { TopicSummary } from '@/api';
 import { MAX_IMAGE_HEIGHT } from '@/components/rich-content/types';
 import { useReadingPreviewLayout } from '@/components/SplitLayoutSettings';
 import { TopicCard } from '@/components/TopicCard';
-import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius, spacing } from '@/theme/tokens';
+import { useAppTheme, type FontSizeMode, type ViewMode } from '@/theme/ThemeProvider';
+import { FONT_SIZE_SCALE, getScaledTypography, radius, spacing } from '@/theme/tokens';
 
 const LONG_IMAGE_RATIO = 1 / 2;
 
@@ -20,8 +20,27 @@ const sampleTopic: TopicSummary = {
   node: { name: 'design', title: '设计' },
 };
 
-export function ReadingPreview() {
-  const { colors, typography, viewMode, fullWidthImages } = useAppTheme();
+interface ReadingPreviewProps {
+  viewMode?: ViewMode;
+  showTopicPreview?: boolean;
+  fullWidthImages?: boolean;
+  fontSizeMode?: FontSizeMode;
+}
+
+export function ReadingPreview({
+  viewMode: viewModeProp,
+  showTopicPreview: showTopicPreviewProp,
+  fullWidthImages: fullWidthImagesProp,
+  fontSizeMode: fontSizeModeProp,
+}: ReadingPreviewProps = {}) {
+  const theme = useAppTheme();
+  const colors = theme.colors;
+  const viewMode = viewModeProp ?? theme.viewMode;
+  const showTopicPreview = showTopicPreviewProp ?? theme.showTopicPreview;
+  const fullWidthImages = fullWidthImagesProp ?? theme.fullWidthImages;
+  const typography = fontSizeModeProp
+    ? getScaledTypography(FONT_SIZE_SCALE[fontSizeModeProp])
+    : theme.typography;
   const { split, label } = useReadingPreviewLayout();
   const card = viewMode === 'card';
 
@@ -49,7 +68,14 @@ export function ReadingPreview() {
             card && [styles.cardList, { backgroundColor: colors.canvas }],
           ]}
         >
-          <TopicCard topic={sampleTopic} timestampLabel="5 分钟前" onPress={() => {}} />
+          <TopicCard
+            topic={sampleTopic}
+            timestampLabel="5 分钟前"
+            onPress={() => {}}
+            typographyOverride={typography}
+            viewModeOverride={viewMode}
+            showTopicPreviewOverride={showTopicPreview}
+          />
         </View>
         <View style={[styles.article, split && styles.pane]}>
           <View

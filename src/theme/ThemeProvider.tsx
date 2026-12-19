@@ -289,12 +289,16 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setViewMode = useCallback((mode: ViewMode) => {
-    setViewModeState(mode);
+    startTransition(() => {
+      setViewModeState(mode);
+    });
     void setPrefItem(STORAGE_KEYS.VIEW_MODE, mode);
   }, []);
 
   const setShowTopicPreview = useCallback((enabled: boolean) => {
-    setShowTopicPreviewState(enabled);
+    startTransition(() => {
+      setShowTopicPreviewState(enabled);
+    });
     void setPrefItem(STORAGE_KEYS.SHOW_TOPIC_PREVIEW, enabled ? '1' : '0');
   }, []);
 
@@ -304,7 +308,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setFullWidthImages = useCallback((enabled: boolean) => {
-    setFullWidthImagesState(enabled);
+    startTransition(() => {
+      setFullWidthImagesState(enabled);
+    });
     void setPrefItem(STORAGE_KEYS.FULL_WIDTH_IMAGES, enabled ? '1' : '0');
   }, []);
 
@@ -314,7 +320,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setFontSizeMode = useCallback((mode: FontSizeMode) => {
-    setFontSizeModeState(mode);
+    startTransition(() => {
+      setFontSizeModeState(mode);
+    });
     void setPrefItem(STORAGE_KEYS.FONT_SIZE, mode);
   }, []);
 
@@ -358,19 +366,23 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
   const fontScale = FONT_SIZE_SCALE[fontSizeMode];
 
-  const value = useMemo<AppThemeContextValue>(() => {
+  const colors = useMemo<AppColors>(() => {
     const baseColors = resolvedDark ? darkColors : lightColors;
     const resolvedAccent = resolveAccentColors(accentColor, resolvedDark);
-    const colors: AppColors = {
+    return {
       ...baseColors,
       brand: resolvedAccent.brand,
       brandPressed: resolvedAccent.brandPressed,
       link: resolvedAccent.brand,
     };
+  }, [resolvedDark, accentColor]);
 
-    return {
+  const scaledTypography = useMemo(() => getScaledTypography(fontScale), [fontScale]);
+
+  const value = useMemo<AppThemeContextValue>(
+    () => ({
       colors,
-      typography: getScaledTypography(fontScale),
+      typography: scaledTypography,
       isHydrated: isThemeHydrated,
       fontScale,
       fontSizeMode,
@@ -392,31 +404,33 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       externalLinkMode,
       setExternalLinkMode,
       resetTheme,
-    };
-  }, [
-    resolvedDark,
-    accentColor,
-    isThemeHydrated,
-    fontScale,
-    fontSizeMode,
-    setFontSizeMode,
-    setAccentColor,
-    themeMode,
-    setThemeMode,
-    viewMode,
-    setViewMode,
-    showTopicPreview,
-    setShowTopicPreview,
-    showHotTopics,
-    setShowHotTopics,
-    fullWidthImages,
-    setFullWidthImages,
-    replyQuoteMode,
-    setReplyQuoteMode,
-    externalLinkMode,
-    setExternalLinkMode,
-    resetTheme,
-  ]);
+    }),
+    [
+      colors,
+      scaledTypography,
+      accentColor,
+      isThemeHydrated,
+      fontScale,
+      fontSizeMode,
+      setFontSizeMode,
+      setAccentColor,
+      themeMode,
+      setThemeMode,
+      viewMode,
+      setViewMode,
+      showTopicPreview,
+      setShowTopicPreview,
+      showHotTopics,
+      setShowHotTopics,
+      fullWidthImages,
+      setFullWidthImages,
+      replyQuoteMode,
+      setReplyQuoteMode,
+      externalLinkMode,
+      setExternalLinkMode,
+      resetTheme,
+    ],
+  );
 
   return <AppThemeContext.Provider value={value}>{children}</AppThemeContext.Provider>;
 }
