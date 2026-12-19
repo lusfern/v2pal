@@ -32,6 +32,7 @@ import {
   enqueuePreferenceMutation,
   ensureAndroidChannels,
   getCachedNotificationPreferences,
+  getHotTopicCooldownMinutes,
   getNotificationPreferences,
   getQuietHoursSettings,
   hasMessageNotificationsEnabled,
@@ -448,10 +449,11 @@ export async function checkAndNotifyNewHotTopics(options?: {
       return { hasNewItems: false, notified: false };
     }
 
-    const [seenRaw, lastNotifiedRaw, quietHours] = await Promise.all([
+    const [seenRaw, lastNotifiedRaw, quietHours, cooldownMinutes] = await Promise.all([
       getPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS),
       getPrefItem(STORAGE_KEYS.HOT_TOPICS_LAST_NOTIFIED_AT),
       getQuietHoursSettings(),
+      getHotTopicCooldownMinutes(),
     ]);
 
     const seenIds = parseSeenHotTopicIds(seenRaw);
@@ -467,7 +469,7 @@ export async function checkAndNotifyNewHotTopics(options?: {
       seenIds !== null &&
       !options?.force &&
       !options?.ignoreRateLimits &&
-      (inQuietHoursNow || isWithinCooldown(now.getTime(), lastNotifiedAt))
+      (inQuietHoursNow || isWithinCooldown(now.getTime(), lastNotifiedAt, cooldownMinutes))
     ) {
       return { hasNewItems: false, notified: false };
     }
@@ -488,6 +490,7 @@ export async function checkAndNotifyNewHotTopics(options?: {
       moderation,
       now: evaluateNow,
       lastNotifiedAt,
+      cooldownMinutes,
       inQuietHours: isInQuietHours(evaluateNow, quietHours),
       isForeground,
       ignoreRateLimits: options?.ignoreRateLimits,

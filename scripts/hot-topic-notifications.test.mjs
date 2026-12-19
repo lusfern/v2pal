@@ -7,7 +7,10 @@ const {
   HOT_TOPIC_COOLDOWN_MINUTES,
   MAX_SEEN_HOT_TOPIC_IDS,
   evaluateHotTopicNotification,
+  formatHotTopicCooldown,
   mergeSeenHotTopicIds,
+  normalizeHotTopicCooldownMinutes,
+  parseHotTopicCooldownMinutes,
   parseSeenHotTopicIds,
 } = await import('../src/services/hotTopicNotifications.ts');
 
@@ -159,7 +162,8 @@ test('evaluateHotTopicNotification filters blocked users, memberIds, and hidden 
   );
 });
 
-test('evaluateHotTopicNotification defers during 2h cooldown and batches once cooldown expires', () => {
+test('evaluateHotTopicNotification defers during default 3h cooldown and respects custom cooldownMinutes', () => {
+  assert.equal(HOT_TOPIC_COOLDOWN_MINUTES, 180);
   const t0 = localDate(12, 0).getTime();
 
   const duringCooldown = evaluateHotTopicNotification({
@@ -185,6 +189,47 @@ test('evaluateHotTopicNotification defers during 2h cooldown and batches once co
   );
   assert.equal(afterCooldown.notification.route, '/topic/103');
   assert.equal('homeTab' in afterCooldown.notification, false);
+
+  // Custom 60-minute cooldown notifies after 60 minutes
+  const customShort = evaluateHotTopicNotification({
+    topics: [makeTopic(101), makeTopic(102, { replies: 40 })],
+    seenIds: [101],
+    now: new Date(t0 + 60 * 60 * 1000),
+    lastNotifiedAt: t0,
+    cooldownMinutes: 60,
+    isForeground: false,
+  });
+  assert.equal(customShort.action, 'notify');
+
+  // Custom 360-minute cooldown still defers at 180 minutes
+  const customLong = evaluateHotTopicNotification({
+    topics: [makeTopic(101), makeTopic(102, { replies: 40 })],
+    seenIds: [101],
+    now: new Date(t0 + 180 * 60 * 1000),
+    lastNotifiedAt: t0,
+    cooldownMinutes: 360,
+    isForeground: false,
+  });
+  assert.deepEqual(customLong, { action: 'defer_cooldown' });
+});
+
+test('hot topic cooldown helpers validate 30..1440 integer bounds and format labels', () => {
+  assert.equal(normalizeHotTopicCooldownMinutes(30), 30);
+  assert.equal(normalizeHotTopicCooldownMinutes(180), 180);
+  assert.equal(normalizeHotTopicCooldownMinutes(1440), 1440);
+  assert.equal(normalizeHotTopicCooldownMinutes(29), 180);
+  assert.equal(normalizeHotTopicCooldownMinutes(1441), 180);
+  assert.equal(normalizeHotTopicCooldownMinutes(60.5), 180);
+  assert.equal(normalizeHotTopicCooldownMinutes('abc', 120), 120);
+
+  assert.equal(parseHotTopicCooldownMinutes('360'), 360);
+  assert.equal(parseHotTopicCooldownMinutes(null), 180);
+  assert.equal(parseHotTopicCooldownMinutes('0'), 180);
+
+  assert.equal(formatHotTopicCooldown(60), '1 小时');
+  assert.equal(formatHotTopicCooldown(180), '3 小时');
+  assert.equal(formatHotTopicCooldown(1440), '24 小时');
+  assert.equal(formatHotTopicCooldown(90), '90 分钟');
 });
 
 test('evaluateHotTopicNotification defers when global inQuietHours is true', () => {

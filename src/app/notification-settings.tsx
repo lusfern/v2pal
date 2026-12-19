@@ -1,8 +1,9 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Platform,
@@ -15,17 +16,23 @@ import {
 } from 'react-native';
 
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { HotTopicCooldownPicker } from '@/components/HotTopicCooldownPicker';
 import { QuietHoursTimePicker } from '@/components/QuietHoursTimePicker';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAutoCheckinPreference } from '@/services/autoCheckin';
 import {
+  getHotTopicPushSyncState,
   hasAnyNotificationEnabled,
+  isHotTopicPushSyncRetryableFailure,
   sendTestHotTopicNotification,
   sendTestLocalNotification,
   setAllNotificationPreferences,
+  setHotTopicCooldownMinutes,
   setNotificationPreference,
   setQuietHoursSettings,
   syncHotTopicPushSubscription,
+  useHotTopicCooldownMinutes,
+  useHotTopicPushSyncState,
   useNotificationPreferences,
   useQuietHoursSettings,
   type NotificationPreferenceKey,
@@ -42,6 +49,9 @@ export default function NotificationSettingsScreen() {
   const { enabled: autoCheckinEnabled } = useAutoCheckinPreference();
   const { preferences: notifyPrefs } = useNotificationPreferences();
   const { settings: quietHours } = useQuietHoursSettings();
+  const { cooldownMinutes: hotTopicCooldownMinutes } = useHotTopicCooldownMinutes();
+  const pushSyncState = useHotTopicPushSyncState();
+  const [retryingPushSync, setRetryingPushSync] = useState(false);
   const masterUpdatingRef = useRef(false);
 
   const anyNotifyEnabled = hasAnyNotificationEnabled(notifyPrefs);
@@ -64,6 +74,8 @@ export default function NotificationSettingsScreen() {
       const result = await setAllNotificationPreferences(nextValue);
       if (nextValue && !result.granted) {
         showPermissionAlert();
+      } else if (getHotTopicPushSyncState().pendingRetry) {
+        toastError('热帖推送同步失败，请检查网络后重试');
       }
     } finally {
       masterUpdatingRef.current = false;
@@ -75,6 +87,8 @@ export default function NotificationSettingsScreen() {
     const result = await setNotificationPreference(key, nextValue);
     if (nextValue && !result.granted) {
       showPermissionAlert();
+    } else if (key === 'hotTopics' && getHotTopicPushSyncState().pendingRetry) {
+      toastError('热帖推送同步失败，请检查网络后重试');
     }
   };
 
@@ -98,15 +112,50 @@ export default function NotificationSettingsScreen() {
     }
   };
 
-  const handleUpdateQuietHours = (partial: Parameters<typeof setQuietHoursSettings>[0]) => {
-    void setQuietHoursSettings(partial).then((next) =>
-      syncHotTopicPushSubscription({ quietHoursOverride: next }),
-    );
+  const handleUpdateQuietHours = async (
+    partial: Parameters<typeof setQuietHoursSettings>[0],
+  ) => {
+    const wasPendingRetry = getHotTopicPushSyncState().pendingRetry;
+    const next = await setQuietHoursSettings(partial);
+    const syncResult = await syncHotTopicPushSubscription({ quietHoursOverride: next });
+    if (isHotTopicPushSyncRetryableFailure(syncResult.reason)) {
+      toastError('已保存到本地，但免打扰设置同步到推送服务端失败，请检查网络后重试');
+    } else if (wasPendingRetry && syncResult.synced) {
+      toastSuccess('推送设置已同步到服务端');
+    }
   };
 
   const handleToggleQuietHours = (enabled: boolean) => {
     void Haptics.selectionAsync();
-    handleUpdateQuietHours({ enabled });
+    void handleUpdateQuietHours({ enabled });
+  };
+
+  const handleSelectHotTopicCooldown = async (minutes: number) => {
+    const wasPendingRetry = getHotTopicPushSyncState().pendingRetry;
+    if (minutes === hotTopicCooldownMinutes && !wasPendingRetry) return;
+    const next = await setHotTopicCooldownMinutes(minutes);
+    const syncResult = await syncHotTopicPushSubscription({ cooldownMinutesOverride: next });
+    if (isHotTopicPushSyncRetryableFailure(syncResult.reason)) {
+      toastError('已保存到本地，但推送间隔同步失败，服务端暂沿用旧设置，请检查网络后重试');
+    } else if (wasPendingRetry && syncResult.synced) {
+      toastSuccess('推送设置已同步到服务端');
+    }
+  };
+
+  const handleRetryPushSync = async () => {
+    if (retryingPushSync) return;
+    void Haptics.selectionAsync();
+    setRetryingPushSync(true);
+    try {
+      const syncResult = await syncHotTopicPushSubscription();
+      if (isHotTopicPushSyncRetryableFailure(syncResult.reason)) {
+        toastError('推送设置同步失败，请检查网络后重试');
+      } else if (syncResult.synced) {
+        toastSuccess('推送设置已同步到服务端');
+      }
+    } finally {
+      setRetryingPushSync(false);
+    }
   };
 
   return (
@@ -152,6 +201,57 @@ export default function NotificationSettingsScreen() {
             />
           </View>
         </View>
+
+        {pushSyncState.pendingRetry ? (
+          <View
+            style={[
+              styles.syncWarningBanner,
+              {
+                backgroundColor: `${colors.warning}16`,
+                borderColor: `${colors.warning}50`,
+              },
+            ]}
+          >
+            <Ionicons
+              name="cloud-offline-outline"
+              size={18}
+              color={colors.warning}
+              style={styles.syncWarningIcon}
+            />
+            <View style={styles.syncWarningBody}>
+              <Text style={[typography.metadata, { color: colors.textPrimary, lineHeight: 18 }]}>
+                热帖推送设置尚未同步到服务端，当前仍沿用上次生效的配置。恢复网络后会自动重试，也可立即手动同步。
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={retryingPushSync}
+                onPress={() => void handleRetryPushSync()}
+                style={({ pressed }) => [
+                  styles.syncRetryButton,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.divider,
+                    opacity: pressed || retryingPushSync ? 0.65 : 1,
+                  },
+                ]}
+              >
+                {retryingPushSync ? (
+                  <ActivityIndicator size="small" color={colors.brand} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={14} color={colors.brand} />
+                )}
+                <Text
+                  style={[
+                    typography.metadata,
+                    { color: colors.brand, fontWeight: '600' },
+                  ]}
+                >
+                  {retryingPushSync ? '同步中...' : '立即重试'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         {anyNotifyEnabled ? (
           <>
@@ -256,6 +356,16 @@ export default function NotificationSettingsScreen() {
                   ios_backgroundColor={colors.surface2}
                 />
               </View>
+
+              {notifyPrefs.hotTopics ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+                  <HotTopicCooldownPicker
+                    cooldownMinutes={hotTopicCooldownMinutes}
+                    onSelect={(minutes) => void handleSelectHotTopicCooldown(minutes)}
+                  />
+                </>
+              ) : null}
             </View>
 
             <Text
@@ -296,8 +406,8 @@ export default function NotificationSettingsScreen() {
                 <QuietHoursTimePicker
                   startMinutes={quietHours.startMinutes}
                   endMinutes={quietHours.endMinutes}
-                  onChangeStart={(startMinutes) => handleUpdateQuietHours({ startMinutes })}
-                  onChangeEnd={(endMinutes) => handleUpdateQuietHours({ endMinutes })}
+                  onChangeStart={(startMinutes) => void handleUpdateQuietHours({ startMinutes })}
+                  onChangeEnd={(endMinutes) => void handleUpdateQuietHours({ endMinutes })}
                 />
               ) : null}
             </View>
@@ -447,6 +557,33 @@ const styles = StyleSheet.create({
   infoBannerText: {
     flex: 1,
     lineHeight: 18,
+  },
+  syncWarningBanner: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  syncWarningIcon: {
+    marginTop: 1,
+  },
+  syncWarningBody: {
+    flex: 1,
+    gap: spacing.sm,
+  },
+  syncRetryButton: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   actionRow: {
     flexDirection: 'row',

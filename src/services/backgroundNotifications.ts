@@ -19,14 +19,17 @@ export {
 export {
   clearTokenUnreadCount,
   getBackgroundNotificationsEnabled,
+  getHotTopicCooldownMinutes,
   getNotificationPreferences,
   getQuietHoursSettings,
   getTokenUnreadCount,
   hasAnyNotificationEnabled,
   hasBackgroundPollingEnabled,
   hasMessageNotificationsEnabled,
+  setHotTopicCooldownMinutes,
   setQuietHoursSettings,
   syncAppBadgeCount,
+  useHotTopicCooldownMinutes,
   useNotificationPreferences,
   useQuietHoursSettings,
   useTokenUnreadCount,
@@ -35,11 +38,15 @@ export {
   type NotificationPreferences,
 } from '@/services/notifications/preferences';
 export {
+  getHotTopicPushSyncState,
+  isHotTopicPushSyncRetryableFailure,
   isHotTopicRemotePushActive,
   syncHotTopicPushSubscription,
   useHotTopicPushSync,
+  useHotTopicPushSyncState,
   type HotTopicPushSyncReason,
   type HotTopicPushSyncResult,
+  type HotTopicPushSyncState,
   type SyncHotTopicPushOptions,
 } from '@/services/notifications/hotTopicPush';
 export { useNotificationResponseHandler } from '@/services/notifications/useNotificationResponseHandler';

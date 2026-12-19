@@ -33,6 +33,7 @@ export interface HotTopicPushSubscriptionPayload {
   enabled: boolean;
   timezone: string;
   quietHours: PushQuietHoursPayload;
+  cooldownMinutes?: number | null;
   appVersion?: string;
 }
 
@@ -378,6 +379,8 @@ export const v2pal = {
         {
           requestFailed: '推送订阅同步失败',
           parseFailed: '推送订阅响应解析失败',
+          mapErrorCode: (errorCode) =>
+            errorCode === 'invalid_cooldown_minutes' ? '推送频率参数无效' : undefined,
         },
         {
           method: 'PUT',

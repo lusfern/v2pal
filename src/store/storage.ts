@@ -23,6 +23,7 @@ export const STORAGE_KEYS = {
   NOTIFY_REPLY_ENABLED: 'v2ex_notify_reply_enabled',
   NOTIFY_COLLECT_ENABLED: 'v2ex_notify_collect_enabled',
   NOTIFY_HOT_TOPICS_ENABLED: 'v2ex_notify_hot_topics_enabled',
+  NOTIFY_HOT_TOPICS_COOLDOWN_MINUTES: 'v2ex_notify_hot_topics_cooldown_minutes',
   NOTIFY_QUIET_HOURS_ENABLED: 'v2ex_notify_quiet_hours_enabled',
   NOTIFY_QUIET_HOURS_START_MINUTES: 'v2ex_notify_quiet_hours_start_minutes',
   NOTIFY_QUIET_HOURS_END_MINUTES: 'v2ex_notify_quiet_hours_end_minutes',

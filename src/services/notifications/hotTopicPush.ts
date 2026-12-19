@@ -4,8 +4,9 @@ import {
   addPushTokenListener,
   getExpoPushTokenAsync,
   getPermissionsAsync,
+  type DevicePushToken,
 } from 'expo-notifications';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus, Platform } from 'react-native';
 
 import {
@@ -14,7 +15,12 @@ import {
   type HotTopicPushSubscriptionPayload,
 } from '@/api/v2pal';
 import {
+  HOT_TOPIC_COOLDOWN_MINUTES,
+  normalizeHotTopicCooldownMinutes,
+} from '@/services/hotTopicNotifications';
+import {
   ensureAndroidChannels,
+  getHotTopicCooldownMinutes,
   getNotificationPreferences,
   getQuietHoursSettings,
   type NotificationPreferences,
@@ -41,15 +47,69 @@ export interface HotTopicPushSyncResult {
   reason: HotTopicPushSyncReason;
 }
 
+export interface HotTopicPushSyncState {
+  pendingRetry: boolean;
+  lastReason: HotTopicPushSyncReason | null;
+}
+
 export interface SyncHotTopicPushOptions {
   prefsOverride?: NotificationPreferences;
   quietHoursOverride?: QuietHoursSettings;
+  cooldownMinutesOverride?: number;
+  devicePushToken?: DevicePushToken;
   force?: boolean;
 }
 
 const FOREGROUND_RESYNC_MIN_GAP_MS = 60 * 1000;
 
 let pushSyncQueue: Promise<void> = Promise.resolve();
+let isFetchingExpoPushToken = false;
+let lastObservedDeviceToken: string | null = null;
+let hotTopicPushSyncState: HotTopicPushSyncState = {
+  pendingRetry: false,
+  lastReason: null,
+};
+const pushSyncStateListeners = new Set<() => void>();
+
+export function isHotTopicPushSyncRetryableFailure(reason: HotTopicPushSyncReason): boolean {
+  return reason === 'request_failed' || reason === 'token_failed';
+}
+
+function updateHotTopicPushSyncState(result: HotTopicPushSyncResult): HotTopicPushSyncResult {
+  const pendingRetry = !result.synced && isHotTopicPushSyncRetryableFailure(result.reason);
+  if (
+    hotTopicPushSyncState.pendingRetry !== pendingRetry ||
+    hotTopicPushSyncState.lastReason !== result.reason
+  ) {
+    hotTopicPushSyncState = {
+      pendingRetry,
+      lastReason: result.reason,
+    };
+    for (const listener of pushSyncStateListeners) {
+      listener();
+    }
+  }
+  return result;
+}
+
+function subscribeHotTopicPushSyncState(listener: () => void): () => void {
+  pushSyncStateListeners.add(listener);
+  return () => {
+    pushSyncStateListeners.delete(listener);
+  };
+}
+
+export function getHotTopicPushSyncState(): HotTopicPushSyncState {
+  return hotTopicPushSyncState;
+}
+
+export function useHotTopicPushSyncState(): HotTopicPushSyncState {
+  return useSyncExternalStore(
+    subscribeHotTopicPushSyncState,
+    getHotTopicPushSyncState,
+    getHotTopicPushSyncState,
+  );
+}
 
 function enqueuePushSync<T>(task: () => Promise<T>): Promise<T> {
   const next = pushSyncQueue.then(task, task);
@@ -100,9 +160,14 @@ export function buildHotTopicPushSubscriptionPayload(input: {
   token: string;
   platform: 'ios' | 'android';
   quietHours: QuietHoursSettings;
+  cooldownMinutes?: number;
   timezone?: string;
   appVersion?: string;
 }): HotTopicPushSubscriptionPayload {
+  const cooldownMinutes = normalizeHotTopicCooldownMinutes(
+    input.cooldownMinutes,
+    HOT_TOPIC_COOLDOWN_MINUTES,
+  );
   return {
     token: input.token.trim(),
     platform: input.platform,
@@ -114,6 +179,7 @@ export function buildHotTopicPushSubscriptionPayload(input: {
       startMinutes: input.quietHours.startMinutes,
       endMinutes: input.quietHours.endMinutes,
     },
+    cooldownMinutes,
     ...(input.appVersion ? { appVersion: input.appVersion } : {}),
   };
 }
@@ -128,6 +194,7 @@ export function computeHotTopicPushSyncHash(payload: HotTopicPushSubscriptionPay
     payload.quietHours.enabled ? 1 : 0,
     payload.quietHours.startMinutes,
     payload.quietHours.endMinutes,
+    payload.cooldownMinutes ?? HOT_TOPIC_COOLDOWN_MINUTES,
     payload.appVersion ?? '',
   ]);
 }
@@ -184,15 +251,28 @@ export function syncHotTopicPushSubscription(
   options: SyncHotTopicPushOptions = {},
 ): Promise<HotTopicPushSyncResult> {
   if (Platform.OS === 'web') {
-    return Promise.resolve({ synced: false, remoteActive: false, reason: 'web' });
+    return Promise.resolve(
+      updateHotTopicPushSyncState({ synced: false, remoteActive: false, reason: 'web' }),
+    );
   }
 
   return enqueuePushSync(async () => {
-    const [prefs, quietHours, stored] = await Promise.all([
+    const result = await syncHotTopicPushSubscriptionInner(options);
+    return updateHotTopicPushSyncState(result);
+  });
+}
+
+async function syncHotTopicPushSubscriptionInner(
+  options: SyncHotTopicPushOptions,
+): Promise<HotTopicPushSyncResult> {
+    const [prefs, quietHours, cooldownMinutes, stored] = await Promise.all([
       options.prefsOverride ? Promise.resolve(options.prefsOverride) : getNotificationPreferences(),
       options.quietHoursOverride
         ? Promise.resolve(options.quietHoursOverride)
         : getQuietHoursSettings(),
+      options.cooldownMinutesOverride !== undefined
+        ? Promise.resolve(options.cooldownMinutesOverride)
+        : getHotTopicCooldownMinutes(),
       getPrefItems([
         STORAGE_KEYS.HOT_TOPICS_PUSH_TOKEN,
         STORAGE_KEYS.HOT_TOPICS_PUSH_SYNCED_HASH,
@@ -230,9 +310,11 @@ export function syncHotTopicPushSubscription(
     await ensureAndroidChannels();
 
     let token: string;
+    isFetchingExpoPushToken = true;
     try {
       const tokenRes = await getExpoPushTokenAsync({
         projectId,
+        ...(options.devicePushToken ? { devicePushToken: options.devicePushToken } : {}),
         ...(Platform.OS === 'ios' && __DEV__ ? { development: true } : {}),
       });
       token = tokenRes?.data?.trim() ?? '';
@@ -245,6 +327,8 @@ export function syncHotTopicPushSubscription(
         remoteActive: Boolean(savedToken && savedHash),
         reason: 'token_failed',
       };
+    } finally {
+      isFetchingExpoPushToken = false;
     }
 
     if (!token) {
@@ -260,6 +344,7 @@ export function syncHotTopicPushSubscription(
       token,
       platform,
       quietHours,
+      cooldownMinutes,
       appVersion: resolveAppVersion(),
     });
     const nextHash = computeHotTopicPushSyncHash(payload);
@@ -292,7 +377,6 @@ export function syncHotTopicPushSubscription(
         reason: 'request_failed',
       };
     }
-  });
 }
 
 /**
@@ -305,8 +389,28 @@ export function useHotTopicPushSync(): void {
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
-    const tokenSubscription = addPushTokenListener(() => {
-      void syncHotTopicPushSubscription({ force: true });
+    const tokenSubscription = addPushTokenListener((devicePushToken) => {
+      const rawDeviceToken =
+        typeof devicePushToken?.data === 'string' ? devicePushToken.data.trim() : '';
+
+      // getExpoPushTokenAsync() internally fetches the native device push token, which emits
+      // onDevicePushToken on iOS/Android. Ignore self-triggered or duplicate native token events
+      // so we never enter a sync -> token event -> sync request loop.
+      if (isFetchingExpoPushToken) {
+        if (rawDeviceToken) {
+          lastObservedDeviceToken = rawDeviceToken;
+        }
+        return;
+      }
+
+      if (rawDeviceToken && rawDeviceToken === lastObservedDeviceToken) {
+        return;
+      }
+      if (rawDeviceToken) {
+        lastObservedDeviceToken = rawDeviceToken;
+      }
+
+      void syncHotTopicPushSubscription({ devicePushToken });
     });
 
     const appStateSubscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
@@ -316,7 +420,10 @@ export function useHotTopicPushSync(): void {
       if (prevState === 'active' || nextState !== 'active') return;
 
       const now = Date.now();
-      if (now - lastForegroundSyncAtRef.current < FOREGROUND_RESYNC_MIN_GAP_MS) {
+      if (
+        !hotTopicPushSyncState.pendingRetry &&
+        now - lastForegroundSyncAtRef.current < FOREGROUND_RESYNC_MIN_GAP_MS
+      ) {
         return;
       }
       lastForegroundSyncAtRef.current = now;

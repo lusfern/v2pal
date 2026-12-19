@@ -8,6 +8,11 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
 import {
+  HOT_TOPIC_COOLDOWN_MINUTES,
+  normalizeHotTopicCooldownMinutes,
+  parseHotTopicCooldownMinutes,
+} from '@/services/hotTopicNotifications';
+import {
   DEFAULT_QUIET_END_MINUTES,
   DEFAULT_QUIET_HOURS_SETTINGS,
   DEFAULT_QUIET_START_MINUTES,
@@ -16,7 +21,7 @@ import {
   parseQuietMinutes,
   type QuietHoursSettings,
 } from '@/services/quietHours';
-import { getPrefItems, setPrefItem, STORAGE_KEYS } from '@/store/storage';
+import { getPrefItem, getPrefItems, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 export const V2EX_NOTIFICATION_TASK = 'V2EX_BACKGROUND_NOTIFICATIONS_TASK';
 
@@ -49,6 +54,7 @@ export const ANDROID_CHANNELS: Record<
 
 type PreferencesListener = (prefs: NotificationPreferences) => void;
 type QuietHoursListener = (settings: QuietHoursSettings) => void;
+type HotTopicCooldownListener = (minutes: number) => void;
 type TokenUnreadListener = (count: number) => void;
 
 const preferenceListeners = new Set<PreferencesListener>();
@@ -56,6 +62,9 @@ let cachedPreferences: NotificationPreferences | null = null;
 
 const quietHoursListeners = new Set<QuietHoursListener>();
 let cachedQuietHours: QuietHoursSettings | null = null;
+
+const hotTopicCooldownListeners = new Set<HotTopicCooldownListener>();
+let cachedHotTopicCooldownMinutes: number | null = null;
 
 const LEGACY_QUIET_HOURS_ENABLED_KEY = 'v2ex_notify_hot_topics_quiet_hours_enabled';
 const LEGACY_QUIET_HOURS_START_KEY = 'v2ex_notify_hot_topics_quiet_start_minutes';
@@ -364,6 +373,60 @@ export function useQuietHoursSettings(): {
 export async function isCurrentlyInQuietHours(now = new Date()): Promise<boolean> {
   const settings = await getQuietHoursSettings();
   return isInQuietHours(now, settings);
+}
+
+function notifyHotTopicCooldownListeners(minutes: number): void {
+  cachedHotTopicCooldownMinutes = minutes;
+  for (const listener of hotTopicCooldownListeners) {
+    listener(minutes);
+  }
+}
+
+export async function getHotTopicCooldownMinutes(): Promise<number> {
+  const raw = await getPrefItem(STORAGE_KEYS.NOTIFY_HOT_TOPICS_COOLDOWN_MINUTES);
+  const minutes = parseHotTopicCooldownMinutes(raw, HOT_TOPIC_COOLDOWN_MINUTES);
+  cachedHotTopicCooldownMinutes = minutes;
+  return minutes;
+}
+
+export async function setHotTopicCooldownMinutes(minutes: number): Promise<number> {
+  const prev = cachedHotTopicCooldownMinutes ?? (await getHotTopicCooldownMinutes());
+  const next = normalizeHotTopicCooldownMinutes(minutes, prev);
+  notifyHotTopicCooldownListeners(next);
+  await setPrefItem(STORAGE_KEYS.NOTIFY_HOT_TOPICS_COOLDOWN_MINUTES, String(next));
+  return next;
+}
+
+export function useHotTopicCooldownMinutes(): {
+  cooldownMinutes: number;
+  isLoaded: boolean;
+} {
+  const [cooldownMinutes, setCooldownMinutes] = useState<number>(
+    () => cachedHotTopicCooldownMinutes ?? HOT_TOPIC_COOLDOWN_MINUTES,
+  );
+  const [isLoaded, setIsLoaded] = useState<boolean>(() => cachedHotTopicCooldownMinutes !== null);
+
+  useEffect(() => {
+    let active = true;
+    const listener: HotTopicCooldownListener = (next) => {
+      setCooldownMinutes(next);
+      setIsLoaded(true);
+    };
+    hotTopicCooldownListeners.add(listener);
+
+    void getHotTopicCooldownMinutes().then((loaded) => {
+      if (!active) return;
+      setCooldownMinutes(loaded);
+      setIsLoaded(true);
+    });
+
+    return () => {
+      active = false;
+      hotTopicCooldownListeners.delete(listener);
+    };
+  }, []);
+
+  return { cooldownMinutes, isLoaded };
 }
 
 export function useNotificationPreferences(): {

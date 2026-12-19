@@ -17,6 +17,8 @@ const constantsState = {
 const notifyState = {
   permissionStatus: 'granted',
   expoPushToken: 'ExponentPushToken[abc123]',
+  devicePushToken: 'apns-device-token-1',
+  emitDeviceTokenOnFetch: false,
   tokenRequests: [],
   throwOnToken: false,
   tokenListeners: new Set(),
@@ -32,6 +34,7 @@ const v2palState = {
 const prefsState = {
   prefs: { checkin: false, reply: false, collect: false, hotTopics: true },
   quietHours: { enabled: true, startMinutes: 1380, endMinutes: 480 },
+  cooldownMinutes: 180,
 };
 
 const hooks = registerHooks({
@@ -61,6 +64,7 @@ const hooks = registerHooks({
           encodeURIComponent(`
             export function useEffect(fn) { const cleanup = fn?.(); return cleanup; }
             export function useRef(val) { return { current: val }; }
+            export function useSyncExternalStore(_sub, getSnapshot) { return getSnapshot(); }
           `),
       };
     }
@@ -113,6 +117,15 @@ const hooks = registerHooks({
               if (globalThis.__HTP_NOTIFY__.throwOnToken) {
                 throw new Error('FCM not configured');
               }
+              if (globalThis.__HTP_NOTIFY__.emitDeviceTokenOnFetch && !opts?.devicePushToken) {
+                const emitted = {
+                  type: globalThis.__HTP_PLATFORM__.OS,
+                  data: globalThis.__HTP_NOTIFY__.devicePushToken,
+                };
+                for (const fn of [...globalThis.__HTP_NOTIFY__.tokenListeners]) {
+                  fn(emitted);
+                }
+              }
               return { type: 'expo', data: globalThis.__HTP_NOTIFY__.expoPushToken };
             }
             export function addPushTokenListener(fn) {
@@ -160,6 +173,9 @@ const hooks = registerHooks({
             }
             export async function getQuietHoursSettings() {
               return globalThis.__HTP_PREFS__.quietHours;
+            }
+            export async function getHotTopicCooldownMinutes() {
+              return globalThis.__HTP_PREFS__.cooldownMinutes;
             }
           `),
       };
@@ -212,9 +228,12 @@ globalThis.__HTP_PREFS__ = prefsState;
 const {
   buildHotTopicPushSubscriptionPayload,
   computeHotTopicPushSyncHash,
+  getHotTopicPushSyncState,
+  isHotTopicPushSyncRetryableFailure,
   isHotTopicRemotePushActive,
   resolveEasProjectId,
   syncHotTopicPushSubscription,
+  useHotTopicPushSync,
 } = await import('../src/services/notifications/hotTopicPush.ts');
 
 beforeEach(() => {
@@ -229,6 +248,8 @@ beforeEach(() => {
   constantsState.version = '1.8.1';
   notifyState.permissionStatus = 'granted';
   notifyState.expoPushToken = 'ExponentPushToken[abc123]';
+  notifyState.devicePushToken = 'apns-device-token-1';
+  notifyState.emitDeviceTokenOnFetch = false;
   notifyState.tokenRequests.length = 0;
   notifyState.throwOnToken = false;
   notifyState.tokenListeners.clear();
@@ -240,6 +261,7 @@ beforeEach(() => {
   v2palState.deleteError = null;
   prefsState.prefs = { checkin: false, reply: false, collect: false, hotTopics: true };
   prefsState.quietHours = { enabled: true, startMinutes: 1380, endMinutes: 480 };
+  prefsState.cooldownMinutes = 180;
 });
 
 after(() => {
@@ -275,10 +297,21 @@ test('pure helpers resolve EAS projectId and produce deterministic payload hashe
     timezone: 'Asia/Shanghai',
     appVersion: '1.8.1',
   });
+  const p4 = buildHotTopicPushSubscriptionPayload({
+    token: 'ExponentPushToken[xyz]',
+    platform: 'ios',
+    quietHours: { enabled: true, startMinutes: 1380, endMinutes: 480 },
+    cooldownMinutes: 360,
+    timezone: 'Asia/Shanghai',
+    appVersion: '1.8.1',
+  });
 
   assert.equal(p1.token, 'ExponentPushToken[xyz]');
+  assert.equal(p1.cooldownMinutes, 180);
+  assert.equal(p4.cooldownMinutes, 360);
   assert.equal(computeHotTopicPushSyncHash(p1), computeHotTopicPushSyncHash(p2));
   assert.notEqual(computeHotTopicPushSyncHash(p1), computeHotTopicPushSyncHash(p3));
+  assert.notEqual(computeHotTopicPushSyncHash(p1), computeHotTopicPushSyncHash(p4));
 });
 
 test('syncHotTopicPushSubscription subscribes, deduplicates unchanged calls, updates quiet hours, and rotates tokens', async () => {
@@ -289,6 +322,7 @@ test('syncHotTopicPushSubscription subscribes, deduplicates unchanged calls, upd
   assert.equal(v2palState.upserts[0].platform, 'ios');
   assert.equal(v2palState.upserts[0].channel, 'hot_topics');
   assert.equal(v2palState.upserts[0].appVersion, '1.8.1');
+  assert.equal(v2palState.upserts[0].cooldownMinutes, 180);
   assert.deepEqual(v2palState.upserts[0].quietHours, {
     enabled: true,
     startMinutes: 1380,
@@ -309,12 +343,21 @@ test('syncHotTopicPushSubscription subscribes, deduplicates unchanged calls, upd
   assert.equal(v2palState.upserts.length, 2);
   assert.equal(v2palState.upserts[1].quietHours.enabled, false);
 
+  // Cooldown change triggers upsert
+  const fourth = await syncHotTopicPushSubscription({
+    quietHoursOverride: { enabled: false, startMinutes: 1380, endMinutes: 480 },
+    cooldownMinutesOverride: 360,
+  });
+  assert.deepEqual(fourth, { synced: true, remoteActive: true, reason: 'subscribed' });
+  assert.equal(v2palState.upserts.length, 3);
+  assert.equal(v2palState.upserts[2].cooldownMinutes, 360);
+
   // Token rotation upserts new token and deletes old token
   notifyState.expoPushToken = 'ExponentPushToken[rotated999]';
   const rotated = await syncHotTopicPushSubscription({ force: true });
   assert.deepEqual(rotated, { synced: true, remoteActive: true, reason: 'subscribed' });
-  assert.equal(v2palState.upserts.length, 3);
-  assert.equal(v2palState.upserts[2].token, 'ExponentPushToken[rotated999]');
+  assert.equal(v2palState.upserts.length, 4);
+  assert.equal(v2palState.upserts[3].token, 'ExponentPushToken[rotated999]');
   assert.deepEqual(v2palState.deletes, [
     { token: 'ExponentPushToken[abc123]', channel: 'hot_topics' },
   ]);
@@ -400,4 +443,121 @@ test('syncHotTopicPushSubscription allows Android emulator while still skipping 
   });
   assert.equal(v2palState.upserts.length, 1);
   assert.equal(v2palState.upserts[0].platform, 'android');
+});
+
+test('useHotTopicPushSync ignores self-triggered and duplicate device push token events without looping', async () => {
+  notifyState.emitDeviceTokenOnFetch = true;
+  useHotTopicPushSync();
+  assert.equal(notifyState.tokenListeners.size, 1);
+
+  const first = await syncHotTopicPushSubscription();
+  assert.deepEqual(first, { synced: true, remoteActive: true, reason: 'subscribed' });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(v2palState.upserts.length, 1);
+  assert.equal(notifyState.tokenRequests.length, 1);
+
+  // Duplicate native token broadcast should be ignored
+  for (const fn of [...notifyState.tokenListeners]) {
+    fn({ type: 'ios', data: 'apns-device-token-1' });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(v2palState.upserts.length, 1);
+  assert.equal(notifyState.tokenRequests.length, 1);
+
+  // Genuine OS token rotation should pass devicePushToken and rotate cleanly once
+  notifyState.expoPushToken = 'ExponentPushToken[rotated-from-os]';
+  for (const fn of [...notifyState.tokenListeners]) {
+    fn({ type: 'ios', data: 'apns-device-token-2' });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(v2palState.upserts.length, 2);
+  assert.equal(v2palState.upserts[1].token, 'ExponentPushToken[rotated-from-os]');
+  assert.equal(notifyState.tokenRequests.length, 2);
+  assert.deepEqual(notifyState.tokenRequests[1].devicePushToken, {
+    type: 'ios',
+    data: 'apns-device-token-2',
+  });
+  assert.deepEqual(v2palState.deletes, [
+    { token: 'ExponentPushToken[abc123]', channel: 'hot_topics' },
+  ]);
+});
+
+test('tracks pendingRetry on offline cooldown/quietHours update and clears after retry succeeds', async () => {
+  const initial = await syncHotTopicPushSubscription();
+  assert.equal(initial.synced, true);
+  assert.deepEqual(getHotTopicPushSyncState(), {
+    pendingRetry: false,
+    lastReason: 'subscribed',
+  });
+
+  // Simulate offline update of cooldownMinutes to 24h
+  prefsState.cooldownMinutes = 1440;
+  v2palState.upsertError = new Error('Network request failed');
+  const failed = await syncHotTopicPushSubscription({ cooldownMinutesOverride: 1440 });
+  assert.deepEqual(failed, {
+    synced: false,
+    remoteActive: true,
+    reason: 'request_failed',
+  });
+  assert.equal(isHotTopicPushSyncRetryableFailure(failed.reason), true);
+  assert.deepEqual(getHotTopicPushSyncState(), {
+    pendingRetry: true,
+    lastReason: 'request_failed',
+  });
+
+  // Network recovers: retrying syncs 1440m and clears pendingRetry
+  v2palState.upsertError = null;
+  const recovered = await syncHotTopicPushSubscription();
+  assert.deepEqual(recovered, {
+    synced: true,
+    remoteActive: true,
+    reason: 'subscribed',
+  });
+  assert.equal(v2palState.upserts.at(-1).cooldownMinutes, 1440);
+  assert.deepEqual(getHotTopicPushSyncState(), {
+    pendingRetry: false,
+    lastReason: 'subscribed',
+  });
+
+  // Non-retryable environment reasons do not mark pendingRetry
+  globalThis.__HTP_SET_IS_DEVICE__(false);
+  const sim = await syncHotTopicPushSubscription();
+  assert.equal(sim.reason, 'simulator');
+  assert.equal(isHotTopicPushSyncRetryableFailure(sim.reason), false);
+  assert.equal(getHotTopicPushSyncState().pendingRetry, false);
+});
+
+test('useHotTopicPushSync bypasses foreground throttle when pendingRetry is true', async () => {
+  useHotTopicPushSync();
+  assert.equal(appState.listeners.size, 1);
+
+  const initial = await syncHotTopicPushSubscription();
+  assert.equal(initial.synced, true);
+
+  // Trigger one normal foreground sync to seed lastForegroundSyncAtRef
+  appState.currentState = 'background';
+  for (const fn of [...appState.listeners]) fn('background');
+  appState.currentState = 'active';
+  for (const fn of [...appState.listeners]) fn('active');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(v2palState.upserts.length, 1);
+
+  // Offline quietHours update marks pendingRetry = true
+  prefsState.quietHours = { enabled: false, startMinutes: 1380, endMinutes: 480 };
+  v2palState.upsertError = new Error('offline');
+  const failed = await syncHotTopicPushSubscription({ quietHoursOverride: prefsState.quietHours });
+  assert.equal(failed.reason, 'request_failed');
+  assert.equal(getHotTopicPushSyncState().pendingRetry, true);
+
+  // Network recovers and user immediately returns to foreground (< 60s): should retry right away
+  v2palState.upsertError = null;
+  appState.currentState = 'background';
+  for (const fn of [...appState.listeners]) fn('background');
+  appState.currentState = 'active';
+  for (const fn of [...appState.listeners]) fn('active');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(v2palState.upserts.length, 2);
+  assert.equal(v2palState.upserts[1].quietHours.enabled, false);
+  assert.equal(getHotTopicPushSyncState().pendingRetry, false);
 });

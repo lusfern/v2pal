@@ -1,7 +1,53 @@
 import type { TopicSummary } from '@/api/types';
 
-export const HOT_TOPIC_COOLDOWN_MINUTES = 120;
+export const HOT_TOPIC_COOLDOWN_MINUTES = 180;
+export const HOT_TOPIC_COOLDOWN_MIN_MINUTES = 30;
+export const HOT_TOPIC_COOLDOWN_MAX_MINUTES = 1440;
+export const HOT_TOPIC_COOLDOWN_PRESETS = [
+  { minutes: 60, label: '1 小时' },
+  { minutes: 120, label: '2 小时' },
+  { minutes: 180, label: '3 小时' },
+  { minutes: 360, label: '6 小时' },
+  { minutes: 720, label: '12 小时' },
+  { minutes: 1440, label: '24 小时' },
+] as const;
 export const MAX_SEEN_HOT_TOPIC_IDS = 120;
+
+export function normalizeHotTopicCooldownMinutes(
+  value: unknown,
+  fallback = HOT_TOPIC_COOLDOWN_MINUTES,
+): number {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value.trim())
+        : Number.NaN;
+  if (
+    !Number.isInteger(num) ||
+    num < HOT_TOPIC_COOLDOWN_MIN_MINUTES ||
+    num > HOT_TOPIC_COOLDOWN_MAX_MINUTES
+  ) {
+    return fallback;
+  }
+  return num;
+}
+
+export function parseHotTopicCooldownMinutes(
+  raw: string | null,
+  fallback = HOT_TOPIC_COOLDOWN_MINUTES,
+): number {
+  if (raw === null) return fallback;
+  return normalizeHotTopicCooldownMinutes(raw, fallback);
+}
+
+export function formatHotTopicCooldown(minutes: number): string {
+  const normalized = normalizeHotTopicCooldownMinutes(minutes);
+  if (normalized % 60 === 0) {
+    return `${normalized / 60} 小时`;
+  }
+  return `${normalized} 分钟`;
+}
 
 export interface HotTopicModerationSnapshot {
   blockedUsers: ReadonlySet<string>;
@@ -123,6 +169,7 @@ export interface EvaluateHotTopicNotificationInput {
   moderation?: HotTopicModerationSnapshot;
   now: Date;
   lastNotifiedAt: number | null;
+  cooldownMinutes?: number;
   inQuietHours?: boolean;
   isForeground: boolean;
   ignoreRateLimits?: boolean;
@@ -137,6 +184,7 @@ export function evaluateHotTopicNotification(
     moderation,
     now,
     lastNotifiedAt,
+    cooldownMinutes = HOT_TOPIC_COOLDOWN_MINUTES,
     inQuietHours = false,
     isForeground,
     ignoreRateLimits = false,
@@ -185,7 +233,7 @@ export function evaluateHotTopicNotification(
     return { action: 'defer_quiet_hours' };
   }
 
-  if (!ignoreRateLimits && isWithinCooldown(now.getTime(), lastNotifiedAt)) {
+  if (!ignoreRateLimits && isWithinCooldown(now.getTime(), lastNotifiedAt, cooldownMinutes)) {
     return { action: 'defer_cooldown' };
   }
 
