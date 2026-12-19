@@ -156,7 +156,7 @@ const webFallback = { timeoutMs: READ_TIMEOUT_MS.webFallback };
 async function topicList(
   cursor: ReadPage,
   primary: (page: number) => Promise<PaginatedResult<TopicSummary>>,
-  first: (options?: { timeoutMs?: number }) => Promise<TopicSummary[]>,
+  first: ((options?: { timeoutMs?: number }) => Promise<TopicSummary[]>) | null,
   html: (page: number, options?: { timeoutMs?: number }) => Promise<PaginatedResult<TopicSummary>>,
   latest = false,
   hadTopics = false,
@@ -182,20 +182,22 @@ async function topicList(
       return result;
     },
     async () => {
-      try {
-        const items = await first(tokenMode ? v1Fallback : undefined);
-        if (items.length || !tokenMode)
-          return {
-            items,
-            page: 1,
-            hasMore: latest ? items.length > 0 : items.length >= 10,
-            source: 'v1',
-          };
-      } catch (error) {
-        if (!tokenMode || (!canFallbackRead(error) && !(error instanceof SyntaxError))) throw error;
+      if (first) {
+        try {
+          const items = await first(tokenMode ? v1Fallback : undefined);
+          if (items.length || !tokenMode)
+            return {
+              items,
+              page: 1,
+              hasMore: latest ? items.length > 0 : items.length >= 10,
+              source: 'v1',
+            };
+        } catch (error) {
+          if (!tokenMode || (!canFallbackRead(error) && !(error instanceof SyntaxError))) throw error;
+        }
       }
-      const result = await html(1, webFallback);
-      if (!result.items.length)
+      const result = await html(1, tokenMode ? webFallback : undefined);
+      if (!result.items.length && (tokenMode || hadTopics))
         throw new V2exApiError('备用接口未返回主题，请稍后重试', 502, 'API_ERROR');
       return result;
     },
@@ -225,7 +227,7 @@ export const nodes = {
     const result = await topicList(
       page,
       (p) => v2.nodes.topics(nodeName, p),
-      (opts) => v1.topics.byNode(nodeName, opts),
+      null,
       (p, opts) => web.topics.byNode(nodeName, p, opts),
       false,
       hadTopics,

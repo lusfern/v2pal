@@ -103,6 +103,31 @@ export function parseNodeTopicPublishedTimes(html: string): Map<number, number> 
   return times;
 }
 
+/** 从节点页 HTML（/go/:nodeName）中提取节点显示标题，例如「问与答」 */
+export function parseNodeTitleFromHtml(html: string): string | undefined {
+  const breadcrumbMatch = html.match(
+    /<div\b[^>]*class=["'][^"']*\bnode-breadcrumb\b[^"']*["'][^>]*>[\s\S]*?<span\b[^>]*class=["'][^"']*\bchevron\b[^"']*["'][^>]*>[\s\S]*?<\/span>([\s\S]*?)<\/div>/i,
+  );
+  if (breadcrumbMatch?.[1]) {
+    const title = stripHtml(breadcrumbMatch[1]).trim();
+    if (title) return title;
+  }
+
+  const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+  if (titleMatch?.[1]) {
+    const raw = stripHtml(titleMatch[1]).trim();
+    const cleaned = raw
+      .replace(/^V2EX\s*[›>]\s*/i, '')
+      .replace(/\s*[-–—]\s*(?:第\s*\d+\s*页|Page\s*\d+)$/i, '')
+      .trim();
+    if (cleaned && cleaned.toLowerCase() !== 'v2ex') {
+      return cleaned;
+    }
+  }
+
+  return undefined;
+}
+
 /**
  * 解析 V2EX 网页主题列表（适用于 `/?tab=<tab>`、`/recent?p=<page>`、`/go/<node>?p=<page>`、`/member/<username>/topics?p=<page>`），
  * 让无 API v2 Token 时也能支持完整的上滑无限滚动分页及网页首页标签页（如 `hot`、`all`）解析。

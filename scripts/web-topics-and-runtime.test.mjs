@@ -176,7 +176,7 @@ test('node pages match publication times by topic ID and retain the visible acti
     <span class="item_title"><a href="/t/${id}#reply2">Topic ${id}</a></span>
     <span class="topic_info"><span title="2026-07-20 10:18:28 +08:00">Jul 20</span></span>
   </div>`;
-  const html = signedInWrap(`<script type="application/ld+json">{"mainEntity":{"itemListElement":[
+  const html = signedInWrap(`<title>V2EX &rsaquo; Python</title><script type="application/ld+json">{"mainEntity":{"itemListElement":[
     {"url":"https://www.v2ex.com/t/3","item":{"datePublished":"2026-01-01T00:00:00Z"}},
     {"url":"https://www.v2ex.com/t/2","item":{"datePublished":"2026-06-26T03:10:42Z"}},
     {"url":"https://www.v2ex.com/t/1","item":{"datePublished":"invalid"}}
@@ -186,8 +186,21 @@ test('node pages match publication times by topic ID and retain the visible acti
   const activity = Date.parse('2026-07-20T02:18:28Z') / 1000;
   assert.deepEqual(items.map((item) => item.id), [1, 2]);
   assert.equal(items[0].created, activity);
+  assert.equal(items[0].node?.title, 'Python');
   assert.equal(items[1].created, Date.parse('2026-06-26T03:10:42Z') / 1000);
   assert.equal(items[1].lastTouched, activity);
+
+  // Breadcrumb node title takes precedence and Cloudflare challenge throws
+  const breadcrumbHtml = signedInWrap(
+    `<div class="node-breadcrumb"><a href="/">V2EX</a> <span class="chevron">&nbsp;›&nbsp;</span> 问与答</div>${cell(9)}`,
+  );
+  responses.push(new Response(breadcrumbHtml));
+  const qnaResult = await web.topics.byNode('qna', 1);
+  assert.equal(qnaResult.items[0].node?.name, 'qna');
+  assert.equal(qnaResult.items[0].node?.title, '问与答');
+
+  responses.push(new Response('<title>Just a moment...</title>', { status: 200 }));
+  await assert.rejects(() => web.topics.byNode('qna', 1), /Cloudflare/);
 });
 
 test('web.topics covers hot, all, tab auth guard, byUsername, get auth gates, and create', async () => {

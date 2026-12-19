@@ -225,25 +225,24 @@ test('a real zero-reply topic stays empty; missing known replies use V1 then HTM
 test('V1 to HTML pagination keeps extra page-one topics and skips duplicates', async () => {
   const items = Array.from({ length: 10 }, (_, i) => ({ ...topic, id: i + 1 }));
   responses.push(fail(500), Response.json(items));
-  const initial = await nodes.topics('test');
+  const initial = await topics.latest();
   assert.equal(initial.source, 'v1');
-  v2exApi.web.topics.byNode = async (name, page) => ({
+  v2exApi.web.topics.recent = async (page) => ({
     items: [...items, topic],
     source: 'web',
     page,
     hasMore: true,
   });
-  const next = await nodes.topics('test', nextReadPage(initial));
+  const next = await topics.latest(nextReadPage(initial));
   assert.deepEqual(
     next.items.map((t) => t.id),
     [42],
   );
   assert.equal(nextReadPage(next).page, 2);
 });
-test('guest node pagination fills the gap between 10 API rows and 20 web rows', async () => {
+test('guest node pagination uses web directly without calling V1 API', async () => {
   configureApiClient({ token: null });
   const items = Array.from({ length: 20 }, (_, i) => ({ ...topic, id: i + 1 }));
-  responses.push(Response.json(items.slice(0, 10)));
   v2exApi.web.topics.byNode = async (name, page) => ({
     items: page === 1 ? items : [topic],
     source: 'web',
@@ -253,9 +252,10 @@ test('guest node pagination fills the gap between 10 API rows and 20 web rows', 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const result = await client.fetchInfiniteQuery({
     ...nodeTopicsOptions('qna', { hasToken: false, accountKey: 'guest' }),
-    pages: 3,
+    pages: 2,
   });
   assert.deepEqual(result.pages.flatMap((p) => p.items.map((t) => t.id)), [...items, topic].map((t) => t.id));
+  assert.equal(requests.length, 0);
   client.clear();
 });
 test('failed refresh preserves cached data, V2 page 2 never silently switches source', async () => {
@@ -273,7 +273,7 @@ test('failed refresh preserves cached data, V2 page 2 never silently switches so
   responses.push(fail(503));
   await assert.rejects(nodes.topics('test', nextReadPage(cached.pages[0])), { status: 503 });
   assert.equal(requests.length, 2);
-  responses.push(ok([]), Response.json([]));
+  responses.push(ok([]));
   v2exApi.web.topics.byNode = async () => ({ items: [], source: 'web', page: 1, hasMore: false });
   await assert.rejects(client.fetchInfiniteQuery(options));
   assert.equal(client.getQueryData(options.queryKey), cached);
@@ -292,11 +292,17 @@ test('guest and token reads have separate cache keys and guest pagination remain
   assert.equal(requests[0][0], '/api/topics/latest.json');
   assert.deepEqual(nextReadPage(page, false), { source: 'web', page: 2 });
 });
-test('an empty V2 response is retried using V1, a real empty node is left alone', async () => {
-  responses.push(ok(null), Response.json([topic]), ok([]));
-  assert.equal((await nodes.topics('test')).source, 'v1');
+test('an empty V2 response is retried using Web, a real empty node is left alone', async () => {
+  responses.push(ok(null), ok([]));
+  v2exApi.web.topics.byNode = async () => ({
+    items: [topic],
+    source: 'web',
+    page: 1,
+    hasMore: false,
+  });
+  assert.equal((await nodes.topics('test')).source, 'web');
   assert.deepEqual((await nodes.topics('empty')).items, []);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
 });
 
 test('Token first page runs V2, V1, then Web serially with 2s / 2s / 4s timeouts', async (t) => {
@@ -356,7 +362,7 @@ test('immediate failures switch sources without waiting and leave pinned Web pag
     }
   };
   t.after(() => delete globalThis.XMLHttpRequest);
-  responses.push(fail(503), fail(500), fail(502), fail(503));
+  responses.push(fail(503), fail(502), fail(503));
   assert.equal((await nodes.topics('test')).items[0].id, 42);
   await topics.replies(42);
   await topics.latest({ source: 'web', page: 2 });

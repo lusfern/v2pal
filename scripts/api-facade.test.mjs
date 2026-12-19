@@ -213,7 +213,7 @@ const hooks = registerHooks({
                 async all() { rec('web.topics.all'); return { items: [], page: 1, hasMore: false, source: 'web' }; },
                 async tab(t) { rec('web.topics.tab', t); return { items: [], page: 1, hasMore: false, source: 'web' }; },
                 async recent(p) { rec('web.topics.recent', p); return { items: [], page: p, hasMore: false, source: 'web' }; },
-                async byNode(n, p) { rec('web.topics.byNode', n, p); return { items: [], page: p, hasMore: false, source: 'web' }; },
+                async byNode(n, p) { rec('web.topics.byNode', n, p); return { items: [{ id: 11, title: n, replies: 0, created: 1 }], page: p, hasMore: false, source: 'web' }; },
                 async byUsername(u, p) {
                   rec('web.topics.byUsername', u, p);
                   if (globalThis.__AF_STATE__.webByUsernameError) throw globalThis.__AF_STATE__.webByUsernameError;
@@ -380,6 +380,11 @@ test('nodes, topics, members, notifications, search, and settings facades cover 
   assert.equal(mockState.hotWidgetCalls.length, 3);
   assert.equal(mockState.latestWidgetCalls.length, 1);
   assert.equal(mockState.nodeWidgetCalls.length, 2);
+  assert.ok(
+    mockState.calls.some(([name, arg]) => name === 'web.topics.byNode' && arg === 'python'),
+  );
+  assert.ok(mockState.calls.some(([name, arg]) => name === 'web.topics.byNode' && arg === 'rust'));
+  assert.ok(!mockState.calls.some(([name]) => name === 'v1.topics.byNode'));
 
   assert.throws(() => topics.create({ title: 'a', content: 'b', nodeName: 'qna' }), /网页登录/);
   assert.throws(() => topics.append(1, { content: 'c' }), /网页登录/);

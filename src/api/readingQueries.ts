@@ -203,7 +203,7 @@ export function nodeTopicsOptions(nodeName: string, { hasToken, accountKey }: Re
         ),
       ),
     initialPageParam: 1 as ReadPage,
-    // 节点 V1 仅返回 10 条，网页每页 20 条，未配置 Token 时也要从网页第一页去重续读。
+    // 节点列表已直接走 API v2 或网页分页，不再经由 API v1。
     getNextPageParam: (lastPage) => nextReadPage(lastPage),
     staleTime: QUERY_STALE_TIME.FEED,
   });

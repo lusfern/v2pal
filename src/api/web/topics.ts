@@ -9,6 +9,7 @@ import { parseTopicPageAsync, parseWebTopicsAsync } from '@/api/nativeHtmlParser
 import {
   parseAppendTopicFormHtml,
   parseCanAppendFromTopicHtml,
+  parseNodeTitleFromHtml,
   parseNodeTopicPublishedTimes,
   parseOnceFromHtml,
   parseProblemFromHtml,
@@ -108,8 +109,10 @@ export const webTopics = {
   ): Promise<PaginatedResult<TopicSummary>> {
     const task = (async () => {
       const html = await requestWeb(`/go/${encodeURIComponent(nodeName)}?p=${page}`, options);
+      assertNotCloudflare(html);
       captureWebPageMeta(html, { detectPassiveExpiry: true });
-      const result = await parseWebTopicsAsync(html, page, { name: nodeName });
+      const nodeTitle = parseNodeTitleFromHtml(html);
+      const result = await parseWebTopicsAsync(html, page, { name: nodeName, title: nodeTitle });
       const published = parseNodeTopicPublishedTimes(html);
       for (const topic of result.items) {
         topic.created = published.get(topic.id) ?? topic.created;
