@@ -34,4 +34,12 @@ export {
   type NotificationPreferenceKey,
   type NotificationPreferences,
 } from '@/services/notifications/preferences';
+export {
+  isHotTopicRemotePushActive,
+  syncHotTopicPushSubscription,
+  useHotTopicPushSync,
+  type HotTopicPushSyncReason,
+  type HotTopicPushSyncResult,
+  type SyncHotTopicPushOptions,
+} from '@/services/notifications/hotTopicPush';
 export { useNotificationResponseHandler } from '@/services/notifications/useNotificationResponseHandler';

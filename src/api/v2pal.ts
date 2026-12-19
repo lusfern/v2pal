@@ -14,10 +14,32 @@ import { normalizeAvatarUrl } from '@/utils/format';
 
 const REQUEST_TIMEOUT_MS = 12_000;
 const DAILY_HOT_TIMEOUT_MS = 6_000;
+const PUSH_SUBSCRIPTION_TIMEOUT_MS = 8_000;
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-cache, no-store, max-age=0',
   Pragma: 'no-cache',
 } as const;
+
+export interface PushQuietHoursPayload {
+  enabled: boolean;
+  startMinutes: number;
+  endMinutes: number;
+}
+
+export interface HotTopicPushSubscriptionPayload {
+  token: string;
+  platform: 'ios' | 'android';
+  channel: 'hot_topics';
+  enabled: boolean;
+  timezone: string;
+  quietHours: PushQuietHoursPayload;
+  appVersion?: string;
+}
+
+export interface PushSubscriptionMutationResponse {
+  ok: boolean;
+  updatedAt?: string;
+}
 
 export function hasV2palHost(): boolean {
   return Boolean(V2PAL_API_HOST);
@@ -155,20 +177,28 @@ async function fetchV2palJson<T>(
     parseFailed: string;
     mapErrorCode?: (errorCode?: string) => string | undefined;
   },
+  requestInit?: {
+    method?: 'GET' | 'PUT' | 'DELETE';
+    body?: unknown;
+  },
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const reqLog = startRequestDebugLog('V2PAL', 'GET', url);
+  const method = requestInit?.method ?? 'GET';
+  const reqLog = startRequestDebugLog('V2PAL', method, url);
 
   let res: Response;
   try {
+    const hasBody = requestInit?.body !== undefined;
     res = await fetch(url, {
-      method: 'GET',
+      method,
       credentials: 'omit',
       headers: {
         Accept: 'application/json',
+        ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
         ...NO_STORE_HEADERS,
       },
+      ...(hasBody ? { body: JSON.stringify(requestInit.body) } : {}),
       signal: controller.signal,
     });
   } catch (err) {
@@ -204,6 +234,11 @@ async function fetchV2palJson<T>(
     }
     reqLog?.finish({ status: res.status, bytes: headerBytes, note: message });
     throw new V2exApiError(message, res.status, 'API_ERROR');
+  }
+
+  if (res.status === 204) {
+    reqLog?.finish({ status: res.status, bytes: headerBytes });
+    return { ok: true } as T;
   }
 
   try {
@@ -321,6 +356,68 @@ export const v2pal = {
         hasMore,
         nextPage,
         items,
+      };
+    },
+  },
+
+  push: {
+    /** PUT /api/push/subscriptions */
+    async upsertSubscription(
+      payload: HotTopicPushSubscriptionPayload,
+      options?: { timeoutMs?: number },
+    ): Promise<PushSubscriptionMutationResponse> {
+      if (!V2PAL_API_HOST) {
+        throw new V2exApiError('未配置推送服务地址', 0, 'API_ERROR');
+      }
+
+      const timeoutMs = options?.timeoutMs ?? PUSH_SUBSCRIPTION_TIMEOUT_MS;
+      const url = `${V2PAL_API_HOST}/api/push/subscriptions`;
+      const json = await fetchV2palJson<Partial<PushSubscriptionMutationResponse>>(
+        url,
+        timeoutMs,
+        {
+          requestFailed: '推送订阅同步失败',
+          parseFailed: '推送订阅响应解析失败',
+        },
+        {
+          method: 'PUT',
+          body: payload,
+        },
+      );
+
+      return {
+        ok: json?.ok !== false,
+        ...(typeof json?.updatedAt === 'string' ? { updatedAt: json.updatedAt } : {}),
+      };
+    },
+
+    /** DELETE /api/push/subscriptions */
+    async deleteSubscription(
+      payload: { token: string; channel: 'hot_topics' },
+      options?: { timeoutMs?: number },
+    ): Promise<PushSubscriptionMutationResponse> {
+      if (!V2PAL_API_HOST) {
+        throw new V2exApiError('未配置推送服务地址', 0, 'API_ERROR');
+      }
+
+      const timeoutMs = options?.timeoutMs ?? PUSH_SUBSCRIPTION_TIMEOUT_MS;
+      const url = `${V2PAL_API_HOST}/api/push/subscriptions`;
+      const json = await fetchV2palJson<Partial<PushSubscriptionMutationResponse>>(
+        url,
+        timeoutMs,
+        {
+          requestFailed: '取消推送订阅失败',
+          parseFailed: '取消推送订阅响应解析失败',
+        },
+        {
+          method: 'DELETE',
+          body: payload,
+        },
+      );
+
+      return {
+        ok: json?.ok !== false,
+        ...(typeof json?.updatedAt === 'string' ? { updatedAt: json.updatedAt } : {}),
       };
     },
   },

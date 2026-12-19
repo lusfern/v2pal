@@ -33,6 +33,8 @@ export const STORAGE_KEYS = {
   LAST_NOTIFIED_UNREAD_COUNT: 'v2ex_last_notified_unread_count',
   HOT_TOPICS_SEEN_IDS: 'v2ex_hot_topics_seen_ids_v1',
   HOT_TOPICS_LAST_NOTIFIED_AT: 'v2ex_hot_topics_last_notified_at',
+  HOT_TOPICS_PUSH_TOKEN: 'v2ex_hot_topics_push_token_v1',
+  HOT_TOPICS_PUSH_SYNCED_HASH: 'v2ex_hot_topics_push_synced_hash_v1',
   SEARCH_HISTORY: 'v2ex_search_history',
   RECENT_PUBLISH_NODES: 'v2ex_recent_publish_nodes_v1',
   RECENT_VISITED_NODES: 'v2ex_recent_visited_nodes_v1',

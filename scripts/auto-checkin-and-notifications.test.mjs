@@ -27,6 +27,13 @@ const apiState = {
   hotTopics: [],
   hotTopicsCalls: 0,
   hotTopicsError: null,
+  v2palHasHost: false,
+  v2palDailyHotTopics: [],
+  v2palDailyHotCalls: 0,
+  v2palDailyHotError: null,
+  pushUpserts: [],
+  pushDeletes: [],
+  pushError: null,
 };
 
 const bgTaskState = {
@@ -44,6 +51,10 @@ const notifyState = {
   channels: [],
   throwOnChannel: false,
   throwOnBadge: false,
+  expoPushToken: 'ExponentPushToken[test-token]',
+  throwOnExpoPushToken: false,
+  isDevice: true,
+  projectId: 'test-eas-project-id',
 };
 
 const dailyWidgetCalls = [];
@@ -161,6 +172,29 @@ const hooks = registerHooks({
           `),
       };
     }
+    if (name === 'expo-constants') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export default {
+              get easConfig() { return { projectId: globalThis.__AN_NOTIFY__.projectId }; },
+              get expoConfig() { return { version: '1.8.1', extra: { eas: { projectId: globalThis.__AN_NOTIFY__.projectId } } }; },
+            };
+          `),
+      };
+    }
+    if (name === 'expo-device') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(`
+            export const isDevice = true;
+          `),
+      };
+    }
     if (name === 'expo-notifications') {
       return {
         shortCircuit: true,
@@ -171,11 +205,16 @@ const hooks = registerHooks({
             let _handler = null;
             export function setNotificationHandler(h) { _handler = h; globalThis.__AN_NOTIFY__.handler = h; }
             export function addNotificationResponseReceivedListener() { return { remove() {} }; }
+            export function addPushTokenListener() { return { remove() {} }; }
             export function getLastNotificationResponse() { return null; }
             export function clearLastNotificationResponse() {}
             export async function getPermissionsAsync() { return { status: globalThis.__AN_NOTIFY__.permissionStatus }; }
             export async function requestPermissionsAsync() {
               return { status: globalThis.__AN_NOTIFY__.requestPermissionStatus ?? globalThis.__AN_NOTIFY__.permissionStatus };
+            }
+            export async function getExpoPushTokenAsync() {
+              if (globalThis.__AN_NOTIFY__.throwOnExpoPushToken) throw new Error('token error');
+              return { type: 'expo', data: globalThis.__AN_NOTIFY__.expoPushToken };
             }
             export async function scheduleNotificationAsync(req) { globalThis.__AN_NOTIFY__.scheduled.push(req); }
             export async function setBadgeCountAsync(count) {
@@ -196,6 +235,7 @@ const hooks = registerHooks({
       name === '@/api/authCookie' ||
       name === '@/api/v1' ||
       name === '@/api/v2' ||
+      name === '@/api/v2pal' ||
       name === '@/api/web'
     ) {
       return {
@@ -215,6 +255,28 @@ const hooks = registerHooks({
             export function configureApiClient() {}
             export async function ensureNativeAuthCookieSynced() { return { synced: false, restored: false, backfilled: false }; }
             export function useMyBalance() { return { data: null }; }
+            export function hasV2palHost() { return Boolean(globalThis.__AN_API__.v2palHasHost); }
+            export const v2pal = {
+              hot: {
+                async daily() {
+                  globalThis.__AN_API__.v2palDailyHotCalls += 1;
+                  if (globalThis.__AN_API__.v2palDailyHotError) throw globalThis.__AN_API__.v2palDailyHotError;
+                  return globalThis.__AN_API__.v2palDailyHotTopics;
+                },
+              },
+              push: {
+                async upsertSubscription(payload) {
+                  if (globalThis.__AN_API__.pushError) throw globalThis.__AN_API__.pushError;
+                  globalThis.__AN_API__.pushUpserts.push(payload);
+                  return { ok: true };
+                },
+                async deleteSubscription(payload) {
+                  if (globalThis.__AN_API__.pushError) throw globalThis.__AN_API__.pushError;
+                  globalThis.__AN_API__.pushDeletes.push(payload);
+                  return { ok: true };
+                },
+              },
+            };
             export const members = {
               async checkin() {
                 globalThis.__AN_API__.checkinCalls += 1;
@@ -475,6 +537,13 @@ beforeEach(async (t) => {
   apiState.hotTopics = [];
   apiState.hotTopicsCalls = 0;
   apiState.hotTopicsError = null;
+  apiState.v2palHasHost = false;
+  apiState.v2palDailyHotTopics = [];
+  apiState.v2palDailyHotCalls = 0;
+  apiState.v2palDailyHotError = null;
+  apiState.pushUpserts.length = 0;
+  apiState.pushDeletes.length = 0;
+  apiState.pushError = null;
   bgTaskState.registeredTasks.clear();
   bgTaskState.available = true;
   bgTaskState.getStatusError = null;
@@ -485,6 +554,10 @@ beforeEach(async (t) => {
   notifyState.channels.length = 0;
   notifyState.throwOnChannel = false;
   notifyState.throwOnBadge = false;
+  notifyState.expoPushToken = 'ExponentPushToken[test-token]';
+  notifyState.throwOnExpoPushToken = false;
+  notifyState.isDevice = true;
+  notifyState.projectId = 'test-eas-project-id';
   dailyWidgetCalls.length = 0;
   hotWidgetBgCalls.length = 0;
   prefBatchCalls.count = 0;
@@ -1124,4 +1197,57 @@ test('getNotificationPreferences deduplicates concurrent in-flight reads and res
   const afterWrite = await getNotificationPreferences();
   assert.equal(prefBatchCalls.count, 2);
   assert.deepEqual(afterWrite, { checkin: true, reply: true, collect: false, hotTopics: true });
+});
+
+test('remote hot-topic push skips redundant local background polling and silences foreground hot_topic banners', async () => {
+  await disableBackgroundNotifications();
+  apiState.v2palHasHost = true;
+
+  // Enable only hotTopics -> subscribes to remote push and does NOT register local background task
+  const enabledRes = await setNotificationPreference('hotTopics', true);
+  assert.equal(enabledRes.granted, true);
+  assert.equal(enabledRes.backgroundAvailable, true);
+  assert.equal(apiState.pushUpserts.length, 1);
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), false);
+
+  // Local hot-topic check is skipped while remote push is active
+  apiState.v2palDailyHotCalls = 0;
+  apiState.hotTopicsCalls = 0;
+  apiState.v2palDailyHotTopics = [
+    { id: 9001, title: '热帖标题', replies: 88, node: { name: 'v2ex', title: 'V2EX' } },
+  ];
+  prefStore.set('v2ex_hot_topics_seen_ids_v1', JSON.stringify([8000]));
+  const skipped = await checkAndNotifyNewHotTopics();
+  assert.deepEqual(skipped, { hasNewItems: false, notified: false });
+  assert.equal(apiState.v2palDailyHotCalls, 0);
+  assert.equal(apiState.hotTopicsCalls, 0);
+
+  // Foreground handler suppresses remote hot_topic banner, but shows test hot_topic and regular notifications
+  const remoteBehavior = await notifyState.handler.handleNotification({
+    request: { content: { data: { type: 'hot_topic', topicId: 9001, route: '/topic/9001' } } },
+  });
+  assert.equal(remoteBehavior.shouldShowBanner, false);
+  assert.equal(remoteBehavior.shouldPlaySound, false);
+
+  const testBehavior = await notifyState.handler.handleNotification({
+    request: { content: { data: { type: 'hot_topic', topicId: 9001, route: '/topic/9001', isTest: true } } },
+  });
+  assert.equal(testBehavior.shouldShowBanner, true);
+
+  // Disabling hotTopics unsubscribes remote push
+  await setNotificationPreference('hotTopics', false);
+  assert.equal(apiState.pushDeletes.length, 1);
+
+  // When remote push endpoint fails, local polling registers as fallback and prefers v2pal.hot.daily()
+  apiState.pushError = new Error('503');
+  const fallbackRes = await setNotificationPreference('hotTopics', true);
+  assert.equal(fallbackRes.granted, true);
+  assert.equal(bgTaskState.registeredTasks.has(V2EX_NOTIFICATION_TASK), true);
+
+  apiState.v2palDailyHotCalls = 0;
+  apiState.hotTopicsCalls = 0;
+  const fallbackNotified = await checkAndNotifyNewHotTopics();
+  assert.deepEqual(fallbackNotified, { hasNewItems: true, notified: true });
+  assert.equal(apiState.v2palDailyHotCalls, 1);
+  assert.equal(apiState.hotTopicsCalls, 0);
 });

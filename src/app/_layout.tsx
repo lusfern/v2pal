@@ -34,6 +34,7 @@ import { useSilentOtaUpdates } from '@/hooks/useSilentOtaUpdates';
 import { useAutoCheckin } from '@/services/autoCheckin';
 import {
   syncBackgroundNotificationTasks,
+  useHotTopicPushSync,
   useNotificationResponseHandler,
 } from '@/services/backgroundNotifications';
 import {
@@ -76,6 +77,7 @@ function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
   useHotTopicsWidgetSync();
   useNodeTopicsWidgetSync();
   useForegroundNotificationSync();
+  useHotTopicPushSync();
   useNotificationResponseHandler(rootReady);
   useSilentOtaUpdates();
   return null;

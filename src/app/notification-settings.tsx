@@ -25,6 +25,7 @@ import {
   setAllNotificationPreferences,
   setNotificationPreference,
   setQuietHoursSettings,
+  syncHotTopicPushSubscription,
   useNotificationPreferences,
   useQuietHoursSettings,
   type NotificationPreferenceKey,
@@ -97,9 +98,15 @@ export default function NotificationSettingsScreen() {
     }
   };
 
+  const handleUpdateQuietHours = (partial: Parameters<typeof setQuietHoursSettings>[0]) => {
+    void setQuietHoursSettings(partial).then((next) =>
+      syncHotTopicPushSubscription({ quietHoursOverride: next }),
+    );
+  };
+
   const handleToggleQuietHours = (enabled: boolean) => {
     void Haptics.selectionAsync();
-    void setQuietHoursSettings({ enabled });
+    handleUpdateQuietHours({ enabled });
   };
 
   return (
@@ -239,7 +246,7 @@ export default function NotificationSettingsScreen() {
                     新热帖通知
                   </Text>
                   <Text style={[typography.metadata, { color: colors.textTertiary }]}>
-                    有新主题登上今日热议榜时在后台提醒，免登录可用
+                    有新主题登上今日热议榜时通过服务端推送提醒，免登录可用
                   </Text>
                 </View>
                 <Switch
@@ -289,8 +296,8 @@ export default function NotificationSettingsScreen() {
                 <QuietHoursTimePicker
                   startMinutes={quietHours.startMinutes}
                   endMinutes={quietHours.endMinutes}
-                  onChangeStart={(startMinutes) => void setQuietHoursSettings({ startMinutes })}
-                  onChangeEnd={(endMinutes) => void setQuietHoursSettings({ endMinutes })}
+                  onChangeStart={(startMinutes) => handleUpdateQuietHours({ startMinutes })}
+                  onChangeEnd={(endMinutes) => handleUpdateQuietHours({ endMinutes })}
                 />
               ) : null}
             </View>
@@ -299,8 +306,7 @@ export default function NotificationSettingsScreen() {
 
         <Text style={[typography.metadata, styles.hintText, { color: colors.textTertiary }]}>
           账号消息在前台每 2 分钟及切回应用时检查，后台由系统定时检查（最短约 15
-          分钟，实际频率由系统调度）；新热帖仅在后台检查推送（每 2 小时最多提醒 1
-          条最热新帖，点击直达帖子详情）、免登录可用且不计入桌面未读角标，账号凭证仅保存在本机。
+          分钟，实际频率由系统调度）；新热帖优先由服务端推送（点击直达帖子详情，不计入桌面未读角标，前台浏览时自动静默），服务端暂不可用时自动回退本地后台检查，账号凭证仅保存在本机。
         </Text>
 
         {hasWebSession && !hasToken ? (

@@ -10,6 +10,7 @@ import { AppState, Platform } from 'react-native';
 import type { NotificationItem, NotificationKind, TopicSummary } from '@/api/types';
 import { v1 } from '@/api/v1';
 import { v2 } from '@/api/v2';
+import { hasV2palHost, v2pal } from '@/api/v2pal';
 import { web } from '@/api/web';
 import { hydrateBackgroundCredentials } from '@/services/backgroundSession';
 import {
@@ -21,6 +22,10 @@ import {
   parseSeenHotTopicIds,
 } from '@/services/hotTopicNotifications';
 import {
+  isHotTopicRemotePushActive,
+  syncHotTopicPushSubscription,
+} from '@/services/notifications/hotTopicPush';
+import {
   ANDROID_CHANNELS,
   clearTokenUnreadCount,
   DEFAULT_PREFERENCES,
@@ -29,7 +34,6 @@ import {
   getCachedNotificationPreferences,
   getNotificationPreferences,
   getQuietHoursSettings,
-  hasBackgroundPollingEnabled,
   hasMessageNotificationsEnabled,
   isCurrentlyInQuietHours,
   notifyPreferenceListeners,
@@ -399,8 +403,22 @@ export async function recordSeenHotTopics(items: TopicSummary[]): Promise<void> 
   await setPrefItem(STORAGE_KEYS.HOT_TOPICS_SEEN_IDS, JSON.stringify(merged));
 }
 
+async function fetchHotTopicsForNotification(force: boolean): Promise<TopicSummary[]> {
+  if (hasV2palHost()) {
+    try {
+      const dailyItems = await v2pal.hot.daily();
+      if (dailyItems.length > 0) {
+        return dailyItems;
+      }
+    } catch {
+      // 请求失败或超时自动回退官方 API v1
+    }
+  }
+  return v1.topics.hot({ force });
+}
+
 /**
- * 检查今日新热帖并在后台发送本地通知（免登录可用，内置冷却期、夜间免打扰与小组件同步，仅推送最热单条并直达帖子详情）
+ * 检查今日新热帖并在后台发送本地通知（仅在未启用服务端 Push 时作为本地兜底；内置冷却期、夜间免打扰与小组件同步，仅推送最热单条并直达帖子详情）
  */
 export async function checkAndNotifyNewHotTopics(options?: {
   force?: boolean;
@@ -418,6 +436,10 @@ export async function checkAndNotifyNewHotTopics(options?: {
   const task = (async (): Promise<CheckV2NotificationsResult> => {
     const prefs = await getNotificationPreferences();
     if (!prefs.hotTopics) {
+      return { hasNewItems: false, notified: false };
+    }
+
+    if (!options?.force && (await isHotTopicRemotePushActive())) {
       return { hasNewItems: false, notified: false };
     }
 
@@ -451,7 +473,7 @@ export async function checkAndNotifyNewHotTopics(options?: {
     }
 
     const [items, moderation] = await Promise.all([
-      v1.topics.hot({ force: Boolean(options?.force) }),
+      fetchHotTopicsForNotification(Boolean(options?.force)),
       loadModerationSnapshot(),
     ]);
 
@@ -587,7 +609,9 @@ export async function syncBackgroundNotificationTasks(
 
   try {
     const prefs = prefsOverride ?? (await getNotificationPreferences());
-    const shouldPoll = hasBackgroundPollingEnabled(prefs);
+    const pushSync = await syncHotTopicPushSubscription({ prefsOverride: prefs });
+    const needsLocalHotTopicPolling = prefs.hotTopics && !pushSync.remoteActive;
+    const shouldPoll = hasMessageNotificationsEnabled(prefs) || needsLocalHotTopicPolling;
     const isRegistered = await TaskManager.isTaskRegisteredAsync(V2EX_NOTIFICATION_TASK);
 
     if (!hasMessageNotificationsEnabled(prefs)) {
@@ -598,7 +622,7 @@ export async function syncBackgroundNotificationTasks(
       if (isRegistered) {
         await BackgroundTask.unregisterTaskAsync(V2EX_NOTIFICATION_TASK);
       }
-      return false;
+      return pushSync.remoteActive;
     }
 
     const bgStatus = await BackgroundTask.getStatusAsync();
@@ -608,7 +632,7 @@ export async function syncBackgroundNotificationTasks(
         minimumInterval: 15,
       });
     }
-    return backgroundAvailable;
+    return backgroundAvailable || pushSync.remoteActive;
   } catch (err) {
     if (__DEV__) {
       console.warn('[BackgroundNotifications] sync task failed:', err);
@@ -830,7 +854,7 @@ export async function sendTestHotTopicNotification(): Promise<void> {
   };
 
   try {
-    const items = await v1.topics.hot();
+    const items = await fetchHotTopicsForNotification(false);
     if (items[0]) {
       previewTopic = items[0];
     }
@@ -844,7 +868,7 @@ export async function sendTestHotTopicNotification(): Promise<void> {
       title,
       body,
       sound: true,
-      data: { route },
+      data: { route, type: 'hot_topic', topicId: previewTopic.id, isTest: true },
     },
     trigger: { channelId: ANDROID_CHANNELS.hotTopics.id },
   });

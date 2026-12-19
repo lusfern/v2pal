@@ -143,12 +143,25 @@ export function hasBackgroundPollingEnabled(prefs: NotificationPreferences): boo
 
 if (Platform.OS !== 'web') {
   setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-    }),
+    handleNotification: async (notification) => {
+      const data = notification?.request?.content?.data as
+        | { type?: unknown; isTest?: unknown }
+        | undefined;
+      if (data?.type === 'hot_topic' && data?.isTest !== true) {
+        return {
+          shouldShowBanner: false,
+          shouldShowList: false,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        };
+      }
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      };
+    },
   });
 }
 

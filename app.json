@@ -65,7 +65,8 @@
         "foregroundImage": "./assets/app-icons/android/dark-1-foreground.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.lusitong.v2pal"
+      "package": "com.lusitong.v2pal",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "single",
