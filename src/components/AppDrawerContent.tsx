@@ -272,7 +272,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                   >
                     {displayUsername ?? '已登录'}
                   </Text>
-                  {member?.isPro ? <ProBadge /> : null}
+                  {member?.isPro ? <ProBadge tier={member.proTier} /> : null}
                   <View
                     style={[
                       styles.modeBadge,
@@ -530,6 +530,13 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               icon="images-outline"
               label="已上传图库"
               onPress={() => closeAndRun(() => router.push('/uploaded-images'))}
+            />
+          ) : null}
+          {__DEV__ ? (
+            <DrawerMenuRow
+              icon="code-slash-outline"
+              label="开发者选项"
+              onPress={() => closeAndRun(() => router.push('/developer'))}
             />
           ) : null}
         </View>

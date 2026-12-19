@@ -31,18 +31,23 @@ export interface TokenInfo {
   created: number;
 }
 
-export interface Member {
-  id: number;
+export interface MemberSummary {
+  id?: number;
   username: string;
+  avatar?: string;
+  isPro?: boolean;
+  proTier?: number;
+}
+
+export interface Member extends MemberSummary {
+  id: number;
   url?: string;
   website?: string;
   twitter?: string;
   github?: string;
   bio?: string;
   tagline?: string;
-  avatar?: string;
   created?: number;
-  isPro?: boolean;
 }
 
 export interface NodeSummary {
@@ -77,12 +82,7 @@ export interface TopicSummary {
   lastModified?: number;
   lastTouched?: number;
   lastReplyBy?: string;
-  member?: {
-    id?: number;
-    username: string;
-    avatar?: string;
-    isPro?: boolean;
-  };
+  member?: MemberSummary;
   node?: {
     name: string;
     title: string;
@@ -177,12 +177,7 @@ export interface Reply {
   floor?: number;
   thanks?: number;
   thanked?: boolean;
-  member: {
-    id?: number;
-    username: string;
-    avatar?: string;
-    isPro?: boolean;
-  };
+  member: MemberSummary;
   parentId?: number;
   threadDepth?: number;
   threadGroupRootId?: number;

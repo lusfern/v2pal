@@ -17,6 +17,7 @@ export interface RawMember {
   avatar_mini?: string;
   created?: number;
   pro?: number | boolean;
+  pro_tier?: number;
 }
 
 export interface RawNode {
@@ -69,9 +70,13 @@ function pickAvatar(m?: RawMember | RawNode): string | undefined {
   return normalizeAvatarUrl(m.avatar_large || m.avatar || m.avatar_normal);
 }
 
-function resolveIsPro(pro?: number | boolean): boolean {
-  if (typeof pro === 'boolean') return pro;
-  return typeof pro === 'number' && pro > 0;
+function resolvePro(member?: RawMember) {
+  const tier = member?.pro_tier;
+  if (typeof tier === 'number' && Number.isSafeInteger(tier) && tier > 0) {
+    return { isPro: true, proTier: tier };
+  }
+  const pro = member?.pro;
+  return { isPro: pro === true || (typeof pro === 'number' && pro > 0) };
 }
 
 export function normalizeMember(raw: RawMember): Member {
@@ -86,7 +91,7 @@ export function normalizeMember(raw: RawMember): Member {
     tagline: raw.tagline,
     avatar: pickAvatar(raw),
     created: raw.created,
-    isPro: resolveIsPro(raw.pro),
+    ...resolvePro(raw),
   };
 }
 
@@ -122,7 +127,7 @@ export function normalizeTopic(raw: RawTopic): TopicSummary {
           id: raw.member.id,
           username: raw.member.username,
           avatar: pickAvatar(raw.member),
-          isPro: resolveIsPro(raw.member.pro),
+          ...resolvePro(raw.member),
         }
       : undefined,
     node: raw.node
@@ -153,7 +158,7 @@ export function normalizeReply(raw: RawReply): Reply {
       id: raw.member?.id,
       username: raw.member?.username ?? '未知用户',
       avatar: pickAvatar(raw.member),
-      isPro: resolveIsPro(raw.member?.pro),
+      ...resolvePro(raw.member),
     },
   };
 }

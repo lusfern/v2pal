@@ -190,6 +190,7 @@ export function useCreateReply(topicId: number) {
           username: resolvedUsername,
           avatar: rawReply.member.avatar ?? webSession?.avatar ?? cachedMe?.avatar,
           isPro: rawReply.member.isPro ?? cachedMe?.isPro,
+          proTier: rawReply.member.proTier ?? cachedMe?.proTier,
         },
       };
 

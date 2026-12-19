@@ -240,7 +240,7 @@ export function ReplyItem({
           >
             {reply.member.username}
           </Text>
-          {reply.member.isPro ? <ProBadge /> : null}
+          {reply.member.isPro ? <ProBadge tier={reply.member.proTier} /> : null}
         </Pressable>
 
         {isOp ? (

@@ -148,7 +148,7 @@ export function ReplyPreviewModal({
               </View>
             ) : null}
 
-            {reply?.member.isPro ? <ProBadge /> : null}
+            {reply?.member.isPro ? <ProBadge tier={reply.member.proTier} /> : null}
 
             {timeText ? (
               <Text

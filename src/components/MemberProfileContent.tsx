@@ -1039,7 +1039,7 @@ export function MemberProfileContent({
               >
                 {member?.username ?? username ?? (isLoadingMember ? '加载中...' : 'V2EX 用户')}
               </Text>
-              {member?.isPro ? <ProBadge /> : null}
+              {member?.isPro ? <ProBadge tier={member.proTier} /> : null}
             </View>
 
             {!isOwnProfile && targetUsername ? (

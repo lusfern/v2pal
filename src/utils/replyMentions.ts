@@ -1,14 +1,11 @@
-import type { Reply } from '@/api';
+import type { MemberSummary, Reply } from '@/api/types';
 
 export interface MentionReplySnippet {
   floor?: number;
   text: string;
 }
 
-export interface MentionCandidate {
-  username: string;
-  avatar?: string;
-  isPro?: boolean;
+export interface MentionCandidate extends Omit<MemberSummary, 'id'> {
   isOp: boolean;
   floors: number[];
   replyCount: number;
@@ -97,6 +94,7 @@ export function collectReplyMentionCandidates(
     }
     if (reply.member.isPro) {
       entry.candidate.isPro = true;
+      if (reply.member.proTier !== undefined) entry.candidate.proTier = reply.member.proTier;
     }
     if (floor !== null && !entry.floorSet.has(floor)) {
       entry.floorSet.add(floor);

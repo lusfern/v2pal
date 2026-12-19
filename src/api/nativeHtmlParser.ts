@@ -105,6 +105,33 @@ function parseTopicPageJs(html: string, topicId: number, page: number): ParsedTo
   };
 }
 
+type ItemWithAuthor = Pick<TopicSummary, 'id' | 'member'>;
+
+/** 旧安装包的原生解析器只返回 isPro。仅在整页没有等级且网页带等级时补齐。 */
+function restoreLegacyProTiers(
+  html: string,
+  items: ItemWithAuthor[],
+  parseItems: () => ItemWithAuthor[],
+): void {
+  if (
+    !items.some((item) => item.member?.isPro) ||
+    items.some((item) => item.member?.proTier !== undefined) ||
+    !/\bpro-t\d+/i.test(html)
+  ) {
+    return;
+  }
+
+  // 原生和 JS 的过滤及排序可能不同，按主题或回复 ID 匹配，只补等级。
+  const tiers = new Map<number, number>();
+  for (const { id, member } of parseItems()) {
+    if (member?.proTier) tiers.set(id, member.proTier);
+  }
+  for (const { id, member } of items) {
+    const tier = tiers.get(id);
+    if (tier && member?.isPro) member.proTier = tier;
+  }
+}
+
 function scheduleShadowVerifyTopicPage(
   html: string,
   topicId: number,
@@ -156,6 +183,14 @@ export async function parseTopicPageAsync(
   const task = (async (): Promise<ParsedTopicPageBundle> => {
     const nativeResult = await parseTopicPageNative(html, topicId, page);
     if (nativeResult) {
+      if (!nativeResult.detail?.member?.proTier) {
+        const { replies } = nativeResult;
+        restoreLegacyProTiers(
+          html,
+          replies.items,
+          () => parseTopicRepliesHtml(html, replies.page).items,
+        );
+      }
       scheduleShadowVerifyTopicPage(html, topicId, page, nativeResult);
       return nativeResult;
     }
@@ -185,6 +220,11 @@ export async function parseWebTopicsAsync(
 ): Promise<PaginatedResult<TopicSummary>> {
   const nativeResult = await parseWebTopicsNative(html, page, defaultNode);
   if (nativeResult) {
+    restoreLegacyProTiers(
+      html,
+      nativeResult.items,
+      () => parseWebTopicsHtml(html, page, defaultNode).items,
+    );
     return nativeResult;
   }
   return parseWebTopicsHtml(html, page, defaultNode);

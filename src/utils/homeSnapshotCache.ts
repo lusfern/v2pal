@@ -140,6 +140,9 @@ export function trimTopicForSnapshot(topic: unknown): TopicSummary | null {
         ...(memberId !== undefined ? { id: memberId } : {}),
         ...(avatar ? { avatar } : {}),
         ...(candidate.member.isPro === true ? { isPro: true } : {}),
+        ...(candidate.member.isPro === true && Number.isSafeInteger(candidate.member.proTier)
+          ? { proTier: candidate.member.proTier }
+          : {}),
       };
     }
   }

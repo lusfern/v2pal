@@ -300,6 +300,7 @@ export function mergeHotTopics(apiItems: TopicSummary[], webItems: TopicSummary[
             id: apiItem.member.id ?? webItem.member?.id,
             avatar: apiItem.member.avatar ?? webItem.member?.avatar,
             isPro: Boolean(apiItem.member.isPro || webItem.member?.isPro) || undefined,
+            proTier: apiItem.member.proTier ?? webItem.member?.proTier,
           }
         : webItem.member,
     });

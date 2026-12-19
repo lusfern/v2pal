@@ -491,29 +491,20 @@ enum V2exHtmlUtils {
     return num
   }
 
-  static func isProBadgePresent(in scope: xmlNodePtr) -> Bool {
-    if HtmlDom.findFirst(scope, where: { node in
-      let cls = HtmlDom.attr(node, "class")
-      if let cls {
-        let tokens = cls.split(whereSeparator: { $0.isWhitespace }).map { $0.lowercased() }
-        if tokens.contains("badge-pro")
-            || tokens.contains("badge_pro")
-            || tokens.contains("badgepro")
-            || (tokens.contains("badge") && tokens.contains("pro")) {
-          return true
-        }
-      }
-      if HtmlDom.hasTag(node, "span") {
-        let text = HtmlDom.plainText(node)
-        if text.caseInsensitiveCompare("PRO") == .orderedSame {
-          return true
-        }
-      }
-      return false
-    }) != nil {
-      return true
+  static func isProBadge(_ node: xmlNodePtr, allowPlainSpan: Bool = true) -> Bool {
+    let tokens = HtmlDom.classTokens(node).map { $0.lowercased() }
+    return tokens.contains("badge-pro") || tokens.contains("badge_pro") || tokens.contains("badgepro")
+      || (tokens.contains("badge") && tokens.contains("pro"))
+      || (allowPlainSpan && HtmlDom.hasTag(node, "span")
+          && HtmlDom.plainText(node).caseInsensitiveCompare("PRO") == .orderedSame)
+  }
+
+  static func proTier(_ badge: xmlNodePtr?) -> Int? {
+    guard let badge else { return nil }
+    for token in HtmlDom.classTokens(badge) where token.lowercased().hasPrefix("pro-t") {
+      if let tier = Int(token.dropFirst(5)), tier > 0 { return tier }
     }
-    return false
+    return nil
   }
 
   static func stripHtmlString(_ html: String) -> String {

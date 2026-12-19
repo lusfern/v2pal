@@ -35,6 +35,20 @@ export function stripHtml(html?: string | null): string {
     .trim();
 }
 
+/** Match whole class tokens on the PRO badge, ignoring its decorative pro-tN-cap sibling. */
+export function parseProBadge(html: string, allowPlainSpan = true) {
+  for (const match of html.matchAll(/\sclass\s*=\s*["']([^"']*badge[^"']*)["']/gi)) {
+    const classes = match[1].toLowerCase().split(/\s+/);
+    const isPro =
+      (classes.includes('badge') && classes.includes('pro')) ||
+      classes.some((name) => /^badge[-_]?pro$/.test(name));
+    if (!isPro) continue;
+    const tier = Number(classes.find((name) => /^pro-t[1-9]\d*$/.test(name))?.slice(5));
+    return Number.isSafeInteger(tier) ? { isPro: true, proTier: tier } : { isPro: true };
+  }
+  return allowPlainSpan && /<span\b[^>]*>\s*PRO\s*<\/span>/i.test(html) ? { isPro: true } : {};
+}
+
 export function parseV2exTimestamp(titleText?: string): number {
   if (!titleText) return 0;
   const normalized = titleText.trim().replace(' ', 'T').replace(' +', '+').replace(' -', '-');

@@ -83,6 +83,7 @@ function toHistoryItem(topic: TopicSummary, viewedAt: number): BrowsingHistoryIt
           username: topic.member.username,
           avatar: topic.member.avatar,
           isPro: topic.member.isPro,
+          proTier: topic.member.proTier,
         }
       : undefined,
     node: topic.node
@@ -126,6 +127,9 @@ function sanitizeHistory(raw: unknown): BrowsingHistoryItem[] {
             avatar:
               typeof candidate.member.avatar === 'string' ? candidate.member.avatar : undefined,
             isPro: typeof candidate.member.isPro === 'boolean' ? candidate.member.isPro : undefined,
+            proTier: Number.isSafeInteger(candidate.member.proTier)
+              ? candidate.member.proTier
+              : undefined,
           }
         : undefined;
 

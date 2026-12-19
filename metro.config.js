@@ -2,6 +2,14 @@ const path = require('path');
 const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
+// Expo Router 会收集 src/app 下所有页面。非开发构建从 Metro 文件列表中移除调试路由和组件。
+if (process.env.NODE_ENV !== 'development' || process.env.EXPO_PRODUCTION_BUILD === '1') {
+  config.resolver.blockList = [
+    ...config.resolver.blockList,
+    /(?:^|[\\/])src[\\/](?:app[\\/]developer|dev)(?:[\\/]|$)/,
+  ];
+}
+
 const expoVectorIconsShim = path.resolve(__dirname, 'src/shims/expo-vector-icons.tsx');
 const originalResolveRequest = config.resolver.resolveRequest;
 const originalGetTransformOptions = config.transformer?.getTransformOptions;

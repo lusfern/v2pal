@@ -116,10 +116,13 @@ export function TopicDetailHeader({
 
             <View style={styles.authorMeta}>
               <View style={styles.authorNameRow}>
-                <Text style={[typography.username, { color: colors.textPrimary }]}>
+                <Text
+                  numberOfLines={1}
+                  style={[typography.username, { color: colors.textPrimary, flexShrink: 1 }]}
+                >
                   {topic.member?.username ?? '匿名'}
                 </Text>
-                {topic.member?.isPro ? <ProBadge /> : null}
+                {topic.member?.isPro ? <ProBadge tier={topic.member.proTier} /> : null}
               </View>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
                 {topic.created ? `${formatRelativeTime(topic.created)} • ` : ''}

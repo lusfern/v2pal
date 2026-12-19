@@ -1,6 +1,7 @@
 import {
   parseMessageFromHtml,
   parseOnceFromHtml,
+  parseProBadge,
   parseProblemFromHtml,
   parseV2exTimestamp,
   parseWebBlacklistFromHtml,
@@ -170,7 +171,6 @@ export function parseWebTopicsHtml(
       chunk.match(/<strong>\s*<a[^>]+href="\/member\/([^"#?]+)"/i) ||
       chunk.match(/href="\/member\/([^"#?]+)"/i);
     const username = memberMatch?.[1];
-    const isPro = /\bclass=["'][^"']*\bbadge\b[^"']*\bpro\b[^"']*["']/i.test(chunk);
 
     const nodeMatch = chunk.match(
       /<a[^>]+class="node"[^>]+href="\/go\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i,
@@ -206,7 +206,9 @@ export function parseWebTopicsHtml(
       created,
       lastTouched: created || undefined,
       lastReplyBy,
-      member: username ? { id: memberId, username, avatar, isPro: isPro || undefined } : undefined,
+      member: username
+        ? { id: memberId, username, avatar, ...parseProBadge(chunk, false) }
+        : undefined,
       node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     });
   }
@@ -504,10 +506,6 @@ export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail
   const avatarSrcMatch = avatarTagMatch?.[0].match(/\b(?:data-src|src)=["']([^"']+)["']/i);
   const avatar = normalizeAvatarUrl(avatarSrcMatch?.[1]);
 
-  const isPro =
-    /class=["'][^"']*(?:\bbadge[-_]?pro\b|\bbadge\b[^"']*\bpro\b)[^"']*["']/i.test(headerHtml) ||
-    />PRO<\/span>/i.test(headerHtml);
-
   const timeTitleMatch = headerHtml.match(
     /<span[^>]+title=["'](\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\s*(?:[+-]\d{2}:?\d{2}|Z)?)["']/i,
   );
@@ -566,7 +564,7 @@ export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail
     url: `https://www.v2ex.com/t/${topicId}`,
     replies,
     created,
-    member: username ? { username, avatar, isPro: isPro || undefined } : undefined,
+    member: username ? { username, avatar, ...parseProBadge(headerHtml) } : undefined,
     node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     supplements: supplements.length > 0 ? supplements : undefined,
   };

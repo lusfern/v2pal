@@ -19,6 +19,7 @@ struct TopicMemberDTO: Encodable {
   let username: String
   let avatar: String?
   let isPro: Bool?
+  let proTier: Int?
 }
 
 struct TopicNodeDTO: Encodable {

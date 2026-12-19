@@ -25,7 +25,8 @@ const stubs = {
     'export const syncHotTopicsToWidget = () => {}, syncLatestTopicsToWidget = () => {};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget = () => {};',
   '../../modules/v2pal-html-parser':
-    'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
+    `export const nativeStub = { result: null };
+     export const parseTopicPageNative = () => nativeStub.result, parseWebTopicsNative = () => null;`,
   '../../modules/v2pal-cookie-store':
     'export const isCookieStoreNativeAvailable = () => false, getV2exAuthCookieSnapshotNative = async () => null, setV2exAuthCookieNative = async () => false;',
 };
@@ -47,6 +48,8 @@ const hooks = registerHooks({
 
 const { parseTopicRepliesHtml, parseReplyThreadSettingsHtml } =
   await import('../src/api/parsers.ts');
+const { nativeStub } = await import('../../modules/v2pal-html-parser');
+const { parseTopicPageAsync } = await import('../src/api/nativeHtmlParser.ts');
 const { configureApiClient } = await import('../src/api/client.ts');
 const { topics, settings } = await import('../src/api/api.ts');
 const { invalidateTopicPageCache } = await import('../src/api/web.ts');
@@ -132,6 +135,50 @@ function makeCellHtml({
     </div>
   `;
 }
+
+test('legacy native reply pages recover tiers by reply ID without losing thread data', async (t) => {
+  t.after(() => {
+    nativeStub.result = null;
+  });
+  const badge = (tier) =>
+    `<div class="badge pro pro-t${tier}">PRO</div><div class="badge pro-cap pro-t${tier}-cap"></div>`;
+  const cell = (id, badges, body = 'hello') =>
+    makeCellHtml({ id, username: 'user' + id, floor: id, contentHtml: body }).replace(
+      '</strong>',
+      `</strong><div class="badges">${badges}</div>`,
+    );
+  const html = wrapRepliesBox(
+    'reply-threads-f',
+    cell(11, '<div class="badge op">OP</div>' + badge(5)) +
+      cell(12, '<div class="badge pro">PRO</div>', badge(6)) +
+      cell(13, '<div class="badge mod">MOD</div>' + badge(2)) +
+      cell(14, '') +
+      cell(15, badge(6)),
+  );
+  const items = [15, 14, 13, 12, 11].map((id) => ({
+    id,
+    parentId: 9,
+    content: 'native',
+    created: 123,
+    member: { username: 'user' + id, isPro: id === 14 ? undefined : true },
+  }));
+  nativeStub.result = {
+    detail: null,
+    replies: { items, page: 2, source: 'web', replyThreadStyle: 'lines' },
+    actionState: { thankedReplyIds: [], replyThanksMap: {}, supplements: [] },
+    blacklist: { blockedMemberIds: [], ignoredTopicIds: [] },
+  };
+  const { replies } = await parseTopicPageAsync(html, 12345, 2);
+  assert.deepEqual(
+    replies.items.map((r) => r.member.proTier),
+    [6, undefined, 2, undefined, 5],
+  );
+  assert.equal(replies.items[1].member.isPro, undefined);
+  assert.equal(replies.items[3].member.isPro, true);
+  assert.ok(replies.items.every((r) => r.parentId === 9 && r.content === 'native'));
+  assert.equal(replies.replyThreadStyle, 'lines');
+  assert.equal((await parseTopicPageAsync(html, 12345, 2)).replies.items[0].member.proTier, 6);
+});
 
 test('parseTopicRepliesHtml detects off and strip (style a) modes accurately', () => {
   const offHtml = wrapRepliesBox(

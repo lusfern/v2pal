@@ -162,6 +162,7 @@ export function useCreateTopic() {
             username: cachedMe?.username || webSession?.username || '我',
             avatar: webSession?.avatar ?? cachedMe?.avatar,
             isPro: cachedMe?.isPro,
+            proTier: cachedMe?.proTier,
           },
           node: parsed?.node ?? {
             name: variables.nodeName,

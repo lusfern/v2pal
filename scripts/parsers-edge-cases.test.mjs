@@ -1,5 +1,6 @@
 // Run with node --test scripts/parsers-edge-cases.test.mjs (Node 24).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
@@ -35,12 +36,77 @@ const hooks = registerHooks({
   },
 });
 
-const { parseTopicRepliesHtml, parseReplyThreadSettingsHtml, parseAppendTopicFormHtml } =
-  await import('../src/api/parsers.ts');
+const {
+  parseTopicRepliesHtml,
+  parseReplyThreadSettingsHtml,
+  parseAppendTopicFormHtml,
+  parseTopicDetailHtml,
+  parseWebTopicsHtml,
+} = await import('../src/api/parsers.ts');
 const { isImageUrl, prepareMarkdownSource, extractMarkdownImageUris } =
   await import('../src/components/rich-content/parser.ts');
 const { parseV2exInternalLink } = await import('../src/components/rich-content/v2exLink.ts');
+const { normalizeMember, normalizeTopic, normalizeReply } = await import('../src/api/normalizers.ts');
 hooks.deregister();
+
+test('API member, topic and reply share tier detection without interpreting pro as a tier', () => {
+  for (const [fields, isPro, proTier] of [
+    [{}, false],
+    [{ pro: false }, false],
+    [{ pro: 0, pro_tier: 0 }, false],
+    [{ pro: true }, true],
+    [{ pro: 5 }, true],
+    [{ pro_tier: 2 }, true, 2],
+    [{ pro: 1, pro_tier: 5 }, true, 5],
+    [{ pro: true, pro_tier: 6 }, true, 6],
+    [{ pro_tier: -1 }, false],
+    [{ pro_tier: 2.5 }, false],
+    [{ pro_tier: '5' }, false],
+  ]) {
+    const member = { username: 'alice', ...fields };
+    for (const result of [
+      normalizeMember(member),
+      normalizeTopic({ member }).member,
+      normalizeReply({ member }).member,
+    ]) {
+      assert.equal(result.isPro, isPro);
+      assert.equal(result.proTier, proTier);
+    }
+  }
+});
+
+test('tiered badges stay scoped to the feed author, topic author and individual reply headers', () => {
+  const fixture = (name) =>
+    readFileSync(new URL('./html-parser-fixtures/' + name, import.meta.url), 'utf8');
+  const feed = parseWebTopicsHtml(fixture('feed-tab-all.html'), 1);
+  assert.equal(feed.items[0].member.proTier, 2);
+  assert.equal(feed.items[1].member.isPro, undefined);
+  const html = fixture('topic-thread-badge.html');
+  assert.equal(parseTopicDetailHtml(html, 200002).member.proTier, 5);
+  const replies = parseTopicRepliesHtml(html, 1).items;
+  assert.equal(replies[0].member.isPro, true);
+  assert.equal(replies[0].member.proTier, 6);
+  assert.equal(replies[1].member.isPro, undefined);
+});
+
+test('legacy PRO stays plain and decorative caps or reply content cannot confer membership', () => {
+  const parse = (badge) =>
+    parseTopicRepliesHtml(
+      `<div id="r_12" class="cell"><strong><a href="/member/alice">alice</a></strong>${badge}
+      <div class="reply_content"><div class="badge pro pro-t6">PRO</div></div></div>`,
+      1,
+    ).items[0].member;
+  for (const badge of [
+    '<span class="badge pro">PRO</span>',
+    '<span>PRO</span>',
+    '<div class="badge-pro"></div>',
+  ]) {
+    assert.equal(parse(badge).isPro, true);
+    assert.equal(parse(badge).proTier, undefined);
+  }
+  assert.equal(parse('<div class="badge pro-cap pro-t5-cap"></div>').isPro, undefined);
+  assert.equal(parse('<div class="pro-t2 pro badge">PRO</div>').proTier, 2);
+});
 
 test('replies parser handles quote username fallbacks, cross-page & nested quotes, and settings radio fallbacks', () => {
   // Exercise extractQuotedUsername (dark link, strong, fallback anchor, plain text), crossPageParent, direct nested .reply-quote, replyLineTo

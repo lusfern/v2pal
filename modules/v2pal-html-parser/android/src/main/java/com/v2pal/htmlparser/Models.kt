@@ -19,6 +19,7 @@ internal data class TopicMemberDTO(
   val username: String,
   val avatar: String?,
   val isPro: Boolean?,
+  val proTier: Int?,
 )
 
 internal data class TopicNodeDTO(
@@ -332,6 +333,7 @@ internal class JsonWriter(initialCapacity: Int = 4096) {
       field("username", dto.username)
       fieldOpt("avatar", dto.avatar)
       fieldOpt("isPro", dto.isPro)
+      fieldOpt("proTier", dto.proTier)
     }
   }
 

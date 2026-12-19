@@ -98,7 +98,7 @@ export function MentionCandidateBody({ item, floorSummary, snippet }: MentionCan
             </Text>
           </View>
         ) : null}
-        {item.isPro ? <ProBadge /> : null}
+        {item.isPro ? <ProBadge tier={item.proTier} /> : null}
         {floorSummary ? (
           <Text style={[styles.floorSummary, { color: colors.textTertiary }]} numberOfLines={1}>
             {floorSummary}

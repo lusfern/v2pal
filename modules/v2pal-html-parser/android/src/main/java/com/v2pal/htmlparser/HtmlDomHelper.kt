@@ -461,23 +461,18 @@ internal object V2exHtmlUtils {
     return firstCapture(digitsExtractRegex, text)?.toIntOrNull()?.takeIf { it > 0 }
   }
 
-  fun isProBadgePresent(scope: Element): Boolean {
-    return HtmlDom.findFirst(scope) { node ->
-      val tokens = HtmlDom.classTokensLower(HtmlDom.attr(node, "class"))
-      if (tokens.contains("badge-pro") ||
-        tokens.contains("badge_pro") ||
-        tokens.contains("badgepro") ||
-        (tokens.contains("badge") && tokens.contains("pro"))
-      ) {
-        return@findFirst true
-      }
-      if (HtmlDom.hasTag(node, "span")) {
-        if (HtmlDom.plainText(node).equals("PRO", ignoreCase = true)) {
-          return@findFirst true
-        }
-      }
-      false
-    } != null
+  fun isProBadge(node: Element, allowPlainSpan: Boolean = true): Boolean {
+    val tokens = HtmlDom.classTokensLower(HtmlDom.attr(node, "class"))
+    return tokens.contains("badge-pro") || tokens.contains("badge_pro") || tokens.contains("badgepro") ||
+      (tokens.contains("badge") && tokens.contains("pro")) ||
+      (allowPlainSpan && HtmlDom.hasTag(node, "span") && HtmlDom.plainText(node).equals("PRO", ignoreCase = true))
+  }
+
+  fun proTier(badge: Element?): Int? {
+    if (badge == null) return null
+    return HtmlDom.classTokensLower(HtmlDom.attr(badge, "class")).firstNotNullOfOrNull { token ->
+      if (token.startsWith("pro-t")) token.drop(5).toIntOrNull()?.takeIf { it > 0 } else null
+    }
   }
 
   fun stripLeadingReplyAtFiller(html: String): String {

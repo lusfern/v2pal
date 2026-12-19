@@ -110,13 +110,16 @@ export function TopicCard({
           )}
 
           <Text
-            style={[typography.username, { color: colors.textSecondary, fontWeight: '400' }]}
+            style={[
+              typography.username,
+              { color: colors.textSecondary, fontWeight: '400', flexShrink: 1 },
+            ]}
             numberOfLines={1}
             allowFontScaling={false}
           >
             {topic.member?.username ?? '匿名'}
           </Text>
-          {topic.member?.isPro ? <ProBadge /> : null}
+          {topic.member?.isPro ? <ProBadge tier={topic.member.proTier} /> : null}
         </Pressable>
 
         <Text style={[styles.dot, { color: colors.textSecondary }]} allowFontScaling={false}>

@@ -292,6 +292,7 @@ test('serializeWeeklyHotCache and parseWeeklyHotCache validate schema, age, page
     items: [
       makeTopic(1, {
         content: '  hello\n\n  world   ' + 'x'.repeat(400),
+        member: { username: 'alice', isPro: true, proTier: 6 },
         imageUrl: 'https://cdn.example/ok.png',
         thumbhash: '  1SgKE4IGpVlkl2iICWKcAsY=  ',
       }),
@@ -316,6 +317,7 @@ test('serializeWeeklyHotCache and parseWeeklyHotCache validate schema, age, page
   const messyRaw = cache.serializeWeeklyHotCache(20, [messyPage], now);
   const iosParsed = cache.parseWeeklyHotCache(messyRaw, now);
   assert.equal(iosParsed?.pages[0].items.length, 4);
+  assert.equal(iosParsed?.pages[0].items[0].member.proTier, 6);
   assert.equal(iosParsed?.pages[0].items[0].content?.length, cache.WEEKLY_HOT_MAX_PREVIEW_CHARS);
   assert.equal(iosParsed?.pages[0].items[0].imageUrl, 'https://cdn.example/ok.png');
   assert.equal(iosParsed?.pages[0].items[0].thumbhash, '1SgKE4IGpVlkl2iICWKcAsY=');

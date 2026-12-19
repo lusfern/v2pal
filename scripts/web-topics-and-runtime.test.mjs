@@ -17,7 +17,8 @@ const stubs = {
     'export const syncHotTopicsToWidget=()=>{}, syncLatestTopicsToWidget=()=>{};',
   '@/widgets/syncNodeTopicsWidget': 'export const syncNodeTopicsToWidget=()=>{};',
   '../../modules/v2pal-html-parser':
-    'export const parseTopicPageNative = () => null, parseWebTopicsNative = () => null;',
+    `export const nativeStub = { topics: null };
+     export const parseTopicPageNative = () => null, parseWebTopicsNative = () => nativeStub.topics;`,
   '../../modules/v2pal-cookie-store':
     'export const isCookieStoreNativeAvailable = () => false, getV2exAuthCookieSnapshotNative = async () => null, setV2exAuthCookieNative = async () => false;',
 };
@@ -41,6 +42,7 @@ const hooks = registerHooks({
 });
 
 const { configureApiClient } = await import('../src/api/client.ts');
+const { nativeStub } = await import('../../modules/v2pal-html-parser');
 const { web } = await import('../src/api/web.ts');
 const runtime = await import('../src/api/web/runtime.ts');
 hooks.deregister();
@@ -106,6 +108,7 @@ const topicHtml = (id, title = 'Topic Title', extra = '') =>
   );
 
 beforeEach(() => {
+  nativeStub.topics = null;
   platformState.OS = 'ios';
   requests.length = 0;
   responses.length = 0;
@@ -129,6 +132,43 @@ beforeEach(() => {
 after(() => {
   globalThis.fetch = originalFetch;
   globalThis.XMLHttpRequest = originalXhr;
+});
+
+test('legacy native feeds recover PRO tiers by topic ID while preserving ordinary badges and native data', async () => {
+  const badge = (tier) =>
+    `<div class="badge pro pro-t${tier}">PRO</div><div class="badge pro-cap pro-t${tier}-cap"></div>`;
+  const cell = (id, badges) => `<div class="cell item">
+    <span class="item_title"><a href="/t/${id}">Topic ${id}</a></span>
+    <strong><a href="/member/user${id}">user${id}</a></strong>${badges}
+  </div>`;
+  const html = signedInWrap(
+    cell(1, badge(2)) + cell(2, badge(5)) + cell(3, '<div class="badge pro">PRO</div>') +
+      cell(4, badge(6)) + cell(5, badge(7)) + cell(6, ''),
+  );
+  nativeStub.topics = {
+    items: [6, 4, 3, 2, 1].map((id) => ({
+      id,
+      title: 'native',
+      member: { username: 'user' + id, isPro: id !== 6 },
+    })),
+    page: 1,
+    source: 'web',
+    hasMore: false,
+  };
+  responses.push(new Response(html));
+  const { items } = await web.topics.all();
+  assert.deepEqual(
+    items.map(({ id, member }) => [id, member.isPro, member.proTier]),
+    [
+      [6, false, undefined],
+      [4, true, 6],
+      [3, true, undefined],
+      [2, true, 5],
+      [1, true, 2],
+    ],
+  );
+  assert.ok(items.every((t) => t.title === 'native'));
+  assert.equal(requests.length, 1);
 });
 
 test('node pages match publication times by topic ID and retain the visible activity time', async () => {

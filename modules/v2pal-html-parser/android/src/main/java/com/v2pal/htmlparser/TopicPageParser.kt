@@ -211,7 +211,7 @@ internal object TopicPageParser {
     }
 
     val (avatar, _) = V2exHtmlUtils.extractAvatar(validHeader)
-    val isPro = V2exHtmlUtils.isProBadgePresent(validHeader)
+    val proBadge = HtmlDom.findFirst(validHeader) { V2exHtmlUtils.isProBadge(it) }
 
     var created = 0L
     val timeSpan = HtmlDom.findFirst(validHeader) { node ->
@@ -258,7 +258,10 @@ internal object TopicPageParser {
     }
 
     val memberDto = username?.let {
-      TopicMemberDTO(id = null, username = it, avatar = avatar, isPro = if (isPro) true else null)
+      TopicMemberDTO(
+        id = null, username = it, avatar = avatar,
+        isPro = if (proBadge != null) true else null, proTier = V2exHtmlUtils.proTier(proBadge),
+      )
     }
     val nodeDto = nodeName?.let {
       TopicNodeDTO(name = it, title = if (!nodeTitle.isNullOrEmpty()) nodeTitle else it, avatar = null)
@@ -737,17 +740,7 @@ internal object TopicPageParser {
       }
     }
 
-    // isPro
-    val isPro = headerNodes.any { node ->
-      val tokens = HtmlDom.classTokensLower(HtmlDom.attr(node, "class"))
-      if (tokens.contains("badge-pro") ||
-        tokens.contains("badge_pro") ||
-        (tokens.contains("badge") && tokens.contains("pro"))
-      ) {
-        return@any true
-      }
-      HtmlDom.hasTag(node, "span") && HtmlDom.plainText(node).equals("PRO", ignoreCase = true)
-    }
+    val proBadge = headerNodes.firstOrNull { V2exHtmlUtils.isProBadge(it) }
 
     // ago / created
     var created = 0L
@@ -799,7 +792,7 @@ internal object TopicPageParser {
         id = memberId,
         username = username,
         avatar = avatar,
-        isPro = if (isPro) true else null,
+        isPro = if (proBadge != null) true else null, proTier = V2exHtmlUtils.proTier(proBadge),
       ),
       parentId = parentId,
       threadDepth = threadDepth,

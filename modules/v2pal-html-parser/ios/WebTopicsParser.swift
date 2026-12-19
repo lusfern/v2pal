@@ -112,11 +112,7 @@ enum WebTopicsParser {
         username = V2exHtmlUtils.parseMemberUsername(fromHref: HtmlDom.attr(anyMember, "href"))
       }
 
-      let isPro = findCellElement(cell, where: { node in
-        guard let cls = HtmlDom.attr(node, "class") else { return false }
-        let tokens = cls.split(whereSeparator: { $0.isWhitespace }).map { $0.lowercased() }
-        return tokens.contains("badge") && tokens.contains("pro")
-      }) != nil
+      let proBadge = findCellElement(cell) { V2exHtmlUtils.isProBadge($0, allowPlainSpan: false) }
 
       var nodeName = defaultNodeName
       var nodeTitle = defaultNodeTitle ?? defaultNodeName
@@ -159,7 +155,10 @@ enum WebTopicsParser {
       }
 
       let memberDto: TopicMemberDTO? = username.map {
-        TopicMemberDTO(id: memberId, username: $0, avatar: avatar, isPro: isPro ? true : nil)
+        TopicMemberDTO(
+          id: memberId, username: $0, avatar: avatar,
+          isPro: proBadge != nil ? true : nil, proTier: V2exHtmlUtils.proTier(proBadge)
+        )
       }
       let nodeDto: TopicNodeDTO? = nodeName.map {
         TopicNodeDTO(name: $0, title: (nodeTitle?.isEmpty == false ? nodeTitle! : $0), avatar: nil)

@@ -1,6 +1,7 @@
 import {
   decodeHtmlEntities,
   parseOnceFromHtml,
+  parseProBadge,
   parseV2exTimestamp,
   stripHtml,
 } from '@/api/parsers/common';
@@ -495,10 +496,6 @@ function parseSingleReplyBlock(id: number, openTag: string, innerBlock: string):
     headerScope.match(/href=["']\/member\/([^"'#?]+)["']/i);
   const username = memberMatch?.[1] ?? '未知用户';
 
-  const isPro =
-    /class=["'][^"']*(?:\bbadge[-_]?pro\b|\bbadge\b[^"']*\bpro\b)[^"']*["']/i.test(headerScope) ||
-    />PRO<\/span>/i.test(headerScope);
-
   const agoMatch = headerScope.match(
     /<span([^>]*class=["'][^"']*\bago\b[^"']*["'][^>]*)>([\s\S]*?)<\/span>/i,
   );
@@ -541,7 +538,7 @@ function parseSingleReplyBlock(id: number, openTag: string, innerBlock: string):
       id: memberId,
       username,
       avatar,
-      isPro: isPro || undefined,
+      ...parseProBadge(headerScope),
     },
     parentId,
     threadDepth,

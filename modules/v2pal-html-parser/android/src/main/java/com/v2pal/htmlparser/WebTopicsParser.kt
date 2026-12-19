@@ -117,10 +117,7 @@ internal object WebTopicsParser {
         }
       }
 
-      val isPro = findCellElement(cell) { node ->
-        val tokens = HtmlDom.classTokensLower(HtmlDom.attr(node, "class"))
-        tokens.contains("badge") && tokens.contains("pro")
-      } != null
+      val proBadge = findCellElement(cell) { V2exHtmlUtils.isProBadge(it, allowPlainSpan = false) }
 
       var nodeName = defaultNodeName
       var nodeTitle = defaultNodeTitle ?: defaultNodeName
@@ -169,7 +166,10 @@ internal object WebTopicsParser {
       }
 
       val memberDto = username?.let {
-        TopicMemberDTO(id = memberId, username = it, avatar = avatar, isPro = if (isPro) true else null)
+        TopicMemberDTO(
+          id = memberId, username = it, avatar = avatar,
+          isPro = if (proBadge != null) true else null, proTier = V2exHtmlUtils.proTier(proBadge),
+        )
       }
       val nodeDto = nodeName?.let {
         TopicNodeDTO(

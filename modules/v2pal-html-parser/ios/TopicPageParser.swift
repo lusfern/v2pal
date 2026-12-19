@@ -218,7 +218,7 @@ enum TopicPageParser {
     }
 
     let (avatar, _) = V2exHtmlUtils.extractAvatar(in: validHeader)
-    let isPro = V2exHtmlUtils.isProBadgePresent(in: validHeader)
+    let proBadge = HtmlDom.findFirst(validHeader) { V2exHtmlUtils.isProBadge($0) }
 
     var created = 0
     if let timeSpan = HtmlDom.findFirst(validHeader, where: { node in
@@ -263,7 +263,10 @@ enum TopicPageParser {
     }
 
     let memberDto: TopicMemberDTO? = username.map {
-      TopicMemberDTO(id: nil, username: $0, avatar: avatar, isPro: isPro ? true : nil)
+      TopicMemberDTO(
+        id: nil, username: $0, avatar: avatar,
+        isPro: proBadge != nil ? true : nil, proTier: V2exHtmlUtils.proTier(proBadge)
+      )
     }
     let nodeDto: TopicNodeDTO? = nodeName.map {
       TopicNodeDTO(name: $0, title: (nodeTitle?.isEmpty == false ? nodeTitle! : $0), avatar: nil)
@@ -708,17 +711,7 @@ enum TopicPageParser {
       username = parsedName
     }
 
-    // isPro
-    let isPro = headerNodes.contains { node in
-      let cls = HtmlDom.attr(node, "class")
-      if let cls {
-        let tokens = cls.split(whereSeparator: { $0.isWhitespace }).map { $0.lowercased() }
-        if tokens.contains("badge-pro") || tokens.contains("badge_pro") || (tokens.contains("badge") && tokens.contains("pro")) {
-          return true
-        }
-      }
-      return HtmlDom.hasTag(node, "span") && HtmlDom.plainText(node).caseInsensitiveCompare("PRO") == .orderedSame
-    }
+    let proBadge = headerNodes.first { V2exHtmlUtils.isProBadge($0) }
 
     // ago / created
     var created = 0
@@ -765,7 +758,7 @@ enum TopicPageParser {
         id: memberId,
         username: username,
         avatar: avatar,
-        isPro: isPro ? true : nil
+        isPro: proBadge != nil ? true : nil, proTier: V2exHtmlUtils.proTier(proBadge)
       ),
       parentId: parentId,
       threadDepth: threadDepth,
