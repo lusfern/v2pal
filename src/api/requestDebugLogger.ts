@@ -85,6 +85,34 @@ export function sanitizeUrlForLog(rawUrl: string): string {
   }
 }
 
+export function formatRequestOffset(ms: number): string {
+  const safeMs = Number.isFinite(ms) ? Math.max(0, Math.floor(ms)) : 0;
+  if (safeMs < 1000) {
+    return `+${safeMs}ms`;
+  }
+  const totalSeconds = Math.floor(safeMs / 1000);
+  if (totalSeconds < 60) {
+    return `+${totalSeconds}s`;
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    if (minutes === 0 && seconds === 0) return `+${hours}h`;
+    if (seconds === 0) return `+${hours}h${minutes}m`;
+    return `+${hours}h${minutes}m${seconds}s`;
+  }
+  return seconds > 0 ? `+${minutes}m${seconds}s` : `+${minutes}m`;
+}
+
+export function formatRequestTimestamp(timestampMs: number): string {
+  const date = new Date(timestampMs);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
 export function formatByteSize(bytes?: number | null): string | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) {
     return null;
@@ -125,9 +153,10 @@ export function startRequestDebugLog(
 
   const id = nextRequestId++;
   const startedAt = Date.now();
-  const startOffsetText = `+${Math.max(0, startedAt - APP_START_TIME_MS)}ms`;
+  const timeText = formatRequestTimestamp(startedAt);
+  const startOffsetText = formatRequestOffset(startedAt - APP_START_TIME_MS);
   const resolvedSource = options?.source ?? activeDebugSource;
-  const prefix = `[REQ #${id}][${startOffsetText}]${resolvedSource ? `[${resolvedSource}]` : ''}[${channel}]`;
+  const prefix = `[REQ #${id}][${timeText}][${startOffsetText}]${resolvedSource ? `[${resolvedSource}]` : ''}[${channel}]`;
   const normalizedMethod = method.toUpperCase();
   const safeUrl = sanitizeUrlForLog(url);
   let settled = false;

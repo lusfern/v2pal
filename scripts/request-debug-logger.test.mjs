@@ -31,6 +31,8 @@ const hooks = registerHooks({
 const {
   formatByteSize,
   formatRateLimit,
+  formatRequestOffset,
+  formatRequestTimestamp,
   isRequestDebugLoggingEnabled,
   sanitizeUrlForLog,
   startRequestDebugLog,
@@ -138,6 +140,25 @@ test('formatByteSize and formatRateLimit format values cleanly', () => {
   assert.equal(formatRateLimit(new Headers()), null);
 });
 
+test('formatRequestOffset and formatRequestTimestamp produce human-readable output', () => {
+  assert.equal(formatRequestOffset(-10), '+0ms');
+  assert.equal(formatRequestOffset(0), '+0ms');
+  assert.equal(formatRequestOffset(999), '+999ms');
+  assert.equal(formatRequestOffset(1000), '+1s');
+  assert.equal(formatRequestOffset(2500), '+2s');
+  assert.equal(formatRequestOffset(59_999), '+59s');
+  assert.equal(formatRequestOffset(60_000), '+1m');
+  assert.equal(formatRequestOffset(70_000), '+1m10s');
+  assert.equal(formatRequestOffset(529_613), '+8m49s');
+  assert.equal(formatRequestOffset(3_600_000), '+1h');
+  assert.equal(formatRequestOffset(3_660_000), '+1h1m');
+  assert.equal(formatRequestOffset(3_665_000), '+1h1m5s');
+  assert.equal(formatRequestOffset(3_605_000), '+1h0m5s');
+
+  const sample = new Date(2026, 11, 19, 8, 5, 9).getTime();
+  assert.equal(formatRequestTimestamp(sample), '08:05:09');
+});
+
 test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', () => {
   const okHandle = startRequestDebugLog('WEB', 'get', 'https://www.v2ex.com/t/1?once=1234', {
     transport: 'xhr',
@@ -156,7 +177,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 0);
   assert.match(
     logs[0][0],
-    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/1\?once=\*\*\* -> 200 \(\d+ms, 4\.0KB, xhr, rl:99\/100\) => https:\/\/www\.v2ex\.com\/t\/1\?p=2&token=\*\*\*$/,
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+(?:\d+ms|\d+s|\d+m(?:\d+s)?|\d+h(?:\d+m(?:\d+s)?)?)\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/1\?once=\*\*\* -> 200 \(\d+ms, 4\.0KB, xhr, rl:99\/100\) => https:\/\/www\.v2ex\.com\/t\/1\?p=2&token=\*\*\*$/,
   );
 
   const warnHandle = startRequestDebugLog('WEB', 'POST', 'https://www.v2ex.com/signin');
@@ -169,7 +190,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 1);
   assert.match(
     warns[0][0],
-    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] POST https:\/\/www\.v2ex\.com\/signin -> 403 \(\d+ms, 300B, CF_CHALLENGE\)$/,
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+(?:\d+ms|\d+s|\d+m(?:\d+s)?|\d+h(?:\d+m(?:\d+s)?)?)\]\[WEB\] POST https:\/\/www\.v2ex\.com\/signin -> 403 \(\d+ms, 300B, CF_CHALLENGE\)$/,
   );
   assert.deepEqual(warns[0][1], { bodySnippet: '<title>Just a moment...</title>' });
 
@@ -178,7 +199,10 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   abortErr.name = 'AbortError';
   abortHandle.fail(abortErr);
   assert.equal(logs.length, 2);
-  assert.match(logs[1][0], /^\[REQ #\d+\]\[\+\d+ms\]\[V2\] .* -> ABORTED \(\d+ms\)$/);
+  assert.match(
+    logs[1][0],
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+(?:\d+ms|\d+s|\d+m(?:\d+s)?|\d+h(?:\d+m(?:\d+s)?)?)\]\[V2\] .* -> ABORTED \(\d+ms\)$/,
+  );
 
   const errHandle = startRequestDebugLog('WEB', 'GET', 'https://www.v2ex.com/mission/daily', {
     transport: 'xhr',
@@ -190,7 +214,7 @@ test('handle logs 2xx, redirects, warnings, aborts, errors, and is idempotent', 
   assert.equal(warns.length, 2);
   assert.match(
     warns[1][0],
-    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] .* -> ERROR \(\d+ms, xhr\): 网页请求失败，请检查网络连接 \(The Internet connection appears to be offline\.\)$/,
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+(?:\d+ms|\d+s|\d+m(?:\d+s)?|\d+h(?:\d+m(?:\d+s)?)?)\]\[WEB\] .* -> ERROR \(\d+ms, xhr\): 网页请求失败，请检查网络连接 \(The Internet connection appears to be offline\.\)$/,
   );
 });
 
@@ -221,10 +245,10 @@ test('withRequestDebugSource and options.source tag requests and restore outer s
   h4?.finish({ status: 200 });
 
   assert.equal(logs.length, 4);
-  assert.match(logs[0][0], /^\[REQ #\d+\]\[\+\d+ms\]\[HomeSnapshotSync\]\[V1\] GET /);
-  assert.match(logs[1][0], /^\[REQ #\d+\]\[\+\d+ms\]\[HomeSnapshotSync\]\[WEB\] GET /);
-  assert.match(logs[2][0], /^\[REQ #\d+\]\[\+\d+ms\]\[ExplicitSource\]\[WEB\] GET /);
-  assert.match(logs[3][0], /^\[REQ #\d+\]\[\+\d+ms\]\[V1\] GET /);
+  assert.match(logs[0][0], /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[HomeSnapshotSync\]\[V1\] GET /);
+  assert.match(logs[1][0], /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[HomeSnapshotSync\]\[WEB\] GET /);
+  assert.match(logs[2][0], /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[ExplicitSource\]\[WEB\] GET /);
+  assert.match(logs[3][0], /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[V1\] GET /);
 
   globalThis.__DEV__ = false;
   const skipped = withRequestDebugSource('Hidden', () =>
@@ -287,10 +311,10 @@ test('requestV2 and requestWebWithMeta emit __DEV__ request logs without alterin
   assert.equal(logs.length, 2);
   assert.match(
     logs[0][0],
-    /^\[REQ #\d+\]\[\+\d+ms\]\[V2\] GET https:\/\/www\.v2ex\.com\/api\/v2\/topics\/42 -> 200 .*rl:599\/600/,
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[V2\] GET https:\/\/www\.v2ex\.com\/api\/v2\/topics\/42 -> 200 .*rl:599\/600/,
   );
   assert.match(
     logs[1][0],
-    /^\[REQ #\d+\]\[\+\d+ms\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/42\?once=\*\*\* -> 200 .*xhr\) => https:\/\/www\.v2ex\.com\/t\/42\?p=1$/,
+    /^\[REQ #\d+\]\[\d{2}:\d{2}:\d{2}\]\[\+[^\]]+\]\[WEB\] GET https:\/\/www\.v2ex\.com\/t\/42\?once=\*\*\* -> 200 .*xhr\) => https:\/\/www\.v2ex\.com\/t\/42\?p=1$/,
   );
 });
