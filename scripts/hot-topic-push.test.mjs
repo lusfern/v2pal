@@ -94,8 +94,8 @@ const hooks = registerHooks({
         url:
           'data:text/javascript,' +
           encodeURIComponent(`
-            export const isDevice = true;
-            export default { get isDevice() { return globalThis.__HTP_DEVICE__.isDevice; } };
+            export let isDevice = true;
+            globalThis.__HTP_SET_IS_DEVICE__ = (v) => { isDevice = v; };
           `),
       };
     }
@@ -223,6 +223,7 @@ beforeEach(() => {
   appState.listeners.clear();
   prefStore.clear();
   deviceState.isDevice = true;
+  globalThis.__HTP_SET_IS_DEVICE__?.(true);
   constantsState.easProjectId = 'ed71ae28-e5aa-4cbb-8ecf-205c9150e776';
   constantsState.extraProjectId = 'ed71ae28-e5aa-4cbb-8ecf-205c9150e776';
   constantsState.version = '1.8.1';
@@ -378,4 +379,25 @@ test('syncHotTopicPushSubscription degrades safely on missing host, permission d
     reason: 'request_failed',
   });
   assert.equal(await isHotTopicRemotePushActive(), false);
+});
+
+test('syncHotTopicPushSubscription allows Android emulator while still skipping iOS simulator', async () => {
+  globalThis.__HTP_SET_IS_DEVICE__(false);
+
+  platformState.OS = 'ios';
+  assert.deepEqual(await syncHotTopicPushSubscription(), {
+    synced: false,
+    remoteActive: false,
+    reason: 'simulator',
+  });
+  assert.equal(v2palState.upserts.length, 0);
+
+  platformState.OS = 'android';
+  assert.deepEqual(await syncHotTopicPushSubscription(), {
+    synced: true,
+    remoteActive: true,
+    reason: 'subscribed',
+  });
+  assert.equal(v2palState.upserts.length, 1);
+  assert.equal(v2palState.upserts[0].platform, 'android');
 });

@@ -210,7 +210,7 @@ export function syncHotTopicPushSubscription(
       return { synced: false, remoteActive: false, reason: 'no_host' };
     }
 
-    if (!Device.isDevice) {
+    if (Platform.OS === 'ios' && !Device.isDevice) {
       return { synced: false, remoteActive: false, reason: 'simulator' };
     }
 
