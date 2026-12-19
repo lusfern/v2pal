@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
 import {
@@ -11,21 +11,15 @@ import { SplitLayoutSettings } from '@/components/SplitLayoutSettings';
 import { useAppTheme, type FontSizeMode, type ViewMode } from '@/theme/ThemeProvider';
 
 function useOptimisticPreference<T>(committedValue: T, commit: (next: T) => void) {
-  const [draft, setDraft] = useState<T | null>(null);
-  const value = draft ?? committedValue;
-
-  useEffect(() => {
-    if (draft !== null && committedValue === draft) {
-      setDraft(null);
-    }
-  }, [committedValue, draft]);
+  const [pending, setPending] = useState<{ base: T; value: T } | null>(null);
+  const value = pending && pending.base === committedValue ? pending.value : committedValue;
 
   const onChange = useCallback(
     (next: T) => {
-      setDraft(next);
+      setPending(next === committedValue ? null : { base: committedValue, value: next });
       commit(next);
     },
-    [commit],
+    [commit, committedValue],
   );
 
   return [value, onChange] as const;
