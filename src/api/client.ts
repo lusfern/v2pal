@@ -11,6 +11,7 @@ import {
   type ExtractedA2Cookie,
 } from '@/api/cookieParser';
 import { activeEch } from '@/api/ech';
+import { activeProxy } from '@/api/proxy';
 import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
 import {
   formatRateLimit,
@@ -313,9 +314,10 @@ async function fetchWithTimeout(
   if (externalSignal?.aborted) {
     throw createAbortError();
   }
-  const echTransport = activeEch();
-  // A cold route needs an Atlas fetch and TLS probes before the short read timer can be useful.
-  if (echTransport) timeoutMs = Math.max(timeoutMs, DEFAULT_TIMEOUT_MS);
+  const proxyTransport = activeProxy();
+  const echTransport = proxyTransport ? null : activeEch();
+  // A cold route or proxy handshake needs enough headroom before the short read timer fires.
+  if (proxyTransport || echTransport) timeoutMs = Math.max(timeoutMs, DEFAULT_TIMEOUT_MS);
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => {
@@ -329,15 +331,15 @@ async function fetchWithTimeout(
     controller.abort();
   }, timeoutMs);
   try {
-    const ech = echTransport?.request({
+    const customRequest = (proxyTransport ?? echTransport)?.request({
       url,
       method: init.method,
       headers: init.headers,
       body: init.body,
       signal: controller.signal,
     });
-    if (ech) {
-      const response = await ech;
+    if (customRequest) {
+      const response = await customRequest;
       return new Response([204, 205, 304].includes(response.status) ? null : response.data, {
         status: response.status,
         headers: response.headers,
@@ -655,12 +657,13 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     return Promise.reject(createAbortError());
   }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const ech = activeEch()?.request({
+  const customTransport = activeProxy() ?? activeEch();
+  const customResponse = customTransport?.request({
     ...options,
     timeoutMs: Math.max(timeoutMs, DEFAULT_TIMEOUT_MS),
   });
-  if (ech) {
-    return ech.then((result) => {
+  if (customResponse) {
+    return customResponse.then((result) => {
       const headers = new Headers(result.headers);
       if (result.status === 429) publicPrefetchGuard.limit(headers);
       const contentType = headers.get('content-type') ?? '';
@@ -854,9 +857,13 @@ export async function requestWebWithMeta(
   let responseText: string;
   let setCookieHeader: string | undefined;
 
-  const transport = activeEch()?.isEchHost(url)
-    ? 'ech'
-    : Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const transport = activeProxy()?.isProxyHost(url)
+    ? 'proxy'
+    : activeEch()?.isEchHost(url)
+      ? 'ech'
+      : Platform.OS !== 'web'
+        ? 'xhr'
+        : 'fetch';
   const reqLog = startRequestDebugLog('WEB', method, url, { transport });
 
   try {
@@ -1029,9 +1036,13 @@ export async function requestWebImageDataUri(
   let contentType: string;
   let blob: Blob | string;
 
-  const transport = activeEch()?.isEchHost(url)
-    ? 'ech'
-    : Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const transport = activeProxy()?.isProxyHost(url)
+    ? 'proxy'
+    : activeEch()?.isEchHost(url)
+      ? 'ech'
+      : Platform.OS !== 'web'
+        ? 'xhr'
+        : 'fetch';
   const reqLog = startRequestDebugLog('WEB-IMG', 'GET', url, { transport });
 
   try {

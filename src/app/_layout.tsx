@@ -315,6 +315,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="settings/proxy"
+          options={{
+            title: '网络代理',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
           name="node-widget-config"
           options={{
             title: '节点小组件',

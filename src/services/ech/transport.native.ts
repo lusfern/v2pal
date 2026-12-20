@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
+import { disablePeerTransport, registerExclusiveTransport } from '@/services/network/exclusivity';
 import { getPrefItems, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
 import {
@@ -79,8 +80,9 @@ export const echEnabled = () => {
   return enabled;
 };
 
-export function setEchEnabled(value: boolean) {
-  if (!bridge) return;
+export function setEchEnabled(value: boolean): boolean {
+  if (!bridge) return false;
+  const disabledProxy = value ? disablePeerTransport('ech') : false;
   if (value) {
     ensureNativeFeedUrlSeeded();
   }
@@ -98,6 +100,7 @@ export function setEchEnabled(value: boolean) {
     void hydrateEchFloatingEnabled();
   }
   notifyStateListeners();
+  return disabledProxy;
 }
 
 export function getEchFloatingEnabled(): boolean {
@@ -294,3 +297,10 @@ export function clearCache() {
   if (!echEnabled() || !bridge?.clearCache) throw new Error('ECH 缓存不可用');
   return bridge.clearCache().then(publishNode);
 }
+
+registerExclusiveTransport('ech', {
+  isEnabled: echEnabled,
+  disable: () => {
+    setEchEnabled(false);
+  },
+});

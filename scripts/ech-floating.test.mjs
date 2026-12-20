@@ -245,6 +245,12 @@ test('transport.native persists floating toggle and anchor across cold start and
             ),
         };
       }
+      if (name.startsWith('@/')) {
+        return {
+          shortCircuit: true,
+          url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+        };
+      }
       if (name === './request' || name === './floatingState') {
         return {
           shortCircuit: true,
@@ -366,6 +372,12 @@ test('transport.native enables floating widget by default when preference is uns
                 'export async function getPrefItems(keys){return new Map(keys.map(k=>[k,globalThis.__echFloatingDefaultStore.get(k) ?? null]));}' +
                 'export async function setPrefItem(k,v){globalThis.__echFloatingDefaultStore.set(k,v);}',
             ),
+        };
+      }
+      if (name.startsWith('@/')) {
+        return {
+          shortCircuit: true,
+          url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
         };
       }
       if (name === './request' || name === './floatingState') {

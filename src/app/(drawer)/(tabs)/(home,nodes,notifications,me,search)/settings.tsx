@@ -4,6 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 
 import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
+import {
+  activeProxy,
+  getProxyConfigSummary,
+  proxyAvailable,
+  subscribeProxyState,
+} from '@/api/proxy';
 import { SafeScreen } from '@/components/SafeScreen';
 import { SettingsAboutSection } from '@/components/settings/SettingsAboutSection';
 import {
@@ -24,18 +30,37 @@ import { spacing } from '@/theme/tokens';
 export default function SettingsScreen() {
   const { colors } = useAppTheme();
   const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
+  const [proxyOn, setProxyOn] = useState(() => Boolean(activeProxy()));
+  const [proxyScheme, setProxyScheme] = useState(() => getProxyConfigSummary().scheme);
 
   useEffect(() => {
-    if (!echAvailable) return;
-    const sync = () => setEchOn(Boolean(activeEch()));
-    sync();
-    return subscribeEchState(sync);
+    const unsubs: (() => void)[] = [];
+    if (echAvailable) {
+      const syncEch = () => setEchOn(Boolean(activeEch()));
+      syncEch();
+      unsubs.push(subscribeEchState(syncEch));
+    }
+    if (proxyAvailable) {
+      const syncProxy = () => {
+        setProxyOn(Boolean(activeProxy()));
+        setProxyScheme(getProxyConfigSummary().scheme);
+      };
+      syncProxy();
+      unsubs.push(subscribeProxyState(syncProxy));
+    }
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       if (echAvailable) {
         setEchOn(Boolean(activeEch()));
+      }
+      if (proxyAvailable) {
+        setProxyOn(Boolean(activeProxy()));
+        setProxyScheme(getProxyConfigSummary().scheme);
       }
     }, []),
   );
@@ -83,17 +108,31 @@ export default function SettingsScreen() {
 
         <SettingsFeaturesSection />
         <SettingsDataSection />
-        {echAvailable && (
+        {(echAvailable || proxyAvailable) && (
           <SettingsSection title="网络配置">
-            <SettingsNavRow
-              icon="shield-checkmark-outline"
-              title="ECH"
-              value={echOn ? '已开启' : '已关闭'}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                router.push('/settings/ech');
-              }}
-            />
+            {echAvailable && (
+              <SettingsNavRow
+                icon="shield-checkmark-outline"
+                title="ECH"
+                value={echOn ? '已开启' : '已关闭'}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/settings/ech');
+                }}
+              />
+            )}
+            {echAvailable && proxyAvailable && <SettingsDivider />}
+            {proxyAvailable && (
+              <SettingsNavRow
+                icon="git-network-outline"
+                title="网络代理"
+                value={proxyOn ? `已开启 · ${proxyScheme.toUpperCase()}` : '已关闭'}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push('/settings/proxy');
+                }}
+              />
+            )}
           </SettingsSection>
         )}
         <SettingsAboutSection />

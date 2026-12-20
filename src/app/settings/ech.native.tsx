@@ -55,7 +55,7 @@ import {
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
-import { toastError, toastSuccess } from '@/utils/toast';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 
 type Action = 'refresh' | 'reselect' | 'select' | 'check';
 
@@ -303,8 +303,9 @@ export default function EchSettings() {
 
   function toggle(value: boolean) {
     void Haptics.selectionAsync();
+    let disabledProxy = false;
     try {
-      setEchEnabled(value);
+      disabledProxy = setEchEnabled(value);
     } catch {
       Alert.alert('无法保存 ECH 设置', '请检查本机存储空间后重试。');
       return;
@@ -316,6 +317,9 @@ export default function EchSettings() {
     setNodeMessage('');
     setResults([]);
     setCheckedAt('');
+    if (value && disabledProxy) {
+      toastInfo('已开启 ECH', '已自动关闭自定义代理');
+    }
     if (value) void run('reselect');
   }
 

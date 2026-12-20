@@ -360,6 +360,12 @@ test('transport.native lazily hydrates enabled state before request/status calls
             ),
         };
       }
+      if (name.startsWith('@/')) {
+        return {
+          shortCircuit: true,
+          url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+        };
+      }
       if (name === './request' || name === './floatingState') {
         return {
           shortCircuit: true,

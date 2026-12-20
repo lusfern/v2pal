@@ -1,0 +1,17 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'com.v2pal.proxy'
+version = '1.0.0'
+
+android {
+  namespace 'com.v2pal.proxy'
+  compileSdk 37
+}
+
+// Reuse OkHttp & cookie handler already shipped by React Native.
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'com.squareup.okhttp3:okhttp-urlconnection:4.9.2'
+}
