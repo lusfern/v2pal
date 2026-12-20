@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { radius, spacing } from '@/theme/tokens';
+import { registerActionMenuPresenter, type ActionMenuRequest } from '@/utils/moderationActions';
+
+/**
+ * Android 专属全局操作菜单弹窗：
+ * Android 原生 AlertDialog 最多仅支持 3 个按钮，超过时会自动丢弃后续选项与「取消」按钮。
+ * 统一通过可滚动 Modal 承载 showActionMenu / showReportReasonSheet，确保展示完整选项与取消按钮。
+ */
+export function ActionMenuHost() {
+  const [menu, setMenu] = useState<ActionMenuRequest | null>(null);
+  const { colors, typography } = useAppTheme();
+
+  useEffect(() => {
+    return registerActionMenuPresenter((request) => {
+      setMenu(request);
+    });
+  }, []);
+
+  if (!menu) return null;
+
+  const close = () => setMenu(null);
+
+  return (
+    <Modal transparent animationType="fade" onRequestClose={close}>
+      <View style={styles.backdrop}>
+        <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
+        <View style={[styles.dialog, { backgroundColor: colors.card }]}>
+          {menu.title || menu.message ? (
+            <View style={styles.header}>
+              {menu.title ? (
+                <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
+                  {menu.title}
+                </Text>
+              ) : null}
+              {menu.message ? (
+                <Text style={[typography.metadata, styles.message, { color: colors.textSecondary }]}>
+                  {menu.message}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          <ScrollView bounces={false}>
+            {menu.options.map(({ label, destructive, onPress }, index) => (
+              <Pressable
+                key={`${index}-${label}`}
+                accessibilityRole="button"
+                android_ripple={{ color: colors.divider }}
+                onPress={() => {
+                  close();
+                  onPress();
+                }}
+              >
+                <Text
+                  style={[
+                    styles.row,
+                    typography.body,
+                    { color: destructive ? colors.alert : colors.textPrimary },
+                  ]}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+
+          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="取消"
+            onPress={close}
+            android_ripple={{ color: colors.divider }}
+          >
+            <Text
+              style={[styles.row, typography.button, { color: colors.brand, textAlign: 'right' }]}
+            >
+              取消
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    padding: spacing.xxl,
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 360,
+    maxHeight: '85%',
+    borderRadius: radius.card,
+    overflow: 'hidden',
+  },
+  header: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.sm,
+    gap: spacing.xs,
+  },
+  message: {
+    lineHeight: 19,
+  },
+  row: {
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    minHeight: 48,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+  },
+});

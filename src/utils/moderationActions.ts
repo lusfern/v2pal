@@ -19,6 +19,29 @@ export interface ActionOption {
   onPress: () => void;
 }
 
+export interface ActionMenuRequest {
+  title?: string;
+  message?: string;
+  options: ActionOption[];
+}
+
+type ActionMenuPresenter = (request: ActionMenuRequest) => void;
+
+let androidActionMenuPresenter: ActionMenuPresenter | null = null;
+
+/**
+ * Register the Android modal presenter used by showActionMenu so menus with >2 options
+ * are not truncated by Android AlertDialog's 3-button limit.
+ */
+export function registerActionMenuPresenter(presenter: ActionMenuPresenter): () => void {
+  androidActionMenuPresenter = presenter;
+  return () => {
+    if (androidActionMenuPresenter === presenter) {
+      androidActionMenuPresenter = null;
+    }
+  };
+}
+
 export interface ModerationReportPayload {
   targetType: 'topic' | 'reply' | 'member';
   targetId: string;
@@ -122,14 +145,24 @@ export function showActionMenu(
     return;
   }
 
-  Alert.alert(title ?? '更多操作', message, [
-    ...options.map((o) => ({
-      text: o.label,
-      style: (o.destructive ? 'destructive' : 'default') as 'destructive' | 'default',
-      onPress: o.onPress,
-    })),
-    { text: '取消', style: 'cancel' },
-  ]);
+  if (Platform.OS === 'android' && androidActionMenuPresenter) {
+    androidActionMenuPresenter({ title, message, options });
+    return;
+  }
+
+  Alert.alert(
+    title ?? '更多操作',
+    message,
+    [
+      ...options.map((o) => ({
+        text: o.label,
+        style: (o.destructive ? 'destructive' : 'default') as 'destructive' | 'default',
+        onPress: o.onPress,
+      })),
+      { text: '取消', style: 'cancel' },
+    ],
+    { cancelable: true },
+  );
 }
 
 /**
