@@ -32,6 +32,7 @@ import {
   invalidateTopicPageCache,
   isCloudflareChallenge,
   isNonRetryableThankError,
+  isRecoverableAuthGateHtml,
   isSignedInHtml,
   isSigninPageHtml,
   isTwoFactorPage,
@@ -366,16 +367,23 @@ export const webTopics = {
         once: string;
         parentFieldName: string;
       }> => {
-        let topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
+        let topicHtml = await fetchTopicPage1Html(topicId, {
+          bypassCache: true,
+          requireSignedIn: true,
+        });
         if (
           hasWebSession() &&
           !isCloudflareChallenge(topicHtml) &&
           !isTwoFactorPage(topicHtml) &&
-          (isSigninPageHtml(topicHtml) ||
-            (!isSignedInHtml(topicHtml) && !parseOnceFromHtml(topicHtml)))
+          !isSignedInHtml(topicHtml) &&
+          !isSigninPageHtml(topicHtml) &&
+          !parseOnceFromHtml(topicHtml)
         ) {
           invalidateTopicPageCache(topicId);
-          topicHtml = await fetchTopicPage1Html(topicId, { bypassCache: true });
+          topicHtml = await fetchTopicPage1Html(topicId, {
+            bypassCache: true,
+            requireSignedIn: true,
+          });
         }
         assertNotCloudflare(topicHtml);
         assertWebLoggedIn(topicHtml);
@@ -421,7 +429,11 @@ export const webTopics = {
         return formBody;
       };
 
-      const submitPost = async (onceValue: string, parentFieldName: string) => {
+      const submitPost = async (
+        onceValue: string,
+        parentFieldName: string,
+        allowUnauthenticatedRecovery = false,
+      ) => {
         invalidateTopicPageCache(topicId);
         const { html: resHtml, finalUrl } = await requestWebWithMeta(`/t/${topicId}`, {
           method: 'POST',
@@ -429,27 +441,35 @@ export const webTopics = {
           refererPath: `/t/${topicId}`,
         });
         assertNotCloudflare(resHtml);
-        assertWebLoggedIn(resHtml);
+        if (!allowUnauthenticatedRecovery || !isRecoverableAuthGateHtml(resHtml)) {
+          assertWebLoggedIn(resHtml);
+        }
         return { resHtml, finalUrl };
       };
 
       let postResult: { resHtml: string; finalUrl: string };
       if (canUseFastPath && candidateOnce) {
-        postResult = await submitPost(candidateOnce, cachedParentField || 'parent_id');
-        const problem = parseProblemFromHtml(postResult.resHtml);
-        if (
-          problem &&
-          /(?:once|csrf|会话已过期|页面已过期|请求已过期|验证失效|凭证失效|expired)/i.test(
-            problem,
-          ) &&
-          !/重复/i.test(problem)
-        ) {
+        postResult = await submitPost(candidateOnce, cachedParentField || 'parent_id', true);
+        if (isRecoverableAuthGateHtml(postResult.resHtml)) {
+          invalidateSessionOnce();
           const freshMeta = await fetchFreshReplyMeta();
-          postResult = await submitPost(freshMeta.once, freshMeta.parentFieldName);
+          postResult = await submitPost(freshMeta.once, freshMeta.parentFieldName, false);
+        } else {
+          const problem = parseProblemFromHtml(postResult.resHtml);
+          if (
+            problem &&
+            /(?:once|csrf|会话已过期|页面已过期|请求已过期|验证失效|凭证失效|expired)/i.test(
+              problem,
+            ) &&
+            !/重复/i.test(problem)
+          ) {
+            const freshMeta = await fetchFreshReplyMeta();
+            postResult = await submitPost(freshMeta.once, freshMeta.parentFieldName, false);
+          }
         }
       } else {
         const freshMeta = await fetchFreshReplyMeta();
-        postResult = await submitPost(freshMeta.once, freshMeta.parentFieldName);
+        postResult = await submitPost(freshMeta.once, freshMeta.parentFieldName, false);
       }
 
       const { resHtml, finalUrl } = postResult;
@@ -636,23 +656,27 @@ export const webTopics = {
           },
         );
         assertNotCloudflare(resHtml);
-        assertWebLoggedIn(resHtml);
+        if (!isRecoverableAuthGateHtml(resHtml)) {
+          assertWebLoggedIn(resHtml);
 
-        if (verifyFavoriteHtml(resHtml)) {
-          setTopicPageCache(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
-          const meta = captureWebPageMeta(resHtml);
-          if (!meta.once) {
-            invalidateSessionOnce();
+          if (verifyFavoriteHtml(resHtml)) {
+            setTopicPageCache(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
+            const meta = captureWebPageMeta(resHtml);
+            if (!meta.once) {
+              invalidateSessionOnce();
+            }
+            return expectedCollected;
           }
-          return expectedCollected;
-        }
 
-        const hasTopicActionHint =
-          unfavoriteRegex.test(resHtml) ||
-          favoriteRegex.test(resHtml) ||
-          Boolean(parseOnceFromHtml(resHtml));
-        if (hasTopicActionHint) {
-          return executeFromPageHtml(resHtml);
+          const hasTopicActionHint =
+            unfavoriteRegex.test(resHtml) ||
+            favoriteRegex.test(resHtml) ||
+            Boolean(parseOnceFromHtml(resHtml));
+          if (hasTopicActionHint) {
+            return executeFromPageHtml(resHtml);
+          }
+        } else {
+          invalidateSessionOnce();
         }
         const freshHtml = await requestSignedInWeb(`/t/${topicId}`);
         assertNotCloudflare(freshHtml);

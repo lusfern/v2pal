@@ -17,6 +17,7 @@ class V2PalCookieStoreModule : Module() {
       if (manager == null) {
         return@AsyncFunction mapOf(
           "hasA2" to false,
+          "hasA2O" to false,
           "cookieNames" to emptyList<String>()
         )
       }
@@ -24,6 +25,7 @@ class V2PalCookieStoreModule : Module() {
       val urls = listOf("https://www.v2ex.com/", "https://edge.v2ex.com/")
       val cookieNames = linkedSetOf<String>()
       var foundA2Pair: String? = null
+      var foundA2OPair: String? = null
 
       for (url in urls) {
         val rawHeader = try {
@@ -42,41 +44,67 @@ class V2PalCookieStoreModule : Module() {
           if (name.isNotEmpty()) {
             cookieNames.add(name)
           }
-          if (name == "A2" && isValidA2Value(value) && foundA2Pair == null) {
+          if (name == "A2" && isValidCookieValue(value) && foundA2Pair == null) {
             foundA2Pair = "A2=$value"
+          } else if (name == "A2O" && isValidCookieValue(value) && foundA2OPair == null) {
+            foundA2OPair = "A2O=$value"
           }
         }
       }
 
       val result = mutableMapOf<String, Any>(
         "hasA2" to (foundA2Pair != null),
+        "hasA2O" to (foundA2OPair != null),
         "cookieNames" to cookieNames.sorted()
       )
       if (foundA2Pair != null) {
         result["a2Cookie"] = foundA2Pair
       }
+      if (foundA2OPair != null) {
+        result["a2oCookie"] = foundA2OPair
+      }
       result
     }
 
     AsyncFunction("setV2exAuthCookie") { a2Cookie: String, expiresAtMs: Double? ->
-      val value = extractA2Value(a2Cookie) ?: return@AsyncFunction false
-      val manager = safeCookieManager() ?: return@AsyncFunction false
+      val value = extractCookieValue("A2", a2Cookie) ?: return@AsyncFunction false
+      writePersistentCookie("A2", value, expiresAtMs)
+    }
 
-      val nowMs = System.currentTimeMillis()
-      val maxAgeSeconds = if (expiresAtMs != null && expiresAtMs > nowMs.toDouble()) {
-        max(1L, ((expiresAtMs - nowMs.toDouble()) / 1000.0).roundToLong())
-      } else {
-        DEFAULT_PERSISTENT_SECONDS
+    AsyncFunction("setV2exAuthCookies") { cookieHeader: String, a2ExpiresAtMs: Double?, a2oExpiresAtMs: Double? ->
+      val a2Value = extractCookieValue("A2", cookieHeader)
+      val a2oValue = extractCookieValue("A2O", cookieHeader)
+      if (a2Value == null && a2oValue == null) {
+        return@AsyncFunction false
       }
 
-      val headerValue = "A2=$value; Domain=.v2ex.com; Path=/; Max-Age=$maxAgeSeconds; Secure; HttpOnly"
-      try {
-        manager.setCookie("https://www.v2ex.com", headerValue)
-        manager.flush()
-        true
-      } catch (_: Throwable) {
-        false
+      var wroteAny = false
+      if (a2Value != null && writePersistentCookie("A2", a2Value, a2ExpiresAtMs)) {
+        wroteAny = true
       }
+      if (a2oValue != null && writePersistentCookie("A2O", a2oValue, a2oExpiresAtMs)) {
+        wroteAny = true
+      }
+      wroteAny
+    }
+  }
+
+  private fun writePersistentCookie(name: String, value: String, expiresAtMs: Double?): Boolean {
+    val manager = safeCookieManager() ?: return false
+    val nowMs = System.currentTimeMillis()
+    val maxAgeSeconds = if (expiresAtMs != null && expiresAtMs > nowMs.toDouble()) {
+      max(1L, ((expiresAtMs - nowMs.toDouble()) / 1000.0).roundToLong())
+    } else {
+      DEFAULT_PERSISTENT_SECONDS
+    }
+
+    val headerValue = "$name=$value; Domain=.v2ex.com; Path=/; Max-Age=$maxAgeSeconds; Secure; HttpOnly"
+    return try {
+      manager.setCookie("https://www.v2ex.com", headerValue)
+      manager.flush()
+      true
+    } catch (_: Throwable) {
+      false
     }
   }
 
@@ -88,7 +116,7 @@ class V2PalCookieStoreModule : Module() {
     }
   }
 
-  private fun isValidA2Value(value: String): Boolean {
+  private fun isValidCookieValue(value: String): Boolean {
     if (value.isEmpty() || value == "\"\"") return false
     val lowered = value.lowercase()
     if (lowered == "deleted" || lowered == "\"deleted\"") return false
@@ -96,10 +124,14 @@ class V2PalCookieStoreModule : Module() {
     return true
   }
 
-  private fun extractA2Value(rawCookie: String): String? {
-    val trimmed = rawCookie.trim()
-    if (!trimmed.startsWith("A2=")) return null
-    val value = trimmed.substring(3).trim()
-    return if (isValidA2Value(value)) value else null
+  private fun extractCookieValue(name: String, rawCookie: String): String? {
+    val prefix = "$name="
+    for (segment in rawCookie.split(";")) {
+      val trimmed = segment.trim()
+      if (!trimmed.startsWith(prefix)) continue
+      val value = trimmed.substring(prefix.length).trim()
+      if (isValidCookieValue(value)) return value
+    }
+    return null
   }
 }

@@ -1,17 +1,102 @@
+import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
+import React, { useState } from 'react';
+import { Alert, Platform } from 'react-native';
 
+import { clearNativeCookies } from '@/api/client';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ProBadge } from '@/components/ProBadge';
-import { SettingsNavRow, SettingsSection } from '@/components/settings/SettingsSectionUi';
+import {
+  SettingsDivider,
+  SettingsNavRow,
+  SettingsSection,
+} from '@/components/settings/SettingsSectionUi';
 import { DeveloperScreen } from '@/dev/DeveloperScreen';
+import { useAuth } from '@/store/AuthProvider';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import { collectWebSessionDiagnostics } from '@/utils/webSessionDiagnostics';
+import {
+  isCookieStoreNativeAvailable,
+  setV2exAuthCookieNative,
+} from '../../../modules/v2pal-cookie-store';
 
 export default function DeveloperOptionsScreen() {
+  const { webSession, webSessionExpired } = useAuth();
+  const [busyAction, setBusyAction] = useState<'inspect' | 'clear' | 'corrupt' | null>(null);
+
+  const handleInspectCookieState = async () => {
+    if (busyAction) return;
+    setBusyAction('inspect');
+    try {
+      const { displayText, copyText } = await collectWebSessionDiagnostics({
+        webSession,
+        webSessionExpired,
+      });
+      Alert.alert('当前 Cookie / 会话状态', displayText, [
+        { text: '关闭', style: 'cancel' },
+        {
+          text: '复制诊断信息',
+          onPress: () => {
+            void Clipboard.setStringAsync(copyText)
+              .then(() => {
+                toastSuccess('已复制诊断信息', { message: '账号名已自动脱敏，不含 Cookie 凭证' });
+              })
+              .catch(() => {
+                toastError('复制失败', '请稍后重试');
+              });
+          },
+        },
+      ]);
+    } catch (err) {
+      toastError('读取失败', err instanceof Error ? err.message : '请稍后重试');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSimulateLostNativeCookies = async () => {
+    if (busyAction) return;
+    setBusyAction('clear');
+    try {
+      await clearNativeCookies();
+      toastInfo('已清空原生 Cookie', 'Keychain 备份已保留，现在可直接测试签到、回复等操作');
+    } catch (err) {
+      toastError('清空失败', err instanceof Error ? err.message : '请稍后重试');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSimulateCorruptNativeA2 = async () => {
+    if (busyAction) return;
+    if (!isCookieStoreNativeAvailable()) {
+      toastError('原生模块不可用', '请先重新构建原生客户端');
+      return;
+    }
+    setBusyAction('corrupt');
+    try {
+      const ok = await setV2exAuthCookieNative('A2="dev_corrupted_a2_token"');
+      if (ok) {
+        toastSuccess('已写入失效原生 A2', {
+          message: 'Keychain 备份已保留，现在可直接测试签到、回复的强制恢复',
+        });
+      } else {
+        toastError('写入失败', '未能覆盖原生 A2 Cookie');
+      }
+    } catch (err) {
+      toastError('写入失败', err instanceof Error ? err.message : '请稍后重试');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <>
       <HeaderToolbar
         placement="left"
         items={[
           {
+            key: 'back',
             label: '返回',
             sfIcon: 'chevron.left',
             androidIcon: 'arrow-back',
@@ -30,6 +115,45 @@ export default function DeveloperOptionsScreen() {
             onPress={() => router.push('/developer/pro-badges')}
           />
         </SettingsSection>
+
+        {__DEV__ && Platform.OS !== 'web' ? (
+          <SettingsSection title="网页会话调试">
+            <SettingsNavRow
+              icon="shield-checkmark-outline"
+              title="查看 Cookie / 会话状态"
+              value={busyAction === 'inspect' ? '读取中...' : undefined}
+              disabled={busyAction !== null}
+              dimWhenDisabled
+              accessibilityRole="button"
+              accessibilityLabel="查看 Cookie 与会话状态"
+              onPress={() => void handleInspectCookieState()}
+            />
+            <SettingsDivider />
+            <SettingsNavRow
+              icon="trash-outline"
+              title="模拟后台丢失原生 Cookie"
+              value={busyAction === 'clear' ? '处理中...' : undefined}
+              disabled={busyAction !== null}
+              dimWhenDisabled
+              trailingIcon={null}
+              accessibilityRole="button"
+              accessibilityLabel="模拟后台丢失原生 Cookie"
+              onPress={() => void handleSimulateLostNativeCookies()}
+            />
+            <SettingsDivider />
+            <SettingsNavRow
+              icon="bug-outline"
+              title="模拟原生残留失效 A2"
+              value={busyAction === 'corrupt' ? '处理中...' : undefined}
+              disabled={busyAction !== null}
+              dimWhenDisabled
+              trailingIcon={null}
+              accessibilityRole="button"
+              accessibilityLabel="模拟原生残留失效 A2"
+              onPress={() => void handleSimulateCorruptNativeA2()}
+            />
+          </SettingsSection>
+        ) : null}
       </DeveloperScreen>
     </>
   );

@@ -2,12 +2,13 @@ import { Platform } from 'react-native';
 
 import {
   ensureNativeAuthCookieSynced,
-  isNativeCookieStoreAvailable,
   logSessionExpiredCookieDiagnostics,
 } from '@/api/authCookie';
 import {
+  clearStoredA2OCookieForSession,
   enableStoredCookieOnlyFallback,
   getWebSession,
+  getWebSessionKey,
   hasWebSession,
   isStoredCookieOnlyFallbackActive,
   isWebSessionExpired,
@@ -17,7 +18,7 @@ import {
   V2exApiError,
   type WebRequestOptions,
 } from '@/api/client';
-import { extractA2CookiePair } from '@/api/cookieParser';
+import { extractA2CookiePair, extractA2OCookiePair } from '@/api/cookieParser';
 import type { ParsedTopicPageBundle } from '@/api/nativeHtmlParser';
 import {
   parseBalanceFromHtml,
@@ -45,6 +46,7 @@ export const MAX_TOPIC_PAGE_CACHE_SIZE = 4;
 export const HOME_PAGE_CACHE_TTL_MS = 5_000;
 export const PASSIVE_META_TTL_MS = 15_000;
 export const PASSIVE_SESSION_VERIFY_COOLDOWN_MS = 60_000;
+export const SESSION_ONCE_TTL_MS = 10 * 60 * 1000;
 export const REPLY_SUBMISSION_CACHE_TTL_MS = 10_000;
 
 interface TopicPageCacheEntry {
@@ -161,7 +163,11 @@ export function invalidateSessionOnce(): void {
 
 export function resolveSessionOnce(preferredOnce?: string): string | undefined {
   const sessionRef = getWebSession();
-  if (cachedSessionOnce && cachedSessionOnce.sessionRef === sessionRef) {
+  if (
+    cachedSessionOnce &&
+    cachedSessionOnce.sessionRef === sessionRef &&
+    Date.now() - cachedSessionOnce.updatedAt < SESSION_ONCE_TTL_MS
+  ) {
     return cachedSessionOnce.once || undefined;
   }
   return preferredOnce && /^\d+$/.test(preferredOnce) ? preferredOnce : undefined;
@@ -169,7 +175,12 @@ export function resolveSessionOnce(preferredOnce?: string): string | undefined {
 
 export function getCachedWebOnce(): string | undefined {
   const sessionRef = getWebSession();
-  if (cachedSessionOnce && cachedSessionOnce.sessionRef === sessionRef && cachedSessionOnce.once) {
+  if (
+    cachedSessionOnce &&
+    cachedSessionOnce.sessionRef === sessionRef &&
+    cachedSessionOnce.once &&
+    Date.now() - cachedSessionOnce.updatedAt < SESSION_ONCE_TTL_MS
+  ) {
     return cachedSessionOnce.once;
   }
   return undefined;
@@ -243,7 +254,7 @@ export function trackSignedInMetaRequest<T>(task: Promise<T>): Promise<T> {
 
 export async function fetchTopicPage1Html(
   topicId: number,
-  options?: { timeoutMs?: number; bypassCache?: boolean },
+  options?: { timeoutMs?: number; bypassCache?: boolean; requireSignedIn?: boolean },
 ): Promise<string> {
   const sessionRef = getWebSession();
   const cached = !options?.bypassCache ? topicPageCache.get(topicId) : undefined;
@@ -262,7 +273,15 @@ export async function fetchTopicPage1Html(
     if (existing) return existing;
   }
 
-  const rawTask = requestWeb(`/t/${topicId}`, options).then((html) => {
+  const useSignedInRequest =
+    hasWebSession() &&
+    (Boolean(options?.requireSignedIn) ||
+      (!isWebSessionExpired() && Boolean(extractA2CookiePair(sessionRef?.cookie))));
+  const rawTask = (
+    useSignedInRequest
+      ? requestSignedInWeb(`/t/${topicId}`, options)
+      : requestWeb(`/t/${topicId}`, options)
+  ).then((html) => {
     setTopicPageCache(topicId, {
       html,
       fetchedAt: Date.now(),
@@ -545,37 +564,75 @@ export function assertWebLoggedIn(html: string): void {
   syncWebSessionHealthFromHtml(html);
 }
 
+export function isRecoverableAuthGateHtml(html: string): boolean {
+  if (isCloudflareChallenge(html)) return false;
+  if (isSigninPageHtml(html)) return true;
+  if (isTwoFactorPage(html) && Boolean(extractA2OCookiePair(getWebSession()?.cookie))) {
+    return true;
+  }
+  return false;
+}
+
 export async function requestSignedInWeb(
   path: string,
   options?: WebRequestOptions,
 ): Promise<string> {
+  const initialSessionKey = getWebSessionKey(getWebSession());
   const html = await requestWeb(path, options);
   if (
+    initialSessionKey &&
+    getWebSessionKey(getWebSession()) === initialSessionKey &&
     hasWebSession() &&
     (!options?.method || options.method === 'GET') &&
-    !isCloudflareChallenge(html) &&
-    !isTwoFactorPage(html) &&
-    isSigninPageHtml(html)
+    isRecoverableAuthGateHtml(html)
   ) {
     const syncResult = await ensureNativeAuthCookieSynced(getWebSession(), {
       reason: 'request_signed_in_retry',
+      forceRestoreStored: true,
     });
+    if (getWebSessionKey(getWebSession()) !== initialSessionKey) {
+      return html;
+    }
+    let restoredHtml: string | undefined;
     if (syncResult.restored) {
-      return requestWeb(path, options);
+      restoredHtml = await requestWeb(path, options);
+      if (getWebSessionKey(getWebSession()) !== initialSessionKey) {
+        return restoredHtml;
+      }
+      if (!isRecoverableAuthGateHtml(restoredHtml)) {
+        return restoredHtml;
+      }
     }
 
     if (
       Platform.OS !== 'web' &&
-      !isNativeCookieStoreAvailable() &&
       !options?.useStoredCookieOnly &&
       !isStoredCookieOnlyFallbackActive() &&
       extractA2CookiePair(getWebSession()?.cookie)
     ) {
       const retryHtml = await requestWeb(path, { ...options, useStoredCookieOnly: true });
-      if (isSignedInHtml(retryHtml)) {
-        enableStoredCookieOnlyFallback(getWebSession());
+      if (getWebSessionKey(getWebSession()) === initialSessionKey) {
+        if (isSignedInHtml(retryHtml)) {
+          enableStoredCookieOnlyFallback(getWebSession());
+        } else if (
+          isTwoFactorPage(retryHtml) &&
+          Boolean(extractA2OCookiePair(getWebSession()?.cookie))
+        ) {
+          clearStoredA2OCookieForSession(getWebSession());
+        }
       }
       return retryHtml;
+    }
+
+    if (restoredHtml !== undefined) {
+      if (
+        getWebSessionKey(getWebSession()) === initialSessionKey &&
+        isTwoFactorPage(restoredHtml) &&
+        Boolean(extractA2OCookiePair(getWebSession()?.cookie))
+      ) {
+        clearStoredA2OCookieForSession(getWebSession());
+      }
+      return restoredHtml;
     }
 
     return requestWeb(path, options);

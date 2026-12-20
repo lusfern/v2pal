@@ -9,7 +9,21 @@ export interface ExtractedA2Cookie {
   isHttpOnly: boolean;
 }
 
-function isValidA2RawValue(rawValue: string | undefined | null): string | null {
+export type AuthCookieName = 'A2' | 'A2O' | 'PB3_SESSION';
+
+export interface ExtractedAuthCookies {
+  a2: ExtractedA2Cookie | null;
+  a2o: ExtractedA2Cookie | null;
+  a2Deleted: boolean;
+  a2oDeleted: boolean;
+}
+
+export interface ExtractedCookieDirective {
+  cookie: ExtractedA2Cookie | null;
+  deleted: boolean;
+}
+
+function isValidAuthCookieRawValue(rawValue: string | undefined | null): string | null {
   if (!rawValue) return null;
   const trimmed = rawValue.trim();
   if (!trimmed || trimmed === '""') return null;
@@ -19,46 +33,88 @@ function isValidA2RawValue(rawValue: string | undefined | null): string | null {
   return trimmed;
 }
 
-export function extractA2CookiePair(rawCookie: string | null | undefined): string | null {
+export function extractAuthCookiePair(
+  rawCookie: string | null | undefined,
+  name: AuthCookieName,
+): string | null {
   if (!rawCookie) return null;
-  const match = rawCookie.match(/(?:^|;\s*)A2=([^;\r\n]+)/);
-  const validValue = isValidA2RawValue(match?.[1]);
-  return validValue ? `A2=${validValue}` : null;
+  const pattern = new RegExp(`(?:^|;\\s*)${name}=([^;\\r\\n]+)`);
+  const match = rawCookie.match(pattern);
+  const validValue = isValidAuthCookieRawValue(match?.[1]);
+  return validValue ? `${name}=${validValue}` : null;
+}
+
+export function extractA2CookiePair(rawCookie: string | null | undefined): string | null {
+  return extractAuthCookiePair(rawCookie, 'A2');
+}
+
+export function extractA2OCookiePair(rawCookie: string | null | undefined): string | null {
+  return extractAuthCookiePair(rawCookie, 'A2O');
+}
+
+export function mergeAuthCookiePairs(
+  a2Pair: string | null | undefined,
+  a2oPair?: string | null | undefined,
+): string | null {
+  const normalizedA2 = extractA2CookiePair(a2Pair);
+  const normalizedA2O = extractA2OCookiePair(a2oPair);
+  if (!normalizedA2) return null;
+  return normalizedA2O ? `${normalizedA2}; ${normalizedA2O}` : normalizedA2;
+}
+
+export function extractAuthCookieHeader(rawCookie: string | null | undefined): string | null {
+  if (!rawCookie) return null;
+  return mergeAuthCookiePairs(rawCookie, rawCookie);
 }
 
 export function isValidA2Cookie(rawCookie: string | null | undefined): boolean {
   return extractA2CookiePair(rawCookie) !== null;
 }
 
-/**
- * 解析合并或单条 `Set-Cookie` 响应头，提取最新的有效 `A2` 凭证及其有效期、作用域属性。
- */
-export function extractA2CookieFromSetCookie(
+function parseNamedCookieDirectiveFromSetCookie(
   rawSetCookie: string | null | undefined,
+  name: AuthCookieName,
   nowMs = Date.now(),
-): ExtractedA2Cookie | null {
-  if (!rawSetCookie || !rawSetCookie.trim()) return null;
+): ExtractedCookieDirective {
+  if (!rawSetCookie || !rawSetCookie.trim()) {
+    return { cookie: null, deleted: false };
+  }
 
+  const prefix = `${name}=`;
   const segments = rawSetCookie.split(/,\s*(?=[A-Za-z0-9!#$%&'*+.^_`|~-]+=)/);
-  let lastA2Segment: string | null = null;
+  let lastMatchedSegment: string | null = null;
 
   for (const segment of segments) {
     const firstPart = segment.split(';')[0]?.trim() ?? '';
-    if (firstPart.startsWith('A2=')) {
-      lastA2Segment = segment;
+    if (firstPart.startsWith(prefix)) {
+      lastMatchedSegment = segment;
     }
   }
 
-  if (!lastA2Segment) return null;
+  if (!lastMatchedSegment) {
+    return { cookie: null, deleted: false };
+  }
 
-  const parts = lastA2Segment.split(';');
+  const parts = lastMatchedSegment.split(';');
   const pairPart = parts[0]?.trim() ?? '';
   const eqIdx = pairPart.indexOf('=');
-  if (eqIdx <= 0) return null;
+  if (eqIdx <= 0) {
+    return { cookie: null, deleted: false };
+  }
 
   const rawValue = pairPart.slice(eqIdx + 1);
-  const validValue = isValidA2RawValue(rawValue);
-  if (!validValue) return null;
+  const trimmedRaw = rawValue.trim();
+  const loweredRaw = trimmedRaw.toLowerCase();
+  const isExplicitlyClearedValue =
+    !trimmedRaw ||
+    trimmedRaw === '""' ||
+    loweredRaw === 'deleted' ||
+    loweredRaw === '"deleted"';
+
+  const validValue = isValidAuthCookieRawValue(rawValue);
+  if (!validValue) {
+    return { cookie: null, deleted: isExplicitlyClearedValue };
+  }
 
   let domain: string | undefined;
   let path: string | undefined;
@@ -99,24 +155,74 @@ export function extractA2CookieFromSetCookie(
   let expiresAtMs: number | undefined;
   if (maxAgeSeconds !== undefined) {
     if (maxAgeSeconds <= 0) {
-      return null;
+      return { cookie: null, deleted: true };
     }
     expiresAtMs = nowMs + maxAgeSeconds * 1000;
   } else if (expiresTimestampMs !== undefined) {
     if (expiresTimestampMs <= nowMs) {
-      return null;
+      return { cookie: null, deleted: true };
     }
     expiresAtMs = expiresTimestampMs;
   }
 
   return {
-    cookie: `A2=${validValue}`,
-    domain,
-    path,
-    expiresAtMs,
-    maxAgeSeconds,
-    isSessionOnly: expiresAtMs === undefined,
-    isSecure,
-    isHttpOnly,
+    cookie: {
+      cookie: `${name}=${validValue}`,
+      domain,
+      path,
+      expiresAtMs,
+      maxAgeSeconds,
+      isSessionOnly: expiresAtMs === undefined,
+      isSecure,
+      isHttpOnly,
+    },
+    deleted: false,
   };
+}
+
+/**
+ * 解析合并或单条 `Set-Cookie` 响应头，提取最新的有效 `A2` 凭证及其有效期、作用域属性。
+ */
+export function extractA2CookieFromSetCookie(
+  rawSetCookie: string | null | undefined,
+  nowMs = Date.now(),
+): ExtractedA2Cookie | null {
+  return parseNamedCookieDirectiveFromSetCookie(rawSetCookie, 'A2', nowMs).cookie;
+}
+
+/**
+ * 解析合并或单条 `Set-Cookie` 响应头，提取最新的有效 `A2` 与 `A2O`（2FA 会话）凭证及其删除指令。
+ */
+export function extractAuthCookiesFromSetCookie(
+  rawSetCookie: string | null | undefined,
+  nowMs = Date.now(),
+): ExtractedAuthCookies {
+  const a2Res = parseNamedCookieDirectiveFromSetCookie(rawSetCookie, 'A2', nowMs);
+  const a2oRes = parseNamedCookieDirectiveFromSetCookie(rawSetCookie, 'A2O', nowMs);
+  return {
+    a2: a2Res.cookie,
+    a2o: a2oRes.cookie,
+    a2Deleted: a2Res.deleted,
+    a2oDeleted: a2oRes.deleted,
+  };
+}
+
+/**
+ * 解析合并或单条 `Set-Cookie` 响应头，提取最新的有效 `PB3_SESSION` 及其删除指令。
+ */
+export function extractPb3SessionDirectiveFromSetCookie(
+  rawSetCookie: string | null | undefined,
+  nowMs = Date.now(),
+): ExtractedCookieDirective {
+  return parseNamedCookieDirectiveFromSetCookie(rawSetCookie, 'PB3_SESSION', nowMs);
+}
+
+/**
+ * 解析合并或单条 `Set-Cookie` 响应头，提取最新的有效 `PB3_SESSION`（用于绑定 V2EX `once` CSRF 校验）。
+ */
+export function extractPb3SessionFromSetCookie(
+  rawSetCookie: string | null | undefined,
+  nowMs = Date.now(),
+): ExtractedA2Cookie | null {
+  return parseNamedCookieDirectiveFromSetCookie(rawSetCookie, 'PB3_SESSION', nowMs).cookie;
 }

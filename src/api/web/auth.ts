@@ -173,7 +173,7 @@ export const webAuth = {
       next: params.next || '/',
     };
 
-    let { html, finalOrigin, capturedA2 } = await requestWebWithMeta('/signin', {
+    let { html, finalOrigin, capturedA2, capturedA2O } = await requestWebWithMeta('/signin', {
       method: 'POST',
       formBody,
       refererPath: '/signin',
@@ -202,6 +202,7 @@ export const webAuth = {
           hostOverride: finalOrigin,
         });
         capturedA2 = check.capturedA2 ?? capturedA2;
+        capturedA2O = check.capturedA2O ?? capturedA2O;
         if (!isCloudflareChallenge(check.html)) {
           html = check.html;
           finalOrigin = check.finalOrigin;
@@ -262,6 +263,7 @@ export const webAuth = {
             hostOverride: finalOrigin,
           });
           capturedA2 = freshHome.capturedA2 ?? capturedA2;
+          capturedA2O = freshHome.capturedA2O ?? capturedA2O;
           if (!isCloudflareChallenge(freshHome.html)) {
             const fresh = parseWebUserFromHtml(freshHome.html);
             user = {
@@ -285,7 +287,7 @@ export const webAuth = {
         );
       }
 
-      const cookie = await captureAuthCookieAfterLogin(capturedA2);
+      const cookie = await captureAuthCookieAfterLogin(capturedA2, capturedA2O);
 
       return {
         requires2fa: false,
@@ -361,7 +363,7 @@ export const webAuth = {
       return { html: currentHtml, finalOrigin: currentOrigin };
     };
 
-    let { html, finalOrigin, capturedA2 } = await submit2faOnce(once, signinHost);
+    let { html, finalOrigin, capturedA2, capturedA2O } = await submit2faOnce(once, signinHost);
 
     // 注意：iOS NSURLSession 在 POST /2fa 验证通过返回 302 -> / 时，跟随重定向的那一跳可能尚未附带
     // 刚落盘的 2FA 已验证 Cookie，导致 GET / 又被 302 回 /2fa（此时 isTwoFactorPage 为 true 且无 problem，
@@ -374,19 +376,28 @@ export const webAuth = {
       if ('capturedA2' in settledHome && settledHome.capturedA2) {
         capturedA2 = settledHome.capturedA2;
       }
+      if ('capturedA2O' in settledHome && settledHome.capturedA2O) {
+        capturedA2O = settledHome.capturedA2O;
+      }
 
       // 若独立 GET / 后仍在 /2fa 且无报错，说明首次提交的 once 已静默失效/轮换（未消耗 TOTP 验证码），
       // 使用页面返回的最新 once 自动补交一次。
       if (!parseProblemFromHtml(html) && isTwoFactorPage(html)) {
         const refreshedOnce = parseTwoFactorOnceFromHtml(html);
         if (refreshedOnce && refreshedOnce !== once) {
-          ({ html, finalOrigin, capturedA2 } = await submit2faOnce(refreshedOnce, finalOrigin));
+          ({ html, finalOrigin, capturedA2, capturedA2O } = await submit2faOnce(
+            refreshedOnce,
+            finalOrigin,
+          ));
           if (!parseProblemFromHtml(html) && (isTwoFactorPage(html) || !isSignedInHtml(html))) {
             const retriedHome = await verifySettledHome(html, finalOrigin);
             html = retriedHome.html;
             finalOrigin = retriedHome.finalOrigin;
             if ('capturedA2' in retriedHome && retriedHome.capturedA2) {
               capturedA2 = retriedHome.capturedA2;
+            }
+            if ('capturedA2O' in retriedHome && retriedHome.capturedA2O) {
+              capturedA2O = retriedHome.capturedA2O;
             }
           }
         }
@@ -421,6 +432,7 @@ export const webAuth = {
             hostOverride: finalOrigin,
           });
           capturedA2 = freshHome.capturedA2 ?? capturedA2;
+          capturedA2O = freshHome.capturedA2O ?? capturedA2O;
           if (!isCloudflareChallenge(freshHome.html)) {
             const fresh = parseWebUserFromHtml(freshHome.html);
             user = {
@@ -439,7 +451,7 @@ export const webAuth = {
           message: '验证成功但未能识别用户名，请点击底部「网页登录」重试',
         };
       }
-      const cookie = await captureAuthCookieAfterLogin(capturedA2);
+      const cookie = await captureAuthCookieAfterLogin(capturedA2, capturedA2O);
       return {
         ok: true,
         session: {
@@ -546,6 +558,7 @@ export const webAuth = {
       html: resText,
       finalOrigin,
       capturedA2: initialCapturedA2,
+      capturedA2O: initialCapturedA2O,
     } = await runWithSolanaNetworkRetry(() =>
       requestWebWithMeta('/auth/solana', {
         method: 'POST',
@@ -593,10 +606,7 @@ export const webAuth = {
     }
 
     let capturedA2 = initialCapturedA2;
-    let capturedCookie: string | undefined;
-    if (capturedA2) {
-      capturedCookie = await captureAuthCookieAfterLogin(capturedA2);
-    }
+    let capturedA2O = initialCapturedA2O;
 
     const fetchHome = async () =>
       runWithSolanaNetworkRetry(
@@ -614,6 +624,9 @@ export const webAuth = {
     if (homeRes.capturedA2) {
       capturedA2 = homeRes.capturedA2;
     }
+    if (homeRes.capturedA2O) {
+      capturedA2O = homeRes.capturedA2O;
+    }
     assertNotCloudflare(homeRes.html, '读取登录态触发了 Cloudflare 验证，请稍后重试');
 
     if (!isTwoFactorPage(homeRes.html) && !isSignedInHtml(homeRes.html)) {
@@ -621,6 +634,9 @@ export const webAuth = {
       homeRes = await fetchHome();
       if (homeRes.capturedA2) {
         capturedA2 = homeRes.capturedA2;
+      }
+      if (homeRes.capturedA2O) {
+        capturedA2O = homeRes.capturedA2O;
       }
       assertNotCloudflare(homeRes.html, '读取登录态触发了 Cloudflare 验证，请稍后重试');
     }
@@ -667,6 +683,9 @@ export const webAuth = {
           if (retryHome.capturedA2) {
             capturedA2 = retryHome.capturedA2;
           }
+          if (retryHome.capturedA2O) {
+            capturedA2O = retryHome.capturedA2O;
+          }
           if (!isCloudflareChallenge(retryHome.html)) {
             const fresh = parseWebUserFromHtml(retryHome.html);
             user = {
@@ -688,7 +707,7 @@ export const webAuth = {
         );
       }
 
-      const cookie = capturedCookie ?? (await captureAuthCookieAfterLogin(capturedA2));
+      const cookie = await captureAuthCookieAfterLogin(capturedA2, capturedA2O);
 
       return {
         requires2fa: false,

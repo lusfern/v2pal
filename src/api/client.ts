@@ -2,8 +2,12 @@ import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
 import {
-  extractA2CookieFromSetCookie,
   extractA2CookiePair,
+  extractA2OCookiePair,
+  extractAuthCookieHeader,
+  extractAuthCookiesFromSetCookie,
+  extractPb3SessionDirectiveFromSetCookie,
+  mergeAuthCookiePairs,
   type ExtractedA2Cookie,
 } from '@/api/cookieParser';
 import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
@@ -35,7 +39,8 @@ function getNativeNetworkingModule(): NativeNetworkingModule | null {
 }
 
 export async function clearNativeCookies(): Promise<void> {
-  storedCookieOnlySessionRef = null;
+  storedCookieOnlySessionKey = null;
+  fallbackPb3Session = null;
   if (Platform.OS === 'web') return;
 
   const networking = getNativeNetworkingModule();
@@ -103,7 +108,7 @@ interface ClientRuntimeConfig {
   onUnauthorized?: () => void;
   onWebSessionExpired?: () => void;
   onWebSessionActive?: () => void;
-  onWebSessionCookieUpdated?: (cookie: string) => void;
+  onWebSessionCookieUpdated?: (cookie: string, expectedSessionKey?: string) => void;
 }
 
 const runtimeConfig: ClientRuntimeConfig = {
@@ -113,22 +118,52 @@ const runtimeConfig: ClientRuntimeConfig = {
   host: DEFAULT_API_HOST,
 };
 
-let storedCookieOnlySessionRef: WebSession | null = null;
+export function getWebSessionKey(session: WebSession | null | undefined): string | null {
+  const username = session?.username?.trim().toLowerCase();
+  if (!username) return null;
+  return `${username}:${session?.loggedInAt ?? ''}`;
+}
+
+export function clearStoredA2OCookieForSession(sessionRef: WebSession | null): boolean {
+  const key = getWebSessionKey(sessionRef);
+  const current = runtimeConfig.webSession;
+  if (!key || !current || key !== getWebSessionKey(current)) {
+    return false;
+  }
+  if (!extractA2OCookiePair(current.cookie)) {
+    return false;
+  }
+  const a2Only = extractA2CookiePair(current.cookie);
+  if (!a2Only || current.cookie === a2Only) {
+    return false;
+  }
+  runtimeConfig.webSession = {
+    ...current,
+    cookie: a2Only,
+  };
+  runtimeConfig.onWebSessionCookieUpdated?.(a2Only, key);
+  return true;
+}
+
+let storedCookieOnlySessionKey: string | null = null;
+let fallbackPb3Session: { sessionKey: string; cookie: string } | null = null;
 
 export function enableStoredCookieOnlyFallback(sessionRef: WebSession | null): void {
+  const key = getWebSessionKey(sessionRef);
   if (
-    sessionRef &&
-    sessionRef === runtimeConfig.webSession &&
-    Boolean(extractA2CookiePair(sessionRef.cookie))
+    key &&
+    key === getWebSessionKey(runtimeConfig.webSession) &&
+    Boolean(extractA2CookiePair(sessionRef?.cookie))
   ) {
-    storedCookieOnlySessionRef = sessionRef;
+    storedCookieOnlySessionKey = key;
   }
 }
 
 export function isStoredCookieOnlyFallbackActive(): boolean {
+  const currentKey = getWebSessionKey(runtimeConfig.webSession);
   return (
-    storedCookieOnlySessionRef !== null &&
-    storedCookieOnlySessionRef === runtimeConfig.webSession &&
+    storedCookieOnlySessionKey !== null &&
+    currentKey === storedCookieOnlySessionKey &&
     Boolean(extractA2CookiePair(runtimeConfig.webSession?.cookie))
   );
 }
@@ -195,15 +230,16 @@ export function configureApiClient(next: Partial<ClientRuntimeConfig>) {
     readGuard = new ReadGuard();
   }
   Object.assign(runtimeConfig, next);
-  if ('webSession' in next && next.webSessionExpired === undefined) {
-    const nextWeb = next.webSession;
-    const isSameSession =
-      Boolean(prevWeb?.username && nextWeb?.username) &&
-      prevWeb?.username.toLowerCase() === nextWeb?.username.toLowerCase() &&
-      prevWeb?.loggedInAt === nextWeb?.loggedInAt;
+  if ('webSession' in next) {
+    const prevKey = getWebSessionKey(prevWeb);
+    const nextKey = getWebSessionKey(next.webSession);
+    const isSameSession = prevKey !== null && prevKey === nextKey;
     if (!isSameSession) {
-      runtimeConfig.webSessionExpired = false;
-      storedCookieOnlySessionRef = null;
+      if (next.webSessionExpired === undefined) {
+        runtimeConfig.webSessionExpired = false;
+      }
+      storedCookieOnlySessionKey = null;
+      fallbackPb3Session = null;
     }
   }
 }
@@ -543,6 +579,7 @@ export interface WebRequestResult {
   finalOrigin: string;
   finalUrl: string;
   capturedA2?: ExtractedA2Cookie;
+  capturedA2O?: ExtractedA2Cookie;
 }
 
 function resolveTrustedV2exOrigin(candidate?: string): string {
@@ -603,11 +640,34 @@ function nativeXhrRequest<T extends string | Blob>(options: {
   return new Promise<NativeXhrResponse<T>>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let settled = false;
+    let safetyTimer: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = () => {
+      if (safetyTimer !== undefined) {
+        clearTimeout(safetyTimer);
+        safetyTimer = undefined;
+      }
       if (options.signal) {
         options.signal.removeEventListener('abort', onAbort);
       }
+    };
+
+    const failTimeout = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        xhr.abort?.();
+      } catch {
+        // ignore abort errors on mock/native XHR
+      }
+      reject(
+        new V2exApiError(
+          `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
+          0,
+          'NETWORK_ERROR',
+        ),
+      );
     };
 
     const onAbort = () => {
@@ -661,18 +721,11 @@ function nativeXhrRequest<T extends string | Blob>(options: {
       });
     };
 
-    xhr.ontimeout = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(
-        new V2exApiError(
-          `请求超时（${Math.round(timeoutMs / 1000)}s），请检查网络连接后重试`,
-          0,
-          'NETWORK_ERROR',
-        ),
-      );
-    };
+    xhr.ontimeout = failTimeout;
+
+    // JS 兜底超时：防止 iOS 后台挂起期间底层连接被系统静默回收、原生 ontimeout 未回调导致队列永久卡死
+    const safetyTimeoutMs = Math.max(timeoutMs + 5_000, timeoutMs * 2);
+    safetyTimer = setTimeout(failTimeout, safetyTimeoutMs);
 
     xhr.onerror = () => {
       if (settled) return;
@@ -719,21 +772,32 @@ export async function requestWebWithMeta(
     headers['X-Requested-With'] = 'XMLHttpRequest';
   }
 
-  const storedA2 = !options.skipStoredCookie ? extractA2CookiePair(runtimeConfig.webSession?.cookie) : null;
+  const requestSessionKey = getWebSessionKey(runtimeConfig.webSession);
+  const storedAuthCookie = !options.skipStoredCookie
+    ? extractAuthCookieHeader(runtimeConfig.webSession?.cookie)
+    : null;
   const useStoredCookieOnly =
     Platform.OS !== 'web' &&
-    Boolean(storedA2) &&
+    Boolean(storedAuthCookie) &&
     (Boolean(options.useStoredCookieOnly) || isStoredCookieOnlyFallbackActive());
 
   if (Platform.OS !== 'web') {
     // React Native iOS `RCTNetworking.mm` 会在 `withCredentials = true` 时先把原生 Cookie 写入 Cookie 头，
     // 再用 `addValue:forHTTPHeaderField:@"Cookie"` 以 `, ` 拼接额外 `Cookie` 头导致格式损坏；
-    // 因此常规请求只交给原生 `NSHTTPCookieStorage` / `CookieManager`，仅在显式/会话兜底时关闭 `withCredentials` 发送 `storedA2`。
-    if (useStoredCookieOnly && storedA2) {
-      headers.Cookie = storedA2;
+    // 因此常规请求只交给原生 `NSHTTPCookieStorage` / `CookieManager`，仅在显式/会话兜底时关闭 `withCredentials` 发送 `storedAuthCookie`
+    // （并附带同会话的 `PB3_SESSION`，避免 V2EX 校验 `once` 时报 CSRF 失效）。
+    if (useStoredCookieOnly && storedAuthCookie) {
+      const currentSessionKey = getWebSessionKey(runtimeConfig.webSession);
+      const pb3 =
+        fallbackPb3Session &&
+        currentSessionKey &&
+        fallbackPb3Session.sessionKey === currentSessionKey
+          ? fallbackPb3Session.cookie
+          : null;
+      headers.Cookie = pb3 ? `${storedAuthCookie}; ${pb3}` : storedAuthCookie;
     }
-  } else if (storedA2) {
-    headers.Cookie = storedA2;
+  } else if (storedAuthCookie) {
+    headers.Cookie = storedAuthCookie;
   }
 
   let body: string | undefined;
@@ -849,25 +913,52 @@ export async function requestWebWithMeta(
 
   reqLog?.finish({ status, finalUrl, bytes: responseText.length });
   const finalOrigin = resolveTrustedV2exOrigin(finalUrl || origin);
-  const capturedA2 = extractA2CookieFromSetCookie(setCookieHeader);
+  const {
+    a2: capturedA2,
+    a2o: capturedA2O,
+    a2oDeleted,
+  } = extractAuthCookiesFromSetCookie(setCookieHeader);
+  const pb3Directive = extractPb3SessionDirectiveFromSetCookie(setCookieHeader);
+  const activeSessionKey = getWebSessionKey(runtimeConfig.webSession);
+  const isSameActiveSession = Boolean(
+    requestSessionKey && activeSessionKey && requestSessionKey === activeSessionKey,
+  );
+  if (!options.skipStoredCookie && isSameActiveSession && activeSessionKey) {
+    if (pb3Directive.cookie) {
+      fallbackPb3Session = {
+        sessionKey: activeSessionKey,
+        cookie: pb3Directive.cookie.cookie,
+      };
+    } else if (pb3Directive.deleted && fallbackPb3Session?.sessionKey === activeSessionKey) {
+      fallbackPb3Session = null;
+    }
+  }
   if (
-    capturedA2 &&
+    (capturedA2 || capturedA2O || a2oDeleted) &&
     !options.skipStoredCookie &&
-    hasWebSession() &&
-    runtimeConfig.webSession &&
-    runtimeConfig.webSession.cookie !== capturedA2.cookie
+    isSameActiveSession &&
+    activeSessionKey &&
+    runtimeConfig.webSession
   ) {
-    runtimeConfig.webSession = {
-      ...runtimeConfig.webSession,
-      cookie: capturedA2.cookie,
-    };
-    runtimeConfig.onWebSessionCookieUpdated?.(capturedA2.cookie);
+    const nextA2 = capturedA2?.cookie ?? extractA2CookiePair(runtimeConfig.webSession.cookie);
+    const nextA2O = a2oDeleted
+      ? null
+      : (capturedA2O?.cookie ?? extractA2OCookiePair(runtimeConfig.webSession.cookie));
+    const mergedCookie = mergeAuthCookiePairs(nextA2, nextA2O);
+    if (mergedCookie && runtimeConfig.webSession.cookie !== mergedCookie) {
+      runtimeConfig.webSession = {
+        ...runtimeConfig.webSession,
+        cookie: mergedCookie,
+      };
+      runtimeConfig.onWebSessionCookieUpdated?.(mergedCookie, activeSessionKey);
+    }
   }
   return {
     html: responseText,
     finalOrigin,
     finalUrl: finalUrl || url,
     capturedA2: capturedA2 ?? undefined,
+    capturedA2O: capturedA2O ?? undefined,
   };
 }
 

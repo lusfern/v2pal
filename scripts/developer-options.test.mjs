@@ -52,6 +52,8 @@ function load(file, dev, stubs) {
   const imports = {
     'react/jsx-runtime': jsx,
     'react-native': {
+      Alert: { alert() {} },
+      Platform: { OS: 'ios' },
       View: 'View',
       Pressable: 'Pressable',
       Text: 'Text',
@@ -102,6 +104,7 @@ test('drawer limits developer entry to dev, closes before navigation, and links 
     '@/utils/memberProfilePolicy': { matchMemberForUsername: () => undefined },
     '@/components/settings/SettingsSectionUi': {
       SettingsSection: 'Section',
+      SettingsDivider: 'Divider',
       SettingsNavRow: 'Row',
     },
   };
@@ -158,4 +161,149 @@ test('badge preview compares all seven tiers and switches only the sample reply'
     assert.equal(sample().isPro, true);
     assert.equal(render().filter((node) => node.props.accessibilityState?.checked).length, 1);
   }
+});
+
+test('developer options exposes dev-only web session cookie debug actions', async () => {
+  const alerts = [];
+  const toasts = [];
+  const copied = [];
+  let clearCount = 0;
+  const setCookieCalls = [];
+
+  const screen = load('app/developer/index.tsx', true, {
+    react: { useState: (initial) => [initial, () => {}] },
+    'expo-clipboard': {
+      setStringAsync: async (value) => {
+        copied.push(value);
+      },
+    },
+    'react-native': {
+      Alert: {
+        alert: (title, message, buttons) => alerts.push({ title, message, buttons }),
+      },
+      Platform: { OS: 'ios' },
+      View: 'View',
+      Pressable: 'Pressable',
+      Text: 'Text',
+      StyleSheet: { create: (s) => s },
+    },
+    'expo-router': { router: { push() {}, canGoBack: () => true, back() {}, replace() {} } },
+    '@/components/HeaderToolbar': { HeaderToolbar: 'Toolbar' },
+    '@/components/settings/SettingsSectionUi': {
+      SettingsSection: 'Section',
+      SettingsDivider: 'Divider',
+      SettingsNavRow: 'Row',
+    },
+    '@/store/AuthProvider': {
+      useAuth: () => ({
+        webSession: { username: 'alice', cookie: 'A2="keychain-tok"', loggedInAt: 1 },
+        webSessionExpired: false,
+      }),
+    },
+    '@/api/client': {
+      clearNativeCookies: async () => {
+        clearCount += 1;
+      },
+    },
+    '@/utils/webSessionDiagnostics': {
+      collectWebSessionDiagnostics: async () => ({
+        displayText: '版本：v1.9.0 (ios)\n账号：alice\nKeychain A2 备份：有',
+        copyText: '版本：v1.9.0 (ios)\n账号：a***e\nKeychain A2 备份：有',
+      }),
+    },
+    '@/utils/toast': {
+      toastInfo: (title, msg) => toasts.push({ kind: 'info', title, msg }),
+      toastSuccess: (title, opts) => toasts.push({ kind: 'success', title, opts }),
+      toastError: (title, msg) => toasts.push({ kind: 'error', title, msg }),
+    },
+    '../../../modules/v2pal-cookie-store': {
+      isCookieStoreNativeAvailable: () => true,
+      setV2exAuthCookieNative: async (cookie) => {
+        setCookieCalls.push(cookie);
+        return true;
+      },
+    },
+  }).default;
+
+  const rows = elements(screen()).filter((item) => item.type === 'Row');
+  const inspectRow = rows.find((item) => item.props.title === '查看 Cookie / 会话状态');
+  const clearRow = rows.find((item) => item.props.title === '模拟后台丢失原生 Cookie');
+  const corruptRow = rows.find((item) => item.props.title === '模拟原生残留失效 A2');
+  assert.ok(inspectRow);
+  assert.ok(clearRow);
+  assert.ok(corruptRow);
+
+  await inspectRow.props.onPress();
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].message, /账号：alice/);
+  assert.match(alerts[0].message, /Keychain A2 备份：有/);
+  assert.doesNotMatch(alerts[0].message, /keychain-tok/);
+  const copyBtn = alerts[0].buttons.find((btn) => btn.text === '复制诊断信息');
+  assert.ok(copyBtn);
+  copyBtn.onPress();
+  await Promise.resolve();
+  assert.deepEqual(copied, ['版本：v1.9.0 (ios)\n账号：a***e\nKeychain A2 备份：有']);
+
+  await clearRow.props.onPress();
+  assert.equal(clearCount, 1);
+  assert.equal(toasts.at(-1)?.kind, 'info');
+
+  await corruptRow.props.onPress();
+  assert.deepEqual(setCookieCalls, ['A2="dev_corrupted_a2_token"']);
+  assert.equal(toasts.at(-1)?.kind, 'success');
+});
+
+test('webSessionDiagnostics masks username in copyText and never exposes raw A2 value', async () => {
+  const { maskUsername, collectWebSessionDiagnostics } = load(
+    'utils/webSessionDiagnostics.ts',
+    false,
+    {
+      'expo-constants': {
+        __esModule: true,
+        default: { expoConfig: { version: '1.9.0' } },
+        expoConfig: { version: '1.9.0' },
+      },
+      'react-native': { Platform: { OS: 'ios' } },
+      '@/api/client': {
+        isStoredCookieOnlyFallbackActive: () => false,
+        isWebSessionExpired: () => false,
+      },
+      '@/api/cookieParser': {
+        extractA2CookiePair: (raw) => (raw?.includes('A2=') ? 'A2="masked"' : null),
+        extractA2OCookiePair: (raw) => (raw?.includes('A2O=') ? 'A2O="masked"' : null),
+      },
+      '@/services/appUpdates': {
+        getCurrentUpdateLabel: () => 'abc123',
+      },
+      '../../modules/v2pal-cookie-store': {
+        isCookieStoreNativeAvailable: () => true,
+        getV2exAuthCookieSnapshotNative: async () => ({
+          hasA2: true,
+          a2Count: 1,
+          a2Cookie: 'A2="super-secret-native-a2"',
+          domain: '.v2ex.com',
+          isSessionOnly: false,
+          cookieNames: ['A2', 'PB3_SESSION'],
+        }),
+      },
+    },
+  );
+
+  assert.equal(maskUsername(''), '未登录');
+  assert.equal(maskUsername('a'), '*');
+  assert.equal(maskUsername('ab'), 'a*');
+  assert.equal(maskUsername('alice'), 'a***e');
+
+  const diag = await collectWebSessionDiagnostics({
+    webSession: { username: 'alice', cookie: 'A2="super-secret-keychain-a2"', loggedInAt: 1 },
+    webSessionExpired: false,
+  });
+
+  assert.match(diag.displayText, /版本：v1\.9\.0 \(abc123\) \(ios\)/);
+  assert.match(diag.displayText, /账号：alice/);
+  assert.match(diag.displayText, /Keychain A2 备份：有/);
+  assert.match(diag.displayText, /原生 A2：有（1 条）/);
+  assert.match(diag.copyText, /账号：a\*\*\*e/);
+  assert.doesNotMatch(diag.displayText, /super-secret/);
+  assert.doesNotMatch(diag.copyText, /super-secret/);
 });

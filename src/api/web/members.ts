@@ -25,6 +25,7 @@ import {
   getLatestPassiveBalance,
   getLatestPassiveBlacklist,
   invalidateSessionOnce,
+  isRecoverableAuthGateHtml,
   PASSIVE_META_TTL_MS,
   requestSignedInWeb,
   resolveSessionOnce,
@@ -288,18 +289,22 @@ export const webMembers = {
           },
         );
         assertNotCloudflare(resHtml);
-        assertWebLoggedIn(resHtml);
+        if (!isRecoverableAuthGateHtml(resHtml)) {
+          assertWebLoggedIn(resHtml);
 
-        if (verifyFollowHtml(resHtml)) {
-          const meta = captureWebPageMeta(resHtml);
-          if (!meta.once) {
-            invalidateSessionOnce();
+          if (verifyFollowHtml(resHtml)) {
+            const meta = captureWebPageMeta(resHtml);
+            if (!meta.once) {
+              invalidateSessionOnce();
+            }
+            return expectedFollowing;
           }
-          return expectedFollowing;
-        }
 
-        if (followRegex.test(resHtml) || unfollowRegex.test(resHtml)) {
-          return executeFromPageHtml(resHtml);
+          if (followRegex.test(resHtml) || unfollowRegex.test(resHtml)) {
+            return executeFromPageHtml(resHtml);
+          }
+        } else {
+          invalidateSessionOnce();
         }
       }
 

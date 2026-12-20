@@ -18,6 +18,7 @@ import {
   configureApiClient,
   getApiToken,
   getWebSession,
+  getWebSessionKey,
   isWebSessionExpired,
 } from '@/api/client';
 import { DEFAULT_API_HOST, type ApiHost } from '@/api/config';
@@ -26,6 +27,7 @@ import { v2exKeys } from '@/api/queryKeys';
 import type { AuthMode, Member, RateLimitInfo, WebSession } from '@/api/types';
 import {
   clearWebRuntimeCaches,
+  invalidateSessionOnce,
   subscribeWebBalance,
   verifyPassiveWebSession,
 } from '@/api/web';
@@ -219,33 +221,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void queryClient.invalidateQueries();
   }, [queryClient]);
 
-  const persistWebSessionCookie = useCallback(async (cookie: string) => {
-    const current = webSessionRef.current;
-    if (!current || loggingOutRef.current || current.cookie === cookie) {
-      return;
-    }
+  const persistWebSessionCookie = useCallback(
+    async (cookie: string, expectedSessionKey?: string) => {
+      const current = webSessionRef.current;
+      if (!current || loggingOutRef.current || current.cookie === cookie) {
+        return;
+      }
+      if (expectedSessionKey && getWebSessionKey(current) !== expectedSessionKey) {
+        return;
+      }
 
-    const updated: WebSession = {
-      ...current,
-      cookie,
-    };
+      const updated: WebSession = {
+        ...current,
+        cookie,
+      };
 
-    const stillCurrent = () => {
-      const active = webSessionRef.current;
-      return (
-        !loggingOutRef.current &&
-        Boolean(active) &&
-        active?.username.toLowerCase() === current.username.toLowerCase() &&
-        active?.loggedInAt === current.loggedInAt
-      );
-    };
+      const stillCurrent = () => {
+        const active = webSessionRef.current;
+        return (
+          !loggingOutRef.current &&
+          Boolean(active) &&
+          active?.username.toLowerCase() === current.username.toLowerCase() &&
+          active?.loggedInAt === current.loggedInAt
+        );
+      };
 
-    if (!stillCurrent()) return;
-    webSessionRef.current = updated;
-    setWebSession(updated);
-    configureApiClient({ webSession: updated });
-    await setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(updated));
-  }, []);
+      if (!stillCurrent()) return;
+      webSessionRef.current = updated;
+      setWebSession(updated);
+      configureApiClient({ webSession: updated });
+      await setSecureItem(STORAGE_KEYS.WEB_SESSION, JSON.stringify(updated));
+    },
+    [],
+  );
 
   const logoutToken = useCallback(
     async (choice: 'keep' | 'remove') => {
@@ -350,8 +358,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         void queryClient.invalidateQueries({ queryKey: v2exKeys.checkinStatus() });
         void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
       },
-      onWebSessionCookieUpdated: (cookie) => {
-        void persistWebSessionCookie(cookie);
+      onWebSessionCookieUpdated: (cookie, expectedSessionKey) => {
+        void persistWebSessionCookie(cookie, expectedSessionKey);
       },
     });
 
@@ -647,9 +655,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (nextState === 'active' && wasInactive) {
         const bgElapsedMs = backgroundedAt !== null ? Date.now() - backgroundedAt : 0;
         backgroundedAt = null;
-        void ensureNativeAuthCookieSynced(getWebSession(), {
+        if (bgElapsedMs >= 60_000) {
+          invalidateSessionOnce();
+        }
+        const resumeSession = getWebSession();
+        const resumeSessionKey = getWebSessionKey(resumeSession);
+        void ensureNativeAuthCookieSynced(resumeSession, {
           reason: 'foreground_resume',
-          onBackfillCookie: persistWebSessionCookie,
+          onBackfillCookie: (cookie) =>
+            persistWebSessionCookie(cookie, resumeSessionKey ?? undefined),
         }).then(() => {
           if (bgElapsedMs >= FOREGROUND_SESSION_VERIFY_MIN_BG_MS && !isWebSessionExpired()) {
             return verifyPassiveWebSession({ reason: 'foreground_resume' });
