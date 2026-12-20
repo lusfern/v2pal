@@ -18,7 +18,21 @@ import { spacing, typography } from '@/theme/tokens';
 
 type AppIconsModule = typeof import('expo-alternate-app-icons');
 
+interface AppIconState {
+  currentIcon: string | null | undefined;
+  readError: boolean;
+}
+
+const APP_ICON_SYNC_DELAY_MS = 180;
+
 let cachedAppIconsModule: AppIconsModule | null | undefined;
+let hasCachedCurrentIcon = false;
+let cachedCurrentIconName: string | null | undefined;
+
+function setCachedCurrentIconName(name: string | null) {
+  hasCachedCurrentIcon = true;
+  cachedCurrentIconName = name;
+}
 
 function getAppIconsModule(): AppIconsModule | null {
   if (cachedAppIconsModule !== undefined) {
@@ -39,17 +53,19 @@ function getAppIconsModule(): AppIconsModule | null {
   return cachedAppIconsModule;
 }
 
-function readInitialAppIconState(mod: AppIconsModule | null): {
-  currentIcon: string | null | undefined;
-  readError: boolean;
-} {
+function readAppIconState(mod: AppIconsModule | null): AppIconState {
   if (!mod) {
     return { currentIcon: undefined, readError: false };
   }
   try {
-    return { currentIcon: mod.getAppIconName(), readError: false };
+    const iconName = mod.getAppIconName();
+    setCachedCurrentIconName(iconName);
+    return { currentIcon: iconName, readError: false };
   } catch {
-    return { currentIcon: undefined, readError: true };
+    return {
+      currentIcon: hasCachedCurrentIcon ? cachedCurrentIconName : undefined,
+      readError: true,
+    };
   }
 }
 
@@ -73,42 +89,71 @@ const ALL_APP_ICONS: readonly AppIconAsset[] = [
 
 export function AppIconPicker() {
   const { colors } = useAppTheme();
-  const [appIconsModule] = useState<AppIconsModule | null>(() => getAppIconsModule());
-  const available = appIconsModule !== null;
+  // 首帧仅读取内存缓存，避免在 Modal 转场动画期间同步 require 原生模块或调用 getAppIconName()（Android 上为多次同步 PackageManager IPC）。
+  const [appIconsModule, setAppIconsModule] = useState<AppIconsModule | null | undefined>(
+    () => cachedAppIconsModule,
+  );
+  const unavailable = appIconsModule === null;
+  const available = appIconsModule != null;
   const switching = useRef(false);
-  const [iconState, setIconState] = useState(() => readInitialAppIconState(appIconsModule));
+  const [iconState, setIconState] = useState<AppIconState>(() => ({
+    currentIcon: hasCachedCurrentIcon ? cachedCurrentIconName : undefined,
+    readError: false,
+  }));
   const { currentIcon, readError } = iconState;
   const [pendingIcon, setPendingIcon] = useState<string | null>();
 
-  const refreshIcon = useCallback(() => {
-    if (!appIconsModule) return;
-    try {
-      const iconName = appIconsModule.getAppIconName();
-      setIconState({ currentIcon: iconName, readError: false });
-    } catch {
-      setIconState((prev) => ({ ...prev, readError: true }));
-    }
-  }, [appIconsModule]);
+  const refreshIcon = useCallback((modOverride?: AppIconsModule | null) => {
+    const mod = modOverride !== undefined ? modOverride : getAppIconsModule();
+    setAppIconsModule(mod);
+    if (!mod) return;
+    setIconState(readAppIconState(mod));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (cancelled) return;
+        refreshIcon();
+      }, APP_ICON_SYNC_DELAY_MS);
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
+  }, [refreshIcon]);
 
   useEffect(() => {
     if (!appIconsModule) return;
 
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && !switching.current) refreshIcon();
+      if (state === 'active' && !switching.current) refreshIcon(appIconsModule);
     });
     return () => subscription.remove();
   }, [appIconsModule, refreshIcon]);
 
   const changeIcon = async (name: string | null) => {
-    if (!appIconsModule || switching.current || currentIcon === name) return;
+    const mod = appIconsModule !== undefined ? appIconsModule : getAppIconsModule();
+    if (appIconsModule === undefined) {
+      setAppIconsModule(mod);
+    }
+    if (!mod || switching.current || currentIcon === name) return;
 
     switching.current = true;
     setPendingIcon(name);
     void Haptics.selectionAsync();
     try {
-      await appIconsModule.setAlternateAppIcon(name);
+      await mod.setAlternateAppIcon(name);
+      setCachedCurrentIconName(name);
       setIconState({ currentIcon: name, readError: false });
-      refreshIcon();
+      refreshIcon(mod);
     } catch (error) {
       Alert.alert('更换失败', error instanceof Error ? error.message : '暂时无法更换图标，请重试');
     } finally {
@@ -119,7 +164,7 @@ export function AppIconPicker() {
 
   return (
     <View style={styles.container}>
-      {!available ? (
+      {unavailable ? (
         <Text style={[typography.metadata, { color: colors.textSecondary }]}>
           当前设备或应用版本暂不支持更换图标。
         </Text>
@@ -129,7 +174,7 @@ export function AppIconPicker() {
         {ALL_APP_ICONS.map((icon) => {
           const selected = currentIcon !== undefined && currentIcon === icon.name;
           const pending = pendingIcon !== undefined && pendingIcon === icon.name;
-          const disabled = !available || pendingIcon !== undefined;
+          const disabled = unavailable || pendingIcon !== undefined;
 
           return (
             <Pressable
@@ -143,7 +188,7 @@ export function AppIconPicker() {
                 styles.tile,
                 {
                   borderColor: selected ? colors.brand : 'transparent',
-                  opacity: !available || (disabled && !pending) ? 0.5 : pressed ? 0.7 : 1,
+                  opacity: unavailable || (disabled && !pending) ? 0.5 : pressed ? 0.7 : 1,
                 },
               ]}
             >
@@ -166,7 +211,11 @@ export function AppIconPicker() {
       </View>
 
       {readError ? (
-        <Pressable accessibilityRole="button" onPress={refreshIcon} style={styles.retryBtn}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => refreshIcon()}
+          style={styles.retryBtn}
+        >
           <Text style={[typography.metadata, { color: colors.link }]}>
             无法读取当前图标，点按重试
           </Text>

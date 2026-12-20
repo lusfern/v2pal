@@ -57,6 +57,7 @@ const PRIMARY_RADIAL_CURVE = [1, 0.72, 0.42, 0.18, 0.045, 0];
 
 const SECONDARY_RADIAL_POSITIONS = [0, 0.28, 0.56, 0.82, 1];
 const SECONDARY_RADIAL_CURVE = [1, 0.58, 0.24, 0.055, 0];
+const AMBIENT_DRIFT_START_DELAY_MS = 380;
 
 /**
  * 顶部主题色细腻氛围渐变：
@@ -109,15 +110,18 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
       cancelAnimation(drift);
       return;
     }
-    drift.value = withRepeat(
-      withTiming(1, {
-        duration: 6000,
-        easing: Easing.inOut(Easing.sin),
-      }),
-      -1,
-      true,
-    );
+    const timerId = setTimeout(() => {
+      drift.value = withRepeat(
+        withTiming(1, {
+          duration: 6000,
+          easing: Easing.inOut(Easing.sin),
+        }),
+        -1,
+        true,
+      );
+    }, AMBIENT_DRIFT_START_DELAY_MS);
     return () => {
+      clearTimeout(timerId);
       cancelAnimation(drift);
     };
   }, [drift, isAppActive, isFocused, reducedMotion]);

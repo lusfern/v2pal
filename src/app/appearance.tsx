@@ -1,7 +1,7 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppIconPicker } from '@/components/app-icon-picker';
@@ -19,9 +19,34 @@ import {
   typography,
 } from '@/theme/tokens';
 
+const NATIVE_COLOR_PICKER_MOUNT_DELAY_MS = 260;
+
 export default function AppearanceSettingsScreen() {
   const { themeMode, setThemeMode } = useAppTheme();
   const { colors, accentColor, setAccentColor } = useDeferredAccentColor();
+  const [showNativeColorPicker, setShowNativeColorPicker] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let cancelled = false;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (!cancelled) {
+          setShowNativeColorPicker(true);
+        }
+      }, NATIVE_COLOR_PICKER_MOUNT_DELAY_MS);
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+    };
+  }, []);
 
   const brandHex = colors.brand.toUpperCase();
   const [hexDraft, setHexDraft] = useState<{ base: string; value: string } | null>(null);
@@ -94,13 +119,27 @@ export default function AppearanceSettingsScreen() {
           })}
 
           {Platform.OS === 'ios' ? (
-            <SwiftUIHost matchContents colorScheme={colors.isDark ? 'dark' : 'light'}>
-              <SwiftUIColorPicker
-                selection={colors.brand}
-                supportsOpacity={false}
-                onSelectionChange={handleNativeColorPick}
-              />
-            </SwiftUIHost>
+            <View style={styles.colorPickerSlot}>
+              {showNativeColorPicker ? (
+                <SwiftUIHost matchContents colorScheme={colors.isDark ? 'dark' : 'light'}>
+                  <SwiftUIColorPicker
+                    selection={colors.brand}
+                    supportsOpacity={false}
+                    onSelectionChange={handleNativeColorPick}
+                  />
+                </SwiftUIHost>
+              ) : (
+                <View
+                  style={[
+                    styles.colorPickerPlaceholder,
+                    {
+                      backgroundColor: colors.surface2,
+                      borderColor: colors.divider,
+                    },
+                  ]}
+                />
+              )}
+            </View>
           ) : null}
         </View>
 
@@ -198,6 +237,18 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  colorPickerSlot: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  colorPickerPlaceholder: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   hexRow: {
     flexDirection: 'row',
