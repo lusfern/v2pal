@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["V2PalEchModule"] },
+  "android": { "modules": ["com.v2pal.ech.V2PalEchModule"] }
+}

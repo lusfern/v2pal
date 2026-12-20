@@ -53,6 +53,11 @@ export const STORAGE_KEYS = {
   BLOCKED_MEMBER_PROFILES: 'v2ex_blocked_member_profiles_v1',
   EULA_ACCEPTED: 'v2ex_eula_accepted_v1',
   ONBOARDING_COMPLETED: 'v2ex_onboarding_completed_v1',
+  ECH_FLOATING_WIDGET_ENABLED: 'v2ex_ech_floating_widget_enabled_v1',
+  ECH_FLOATING_WIDGET_ANCHOR: 'v2ex_ech_floating_widget_anchor_v1',
+  ECH_FLOATING_WIDGET_SIZE: 'v2ex_ech_floating_widget_size_v1',
+  ECH_USE_CUSTOM_ROUTES: 'v2ex_ech_use_custom_routes_v1',
+  ECH_ROUTES_URL: 'v2ex_ech_routes_url_v1',
 } as const;
 
 export async function getSecureItem(key: string): Promise<string | null> {

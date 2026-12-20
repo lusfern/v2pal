@@ -25,6 +25,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { shouldRetryQuery } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
+import { EchFloatingHost } from '@/components/EchFloatingHost';
 import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
 import { UserListsSnapshotSync } from '@/components/UserListsSnapshotSync';
 import { useDuo } from '@/hooks/useDuo';
@@ -306,6 +307,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="settings/ech"
+          options={{
+            title: 'ECH',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
           name="node-widget-config"
           options={{
             title: '节点小组件',
@@ -350,6 +358,7 @@ function RootNavigator() {
         />
       </Stack>
       <Base64DecodeHost />
+      <EchFloatingHost />
       <AppBackgroundEffects rootReady={rootReady} />
     </ThemeProvider>
   );

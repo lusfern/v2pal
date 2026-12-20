@@ -6,7 +6,7 @@ export interface RequestDebugFinishMeta {
   bytes?: number;
   contentType?: string;
   rateLimit?: string | null;
-  transport?: 'fetch' | 'xhr';
+  transport?: 'fetch' | 'xhr' | 'ech';
   note?: string;
   bodySnippet?: string;
 }
@@ -145,7 +145,7 @@ export function startRequestDebugLog(
   channel: RequestDebugChannel,
   method: string,
   url: string,
-  options?: { transport?: 'fetch' | 'xhr'; note?: string; source?: string },
+  options?: { transport?: 'fetch' | 'xhr' | 'ech'; note?: string; source?: string },
 ): RequestDebugHandle | null {
   if (!isRequestDebugLoggingEnabled()) {
     return null;

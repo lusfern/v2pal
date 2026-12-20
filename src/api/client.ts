@@ -10,6 +10,7 @@ import {
   mergeAuthCookiePairs,
   type ExtractedA2Cookie,
 } from '@/api/cookieParser';
+import { activeEch } from '@/api/ech';
 import { ReadGuard, READ_TIMEOUT_MS } from '@/api/readPolicy';
 import {
   formatRateLimit,
@@ -305,13 +306,16 @@ const NO_STORE_HEADERS = {
 
 async function fetchWithTimeout(
   url: string,
-  init: RequestInit,
+  init: RequestInit & { headers: Record<string, string>; body?: string },
   timeoutMs = DEFAULT_TIMEOUT_MS,
   externalSignal?: AbortSignal,
 ): Promise<Response> {
   if (externalSignal?.aborted) {
     throw createAbortError();
   }
+  const echTransport = activeEch();
+  // A cold route needs an Atlas fetch and TLS probes before the short read timer can be useful.
+  if (echTransport) timeoutMs = Math.max(timeoutMs, DEFAULT_TIMEOUT_MS);
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => {
@@ -325,6 +329,20 @@ async function fetchWithTimeout(
     controller.abort();
   }, timeoutMs);
   try {
+    const ech = echTransport?.request({
+      url,
+      method: init.method,
+      headers: init.headers,
+      body: init.body,
+      signal: controller.signal,
+    });
+    if (ech) {
+      const response = await ech;
+      return new Response([204, 205, 304].includes(response.status) ? null : response.data, {
+        status: response.status,
+        headers: response.headers,
+      });
+    }
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
     if (timedOut && err instanceof Error && err.name === 'AbortError') {
@@ -637,6 +655,24 @@ function nativeXhrRequest<T extends string | Blob>(options: {
     return Promise.reject(createAbortError());
   }
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const ech = activeEch()?.request({
+    ...options,
+    timeoutMs: Math.max(timeoutMs, DEFAULT_TIMEOUT_MS),
+  });
+  if (ech) {
+    return ech.then((result) => {
+      const headers = new Headers(result.headers);
+      if (result.status === 429) publicPrefetchGuard.limit(headers);
+      const contentType = headers.get('content-type') ?? '';
+      return {
+        status: result.status,
+        url: result.url,
+        contentType,
+        setCookie: headers.get('set-cookie') ?? undefined,
+        data: result.data as T,
+      };
+    });
+  }
   return new Promise<NativeXhrResponse<T>>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let settled = false;
@@ -818,7 +854,9 @@ export async function requestWebWithMeta(
   let responseText: string;
   let setCookieHeader: string | undefined;
 
-  const transport = Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const transport = activeEch()?.isEchHost(url)
+    ? 'ech'
+    : Platform.OS !== 'web' ? 'xhr' : 'fetch';
   const reqLog = startRequestDebugLog('WEB', method, url, { transport });
 
   try {
@@ -989,14 +1027,16 @@ export async function requestWebImageDataUri(
 
   let status: number;
   let contentType: string;
-  let blob: Blob;
+  let blob: Blob | string;
 
-  const transport = Platform.OS !== 'web' ? 'xhr' : 'fetch';
+  const transport = activeEch()?.isEchHost(url)
+    ? 'ech'
+    : Platform.OS !== 'web' ? 'xhr' : 'fetch';
   const reqLog = startRequestDebugLog('WEB-IMG', 'GET', url, { transport });
 
   try {
     if (Platform.OS !== 'web') {
-      const xhrRes = await nativeXhrRequest<Blob>({
+      const xhrRes = await nativeXhrRequest<Blob | string>({
         url,
         method: 'GET',
         headers,
@@ -1035,7 +1075,8 @@ export async function requestWebImageDataUri(
     );
   }
 
-  const blobSize = typeof blob?.size === 'number' ? blob.size : undefined;
+  // Native ECH returns base64 directly. React Native cannot construct a Blob from a typed array.
+  const blobSize = typeof blob === 'string' ? Math.floor(blob.replace(/=+$/, '').length * 3 / 4) : blob.size;
 
   if (status < 200 || status >= 300) {
     reqLog?.finish({ status, bytes: blobSize, contentType });
@@ -1049,6 +1090,7 @@ export async function requestWebImageDataUri(
 
   reqLog?.finish({ status, bytes: blobSize, contentType });
 
+  if (typeof blob === 'string') return `data:${contentType.split(';')[0] || 'image/png'};base64,${blob}`;
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onloadend = () => {

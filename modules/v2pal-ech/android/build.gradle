@@ -1,0 +1,17 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'com.v2pal.ech'
+version = '1.0.0'
+
+android {
+  namespace 'com.v2pal.ech'
+  compileSdk 37
+}
+
+// Already shipped by React Native. Use its existing Android cookie handler.
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation 'com.squareup.okhttp3:okhttp-urlconnection:4.9.2'
+}

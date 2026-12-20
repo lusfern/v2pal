@@ -19,6 +19,7 @@ import {
   useMyBalance,
   V2exApiError,
 } from '@/api';
+import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
@@ -52,6 +53,20 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     accountKey,
   } = useAuth();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
+  const [echOn, setEchOn] = useState(() => echAvailable && Boolean(activeEch()));
+
+  useEffect(() => {
+    if (!echAvailable) return;
+    const sync = () => setEchOn(Boolean(activeEch()));
+    sync();
+    return subscribeEchState(sync);
+  }, []);
+
+  useEffect(() => {
+    if (isDrawerOpen && echAvailable) {
+      setEchOn(Boolean(activeEch()));
+    }
+  }, [isDrawerOpen]);
   const { data: rawMember } = useCurrentMember({ enabled: isDrawerOpen });
   const cachedTokenAccount = token
     ? savedTokenAccounts.find((account) => account.token === token)
@@ -530,6 +545,24 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               icon="images-outline"
               label="已上传图库"
               onPress={() => closeAndRun(() => router.push('/uploaded-images'))}
+            />
+          ) : null}
+          {echAvailable ? (
+            <DrawerMenuRow
+              icon="shield-checkmark-outline"
+              label="ECH"
+              rightAccessory={
+                <Text
+                  style={[
+                    typography.metadata,
+                    { color: echOn ? colors.success : colors.textTertiary },
+                  ]}
+                  allowFontScaling={false}
+                >
+                  {echOn ? '已开启' : '已关闭'}
+                </Text>
+              }
+              onPress={() => closeAndRun(() => router.push('/settings/ech'))}
             />
           ) : null}
           {__DEV__ ? (

@@ -1,7 +1,9 @@
 import * as Haptics from 'expo-haptics';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
 
+import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
 import { SafeScreen } from '@/components/SafeScreen';
 import { SettingsAboutSection } from '@/components/settings/SettingsAboutSection';
 import {
@@ -21,6 +23,22 @@ import { spacing } from '@/theme/tokens';
 
 export default function SettingsScreen() {
   const { colors } = useAppTheme();
+  const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
+
+  useEffect(() => {
+    if (!echAvailable) return;
+    const sync = () => setEchOn(Boolean(activeEch()));
+    sync();
+    return subscribeEchState(sync);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (echAvailable) {
+        setEchOn(Boolean(activeEch()));
+      }
+    }, []),
+  );
 
   return (
     <SafeScreen>
@@ -65,6 +83,19 @@ export default function SettingsScreen() {
 
         <SettingsFeaturesSection />
         <SettingsDataSection />
+        {echAvailable && (
+          <SettingsSection title="网络配置">
+            <SettingsNavRow
+              icon="shield-checkmark-outline"
+              title="ECH"
+              value={echOn ? '已开启' : '已关闭'}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                router.push('/settings/ech');
+              }}
+            />
+          </SettingsSection>
+        )}
         <SettingsAboutSection />
         <SettingsLogoutButtons />
       </ScrollView>

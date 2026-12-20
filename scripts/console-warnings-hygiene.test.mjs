@@ -365,8 +365,23 @@ test('Stack.Screen names in TabStackLayout and RootLayout match existing route f
   for (const entry of readdirSync(appDir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
       rootChildren.add(entry.name);
+      const subDir = path.join(appDir, entry.name);
+      const hasSubLayout = readdirSync(subDir).some((file) =>
+        /^_layout(?:\.(?:ios|android|native))?\.(?:ts|tsx)$/.test(file),
+      );
+      if (!hasSubLayout) {
+        for (const file of walkTsFiles(subDir)) {
+          rootChildren.add(
+            path
+              .relative(appDir, file)
+              .split(path.sep)
+              .join('/')
+              .replace(/(?:\.(?:ios|android|native))?\.(?:ts|tsx)$/, ''),
+          );
+        }
+      }
     } else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
-      rootChildren.add(entry.name.replace(/(?:\.(?:ios|android))?\.(?:ts|tsx)$/, ''));
+      rootChildren.add(entry.name.replace(/(?:\.(?:ios|android|native))?\.(?:ts|tsx)$/, ''));
     }
   }
 
