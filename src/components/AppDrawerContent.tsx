@@ -53,20 +53,16 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     accountKey,
   } = useAuth();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
-  const [echOn, setEchOn] = useState(() => echAvailable && Boolean(activeEch()));
+  const [echStateOn, setEchStateOn] = useState(() => echAvailable && Boolean(activeEch()));
 
   useEffect(() => {
     if (!echAvailable) return;
-    const sync = () => setEchOn(Boolean(activeEch()));
+    const sync = () => setEchStateOn(Boolean(activeEch()));
     sync();
     return subscribeEchState(sync);
   }, []);
 
-  useEffect(() => {
-    if (isDrawerOpen && echAvailable) {
-      setEchOn(Boolean(activeEch()));
-    }
-  }, [isDrawerOpen]);
+  const echOn = echAvailable && isDrawerOpen ? Boolean(activeEch()) : echStateOn;
   const { data: rawMember } = useCurrentMember({ enabled: isDrawerOpen });
   const cachedTokenAccount = token
     ? savedTokenAccounts.find((account) => account.token === token)

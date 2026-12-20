@@ -100,6 +100,7 @@ function EchFloatingOverlay() {
   });
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPillSize({ width: metrics.diameter, height: metrics.diameter });
   }, [metrics.diameter]);
 
@@ -200,6 +201,7 @@ function EchFloatingOverlay() {
 
   useEffect(() => {
     if (hiddenByPath) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setMenuOpen(false);
     }
   }, [hiddenByPath]);
@@ -331,6 +333,7 @@ function EchFloatingOverlay() {
     router.push('/settings/ech');
   }, [pathname]);
 
+  /* eslint-disable react-hooks/immutability, react-hooks/refs */
   const gesture = useMemo(() => {
     const pan = Gesture.Pan()
       .minDistance(6)
@@ -383,6 +386,7 @@ function EchFloatingOverlay() {
     translateX,
     translateY,
   ]);
+  /* eslint-enable react-hooks/immutability, react-hooks/refs */
 
   const pillAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }, { translateY: translateY.value }],

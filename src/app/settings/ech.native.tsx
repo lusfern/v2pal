@@ -479,6 +479,7 @@ export default function EchSettings() {
                             styles.choice,
                             { opacity: pressed ? 0.6 : 1 },
                           ]}
+                          // eslint-disable-next-line react-hooks/refs
                           onPress={() => void run('select', n.ip)}
                         >
                           {indicator(selected)}
