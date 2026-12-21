@@ -60,20 +60,44 @@ export const STORAGE_KEYS = {
   ECH_ROUTES_URL: 'v2ex_ech_routes_url_v1',
 } as const;
 
-export async function getSecureItem(key: string): Promise<string | null> {
+let devKeychainReadFailureKeys: Set<string> | null = null;
+
+/** 仅用于开发环境模拟 iOS 锁屏等导致的 Keychain 读取失败。 */
+export function setDevKeychainReadFailureKeys(keys: readonly string[] | null): void {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return;
+  devKeychainReadFailureKeys = keys && keys.length > 0 ? new Set(keys) : null;
+}
+
+export type SecureItemReadResult = { ok: true; value: string | null } | { ok: false };
+
+/**
+ * 读取安全存储项，并区分「键不存在（ok: true, value: null）」与「读取异常（如 iOS 锁屏期间 Keychain 不可用，ok: false）」。
+ */
+export async function readSecureItemResult(key: string): Promise<SecureItemReadResult> {
+  if (typeof __DEV__ !== 'undefined' && __DEV__ && devKeychainReadFailureKeys?.has(key)) {
+    return { ok: false };
+  }
   if (Platform.OS === 'web') {
     try {
-      return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+      return {
+        ok: true,
+        value: typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null,
+      };
     } catch {
-      return null;
+      return { ok: false };
     }
   }
   try {
-    return await SecureStore.getItemAsync(key);
+    return { ok: true, value: await SecureStore.getItemAsync(key) };
   } catch (err) {
     console.warn(`[storage] Failed to read secure item "${key}":`, err);
-    return null;
+    return { ok: false };
   }
+}
+
+export async function getSecureItem(key: string): Promise<string | null> {
+  const result = await readSecureItemResult(key);
+  return result.ok ? result.value : null;
 }
 
 export async function setSecureItem(key: string, value: string): Promise<void> {

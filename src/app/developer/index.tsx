@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, Platform } from 'react-native';
 
-import { clearNativeCookies } from '@/api/client';
+import { clearNativeCookies, getWebSession } from '@/api/client';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { ProBadge } from '@/components/ProBadge';
 import {
@@ -12,7 +12,9 @@ import {
   SettingsSection,
 } from '@/components/settings/SettingsSectionUi';
 import { DeveloperScreen } from '@/dev/DeveloperScreen';
+import { hydrateBackgroundSession } from '@/services/backgroundSession';
 import { useAuth } from '@/store/AuthProvider';
+import { setDevKeychainReadFailureKeys, STORAGE_KEYS } from '@/store/storage';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { collectWebSessionDiagnostics } from '@/utils/webSessionDiagnostics';
 import {
@@ -22,7 +24,9 @@ import {
 
 export default function DeveloperOptionsScreen() {
   const { webSession, webSessionExpired } = useAuth();
-  const [busyAction, setBusyAction] = useState<'inspect' | 'clear' | 'corrupt' | null>(null);
+  const [busyAction, setBusyAction] = useState<'inspect' | 'clear' | 'corrupt' | 'keychain' | null>(
+    null,
+  );
 
   const handleInspectCookieState = async () => {
     if (busyAction) return;
@@ -90,6 +94,25 @@ export default function DeveloperOptionsScreen() {
     }
   };
 
+  const handleSimulateBgKeychainFailure = async () => {
+    if (busyAction) return;
+    setBusyAction('keychain');
+    setDevKeychainReadFailureKeys([STORAGE_KEYS.WEB_SESSION]);
+    try {
+      const res = await hydrateBackgroundSession();
+      const retained = Boolean(getWebSession());
+      toastInfo(
+        retained ? '后台 Keychain 失败已安全兜底' : '内存 webSession 已被清空',
+        `runtime webSession: ${retained ? '保留' : '空'} · readFailed: ${res.webSessionReadFailed ? '是' : '否'}`,
+      );
+    } catch (err) {
+      toastError('模拟失败', err instanceof Error ? err.message : '请稍后重试');
+    } finally {
+      setDevKeychainReadFailureKeys(null);
+      setBusyAction(null);
+    }
+  };
+
   return (
     <>
       <HeaderToolbar
@@ -151,6 +174,18 @@ export default function DeveloperOptionsScreen() {
               accessibilityRole="button"
               accessibilityLabel="模拟原生残留失效 A2"
               onPress={() => void handleSimulateCorruptNativeA2()}
+            />
+            <SettingsDivider />
+            <SettingsNavRow
+              icon="key-outline"
+              title="模拟后台 Keychain 读取失败"
+              value={busyAction === 'keychain' ? '处理中...' : undefined}
+              disabled={busyAction !== null}
+              dimWhenDisabled
+              trailingIcon={null}
+              accessibilityRole="button"
+              accessibilityLabel="模拟后台 Keychain 读取失败"
+              onPress={() => void handleSimulateBgKeychainFailure()}
             />
           </SettingsSection>
         ) : null}

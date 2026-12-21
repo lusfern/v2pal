@@ -239,8 +239,11 @@ export async function runBackgroundAutoCheckin(): Promise<boolean> {
       return false;
     }
 
-    const { webSession, accountKey } = await hydrateBackgroundSession();
+    const { webSession, accountKey, webSessionReadFailed } = await hydrateBackgroundSession();
     if (!webSession?.username || accountKey === 'guest') {
+      if (webSessionReadFailed) {
+        return false;
+      }
       syncDailyCheckinWidget({ status: 'logged_out' });
       void syncBackgroundAutoCheckinTask(false);
       return false;

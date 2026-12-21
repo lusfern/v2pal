@@ -658,7 +658,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (bgElapsedMs >= 60_000) {
           invalidateSessionOnce();
         }
-        const resumeSession = getWebSession();
+        const clientSession = getWebSession();
+        const resumeSession = clientSession ?? (!loggingOutRef.current ? webSessionRef.current : null);
+        if (!clientSession && resumeSession) {
+          configureApiClient({ webSession: resumeSession });
+        }
         const resumeSessionKey = getWebSessionKey(resumeSession);
         void ensureNativeAuthCookieSynced(resumeSession, {
           reason: 'foreground_resume',

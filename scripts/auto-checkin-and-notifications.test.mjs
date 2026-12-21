@@ -253,6 +253,8 @@ const hooks = registerHooks({
             }
             export const v2exKeys = { me: () => ['me'], balance: () => ['balance'], checkinStatus: () => ['checkin'] };
             export function configureApiClient() {}
+            export function getApiToken() { return null; }
+            export function getWebSession() { return null; }
             export async function ensureNativeAuthCookieSynced() { return { synced: false, restored: false, backfilled: false }; }
             export function useMyBalance() { return { data: null }; }
             export function hasV2palHost() { return Boolean(globalThis.__AN_API__.v2palHasHost); }
@@ -370,6 +372,7 @@ const hooks = registerHooks({
             export async function setPrefItem(k, v) { globalThis.__AN_PREF__.set(k, v); }
             export async function deletePrefItem(k) { globalThis.__AN_PREF__.delete(k); }
             export async function getSecureItem(k) { return globalThis.__AN_SECURE__.get(k) ?? null; }
+            export async function readSecureItemResult(k) { return { ok: true, value: globalThis.__AN_SECURE__.get(k) ?? null }; }
             export async function getScopedPrefItem(base, acct) {
               return globalThis.__AN_PREF__.get(base + '::' + acct) ?? null;
             }

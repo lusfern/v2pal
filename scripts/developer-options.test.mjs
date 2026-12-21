@@ -169,6 +169,8 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
   const copied = [];
   let clearCount = 0;
   const setCookieCalls = [];
+  const keychainFaultCalls = [];
+  let hydrateCount = 0;
 
   const screen = load('app/developer/index.tsx', true, {
     react: { useState: (initial) => [initial, () => {}] },
@@ -204,6 +206,24 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
       clearNativeCookies: async () => {
         clearCount += 1;
       },
+      getWebSession: () => ({ username: 'alice', cookie: 'A2="ok"', loggedInAt: 1 }),
+    },
+    '@/services/backgroundSession': {
+      hydrateBackgroundSession: async () => {
+        hydrateCount += 1;
+        return {
+          token: null,
+          webSession: { username: 'alice', cookie: 'A2="ok"', loggedInAt: 1 },
+          accountKey: 'user:alice',
+          webSessionReadFailed: true,
+        };
+      },
+    },
+    '@/store/storage': {
+      STORAGE_KEYS: { WEB_SESSION: 'v2ex_web_session' },
+      setDevKeychainReadFailureKeys: (keys) => {
+        keychainFaultCalls.push(keys);
+      },
     },
     '@/utils/webSessionDiagnostics': {
       collectWebSessionDiagnostics: async () => ({
@@ -229,9 +249,11 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
   const inspectRow = rows.find((item) => item.props.title === '查看 Cookie / 会话状态');
   const clearRow = rows.find((item) => item.props.title === '模拟后台丢失原生 Cookie');
   const corruptRow = rows.find((item) => item.props.title === '模拟原生残留失效 A2');
+  const keychainRow = rows.find((item) => item.props.title === '模拟后台 Keychain 读取失败');
   assert.ok(inspectRow);
   assert.ok(clearRow);
   assert.ok(corruptRow);
+  assert.ok(keychainRow);
 
   await inspectRow.props.onPress();
   assert.equal(alerts.length, 1);
@@ -251,6 +273,12 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
   await corruptRow.props.onPress();
   assert.deepEqual(setCookieCalls, ['A2="dev_corrupted_a2_token"']);
   assert.equal(toasts.at(-1)?.kind, 'success');
+
+  await keychainRow.props.onPress();
+  assert.equal(hydrateCount, 1);
+  assert.deepEqual(keychainFaultCalls, [['v2ex_web_session'], null]);
+  assert.equal(toasts.at(-1)?.kind, 'info');
+  assert.match(toasts.at(-1)?.title ?? '', /已安全兜底/);
 });
 
 test('webSessionDiagnostics masks username in copyText and never exposes raw A2 value', async () => {
