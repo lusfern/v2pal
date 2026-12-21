@@ -7,7 +7,7 @@ import {
   getDrawerStatusFromState,
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -31,7 +31,15 @@ import { radius, spacing, typography } from '@/theme/tokens';
 import { getErrorMessage } from '@/utils/errors';
 import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import {
+  getWorldMode,
+  openWorld,
+  subscribeWorldMode,
+  type WorldHostMode,
+} from '@/services/world/state';
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
+
+const WORLD_ICON = require('@/assets/images/world.webp');
 
 const AUTH_MODE_BADGE = {
   hybrid: '网页 + Token',
@@ -53,6 +61,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     accountKey,
   } = useAuth();
   const isDrawerOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
+  const worldMode = useSyncExternalStore(
+    subscribeWorldMode,
+    getWorldMode,
+    (): WorldHostMode => 'closed',
+  );
   const [echStateOn, setEchStateOn] = useState(() => echAvailable && Boolean(activeEch()));
 
   useEffect(() => {
@@ -582,6 +595,22 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
         ]}
       >
         <DrawerMenuRow
+          iconSource={WORLD_ICON}
+          label="V2EX World"
+          rightAccessory={
+            worldMode === 'minimized' ? (
+              <Text
+                style={[typography.metadata, { color: colors.brand }]}
+                allowFontScaling={false}
+              >
+                挂机中
+              </Text>
+            ) : null
+          }
+          style={styles.footerMenuRow}
+          onPress={() => closeAndRun(openWorld)}
+        />
+        <DrawerMenuRow
           icon="chatbubbles-outline"
           label="App 讨论"
           style={styles.footerMenuRow}
@@ -601,7 +630,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 }
 
 interface DrawerMenuRowProps {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
+  iconSource?: React.ComponentProps<typeof Image>['source'];
   label: string;
   badge?: string;
   rightAccessory?: React.ReactNode;
@@ -609,7 +639,15 @@ interface DrawerMenuRowProps {
   onPress: () => void;
 }
 
-function DrawerMenuRow({ icon, label, badge, rightAccessory, style, onPress }: DrawerMenuRowProps) {
+function DrawerMenuRow({
+  icon,
+  iconSource,
+  label,
+  badge,
+  rightAccessory,
+  style,
+  onPress,
+}: DrawerMenuRowProps) {
   const { colors } = useAppTheme();
 
   return (
@@ -624,7 +662,11 @@ function DrawerMenuRow({ icon, label, badge, rightAccessory, style, onPress }: D
         typeof style === 'function' ? style(state) : style,
       ]}
     >
-      <Ionicons name={icon} size={19} color={colors.textSecondary} />
+      {iconSource ? (
+        <Image source={iconSource} style={styles.menuIconImage} contentFit="contain" />
+      ) : icon ? (
+        <Ionicons name={icon} size={19} color={colors.textSecondary} />
+      ) : null}
       <Text
         style={[typography.body, styles.menuLabel, { color: colors.textPrimary }]}
         numberOfLines={1}
@@ -763,6 +805,10 @@ const styles = StyleSheet.create({
   menuLabel: {
     flex: 1,
     fontWeight: '500',
+  },
+  menuIconImage: {
+    width: 20,
+    height: 20,
   },
   badge: {
     minWidth: 20,

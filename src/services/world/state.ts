@@ -1,0 +1,349 @@
+export const WORLD_URL = 'https://edge.v2ex.com/world/';
+
+export type WorldHostMode = 'closed' | 'expanded' | 'minimized';
+export type WorldFloatingEdge = 'left' | 'right';
+export interface WorldFloatingAnchor {
+  edge: WorldFloatingEdge;
+  yRatio: number;
+}
+
+const DEFAULT_FLOATING_ANCHOR: WorldFloatingAnchor = {
+  edge: 'right',
+  yRatio: 0.84,
+};
+
+type WorldModeListener = () => void;
+
+let currentMode: WorldHostMode = 'closed';
+let currentFloatingAnchor: WorldFloatingAnchor = DEFAULT_FLOATING_ANCHOR;
+const listeners = new Set<WorldModeListener>();
+
+function emitModeChange(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function setWorldMode(next: WorldHostMode): void {
+  if (currentMode === next) return;
+  currentMode = next;
+  emitModeChange();
+}
+
+export function getWorldMode(): WorldHostMode {
+  return currentMode;
+}
+
+export function subscribeWorldMode(listener: WorldModeListener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function openWorld(): void {
+  setWorldMode('expanded');
+}
+
+export function minimizeWorld(): void {
+  if (currentMode !== 'expanded') return;
+  setWorldMode('minimized');
+}
+
+export function closeWorld(): void {
+  setWorldMode('closed');
+}
+
+export function shouldPauseWorldRender(mode: WorldHostMode, appState: string): boolean {
+  return mode !== 'expanded' || appState !== 'active';
+}
+
+export function buildWorldPauseScript(paused: boolean): string {
+  return `window.__v2palWorldSetPaused && window.__v2palWorldSetPaused(${paused ? 'true' : 'false'}); true;`;
+}
+
+/**
+ * 注入到 WebView 主文档加载前的轻量暂停/恢复桥接：
+ * - 挂起时暂存 requestAnimationFrame 回调（保留 JS 事件循环与 WebSocket 心跳，停止 3D GPU 渲染）
+ * - 挂起时先淡出主音量再 suspend AudioContext，避免硬切音频缓冲区产生“滴/爆音”；
+ *   恢复时取消未执行的 suspend 并统一 resume（含 iOS interrupted 状态）
+ * - 监听用户触摸手势兜底恢复被 WebKit 策略拦截的 AudioContext
+ */
+export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
+  if (window.__v2palWorldInstalled) return;
+  window.__v2palWorldInstalled = true;
+
+  var nativeRAF = window.requestAnimationFrame.bind(window);
+  var nativeCAF = window.cancelAnimationFrame.bind(window);
+  var paused = false;
+  var nextVirtualId = 1;
+  var pendingQueue = new Map();
+  var virtualToNative = new Map();
+  var audioContexts = [];
+  var suspendTimer = null;
+
+  var nativeConnect =
+    typeof window.AudioNode === 'function' && window.AudioNode.prototype
+      ? window.AudioNode.prototype.connect
+      : null;
+
+  function attachMasterGain(ctx) {
+    if (!ctx || !nativeConnect || typeof ctx.createGain !== 'function' || !ctx.destination) {
+      return;
+    }
+    if (ctx.__v2palMasterGain) return;
+    try {
+      var gain = ctx.createGain();
+      nativeConnect.call(gain, ctx.destination);
+      ctx.__v2palMasterGain = gain;
+    } catch (e) {}
+  }
+
+  if (nativeConnect && typeof window.AudioNode === 'function' && window.AudioNode.prototype) {
+    window.AudioNode.prototype.connect = function () {
+      var args = Array.prototype.slice.call(arguments);
+      var target = args[0];
+      if (
+        target &&
+        target.context &&
+        target === target.context.destination &&
+        target.context.__v2palMasterGain &&
+        this !== target.context.__v2palMasterGain
+      ) {
+        args[0] = target.context.__v2palMasterGain;
+      }
+      return nativeConnect.apply(this, args);
+    };
+  }
+
+  function trackAudioContext(ctx) {
+    if (ctx && typeof ctx.resume === 'function' && audioContexts.indexOf(ctx) === -1) {
+      attachMasterGain(ctx);
+      audioContexts.push(ctx);
+    }
+    return ctx;
+  }
+
+  function wrapAudioContext(name) {
+    var NativeCtx = window[name];
+    if (typeof NativeCtx !== 'function') return;
+    function WrappedAudioContext() {
+      var ctx = arguments.length === 0 ? new NativeCtx() : new NativeCtx(arguments[0]);
+      return trackAudioContext(ctx);
+    }
+    WrappedAudioContext.prototype = NativeCtx.prototype;
+    try {
+      Object.setPrototypeOf(WrappedAudioContext, NativeCtx);
+    } catch (e) {}
+    window[name] = WrappedAudioContext;
+  }
+
+  wrapAudioContext('AudioContext');
+  wrapAudioContext('webkitAudioContext');
+
+  function clearSuspendTimer() {
+    if (suspendTimer !== null) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
+  }
+
+  function setMasterGain(ctx, targetValue) {
+    var masterGain = ctx && ctx.__v2palMasterGain;
+    if (!masterGain || !masterGain.gain) return false;
+    try {
+      var param = masterGain.gain;
+      var now = typeof ctx.currentTime === 'number' ? ctx.currentTime : 0;
+      if (typeof param.cancelScheduledValues === 'function') {
+        param.cancelScheduledValues(now);
+      }
+      if (typeof param.setValueAtTime === 'function' && typeof param.linearRampToValueAtTime === 'function') {
+        param.setValueAtTime(param.value, now);
+        param.linearRampToValueAtTime(targetValue, now + 0.02);
+      } else {
+        param.value = targetValue;
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function suspendAudioContextsNow() {
+    for (var i = 0; i < audioContexts.length; i++) {
+      var ctx = audioContexts[i];
+      if (ctx && ctx.state === 'running' && typeof ctx.suspend === 'function') {
+        try {
+          var p = ctx.suspend();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      }
+    }
+  }
+
+  function suspendAudioContexts() {
+    clearSuspendTimer();
+    var hasFade = false;
+    for (var i = 0; i < audioContexts.length; i++) {
+      var ctx = audioContexts[i];
+      if (ctx && ctx.state === 'running' && setMasterGain(ctx, 0)) {
+        hasFade = true;
+      }
+    }
+    if (!hasFade) {
+      suspendAudioContextsNow();
+      return;
+    }
+    suspendTimer = setTimeout(function () {
+      suspendTimer = null;
+      if (paused) {
+        suspendAudioContextsNow();
+      }
+    }, 45);
+  }
+
+  function resumeAudioContexts() {
+    clearSuspendTimer();
+    for (var i = 0; i < audioContexts.length; i++) {
+      var ctx = audioContexts[i];
+      if (!ctx || ctx.state === 'closed') continue;
+      setMasterGain(ctx, 1);
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        try {
+          var p = ctx.resume();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      }
+    }
+  }
+
+  function pauseMedia() {
+    var nodes = document.querySelectorAll('audio, video');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el.paused) {
+        try {
+          if (!el.muted) {
+            el.muted = true;
+            el.setAttribute('data-v2pal-muted', '1');
+          }
+          el.pause();
+          el.setAttribute('data-v2pal-paused', '1');
+        } catch (e) {}
+      }
+    }
+  }
+
+  function resumeMedia() {
+    var nodes = document.querySelectorAll('audio[data-v2pal-paused="1"], video[data-v2pal-paused="1"]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      el.removeAttribute('data-v2pal-paused');
+      if (el.getAttribute('data-v2pal-muted') === '1') {
+        el.removeAttribute('data-v2pal-muted');
+        try {
+          el.muted = false;
+        } catch (e) {}
+      }
+      try {
+        var result = el.play();
+        if (result && typeof result.catch === 'function') result.catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function handleUserGesture() {
+    if (!paused) {
+      resumeAudioContexts();
+    }
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('pointerdown', handleUserGesture, true);
+    window.addEventListener('touchend', handleUserGesture, true);
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', function () {
+      if (!paused && document.visibilityState === 'visible') {
+        resumeAudioContexts();
+        resumeMedia();
+      }
+    });
+  }
+
+  window.requestAnimationFrame = function (callback) {
+    if (!paused) {
+      return nativeRAF(callback);
+    }
+    var id = -nextVirtualId++;
+    pendingQueue.set(id, callback);
+    return id;
+  };
+
+  window.cancelAnimationFrame = function (id) {
+    if (pendingQueue.has(id)) {
+      pendingQueue.delete(id);
+      return;
+    }
+    if (virtualToNative.has(id)) {
+      var nativeId = virtualToNative.get(id);
+      virtualToNative.delete(id);
+      nativeCAF(nativeId);
+      return;
+    }
+    nativeCAF(id);
+  };
+
+  window.__v2palWorldSetPaused = function (nextPaused) {
+    var shouldPause = Boolean(nextPaused);
+    if (shouldPause === paused) {
+      // 即使状态未变，切回前台时也主动尝试恢复被系统中断的 AudioContext
+      if (!shouldPause) {
+        resumeAudioContexts();
+        resumeMedia();
+      }
+      return;
+    }
+    paused = shouldPause;
+    if (paused) {
+      pauseMedia();
+      suspendAudioContexts();
+      return;
+    }
+    resumeAudioContexts();
+    resumeMedia();
+    if (pendingQueue.size > 0) {
+      var entries = Array.from(pendingQueue.entries());
+      pendingQueue.clear();
+      for (var i = 0; i < entries.length; i++) {
+        var vid = entries[i][0];
+        var cb = entries[i][1];
+        (function (virtualId, callbackFn) {
+          var nativeId = nativeRAF(function (ts) {
+            virtualToNative.delete(virtualId);
+            callbackFn(ts);
+          });
+          virtualToNative.set(virtualId, nativeId);
+        })(vid, cb);
+      }
+    }
+  };
+})(); true;`;
+
+export function getWorldFloatingAnchor(): WorldFloatingAnchor {
+  return currentFloatingAnchor;
+}
+
+export function setWorldFloatingAnchor(anchor: WorldFloatingAnchor): void {
+  const clampedY = Math.min(Math.max(Number.isFinite(anchor.yRatio) ? anchor.yRatio : 0.84, 0), 1);
+  currentFloatingAnchor = {
+    edge: anchor.edge === 'left' ? 'left' : 'right',
+    yRatio: clampedY,
+  };
+}
+
+export function resetWorldStateForTests(): void {
+  currentMode = 'closed';
+  currentFloatingAnchor = DEFAULT_FLOATING_ANCHOR;
+  listeners.clear();
+}
