@@ -14,6 +14,7 @@ import {
   openWorld,
   resetWorldStateForTests,
   setWorldFloatingAnchor,
+  shouldPauseWorldAudio,
   shouldPauseWorldRender,
   subscribeWorldMode,
   WORLD_PAUSE_BOOTSTRAP_JS,
@@ -72,7 +73,7 @@ test('world state machine transitions cleanly and deduplicates no-op notificatio
   resetWorldStateForTests();
 });
 
-test('shouldPauseWorldRender and buildWorldPauseScript handle mode and appState boundaries', () => {
+test('shouldPauseWorldRender, shouldPauseWorldAudio, and buildWorldPauseScript handle mode and appState boundaries', () => {
   assert.equal(WORLD_URL, 'https://edge.v2ex.com/world/');
   assert.equal(shouldPauseWorldRender('expanded', 'active'), false);
   assert.equal(shouldPauseWorldRender('minimized', 'active'), true);
@@ -80,8 +81,17 @@ test('shouldPauseWorldRender and buildWorldPauseScript handle mode and appState 
   assert.equal(shouldPauseWorldRender('expanded', 'background'), true);
   assert.equal(shouldPauseWorldRender('expanded', 'inactive'), true);
 
-  assert.match(buildWorldPauseScript(true), /__v2palWorldSetPaused\(true\)/);
-  assert.match(buildWorldPauseScript(false), /__v2palWorldSetPaused\(false\)/);
+  // App 内挂机看帖时仅暂停渲染，保持音频继续播放
+  assert.equal(shouldPauseWorldAudio('expanded', 'active'), false);
+  assert.equal(shouldPauseWorldAudio('minimized', 'active'), false);
+  assert.equal(shouldPauseWorldAudio('closed', 'active'), true);
+  assert.equal(shouldPauseWorldAudio('expanded', 'background'), true);
+  assert.equal(shouldPauseWorldAudio('minimized', 'background'), true);
+  assert.equal(shouldPauseWorldAudio('minimized', 'inactive'), true);
+
+  assert.match(buildWorldPauseScript(true, false), /__v2palWorldSetPaused\(true, false\)/);
+  assert.match(buildWorldPauseScript(true, true), /__v2palWorldSetPaused\(true, true\)/);
+  assert.match(buildWorldPauseScript(false), /__v2palWorldSetPaused\(false, false\)/);
   assert.match(WORLD_PAUSE_BOOTSTRAP_JS, /requestAnimationFrame/);
   assert.match(WORLD_PAUSE_BOOTSTRAP_JS, /cancelAnimationFrame/);
   assert.match(WORLD_PAUSE_BOOTSTRAP_JS, /__v2palWorldInstalled/);
@@ -258,6 +268,76 @@ test('WORLD_PAUSE_BOOTSTRAP_JS suspends/resumes AudioContext including iOS inter
   ctx.state = 'closed';
   windowListeners.get('pointerdown')();
   assert.equal(ctx.resumeCalls, 4);
+});
+
+test('WORLD_PAUSE_BOOTSTRAP_JS pauses only rAF while keeping audio running in minimized mode', () => {
+  const rafQueue = [];
+
+  class FakeAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.suspendCalls = 0;
+      this.resumeCalls = 0;
+    }
+    suspend() {
+      this.suspendCalls += 1;
+      this.state = 'suspended';
+      return Promise.resolve();
+    }
+    resume() {
+      this.resumeCalls += 1;
+      this.state = 'running';
+      return Promise.resolve();
+    }
+  }
+
+  const fakeWindow = {
+    AudioContext: FakeAudioContext,
+    requestAnimationFrame(cb) {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+  };
+
+  const fakeDocument = {
+    visibilityState: 'visible',
+    querySelectorAll() {
+      return [];
+    },
+    addEventListener() {},
+  };
+
+  const context = vm.createContext({
+    window: fakeWindow,
+    document: fakeDocument,
+    Map,
+    Array,
+    Boolean,
+    Object,
+  });
+
+  vm.runInContext(WORLD_PAUSE_BOOTSTRAP_JS, context);
+
+  const ctx = new fakeWindow.AudioContext();
+  // Minimized while app is active: renderPaused=true, audioPaused=false
+  fakeWindow.__v2palWorldSetPaused(true, false);
+  assert.equal(ctx.state, 'running');
+  assert.equal(ctx.suspendCalls, 0);
+
+  let rafRan = false;
+  fakeWindow.requestAnimationFrame(() => {
+    rafRan = true;
+  });
+  assert.equal(rafQueue.length, 0);
+
+  // Expand back: rAF flushes without interrupting audio
+  fakeWindow.__v2palWorldSetPaused(false, false);
+  assert.equal(rafQueue.length, 1);
+  rafQueue[0](16);
+  assert.equal(rafRan, true);
+  assert.equal(ctx.suspendCalls, 0);
 });
 
 test('WORLD_PAUSE_BOOTSTRAP_JS fades master GainNode before delayed suspend and cancels on quick resume', () => {

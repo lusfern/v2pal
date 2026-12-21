@@ -58,16 +58,19 @@ export function shouldPauseWorldRender(mode: WorldHostMode, appState: string): b
   return mode !== 'expanded' || appState !== 'active';
 }
 
-export function buildWorldPauseScript(paused: boolean): string {
-  return `window.__v2palWorldSetPaused && window.__v2palWorldSetPaused(${paused ? 'true' : 'false'}); true;`;
+export function shouldPauseWorldAudio(mode: WorldHostMode, appState: string): boolean {
+  return mode === 'closed' || appState !== 'active';
+}
+
+export function buildWorldPauseScript(renderPaused: boolean, audioPaused = renderPaused): string {
+  return `window.__v2palWorldSetPaused && window.__v2palWorldSetPaused(${renderPaused ? 'true' : 'false'}, ${audioPaused ? 'true' : 'false'}); true;`;
 }
 
 /**
  * 注入到 WebView 主文档加载前的轻量暂停/恢复桥接：
- * - 挂起时暂存 requestAnimationFrame 回调（保留 JS 事件循环与 WebSocket 心跳，停止 3D GPU 渲染）
- * - 挂起时先淡出主音量再 suspend AudioContext，避免硬切音频缓冲区产生“滴/爆音”；
- *   恢复时取消未执行的 suspend 并统一 resume（含 iOS interrupted 状态）
- * - 监听用户触摸手势兜底恢复被 WebKit 策略拦截的 AudioContext
+ * - renderPaused：挂机或切后台时暂存 requestAnimationFrame 回调（保留 JS 事件循环与 WebSocket 心跳，停止 3D GPU 渲染）
+ * - audioPaused：仅在 App 切后台/非活跃时先淡出主音量再 suspend AudioContext 与音视频；App 内挂机看帖时保持音频继续播放
+ * - 恢复时取消未执行的 suspend 并统一 resume（含 iOS interrupted 状态），并监听触摸手势兜底
  */
 export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
   if (window.__v2palWorldInstalled) return;
@@ -75,7 +78,8 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
 
   var nativeRAF = window.requestAnimationFrame.bind(window);
   var nativeCAF = window.cancelAnimationFrame.bind(window);
-  var paused = false;
+  var renderPaused = false;
+  var audioPaused = false;
   var nextVirtualId = 1;
   var pendingQueue = new Map();
   var virtualToNative = new Map();
@@ -196,7 +200,7 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
     }
     suspendTimer = setTimeout(function () {
       suspendTimer = null;
-      if (paused) {
+      if (audioPaused) {
         suspendAudioContextsNow();
       }
     }, 45);
@@ -253,7 +257,7 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
   }
 
   function handleUserGesture() {
-    if (!paused) {
+    if (!audioPaused) {
       resumeAudioContexts();
     }
   }
@@ -264,7 +268,7 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
   }
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', function () {
-      if (!paused && document.visibilityState === 'visible') {
+      if (!audioPaused && document.visibilityState === 'visible') {
         resumeAudioContexts();
         resumeMedia();
       }
@@ -272,7 +276,7 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
   }
 
   window.requestAnimationFrame = function (callback) {
-    if (!paused) {
+    if (!renderPaused) {
       return nativeRAF(callback);
     }
     var id = -nextVirtualId++;
@@ -294,37 +298,42 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
     nativeCAF(id);
   };
 
-  window.__v2palWorldSetPaused = function (nextPaused) {
-    var shouldPause = Boolean(nextPaused);
-    if (shouldPause === paused) {
-      // 即使状态未变，切回前台时也主动尝试恢复被系统中断的 AudioContext
-      if (!shouldPause) {
+  window.__v2palWorldSetPaused = function (nextRenderPaused, nextAudioPaused) {
+    var shouldPauseRender = Boolean(nextRenderPaused);
+    var shouldPauseAudio =
+      arguments.length >= 2 ? Boolean(nextAudioPaused) : shouldPauseRender;
+
+    if (shouldPauseAudio !== audioPaused) {
+      audioPaused = shouldPauseAudio;
+      if (audioPaused) {
+        pauseMedia();
+        suspendAudioContexts();
+      } else {
         resumeAudioContexts();
         resumeMedia();
       }
-      return;
+    } else if (!shouldPauseAudio) {
+      // 即使状态未变，切回前台时也主动尝试恢复被系统中断的 AudioContext
+      resumeAudioContexts();
+      resumeMedia();
     }
-    paused = shouldPause;
-    if (paused) {
-      pauseMedia();
-      suspendAudioContexts();
-      return;
-    }
-    resumeAudioContexts();
-    resumeMedia();
-    if (pendingQueue.size > 0) {
-      var entries = Array.from(pendingQueue.entries());
-      pendingQueue.clear();
-      for (var i = 0; i < entries.length; i++) {
-        var vid = entries[i][0];
-        var cb = entries[i][1];
-        (function (virtualId, callbackFn) {
-          var nativeId = nativeRAF(function (ts) {
-            virtualToNative.delete(virtualId);
-            callbackFn(ts);
-          });
-          virtualToNative.set(virtualId, nativeId);
-        })(vid, cb);
+
+    if (shouldPauseRender !== renderPaused) {
+      renderPaused = shouldPauseRender;
+      if (!renderPaused && pendingQueue.size > 0) {
+        var entries = Array.from(pendingQueue.entries());
+        pendingQueue.clear();
+        for (var i = 0; i < entries.length; i++) {
+          var vid = entries[i][0];
+          var cb = entries[i][1];
+          (function (virtualId, callbackFn) {
+            var nativeId = nativeRAF(function (ts) {
+              virtualToNative.delete(virtualId);
+              callbackFn(ts);
+            });
+            virtualToNative.set(virtualId, nativeId);
+          })(vid, cb);
+        }
       }
     }
   };

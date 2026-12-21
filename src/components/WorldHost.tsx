@@ -36,6 +36,7 @@ import {
   minimizeWorld,
   openWorld,
   setWorldFloatingAnchor,
+  shouldPauseWorldAudio,
   shouldPauseWorldRender,
   subscribeWorldMode,
   WORLD_PAUSE_BOOTSTRAP_JS,
@@ -119,15 +120,16 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
 
   const isExpanded = mode === 'expanded';
   const isMinimized = mode === 'minimized';
-  const isPaused = shouldPauseWorldRender(mode, appState);
-  const isPausedRef = useRef(isPaused);
+  const isRenderPaused = shouldPauseWorldRender(mode, appState);
+  const isAudioPaused = shouldPauseWorldAudio(mode, appState);
+  const pauseStateRef = useRef({ render: isRenderPaused, audio: isAudioPaused });
 
   useEffect(() => {
-    isPausedRef.current = isPaused;
-  }, [isPaused]);
+    pauseStateRef.current = { render: isRenderPaused, audio: isAudioPaused };
+  }, [isRenderPaused, isAudioPaused]);
 
-  const syncPausedState = useCallback((paused: boolean) => {
-    webViewRef.current?.injectJavaScript(buildWorldPauseScript(paused));
+  const syncPausedState = useCallback((renderPaused: boolean, audioPaused: boolean) => {
+    webViewRef.current?.injectJavaScript(buildWorldPauseScript(renderPaused, audioPaused));
   }, []);
 
   useEffect(() => {
@@ -139,8 +141,8 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    syncPausedState(isPaused);
-  }, [isPaused, syncPausedState]);
+    syncPausedState(isRenderPaused, isAudioPaused);
+  }, [isRenderPaused, isAudioPaused, syncPausedState]);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !isExpanded) return;
@@ -320,7 +322,7 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
               }}
               onLoadEnd={() => {
                 progressBarRef.current?.setProgress(1);
-                syncPausedState(isPausedRef.current);
+                syncPausedState(pauseStateRef.current.render, pauseStateRef.current.audio);
               }}
               onError={(event) => {
                 progressBarRef.current?.setProgress(1);
