@@ -1,8 +1,9 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { LegendList } from '@legendapp/list/react-native';
+import { LegendList, type LegendListRef, type ViewToken } from '@legendapp/list/react-native';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -27,6 +28,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useWeeklyHotTopics, WEEKLY_HOT_DEFAULT_LIMIT, type WeeklyHotTopic } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
+import { HeaderToolbar, type ToolbarActionItem } from '@/components/HeaderToolbar';
 import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -35,11 +37,21 @@ import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { WeeklyHotTopicCard } from '@/components/WeeklyHotTopicCard';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useCloudRevision } from '@/store/cloudEvents';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
+import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { extractQueryDataIds } from '@/utils/refreshResult';
+import {
+  DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
+  getWeeklyHotEstimatedItemHeight,
+  parseWeeklyHotLayoutMode,
+  resolveWeeklyHotGridColumns,
+  toggleWeeklyHotLayoutMode,
+  type WeeklyHotLayoutMode,
+} from '@/utils/weeklyHotLayout';
 
 const GRID_HORIZONTAL_PADDING = spacing.md;
 const GRID_COLUMN_GAP = 10;
@@ -58,15 +70,9 @@ const HEADER_BACKDROP_FEATHER_TAIL = 36;
 const ANDROID_HEADER_HEIGHT = 52;
 const LIST_DRAW_DISTANCE = 450;
 const COVER_PREFETCH_AHEAD_COUNT = 8;
+const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 15 } as const;
 
 const keyExtractor = (item: WeeklyHotTopic) => String(item.id);
-
-function resolveGridColumns(availableWidth: number): number {
-  if (availableWidth >= 1200) return 4;
-  if (availableWidth >= 860) return 3;
-  if (availableWidth >= 540) return 2;
-  return 1;
-}
 
 interface HotRankingHeaderTitleProps {
   color: string;
@@ -100,10 +106,68 @@ export default function WeeklyHotRankingScreen() {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
+  const appearanceCloudRevision = useCloudRevision('appearance');
+
+  const [layoutMode, setLayoutMode] = useState<WeeklyHotLayoutMode>(
+    DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
+  );
+  const layoutModeMutationVersionRef = useRef(0);
+  const listRef = useRef<LegendListRef>(null);
+  const firstVisibleTopicIndexRef = useRef(0);
+  const scrolledYRef = useRef(0);
+  const pendingAnchorIndexRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const mutationVersionAtStart = layoutModeMutationVersionRef.current;
+    void getPrefItem(STORAGE_KEYS.WEEKLY_HOT_LAYOUT_MODE).then((raw) => {
+      if (cancelled || layoutModeMutationVersionRef.current !== mutationVersionAtStart) return;
+      setLayoutMode(parseWeeklyHotLayoutMode(raw));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appearanceCloudRevision]);
+
+  const handleToggleLayoutMode = useCallback(() => {
+    void Haptics.selectionAsync();
+    pendingAnchorIndexRef.current =
+      scrolledYRef.current > 24 && firstVisibleTopicIndexRef.current > 0
+        ? firstVisibleTopicIndexRef.current
+        : null;
+    layoutModeMutationVersionRef.current += 1;
+    startTransition(() => {
+      setLayoutMode((prev) => {
+        const next = toggleWeeklyHotLayoutMode(prev);
+        void setPrefItem(STORAGE_KEYS.WEEKLY_HOT_LAYOUT_MODE, next);
+        return next;
+      });
+    });
+  }, []);
+
+  const handleViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: ViewToken<WeeklyHotTopic>[] }) => {
+      let minIndex = Number.POSITIVE_INFINITY;
+      for (const token of viewableItems) {
+        if (token.isViewable && typeof token.index === 'number' && token.index < minIndex) {
+          minIndex = token.index;
+        }
+      }
+      if (Number.isFinite(minIndex)) {
+        firstVisibleTopicIndexRef.current = minIndex;
+      }
+    },
+    [],
+  );
 
   const availableWidth = Math.max(0, windowWidth - insets.left - insets.right);
-  const numColumns = resolveGridColumns(availableWidth);
+  const numColumns = resolveWeeklyHotGridColumns(availableWidth, layoutMode);
   const isGrid = numColumns > 1;
+  const estimatedItemSize = getWeeklyHotEstimatedItemHeight({
+    showThumbnail: showTopicThumbnails,
+    layoutMode,
+    isGrid,
+  });
 
   const useFrostedIosHeader = Platform.OS === 'ios';
   const isAndroidFloatingHeader = Platform.OS === 'android';
@@ -207,6 +271,21 @@ export default function WeeklyHotRankingScreen() {
     });
   }, [data, isTopicHidden, isUserBlocked]);
 
+  useEffect(() => {
+    const anchorIndex = pendingAnchorIndexRef.current;
+    if (anchorIndex === null || topics.length === 0) return;
+    pendingAnchorIndexRef.current = null;
+    const targetIndex = Math.min(anchorIndex, topics.length - 1);
+    const frameId = requestAnimationFrame(() => {
+      listRef.current?.scrollToIndex({
+        index: targetIndex,
+        animated: false,
+        viewPosition: 0,
+      });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [layoutMode, numColumns, topics.length]);
+
   const prefetchCoversInRange = useCallback(
     (startIndex: number, count: number) => {
       if (!showTopicThumbnails || topics.length === 0 || count <= 0) return;
@@ -268,11 +347,11 @@ export default function WeeklyHotRankingScreen() {
       const restY = restScrollOffsetYRef.current ?? expectedRestY;
       const topInset = Math.max(0, -restY);
       const scrolledY = y - restY;
+      scrolledYRef.current = scrolledY;
 
       if (showTopicThumbnails && topics.length > 0) {
-        const estimatedRowHeight = isGrid ? 248 : 256;
         const visibleBottomRows = Math.ceil(
-          Math.max(0, scrolledY + layoutMeasurement.height) / estimatedRowHeight,
+          Math.max(0, scrolledY + layoutMeasurement.height) / estimatedItemSize,
         );
         const estimatedEndIndex = Math.min(topics.length, visibleBottomRows * numColumns);
         if (estimatedEndIndex + COVER_PREFETCH_AHEAD_COUNT > lastPrefetchedEndRef.current) {
@@ -340,9 +419,9 @@ export default function WeeklyHotRankingScreen() {
       }
     },
     [
+      estimatedItemSize,
       insets.bottom,
       insets.top,
-      isGrid,
       numColumns,
       prefetchCoversInRange,
       setHeaderHidden,
@@ -355,6 +434,9 @@ export default function WeeklyHotRankingScreen() {
 
   const handleScrollToTop = useCallback(() => {
     scrollDeltaRef.current = 0;
+    scrolledYRef.current = 0;
+    firstVisibleTopicIndexRef.current = 0;
+    pendingAnchorIndexRef.current = null;
     isScrolledPastTopRef.current = false;
     setHeaderHidden(false);
     syncHeaderBackdropVisibility();
@@ -396,17 +478,42 @@ export default function WeeklyHotRankingScreen() {
 
   const windowDays = data?.pages[0]?.windowDays ?? 7;
   const showSkeleton = (isLoading || isRefetching) && topics.length === 0;
+  const isCompactLayout = layoutMode === 'compact';
+  const toggleLayoutLabel = isCompactLayout ? '切换为大图模式' : '切换为小图模式';
+
+  const headerToolbarItems = useMemo<ToolbarActionItem[]>(
+    () => [
+      {
+        key: 'toggle-layout',
+        label: isCompactLayout ? '大图' : '小图',
+        sfIcon: isCompactLayout ? 'rectangle.grid.1x2' : 'list.bullet.rectangle',
+        accessibilityLabel: toggleLayoutLabel,
+        onPress: handleToggleLayoutMode,
+      },
+    ],
+    [handleToggleLayoutMode, isCompactLayout, toggleLayoutLabel],
+  );
 
   const list = (
     <LegendList
+      ref={listRef}
       key={`weekly-hot-cols-${numColumns}`}
       data={topics}
+      extraData={`${layoutMode}:${showTopicThumbnails ? 1 : 0}`}
       numColumns={numColumns}
-      columnWrapperStyle={isGrid ? styles.gridColumnWrapper : undefined}
+      columnWrapperStyle={
+        isGrid
+          ? isCompactLayout
+            ? styles.compactGridColumnWrapper
+            : styles.gridColumnWrapper
+          : undefined
+      }
       keyExtractor={keyExtractor}
       getItemType={(item) => (showTopicThumbnails && Boolean(item.imageUrl) ? 'media' : 'text')}
+      viewabilityConfig={VIEWABILITY_CONFIG}
+      onViewableItemsChanged={handleViewableItemsChanged}
       recycleItems
-      estimatedItemSize={showTopicThumbnails ? (isGrid ? 248 : 256) : 104}
+      estimatedItemSize={estimatedItemSize}
       estimatedListSize={{ width: availableWidth, height: windowHeight }}
       drawDistance={LIST_DRAW_DISTANCE}
       contentInsetAdjustmentBehavior={useFrostedIosHeader ? 'automatic' : 'never'}
@@ -425,6 +532,7 @@ export default function WeeklyHotRankingScreen() {
         <WeeklyHotTopicCard
           topic={item}
           showThumbnail={showTopicThumbnails}
+          layoutMode={layoutMode}
           inGrid={isGrid}
           onPress={handleOpenTopic}
           onPressNode={handleOpenNode}
@@ -496,6 +604,9 @@ export default function WeeklyHotRankingScreen() {
               }),
         }}
       />
+      {useFrostedIosHeader ? (
+        <HeaderToolbar placement="right" items={headerToolbarItems} />
+      ) : null}
 
       {isAndroidFloatingHeader ? (
         <>
@@ -534,6 +645,19 @@ export default function WeeklyHotRankingScreen() {
               >
                 近期热议
               </Text>
+              <Pressable
+                hitSlop={8}
+                onPress={handleToggleLayoutMode}
+                accessibilityRole="button"
+                accessibilityLabel={toggleLayoutLabel}
+                style={({ pressed }) => [styles.androidActionBtn, pressed && { opacity: 0.65 }]}
+              >
+                <Ionicons
+                  name={isCompactLayout ? 'image-outline' : 'list-outline'}
+                  size={21}
+                  color={colors.textPrimary}
+                />
+              </Pressable>
             </Animated.View>
           </View>
         </>
@@ -592,6 +716,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  androidActionBtn: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   androidHeaderTitle: {
     flex: 1,
     fontSize: 18,
@@ -608,6 +738,10 @@ const styles = StyleSheet.create({
   gridColumnWrapper: {
     columnGap: GRID_COLUMN_GAP,
     rowGap: GRID_ROW_GAP,
+  },
+  compactGridColumnWrapper: {
+    columnGap: 8,
+    rowGap: 6,
   },
   gridSkeletonOffset: {
     marginHorizontal: -GRID_OUTER_INSET,

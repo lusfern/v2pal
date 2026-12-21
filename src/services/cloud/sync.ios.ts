@@ -190,6 +190,7 @@ function fields(scope: string): Spec[] {
       K.VIEW_MODE,
       K.SHOW_TOPIC_PREVIEW,
       K.SHOW_HOT_TOPICS,
+      K.WEEKLY_HOT_LAYOUT_MODE,
       K.FULL_WIDTH_IMAGES,
       K.REPLY_QUOTE_MODE,
       K.EXTERNAL_LINK_MODE,

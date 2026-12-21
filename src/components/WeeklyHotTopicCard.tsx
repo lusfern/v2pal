@@ -18,6 +18,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatRelativeTime } from '@/utils/format';
+import type { WeeklyHotLayoutMode } from '@/utils/weeklyHotLayout';
 
 const AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 const COVER_IMAGE_TRANSITION = {
@@ -68,6 +69,7 @@ function CoverLoadingPulse({ color }: { color: string }) {
 interface WeeklyHotTopicCardProps {
   topic: WeeklyHotTopic;
   showThumbnail: boolean;
+  layoutMode?: WeeklyHotLayoutMode;
   inGrid?: boolean;
   onPress: (topic: WeeklyHotTopic) => void;
   onPressNode?: (nodeName: string) => void;
@@ -77,6 +79,7 @@ interface WeeklyHotTopicCardProps {
 export function WeeklyHotTopicCard({
   topic,
   showThumbnail,
+  layoutMode = 'large',
   inGrid = false,
   onPress,
   onPressNode,
@@ -206,25 +209,35 @@ export function WeeklyHotTopicCard({
   );
 
   if (shouldShowCover && topic.imageUrl) {
+    const isCompact = layoutMode === 'compact';
+
     return (
       <Pressable
         onPress={handleOpenTopic}
         style={({ pressed }) => [
           styles.cardBase,
-          inGrid ? styles.gridCardWidth : styles.singleCardMargin,
+          isCompact ? styles.compactCard : undefined,
+          inGrid
+            ? styles.gridCardWidth
+            : isCompact
+              ? styles.compactSingleCardMargin
+              : styles.singleCardMargin,
           {
-            backgroundColor: colors.card,
+            backgroundColor: isCompact && pressed ? colors.surface2 : colors.card,
             borderColor: cardBorderColor,
           },
-          pressed && styles.mediaPressed,
+          !isCompact && pressed && styles.mediaPressed,
         ]}
       >
+        {/* Keep the media node in the same tree position across layout modes so expo-image is reused instead of remounted. */}
         <View
           style={[
-            styles.mediaContainer,
+            isCompact ? styles.compactMediaContainer : styles.mediaContainer,
             {
-              height: inGrid ? MEDIA_HEIGHT_GRID : MEDIA_HEIGHT_SINGLE,
               backgroundColor: colors.surface2,
+              ...(isCompact
+                ? null
+                : { height: inGrid ? MEDIA_HEIGHT_GRID : MEDIA_HEIGHT_SINGLE }),
             },
           ]}
         >
@@ -245,21 +258,25 @@ export function WeeklyHotTopicCard({
           />
         </View>
 
-        <View style={styles.mediaBody}>
+        <View style={isCompact ? styles.compactBody : styles.mediaBody}>
           <View
             style={[
-              styles.mediaTextBlock,
-              inGrid && {
-                minHeight:
-                  titleLineHeight * 2 + (showTopicPreview ? compactMetaLineHeight * 2 + 4 : 0),
-              },
+              isCompact ? styles.compactTextBlock : styles.mediaTextBlock,
+              !isCompact &&
+                inGrid && {
+                  minHeight:
+                    titleLineHeight * 2 + (showTopicPreview ? compactMetaLineHeight * 2 + 4 : 0),
+                },
             ]}
           >
             <Text style={[compactTitleStyle, { color: colors.textPrimary }]} numberOfLines={2}>
               {topic.title}
             </Text>
             {previewText.length > 0 ? (
-              <Text style={[compactMetaStyle, { color: colors.textSecondary }]} numberOfLines={2}>
+              <Text
+                style={[compactMetaStyle, { color: colors.textSecondary }]}
+                numberOfLines={isCompact ? 1 : 2}
+              >
                 {previewText}
               </Text>
             ) : null}
@@ -277,7 +294,11 @@ export function WeeklyHotTopicCard({
       style={({ pressed }) => [
         styles.cardBase,
         styles.textCardPadding,
-        inGrid ? styles.gridCardWidth : styles.singleCardMargin,
+        inGrid
+          ? styles.gridCardWidth
+          : layoutMode === 'compact'
+            ? styles.compactSingleCardMargin
+            : styles.singleCardMargin,
         {
           backgroundColor: pressed ? colors.surface2 : colors.card,
           borderColor: cardBorderColor,
@@ -313,6 +334,10 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing.lg,
     marginBottom: 10,
   },
+  compactSingleCardMargin: {
+    marginHorizontal: spacing.lg,
+    marginBottom: 6,
+  },
   mediaPressed: {
     opacity: 0.94,
   },
@@ -320,6 +345,32 @@ const styles = StyleSheet.create({
     width: '100%',
     position: 'relative',
     overflow: 'hidden',
+  },
+  compactCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'stretch',
+    padding: 11,
+    gap: 10,
+  },
+  compactBody: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 66,
+    gap: 6,
+  },
+  compactTextBlock: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: 4,
+  },
+  compactMediaContainer: {
+    width: 88,
+    height: 66,
+    alignSelf: 'center',
+    borderRadius: 8,
+    position: 'relative',
+    overflow: 'hidden',
+    flexShrink: 0,
   },
   mediaBody: {
     paddingHorizontal: 11,
