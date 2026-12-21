@@ -78,7 +78,12 @@ function elements(node) {
 test('drawer limits developer entry to dev, closes before navigation, and links to the preview', () => {
   const actions = [];
   const stubs = {
-    react: { useRef: () => ({}), useState: (initial) => [initial], useEffect() {} },
+    react: {
+      useRef: () => ({}),
+      useState: (initial) => [initial],
+      useEffect() {},
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    },
     'expo-router': {
       router: {
         push: (route) => actions.push(route),
@@ -102,6 +107,11 @@ test('drawer limits developer entry to dev, closes before navigation, and links 
     '@/store/AuthProvider': { useAuth: () => ({ isAuthenticated: false }) },
     '@/store/UploadedImagesProvider': { useUploadedImages: () => ({ items: [] }) },
     '@/utils/memberProfilePolicy': { matchMemberForUsername: () => undefined },
+    '@/services/world/state': {
+      getWorldMode: () => 'closed',
+      openWorld: () => {},
+      subscribeWorldMode: () => () => {},
+    },
     '@/components/settings/SettingsSectionUi': {
       SettingsSection: 'Section',
       SettingsDivider: 'Divider',

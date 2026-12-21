@@ -643,7 +643,7 @@ const styles = StyleSheet.create({
     width: FLOATING_PILL_SIZE,
     height: FLOATING_PILL_SIZE,
     borderRadius: FLOATING_PILL_SIZE / 2,
-    backgroundColor: 'rgba(8, 17, 29, 0.92)',
+    backgroundColor: WORLD_BACKDROP_COLOR,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',

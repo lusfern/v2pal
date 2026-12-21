@@ -68,6 +68,7 @@
   },
   "scripts": {
     "start": "expo start",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo run:android --device --no-bundler",
     "ios": "expo run:ios --device --no-bundler",

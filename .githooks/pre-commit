@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "[pre-commit] Running lint:src..."
+pnpm run lint:src
+
+echo "[pre-commit] Running typecheck..."
+pnpm run typecheck
+
+echo "[pre-commit] Running tests..."
+pnpm test
