@@ -2,6 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 
 import { parseV2exInternalLink, type V2exInternalTarget } from '@/components/rich-content/v2exLink';
+import { openWorld } from '@/services/world/state';
 import { openExternalUrl } from '@/utils/externalLink';
 
 export { parseV2exInternalLink, type V2exInternalTarget };
@@ -42,6 +43,11 @@ export function openRichContentLink(url: string, options?: OpenRichContentLinkOp
 
     if (target.type === 'node') {
       router.push({ pathname: '/node/[name]', params: { name: target.name } });
+      return;
+    }
+
+    if (target.type === 'world') {
+      openWorld();
       return;
     }
 

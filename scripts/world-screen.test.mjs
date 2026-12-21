@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
+import { parseV2exInternalLink } from '../src/components/rich-content/v2exLink.ts';
 import {
   buildWorldPauseScript,
   closeWorld,
@@ -402,4 +403,33 @@ test('WORLD_PAUSE_BOOTSTRAP_JS fades master GainNode before delayed suspend and 
   assert.equal(scheduled.length, 2);
   scheduled[1].fn();
   assert.equal(ctx.suspendCalls, 1);
+});
+
+test('parseV2exInternalLink and linkHandler intercept v2ex.com/world links into openWorld()', () => {
+  const matchingUrls = [
+    'https://v2ex.com/world/',
+    'https://v2ex.com/world',
+    'https://www.v2ex.com/world/',
+    'https://edge.v2ex.com/world/',
+    'https://edge.v2ex.com/world/map?foo=1#bar',
+    'http://edge.v2ex.com/world',
+    '//edge.v2ex.com/world/',
+    'v2ex.com/world/',
+    '/world/',
+    '/world',
+  ];
+
+  for (const url of matchingUrls) {
+    assert.deepEqual(parseV2exInternalLink(url), { type: 'world' }, `expected match for ${url}`);
+  }
+
+  // Non-v2ex domains or prefix lookalikes must NOT be intercepted
+  assert.equal(parseV2exInternalLink('https://example.com/world/'), null);
+  assert.equal(parseV2exInternalLink('https://v2ex.com/worldwide'), null);
+
+  const linkHandlerSource = readRepoFile('src/components/rich-content/linkHandler.ts');
+  assert.match(
+    linkHandlerSource,
+    /if \(target\.type === 'world'\) \{\s*openWorld\(\);\s*return;\s*\}/,
+  );
 });
