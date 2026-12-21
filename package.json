@@ -69,8 +69,8 @@
   "scripts": {
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
-    "android": "expo run:android --device",
-    "ios": "expo run:ios --device",
+    "android": "expo run:android --device --no-bundler",
+    "ios": "expo run:ios --device --no-bundler",
     "web": "expo start --web",
     "lint": "expo lint",
     "lint:src": "eslint src",
