@@ -15,6 +15,7 @@ const DEFAULT_FLOATING_ANCHOR: WorldFloatingAnchor = {
 type WorldModeListener = () => void;
 
 let currentMode: WorldHostMode = 'closed';
+let keepAudioWhenMinimized = true;
 let currentFloatingAnchor: WorldFloatingAnchor = DEFAULT_FLOATING_ANCHOR;
 const listeners = new Set<WorldModeListener>();
 
@@ -45,12 +46,20 @@ export function openWorld(): void {
   setWorldMode('expanded');
 }
 
-export function minimizeWorld(): void {
+export function getWorldKeepAudioWhenMinimized(): boolean {
+  return keepAudioWhenMinimized;
+}
+
+export function minimizeWorld(keepAudio?: boolean): void {
   if (currentMode !== 'expanded') return;
+  if (typeof keepAudio === 'boolean') {
+    keepAudioWhenMinimized = keepAudio;
+  }
   setWorldMode('minimized');
 }
 
 export function closeWorld(): void {
+  keepAudioWhenMinimized = true;
   setWorldMode('closed');
 }
 
@@ -58,8 +67,14 @@ export function shouldPauseWorldRender(mode: WorldHostMode, appState: string): b
   return mode !== 'expanded' || appState !== 'active';
 }
 
-export function shouldPauseWorldAudio(mode: WorldHostMode, appState: string): boolean {
-  return mode === 'closed' || appState !== 'active';
+export function shouldPauseWorldAudio(
+  mode: WorldHostMode,
+  appState: string,
+  keepAudio = keepAudioWhenMinimized,
+): boolean {
+  if (mode === 'closed' || appState !== 'active') return true;
+  if (mode === 'minimized') return !keepAudio;
+  return false;
 }
 
 export function buildWorldPauseScript(renderPaused: boolean, audioPaused = renderPaused): string {
@@ -391,6 +406,7 @@ export function setWorldFloatingAnchor(anchor: WorldFloatingAnchor): void {
 
 export function resetWorldStateForTests(): void {
   currentMode = 'closed';
+  keepAudioWhenMinimized = true;
   currentFloatingAnchor = DEFAULT_FLOATING_ANCHOR;
   listeners.clear();
 }

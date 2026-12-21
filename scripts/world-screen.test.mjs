@@ -10,6 +10,7 @@ import {
   buildWorldPauseScript,
   closeWorld,
   getWorldFloatingAnchor,
+  getWorldKeepAudioWhenMinimized,
   getWorldMode,
   minimizeWorld,
   openWorld,
@@ -52,25 +53,31 @@ test('world state machine transitions cleanly and deduplicates no-op notificatio
   openWorld(); // deduped
   assert.deepEqual(seen, ['expanded']);
 
-  // minimize -> minimized
-  minimizeWorld();
+  // minimize -> minimized (keep audio choice)
+  minimizeWorld(false);
   assert.equal(getWorldMode(), 'minimized');
-  minimizeWorld(); // deduped
+  assert.equal(getWorldKeepAudioWhenMinimized(), false);
+  minimizeWorld(true); // deduped
   assert.deepEqual(seen, ['expanded', 'minimized']);
 
   // reopen from minimized -> expanded (keep-alive resume)
   openWorld();
   assert.equal(getWorldMode(), 'expanded');
+  minimizeWorld(true);
+  assert.equal(getWorldMode(), 'minimized');
+  assert.equal(getWorldKeepAudioWhenMinimized(), true);
+  openWorld();
 
   // close -> closed (unmount WebView)
   closeWorld();
   assert.equal(getWorldMode(), 'closed');
+  assert.equal(getWorldKeepAudioWhenMinimized(), true);
   closeWorld(); // deduped
-  assert.deepEqual(seen, ['expanded', 'minimized', 'expanded', 'closed']);
+  assert.deepEqual(seen, ['expanded', 'minimized', 'expanded', 'minimized', 'expanded', 'closed']);
 
   unsubscribe();
   openWorld();
-  assert.deepEqual(seen, ['expanded', 'minimized', 'expanded', 'closed']);
+  assert.deepEqual(seen, ['expanded', 'minimized', 'expanded', 'minimized', 'expanded', 'closed']);
   resetWorldStateForTests();
 });
 
@@ -82,13 +89,15 @@ test('shouldPauseWorldRender, shouldPauseWorldAudio, and buildWorldPauseScript h
   assert.equal(shouldPauseWorldRender('expanded', 'background'), true);
   assert.equal(shouldPauseWorldRender('expanded', 'inactive'), true);
 
-  // App 内挂机看帖时仅暂停渲染，保持音频继续播放
-  assert.equal(shouldPauseWorldAudio('expanded', 'active'), false);
-  assert.equal(shouldPauseWorldAudio('minimized', 'active'), false);
-  assert.equal(shouldPauseWorldAudio('closed', 'active'), true);
-  assert.equal(shouldPauseWorldAudio('expanded', 'background'), true);
-  assert.equal(shouldPauseWorldAudio('minimized', 'background'), true);
-  assert.equal(shouldPauseWorldAudio('minimized', 'inactive'), true);
+  // App 内挂机看帖时支持选择是否继续听声音
+  assert.equal(shouldPauseWorldAudio('expanded', 'active', true), false);
+  assert.equal(shouldPauseWorldAudio('expanded', 'active', false), false);
+  assert.equal(shouldPauseWorldAudio('minimized', 'active', true), false);
+  assert.equal(shouldPauseWorldAudio('minimized', 'active', false), true);
+  assert.equal(shouldPauseWorldAudio('closed', 'active', true), true);
+  assert.equal(shouldPauseWorldAudio('expanded', 'background', true), true);
+  assert.equal(shouldPauseWorldAudio('minimized', 'background', true), true);
+  assert.equal(shouldPauseWorldAudio('minimized', 'inactive', true), true);
 
   assert.match(buildWorldPauseScript(true, false), /__v2palWorldSetPaused\(true, false\)/);
   assert.match(buildWorldPauseScript(true, true), /__v2palWorldSetPaused\(true, true\)/);
@@ -138,6 +147,9 @@ test('WorldHost keeps WebView mounted when minimized without display:none and pa
   assert.match(source, /onRenderProcessGone=/);
   assert.match(source, /BackHandler\.addEventListener\('hardwareBackPress'/);
   assert.match(source, /minimizeWorld\(\)/);
+  assert.match(source, /Alert\.alert\('挂机模式'/);
+  assert.match(source, /静音挂机/);
+  assert.match(source, /继续听声音/);
   assert.match(source, /Alert\.alert\(\s*'关闭 V2EX World？'/);
   assert.match(source, /左侧「挂机」/);
   assert.match(source, /onPress:\s*closeWorld/);

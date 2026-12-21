@@ -33,6 +33,7 @@ import {
   buildWorldPauseScript,
   closeWorld,
   getWorldFloatingAnchor,
+  getWorldKeepAudioWhenMinimized,
   getWorldMode,
   minimizeWorld,
   openWorld,
@@ -119,10 +120,15 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [appState, setAppState] = useState(() => AppState.currentState || 'active');
 
+  const keepAudioWhenMinimized = useSyncExternalStore(
+    subscribeWorldMode,
+    getWorldKeepAudioWhenMinimized,
+    () => true,
+  );
   const isExpanded = mode === 'expanded';
   const isMinimized = mode === 'minimized';
   const isRenderPaused = shouldPauseWorldRender(mode, appState);
-  const isAudioPaused = shouldPauseWorldAudio(mode, appState);
+  const isAudioPaused = shouldPauseWorldAudio(mode, appState, keepAudioWhenMinimized);
   const pauseStateRef = useRef({ render: isRenderPaused, audio: isAudioPaused });
 
   useEffect(() => {
@@ -160,7 +166,11 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
 
   const handleMinimize = useCallback(() => {
     void Haptics.selectionAsync();
-    minimizeWorld();
+    Alert.alert('挂机模式', '挂机时仅暂停 3D 画面，可选择是否继续播放声音。', [
+      { text: '取消', style: 'cancel' },
+      { text: '静音挂机', onPress: () => minimizeWorld(false) },
+      { text: '继续听声音', onPress: () => minimizeWorld(true) },
+    ]);
   }, []);
 
   const handleResume = useCallback(() => {
@@ -175,7 +185,7 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
       '关闭后将释放内存，下次进入需重新加载。如果想保留进度并最小化，可以点左侧「挂机」。',
       [
         { text: '取消', style: 'cancel' },
-        { text: '挂机', onPress: minimizeWorld },
+        { text: '挂机', onPress: () => minimizeWorld(true) },
         { text: '关闭', style: 'destructive', onPress: closeWorld },
       ],
     );
