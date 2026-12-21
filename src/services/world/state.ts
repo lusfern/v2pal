@@ -67,12 +67,16 @@ export function buildWorldPauseScript(renderPaused: boolean, audioPaused = rende
 }
 
 /**
- * 注入到 WebView 主文档加载前的轻量暂停/恢复桥接：
+ * 生成注入到 WebView 主文档加载前的轻量桥接脚本：
  * - renderPaused：挂机或切后台时暂存 requestAnimationFrame 回调（保留 JS 事件循环与 WebSocket 心跳，停止 3D GPU 渲染）
  * - audioPaused：仅在 App 切后台/非活跃时先淡出主音量再 suspend AudioContext 与音视频；App 内挂机看帖时保持音频继续播放
  * - 恢复时取消未执行的 suspend 并统一 resume（含 iOS interrupted 状态），并监听触摸手势兜底
+ * - blockMicrophone：当前 iOS 1.10.0 原生包未声明 NSMicrophoneUsageDescription，直接调用 getUserMedia({ audio: true })
+ *   会触发 TCC SIGABRT 闪退；在原生包补齐权限前拦截并通知 RN 弹出提示
  */
-export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
+export function buildWorldBootstrapScript(options?: { blockMicrophone?: boolean }): string {
+  const blockMic = options?.blockMicrophone ? 'true' : 'false';
+  return `(function () {
   if (window.__v2palWorldInstalled) return;
   window.__v2palWorldInstalled = true;
 
@@ -85,6 +89,37 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
   var virtualToNative = new Map();
   var audioContexts = [];
   var suspendTimer = null;
+  var blockMicrophone = ${blockMic};
+
+  if (
+    blockMicrophone &&
+    typeof navigator !== 'undefined' &&
+    navigator.mediaDevices &&
+    typeof navigator.mediaDevices.getUserMedia === 'function'
+  ) {
+    var nativeGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = function (constraints) {
+      if (constraints && constraints.audio) {
+        try {
+          if (
+            window.ReactNativeWebView &&
+            typeof window.ReactNativeWebView.postMessage === 'function'
+          ) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'mic-unavailable' }));
+          }
+        } catch (e) {}
+        var err =
+          typeof DOMException === 'function'
+            ? new DOMException(
+                'Microphone permission is not available in this app build.',
+                'NotAllowedError',
+              )
+            : new Error('Microphone permission is not available in this app build.');
+        return Promise.reject(err);
+      }
+      return nativeGetUserMedia(constraints);
+    };
+  }
 
   var nativeConnect =
     typeof window.AudioNode === 'function' && window.AudioNode.prototype
@@ -338,6 +373,9 @@ export const WORLD_PAUSE_BOOTSTRAP_JS = `(function () {
     }
   };
 })(); true;`;
+}
+
+export const WORLD_PAUSE_BOOTSTRAP_JS = buildWorldBootstrapScript({ blockMicrophone: false });
 
 export function getWorldFloatingAnchor(): WorldFloatingAnchor {
   return currentFloatingAnchor;

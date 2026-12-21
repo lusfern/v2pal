@@ -6,6 +6,7 @@ import vm from 'node:vm';
 
 import { parseV2exInternalLink } from '../src/components/rich-content/v2exLink.ts';
 import {
+  buildWorldBootstrapScript,
   buildWorldPauseScript,
   closeWorld,
   getWorldFloatingAnchor,
@@ -121,7 +122,9 @@ test('WorldHost keeps WebView mounted when minimized without display:none and pa
   const source = readRepoFile('src/components/WorldHost.tsx');
 
   assert.match(source, /if \(mode === 'closed'\) return null;/);
-  assert.match(source, /injectedJavaScriptBeforeContentLoaded=\{WORLD_PAUSE_BOOTSTRAP_JS\}/);
+  assert.match(source, /injectedJavaScriptBeforeContentLoaded=\{WORLD_BOOTSTRAP_JS\}/);
+  assert.match(source, /buildWorldBootstrapScript\(\{ blockMicrophone: Platform\.OS === 'ios' \}\)/);
+  assert.match(source, /mic-unavailable/);
   assert.match(source, /sharedCookiesEnabled/);
   assert.match(source, /thirdPartyCookiesEnabled/);
   assert.match(source, /cacheMode="LOAD_DEFAULT"/);
@@ -512,4 +515,58 @@ test('parseV2exInternalLink and linkHandler intercept v2ex.com/world links into 
     linkHandlerSource,
     /if \(target\.type === 'world'\) \{\s*openWorld\(\);\s*return;\s*\}/,
   );
+});
+
+test('buildWorldBootstrapScript blocks audio getUserMedia safely when blockMicrophone is true', async () => {
+  const messages = [];
+  let nativeCalls = 0;
+
+  const fakeWindow = {
+    requestAnimationFrame() {
+      return 1;
+    },
+    cancelAnimationFrame() {},
+    ReactNativeWebView: {
+      postMessage(msg) {
+        messages.push(JSON.parse(msg));
+      },
+    },
+  };
+
+  const fakeNavigator = {
+    mediaDevices: {
+      getUserMedia(constraints) {
+        nativeCalls += 1;
+        return Promise.resolve({ constraints });
+      },
+    },
+  };
+
+  const context = vm.createContext({
+    window: fakeWindow,
+    document: { querySelectorAll: () => [] },
+    navigator: fakeNavigator,
+    Map,
+    Array,
+    Boolean,
+    Object,
+    JSON,
+    Promise,
+    Error,
+  });
+
+  vm.runInContext(buildWorldBootstrapScript({ blockMicrophone: true }), context);
+
+  // Audio request must be rejected without calling native getUserMedia (prevents iOS TCC crash)
+  await assert.rejects(
+    () => fakeNavigator.mediaDevices.getUserMedia({ audio: true }),
+    /Microphone permission is not available/,
+  );
+  assert.equal(nativeCalls, 0);
+  assert.deepEqual(messages, [{ type: 'mic-unavailable' }]);
+
+  // Video-only request still passes through
+  const videoRes = await fakeNavigator.mediaDevices.getUserMedia({ video: true });
+  assert.deepEqual(videoRes, { constraints: { video: true } });
+  assert.equal(nativeCalls, 1);
 });

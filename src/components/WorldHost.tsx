@@ -24,11 +24,12 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView, type WebViewProps } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { computeFloatingSnapBounds, resolveFloatingPosition } from '@/services/ech/floatingState';
 import {
+  buildWorldBootstrapScript,
   buildWorldPauseScript,
   closeWorld,
   getWorldFloatingAnchor,
@@ -39,7 +40,6 @@ import {
   shouldPauseWorldAudio,
   shouldPauseWorldRender,
   subscribeWorldMode,
-  WORLD_PAUSE_BOOTSTRAP_JS,
   WORLD_URL,
   type WorldFloatingEdge,
   type WorldHostMode,
@@ -51,6 +51,7 @@ import { normalizeSafeExternalUrl, openExternalUrl } from '@/utils/externalLink'
 const WORLD_ICON = require('@/assets/images/world.webp');
 const WORLD_ORIGIN_WHITELIST = ['http://*', 'https://*'];
 const WORLD_BACKDROP_COLOR = '#08111D';
+const WORLD_BOOTSTRAP_JS = buildWorldBootstrapScript({ blockMicrophone: Platform.OS === 'ios' });
 const HEADER_HEIGHT = 48;
 const FLOATING_PILL_SIZE = 48;
 const FLOATING_EDGE_MARGIN = 6;
@@ -198,6 +199,27 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
     void Linking.openURL(safeUrl).catch(() => openExternalUrl(safeUrl));
   }, []);
 
+  const handleWebViewMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      try {
+        const data = JSON.parse(event.nativeEvent.data) as { type?: string } | null;
+        if (data?.type === 'mic-unavailable') {
+          Alert.alert(
+            'V2Pal 暂不支持麦克风',
+            '如需使用麦克风功能，请在系统浏览器中打开。',
+            [
+              { text: '知道了', style: 'cancel' },
+              { text: '系统浏览器打开', onPress: handleOpenExternal },
+            ],
+          );
+        }
+      } catch {
+        // Ignore non-JSON messages from the page
+      }
+    },
+    [handleOpenExternal],
+  );
+
   const topPad = insets.top;
   const bottomPad = insets.bottom;
   const leftPad = insets.left;
@@ -295,8 +317,9 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
               ref={webViewRef}
               source={{ uri: WORLD_URL }}
               originWhitelist={WORLD_ORIGIN_WHITELIST}
-              injectedJavaScriptBeforeContentLoaded={WORLD_PAUSE_BOOTSTRAP_JS}
+              injectedJavaScriptBeforeContentLoaded={WORLD_BOOTSTRAP_JS}
               injectedJavaScriptForMainFrameOnly
+              onMessage={handleWebViewMessage}
               sharedCookiesEnabled
               thirdPartyCookiesEnabled
               cacheEnabled
