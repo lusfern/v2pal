@@ -22,7 +22,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { shouldRetryQuery } from '@/api';
+import { shouldRetryQuery, useAllNodesIdlePrefetch } from '@/api';
 import CloudStartup from '@/components/CloudStartup';
 import { ActionMenuHost } from '@/components/ActionMenuHost';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
@@ -90,6 +90,7 @@ const AppBackgroundEffects = React.memo(function AppBackgroundEffects({
   useHotTopicPushSync();
   useNotificationResponseHandler(rootReady);
   useSilentOtaUpdates();
+  useAllNodesIdlePrefetch(rootReady);
   useEffect(() => {
     if (!rootReady) return;
     void hydrateTopicBodyReadStore();

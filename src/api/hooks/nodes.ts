@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import {
+  scheduleAllNodesIdlePrefetch,
+  type AllNodesIdlePrefetchResult,
+} from '@/api/allNodesPrefetch';
 import { nodes } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
@@ -82,6 +87,61 @@ export function useAllNodes(enabled = true) {
       }),
     [query, refetch],
   );
+}
+
+const COMPLETED_IDLE_PREFETCH_RESULTS = new Set<AllNodesIdlePrefetchResult>([
+  'already-fresh',
+  'disk-fresh',
+  'disk-revalidating',
+  'network-prefetched',
+]);
+
+export function useAllNodesIdlePrefetch(enabled: boolean): void {
+  const { isHydrated } = useAuth();
+  const queryClient = useQueryClient();
+  const completedRef = useRef(false);
+
+  useEffect(() => {
+    if (!enabled || !isHydrated || completedRef.current) {
+      return;
+    }
+
+    let cancelScheduled: (() => void) | null = null;
+
+    const triggerSchedule = () => {
+      if (completedRef.current) return;
+      cancelScheduled?.();
+      cancelScheduled = scheduleAllNodesIdlePrefetch(queryClient, {
+        onComplete: (result) => {
+          cancelScheduled = null;
+          if (COMPLETED_IDLE_PREFETCH_RESULTS.has(result)) {
+            completedRef.current = true;
+          }
+        },
+      });
+    };
+
+    if (AppState.currentState === 'active') {
+      triggerSchedule();
+    }
+
+    const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        if (!completedRef.current && !cancelScheduled) {
+          triggerSchedule();
+        }
+      } else {
+        cancelScheduled?.();
+        cancelScheduled = null;
+      }
+    });
+
+    return () => {
+      appStateSub.remove();
+      cancelScheduled?.();
+      cancelScheduled = null;
+    };
+  }, [enabled, isHydrated, queryClient]);
 }
 
 export function useNodeDetail(nodeName: string) {
