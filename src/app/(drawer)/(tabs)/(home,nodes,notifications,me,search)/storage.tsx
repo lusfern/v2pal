@@ -6,6 +6,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -105,13 +106,13 @@ export default function StorageScreen() {
       },
       {
         key: 'other',
-        label: '临时缓存',
+        label: '本地缓存',
         bytes: breakdown.otherCacheBytes,
         color: COLOR_OTHER,
       },
       {
         key: 'query',
-        label: '接口缓存',
+        label: '浏览内存',
         bytes: breakdown.queryCacheBytes,
         color: COLOR_QUERY,
       },
@@ -130,7 +131,7 @@ export default function StorageScreen() {
     if (breakdown.clearableBytes <= 0 && breakdown.queryCacheCount <= 0) return;
     Alert.alert(
       '一键清理缓存',
-      `将清理图片缓存、临时文件与接口内存缓存（约 ${formatBytes(breakdown.clearableBytes)}），不会影响你的登录状态与个性化设置。`,
+      `将清理图片缓存、本地缓存与浏览内存（约 ${formatBytes(breakdown.clearableBytes)}），不会影响你的登录状态与个性化设置。`,
       [
         { text: '取消', style: 'cancel' },
         {
@@ -159,10 +160,10 @@ export default function StorageScreen() {
         toastSuccess('已清理图片缓存');
       } else if (target === 'other') {
         await clearOtherCache();
-        toastSuccess('已清理临时缓存');
+        toastSuccess('已清理本地缓存');
       } else if (target === 'query') {
         clearQueryCache(queryClient);
-        toastSuccess('已清理接口缓存');
+        toastSuccess('已清理浏览内存');
       }
     } finally {
       await reloadStats();
@@ -328,7 +329,7 @@ export default function StorageScreen() {
             <View style={styles.rowBody}>
               <View style={styles.rowTitleLine}>
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                  图片磁盘缓存
+                  图片缓存
                 </Text>
                 <Text
                   style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
@@ -337,7 +338,9 @@ export default function StorageScreen() {
                 </Text>
               </View>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                头像、帖子插图等离线缓存图片
+                {Platform.OS === 'ios'
+                  ? '上限 200 MB，超出后自动清理旧图片'
+                  : '上限约 250 MB，超出后自动清理旧图片'}
               </Text>
             </View>
             <Pressable
@@ -375,7 +378,7 @@ export default function StorageScreen() {
             <View style={styles.rowBody}>
               <View style={styles.rowTitleLine}>
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                  临时与网络缓存
+                  本地缓存
                 </Text>
                 <Text
                   style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
@@ -384,7 +387,7 @@ export default function StorageScreen() {
                 </Text>
               </View>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                网页视图、网络请求等系统临时文件
+                首页快照、节点列表与网页缓存
               </Text>
             </View>
             <Pressable
@@ -422,7 +425,7 @@ export default function StorageScreen() {
             <View style={styles.rowBody}>
               <View style={styles.rowTitleLine}>
                 <Text style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}>
-                  接口内存缓存
+                  浏览内存
                 </Text>
                 <Text
                   style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
@@ -431,7 +434,7 @@ export default function StorageScreen() {
                 </Text>
               </View>
               <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-                当前已缓存 {breakdown.queryCacheCount} 条主题与回复接口数据
+                本次打开已加载的 {breakdown.queryCacheCount} 组内容（不占手机存储，退出自动释放）
               </Text>
             </View>
             <Pressable

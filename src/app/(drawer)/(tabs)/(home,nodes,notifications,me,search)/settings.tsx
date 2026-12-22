@@ -107,7 +107,6 @@ export default function SettingsScreen() {
         </SettingsSection>
 
         <SettingsFeaturesSection />
-        <SettingsDataSection />
         {(echAvailable || proxyAvailable) && (
           <SettingsSection title="网络配置">
             {echAvailable && (
@@ -135,6 +134,7 @@ export default function SettingsScreen() {
             )}
           </SettingsSection>
         )}
+        <SettingsDataSection />
         <SettingsAboutSection />
         <SettingsLogoutButtons />
       </ScrollView>
