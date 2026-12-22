@@ -441,3 +441,103 @@ test('web runtime helpers cover extractCreatedTopicId, extractSubmittedReplyFrom
     /net/,
   );
 });
+
+test('actionState reuses in-flight and cached page-N topic HTML without refetching page 1', async () => {
+  const topicId = 1266501;
+  const page3Html = topicHtml(
+    topicId,
+    'Multi-page topic',
+    '<a href="/unfavorite/topic/1266501?once=20002">取消收藏</a>' +
+      '<div id="topic_thank"><span class="topic_thanked">感谢已发送</span></div>' +
+      '<div class="subtle"><span class="fade">第 1 条附言 · 1 分钟前</span><div class="topic_content">Sup body</div></div>' +
+      '<div id="r_301" class="cell"><span class="no">201</span><strong><a href="/member/bob">bob</a></strong>' +
+      '<div class="reply_content">Page 3 reply</div></div>',
+  );
+  const page1Html = topicHtml(
+    topicId,
+    'Multi-page topic',
+    '<a href="/favorite/topic/1266501?once=20003">加入收藏</a>' +
+      '<div id="r_101" class="cell"><span class="no">1</span><strong><a href="/member/carol">carol</a></strong>' +
+      '<div class="reply_content">Page 1 reply</div></div>',
+  );
+
+  // 1. Concurrent page-3 replies + actionState share a single /t/:id?p=3 request.
+  let releasePage3;
+  responses.push(
+    () =>
+      new Promise((resolve) => {
+        releasePage3 = () => resolve(new Response(page3Html, { status: 200 }));
+      }),
+  );
+
+  const repliesPromise = web.topics.replies(topicId, 3);
+  const actionPromise = web.topics.actionState(topicId);
+  releasePage3();
+  const [repliesRes, actionRes] = await Promise.all([repliesPromise, actionPromise]);
+
+  assert.deepEqual(
+    requests.map(([url]) => url),
+    [`/t/${topicId}?p=3`],
+  );
+  assert.equal(repliesRes.items.length, 1);
+  assert.equal(repliesRes.items[0].id, 301);
+  assert.equal(actionRes.isCollected, true);
+  assert.equal(actionRes.isThanked, true);
+  assert.equal(actionRes.once, '20002');
+  assert.equal(actionRes.supplements?.length, 1);
+  assert.equal(actionRes.supplements?.[0]?.content, 'Sup body');
+
+  // 2. Subsequent actionState within TTL hits page-3 cache with zero network requests.
+  const cachedAction = await web.topics.actionState(topicId);
+  assert.equal(requests.length, 1);
+  assert.equal(cachedAction.isCollected, true);
+
+  // 3. Page-3 cache never pollutes page-1 replies fetch.
+  responses.push(new Response(page1Html, { status: 200 }));
+  const page1Replies = await web.topics.replies(topicId, 1);
+  assert.deepEqual(
+    requests.map(([url]) => url),
+    [`/t/${topicId}?p=3`, `/t/${topicId}`],
+  );
+  assert.equal(page1Replies.items[0]?.id, 101);
+
+  // 4. invalidateTopicPageCache clears page-N cache so actionState fetches page 1 when idle.
+  runtime.invalidateTopicPageCache(topicId);
+  responses.push(new Response(page1Html, { status: 200 }));
+  const freshAction = await web.topics.actionState(topicId);
+  assert.deepEqual(
+    requests.map(([url]) => url),
+    [`/t/${topicId}?p=3`, `/t/${topicId}`, `/t/${topicId}`],
+  );
+  assert.equal(freshAction.isCollected, false);
+});
+
+test('actionState falls back to page 1 when in-flight page-N fetch fails', async () => {
+  const topicId = 1266502;
+  const page1Html = topicHtml(
+    topicId,
+    'Fallback topic',
+    '<a href="/unfavorite/topic/1266502?once=30001">取消收藏</a>',
+  );
+
+  let rejectPage3;
+  responses.push(
+    () =>
+      new Promise((resolve) => {
+        rejectPage3 = () => resolve(new Response('not found', { status: 500 }));
+      }),
+  );
+  responses.push(new Response(page1Html, { status: 200 }));
+
+  const repliesPromise = web.topics.replies(topicId, 3);
+  const actionPromise = web.topics.actionState(topicId);
+  rejectPage3();
+
+  await assert.rejects(() => repliesPromise);
+  const actionRes = await actionPromise;
+  assert.equal(actionRes.isCollected, true);
+  assert.deepEqual(
+    requests.map(([url]) => url),
+    [`/t/${topicId}?p=3`, `/t/${topicId}`],
+  );
+});

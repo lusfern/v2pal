@@ -27,7 +27,9 @@ import {
   captureWebPageMeta,
   extractCreatedTopicId,
   extractSubmittedReplyFromHtml,
+  fetchTopicAnyPageHtml,
   fetchTopicPage1Html,
+  fetchTopicPageHtml,
   invalidateSessionOnce,
   invalidateTopicPageCache,
   isCloudflareChallenge,
@@ -307,10 +309,7 @@ export const webTopics = {
     page = 1,
     options?: { timeoutMs?: number; bypassCache?: boolean },
   ): Promise<PaginatedResult<Reply>> {
-    const html =
-      page === 1
-        ? await fetchTopicPage1Html(topicId, options)
-        : await requestWeb(`/t/${topicId}?p=${page}`, options);
+    const html = await fetchTopicPageHtml(topicId, page, options);
     if (
       html.includes('cf-browser-verification') ||
       html.includes('challenge-platform') ||
@@ -558,10 +557,10 @@ export const webTopics = {
     });
   },
 
-  /** GET /t/:topicId 解析主题附言、收藏和感谢状态 */
+  /** GET /t/:topicId 解析主题附言、收藏和感谢状态（优先复用当前任意页缓存/在途请求） */
   async actionState(topicId: number): Promise<TopicActionState> {
-    const html = await fetchTopicPage1Html(topicId);
-    const bundle = await parseTopicPageAsync(html, topicId, 1);
+    const { html, page } = await fetchTopicAnyPageHtml(topicId);
+    const bundle = await parseTopicPageAsync(html, topicId, page);
     captureWebPageMeta(html, {
       blacklist: bundle.blacklist,
       once: bundle.actionState.once,

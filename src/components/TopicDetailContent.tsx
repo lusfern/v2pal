@@ -480,12 +480,11 @@ export function TopicDetailContent({
           }
         }
         // Refresh topic detail first so latest-head knows the up-to-date reply count across page boundaries.
-        const headTasks: Promise<unknown>[] = [refetchTopic()];
-        if (hasWebSession) {
-          headTasks.push(refetchActionState());
-        }
-        const [topicResult] = await Promise.allSettled(headTasks);
+        const [topicResult] = await Promise.allSettled([refetchTopic()]);
         const [repliesResult] = await Promise.allSettled([refetchLatestReplies()]);
+        if (hasWebSession) {
+          await Promise.allSettled([refetchActionState()]);
+        }
         if (
           beforeIds.size > 0 &&
           repliesResult.status === 'fulfilled' &&

@@ -55,6 +55,16 @@ interface TopicPageCacheEntry {
   sessionRef: ReturnType<typeof getWebSession>;
 }
 
+interface TopicAnyPageCacheEntry extends TopicPageCacheEntry {
+  page: number;
+}
+
+interface TopicAnyPageInFlightEntry {
+  page: number;
+  promise: Promise<string>;
+  sessionRef: ReturnType<typeof getWebSession>;
+}
+
 interface HomePageCacheEntry {
   html: string;
   fetchedAt: number;
@@ -69,6 +79,24 @@ interface SessionOnceEntry {
 
 const topicPageInFlight = new Map<number, Promise<string>>();
 export const topicPageCache = new Map<number, TopicPageCacheEntry>();
+const topicAnyPageInFlight = new Map<number, TopicAnyPageInFlightEntry>();
+const topicAnyPageCache = new Map<number, TopicAnyPageCacheEntry>();
+
+function setTopicAnyPageCache(topicId: number, entry: TopicAnyPageCacheEntry): void {
+  const now = entry.fetchedAt;
+  for (const [id, existing] of topicAnyPageCache.entries()) {
+    if (now - existing.fetchedAt >= TOPIC_PAGE_CACHE_TTL_MS) {
+      topicAnyPageCache.delete(id);
+    }
+  }
+  topicAnyPageCache.delete(topicId);
+  while (topicAnyPageCache.size >= MAX_TOPIC_PAGE_CACHE_SIZE) {
+    const oldestKey = topicAnyPageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    topicAnyPageCache.delete(oldestKey);
+  }
+  topicAnyPageCache.set(topicId, entry);
+}
 
 export function setTopicPageCache(topicId: number, entry: TopicPageCacheEntry): void {
   const now = entry.fetchedAt;
@@ -189,6 +217,8 @@ export function getCachedWebOnce(): string | undefined {
 export function clearWebRuntimeCaches(): void {
   topicPageCache.clear();
   topicPageInFlight.clear();
+  topicAnyPageCache.clear();
+  topicAnyPageInFlight.clear();
   topicReplyParentFieldCache.clear();
   cachedSessionOnce = null;
   homePageCache = null;
@@ -208,6 +238,8 @@ export function invalidateTopicPageCache(topicId?: number): void {
   if (topicId !== undefined) {
     topicPageCache.delete(topicId);
     topicPageInFlight.delete(topicId);
+    topicAnyPageCache.delete(topicId);
+    topicAnyPageInFlight.delete(topicId);
     topicReplyParentFieldCache.delete(topicId);
     if (lastTopicReplySubmission?.topicId === topicId) {
       lastTopicReplySubmission = null;
@@ -301,6 +333,107 @@ export async function fetchTopicPage1Html(
     topicPageInFlight.set(topicId, task);
   }
   return task;
+}
+
+export async function fetchTopicPageHtml(
+  topicId: number,
+  page = 1,
+  options?: { timeoutMs?: number; bypassCache?: boolean; requireSignedIn?: boolean },
+): Promise<string> {
+  if (page <= 1) {
+    return fetchTopicPage1Html(topicId, options);
+  }
+
+  const sessionRef = getWebSession();
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    const existing = topicAnyPageInFlight.get(topicId);
+    if (existing && existing.page === page && existing.sessionRef === sessionRef) {
+      return existing.promise;
+    }
+  }
+
+  const useSignedInRequest =
+    hasWebSession() &&
+    (Boolean(options?.requireSignedIn) ||
+      (!isWebSessionExpired() && Boolean(extractA2CookiePair(sessionRef?.cookie))));
+  const path = `/t/${topicId}?p=${page}`;
+  const rawTask = (
+    useSignedInRequest ? requestSignedInWeb(path, options) : requestWeb(path, options)
+  ).then((html) => {
+    setTopicAnyPageCache(topicId, {
+      html,
+      page,
+      fetchedAt: Date.now(),
+      sessionRef,
+    });
+    captureWebPageMeta(html);
+    return html;
+  });
+
+  const entry: TopicAnyPageInFlightEntry = {
+    page,
+    sessionRef,
+    promise: Promise.resolve(''),
+  };
+  const task = (hasWebSession() ? trackSignedInMetaRequest(rawTask) : rawTask).finally(() => {
+    if (topicAnyPageInFlight.get(topicId) === entry) {
+      topicAnyPageInFlight.delete(topicId);
+    }
+  });
+  entry.promise = task;
+
+  if (!options?.bypassCache && !options?.timeoutMs) {
+    topicAnyPageInFlight.set(topicId, entry);
+  }
+  return task;
+}
+
+export async function fetchTopicAnyPageHtml(
+  topicId: number,
+): Promise<{ html: string; page: number }> {
+  const sessionRef = getWebSession();
+  const now = Date.now();
+
+  let bestCached: { html: string; page: number; fetchedAt: number } | null = null;
+  const cachedPage1 = topicPageCache.get(topicId);
+  if (cachedPage1) {
+    if (cachedPage1.sessionRef === sessionRef && now - cachedPage1.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS) {
+      bestCached = { html: cachedPage1.html, page: 1, fetchedAt: cachedPage1.fetchedAt };
+    } else {
+      topicPageCache.delete(topicId);
+    }
+  }
+
+  const cachedAny = topicAnyPageCache.get(topicId);
+  if (cachedAny) {
+    if (cachedAny.sessionRef === sessionRef && now - cachedAny.fetchedAt < TOPIC_PAGE_CACHE_TTL_MS) {
+      if (!bestCached || cachedAny.fetchedAt >= bestCached.fetchedAt) {
+        bestCached = { html: cachedAny.html, page: cachedAny.page, fetchedAt: cachedAny.fetchedAt };
+      }
+    } else {
+      topicAnyPageCache.delete(topicId);
+    }
+  }
+
+  if (bestCached) {
+    return { html: bestCached.html, page: bestCached.page };
+  }
+
+  const inFlightPage1 = topicPageInFlight.get(topicId);
+  if (inFlightPage1) {
+    return { html: await inFlightPage1, page: 1 };
+  }
+
+  const inFlightAny = topicAnyPageInFlight.get(topicId);
+  if (inFlightAny && inFlightAny.sessionRef === sessionRef) {
+    try {
+      return { html: await inFlightAny.promise, page: inFlightAny.page };
+    } catch {
+      // Fall back to page 1 if the in-flight page-N fetch fails.
+    }
+  }
+
+  return { html: await fetchTopicPage1Html(topicId), page: 1 };
 }
 
 export async function fetchHomePageHtml(options?: { bypassCache?: boolean }): Promise<string> {
