@@ -67,7 +67,7 @@ interface ReplyItemProps {
 const TREE_AVATAR_SIZE = 20;
 const TREE_AVATAR_GAP = 8;
 
-export function ReplyItem({
+export const ReplyItem = React.memo(function ReplyItem({
   topicId,
   reply,
   floor,
@@ -757,7 +757,7 @@ export function ReplyItem({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

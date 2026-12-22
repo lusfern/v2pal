@@ -320,42 +320,53 @@ export function useTopicActions({
     ]);
   };
 
-  const handleThankReply = (reply: Reply) => {
-    if (Boolean(reply.thanked) || thankedReplySet.has(reply.id)) return;
-    if (!hasWebSession) {
-      promptWebLoginForAction('感谢回复');
-      return;
-    }
-    const currentThanks = Math.max(reply.thanks ?? 0, actionState?.replyThanksMap?.[reply.id] ?? 0);
-    Alert.alert('感谢回复', `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '确认感谢',
-        onPress: async () => {
-          const currentOnce = actionState?.once;
-          try {
-            await thankReplyMutation.mutateAsync({
-              replyId: reply.id,
-              once: currentOnce,
-              currentThanks,
-            });
-            toastSuccess('感谢已发送', {
-              iosIcon: 'heart.fill',
-              iosIconColor: colors.brand,
-            });
-          } catch (err) {
-            toastError('感谢失败', getErrorMessage(err));
-          }
+  const handleThankReply = useCallback(
+    (reply: Reply) => {
+      if (Boolean(reply.thanked) || thankedReplySet.has(reply.id)) return;
+      if (!hasWebSession) {
+        promptWebLoginForAction('感谢回复');
+        return;
+      }
+      const currentThanks = Math.max(reply.thanks ?? 0, actionState?.replyThanksMap?.[reply.id] ?? 0);
+      Alert.alert('感谢回复', `确定使用 10 铜币感谢 ${reply.member.username} 的这条回复吗？`, [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确认感谢',
+          onPress: async () => {
+            const currentOnce = actionState?.once;
+            try {
+              await thankReplyMutation.mutateAsync({
+                replyId: reply.id,
+                once: currentOnce,
+                currentThanks,
+              });
+              toastSuccess('感谢已发送', {
+                iosIcon: 'heart.fill',
+                iosIconColor: colors.brand,
+              });
+            } catch (err) {
+              toastError('感谢失败', getErrorMessage(err));
+            }
+          },
         },
-      },
-    ]);
-  };
+      ]);
+    },
+    [
+      actionState?.once,
+      actionState?.replyThanksMap,
+      colors.brand,
+      hasWebSession,
+      promptWebLoginForAction,
+      thankReplyMutation,
+      thankedReplySet,
+    ],
+  );
 
-  const handleOpenMember = (username?: string) => {
+  const handleOpenMember = useCallback((username?: string) => {
     if (!username) return;
     void Haptics.selectionAsync();
     router.push({ pathname: '/member/[username]', params: { username } });
-  };
+  }, []);
 
   return {
     isTogglingFavorite: toggleFavoriteMutation.isPending,

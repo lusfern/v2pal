@@ -50,6 +50,7 @@ import { AuthProvider, useAuth } from '@/store/AuthProvider';
 import { configureImageCache } from '@/utils/storageCache';
 import { preloadHomeSnapshot } from '@/utils/homeSnapshotCache';
 import { hydrateTopicBodyReadStore } from '@/utils/topicBodyReadStore';
+import { hydrateTopicReplySortStore } from '@/utils/topicReplySortStore';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider, useHomeTabs } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
@@ -76,7 +77,11 @@ SplashScreen.setOptions({
   fade: true,
 });
 
-function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
+const AppBackgroundEffects = React.memo(function AppBackgroundEffects({
+  rootReady,
+}: {
+  rootReady: boolean;
+}) {
   useNetworkRecovery();
   useAutoCheckin();
   useHotTopicsWidgetSync();
@@ -88,19 +93,17 @@ function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
   useEffect(() => {
     if (!rootReady) return;
     void hydrateTopicBodyReadStore();
+    void hydrateTopicReplySortStore();
   }, [rootReady]);
   return null;
-}
+});
 
-function RootNavigator() {
-  const { colors, isHydrated: isThemeHydrated } = useAppTheme();
+function RootStartupAndEffects() {
+  const { isHydrated: isThemeHydrated } = useAppTheme();
   const { isHydrated: isAuthHydrated, isAuthenticated, savedTokenAccounts } = useAuth();
   const { isLoaded: isHomeTabsLoaded } = useHomeTabs();
-  const { isDuo } = useDuo();
-  const useImageViewerLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const pathname = usePathname();
   const rootNavigationState = useRootNavigationState();
-  const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
 
   const hasSavedAccounts = savedTokenAccounts.length > 0;
   const pathnameRef = useRef(pathname);
@@ -144,6 +147,15 @@ function RootNavigator() {
         void SplashScreen.hideAsync().catch(() => {});
       });
   }, [isAuthHydrated, isHomeTabsLoaded, isThemeHydrated, rootReady]);
+
+  return <AppBackgroundEffects rootReady={rootReady} />;
+}
+
+function RootNavigator() {
+  const { colors } = useAppTheme();
+  const { isDuo } = useDuo();
+  const useImageViewerLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+  const navigationBackgroundColor = isDuo ? colors.card : colors.canvas;
 
   const navTheme = useMemo(
     () =>
@@ -377,7 +389,7 @@ function RootNavigator() {
       <EchFloatingHost />
       <WorldHost />
       {__DEV__ ? <DevFloatingHost /> : null}
-      <AppBackgroundEffects rootReady={rootReady} />
+      <RootStartupAndEffects />
     </ThemeProvider>
   );
 }

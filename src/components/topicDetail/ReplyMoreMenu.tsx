@@ -20,7 +20,11 @@ export interface ReplyMoreMenuProps {
 /**
  * Android / Web 回退评论「更多操作」菜单按钮。
  */
-export function ReplyMoreMenu({ reply, currentUsername, onAction }: ReplyMoreMenuProps) {
+export const ReplyMoreMenu = React.memo(function ReplyMoreMenu({
+  reply,
+  currentUsername,
+  onAction,
+}: ReplyMoreMenuProps) {
   const { colors } = useAppTheme();
 
   const handlePress = () => {
@@ -48,7 +52,7 @@ export function ReplyMoreMenu({ reply, currentUsername, onAction }: ReplyMoreMen
       <Ionicons name="ellipsis-horizontal" size={15} color={colors.iconInactive} />
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   button: {

@@ -217,13 +217,13 @@ export function FeedTabPanel({
 
   const handleOpenTopic = useOpenTopic(onSelectTopic);
 
-  const handleOpenNode = (nodeName: string) => {
+  const handleOpenNode = useCallback((nodeName: string) => {
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
-  };
+  }, []);
 
-  const handleOpenMember = (username: string) => {
+  const handleOpenMember = useCallback((username: string) => {
     router.push({ pathname: '/member/[username]', params: { username } });
-  };
+  }, []);
 
   const listExtraData = useMemo(
     () => ({ selectedTopicId, newlyArrivedTopicIds }),

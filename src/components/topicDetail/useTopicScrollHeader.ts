@@ -47,10 +47,12 @@ export function useTopicScrollHeader({
   const headerTitleVisibility = useSharedValue(1);
   const headerBackdropVisibility = useSharedValue(0);
   const [headerTitleModeStore] = useState(createHeaderTitleModeStore);
+  const [headerBackdropMounted, setHeaderBackdropMounted] = useState(false);
 
   const isHeaderTitleHiddenRef = useRef(false);
   const isScrolledPastTopRef = useRef(false);
   const isHeaderBackdropVisibleRef = useRef(false);
+  const headerBackdropMountedRef = useRef(false);
   const topicTitleBottomYRef = useRef<number | null>(null);
   const hasTopicTitleRef = useRef(false);
   const restScrollOffsetYRef = useRef<number | null>(null);
@@ -60,6 +62,10 @@ export function useTopicScrollHeader({
   const syncHeaderBackdropVisibility = useCallback(() => {
     const shouldShow =
       useFrostedIosHeader && !isHeaderTitleHiddenRef.current && isScrolledPastTopRef.current;
+    if (shouldShow && !headerBackdropMountedRef.current) {
+      headerBackdropMountedRef.current = true;
+      setHeaderBackdropMounted(true);
+    }
     if (isHeaderBackdropVisibleRef.current === shouldShow) return;
     isHeaderBackdropVisibleRef.current = shouldShow;
     headerBackdropVisibility.set(
@@ -98,6 +104,10 @@ export function useTopicScrollHeader({
     isHeaderTitleHiddenRef.current = false;
     isScrolledPastTopRef.current = false;
     isHeaderBackdropVisibleRef.current = false;
+    if (headerBackdropMountedRef.current) {
+      headerBackdropMountedRef.current = false;
+      setHeaderBackdropMounted(false);
+    }
     topicTitleBottomYRef.current = null;
     restScrollOffsetYRef.current = null;
     lastScrollYRef.current = null;
@@ -290,6 +300,7 @@ export function useTopicScrollHeader({
 
   return {
     useFrostedIosHeader,
+    headerBackdropMounted,
     headerBackdropVisibility,
     handleTopicTitleLayout,
     handleTopicScrollBeginDrag,

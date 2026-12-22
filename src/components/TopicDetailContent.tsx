@@ -1,7 +1,7 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import { router, Stack, useIsFocused } from 'expo-router';
+import { router, Stack, useNavigation } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -55,6 +55,7 @@ import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
 import { TopicMoreMenu } from '@/components/topicDetail/TopicMoreMenu';
 import { TopicRepliesFooter } from '@/components/topicDetail/TopicRepliesFooter';
+import { ReplyMenuReadyContext } from '@/components/topicDetail/replyMenuReadyContext';
 import { useTopicActions } from '@/components/topicDetail/useTopicActions';
 import {
   HEADER_BACKDROP_FEATHER_TAIL,
@@ -164,10 +165,25 @@ export function TopicDetailContent({
     }
   }, [embedded, onEmbeddedBack]);
 
-  const isScreenFocused = useIsFocused();
+  const navigation = useNavigation();
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
   const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
+  const [replyMenuReady, setReplyMenuReady] = useState(() => Platform.OS !== 'ios' || embedded);
+
+  useEffect(() => {
+    if (replyMenuReady) return;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        setReplyMenuReady(true);
+      }, 320);
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [replyMenuReady]);
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [duoComposerOpen, setDuoComposerOpen] = useState(false);
@@ -193,8 +209,6 @@ export function TopicDetailContent({
     floor?: number;
   } | null>(null);
 
-  const [committedThreadStyle, setCommittedThreadStyle] = useState<ReplyThreadStyle | null>(null);
-  const [listStyleEpoch, setListStyleEpoch] = useState(0);
   const [pullUpReady, setPullUpReady] = useState(false);
   const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
     getCachedTopicReplySort(topicId, initialReplyId),
@@ -211,8 +225,6 @@ export function TopicDetailContent({
     setCollapsedTreeIds(new Set());
     setPinnedLine(null);
     setPreviewChipTarget(null);
-    setCommittedThreadStyle(null);
-    setListStyleEpoch(0);
     setPullUpReady(false);
     setReplySortOrder(getCachedTopicReplySort(topicId, initialReplyId));
     setBodyReadOnEntry(isTopicBodyRead(topicId));
@@ -244,7 +256,11 @@ export function TopicDetailContent({
   const markedBodyReadRef = useRef(false);
   const measuredBodyHeightRef = useRef(0);
 
+  const lastResetTopicIdRef = useRef(topicId);
+
   useEffect(() => {
+    if (lastResetTopicIdRef.current === topicId) return;
+    lastResetTopicIdRef.current = topicId;
     pendingScrollReplyIdRef.current = null;
     isNearBottomRef.current = false;
     isNearTopRef.current = true;
@@ -417,14 +433,34 @@ export function TopicDetailContent({
   const pageThreadStyle = resolveEffectiveThreadStyle(rawPageThreadStyle, displaySortOrder);
   // Only remount LegendList when the underlying V2EX web thread style changes (not on sort toggle),
   // so toggling between default/latest keeps the current scroll position intact.
-  if (rawPageThreadStyle !== undefined) {
-    if (committedThreadStyle === null) {
-      setCommittedThreadStyle(rawPageThreadStyle);
-    } else if (committedThreadStyle !== rawPageThreadStyle) {
-      setCommittedThreadStyle(rawPageThreadStyle);
-      setListStyleEpoch((prev) => prev + 1);
+  // Initialize with rawPageThreadStyle to avoid a redundant synchronous re-render on cached mount.
+  const [threadStyleTracker, setThreadStyleTracker] = useState<{
+    topicId: number;
+    style: ReplyThreadStyle | null;
+    epoch: number;
+  }>(() => ({
+    topicId,
+    style: rawPageThreadStyle ?? null,
+    epoch: 0,
+  }));
+  if (threadStyleTracker.topicId !== topicId) {
+    setThreadStyleTracker({
+      topicId,
+      style: rawPageThreadStyle ?? null,
+      epoch: 0,
+    });
+  } else if (rawPageThreadStyle !== undefined) {
+    if (threadStyleTracker.style === null) {
+      setThreadStyleTracker((prev) => ({ ...prev, style: rawPageThreadStyle }));
+    } else if (threadStyleTracker.style !== rawPageThreadStyle) {
+      setThreadStyleTracker((prev) => ({
+        ...prev,
+        style: rawPageThreadStyle,
+        epoch: prev.epoch + 1,
+      }));
     }
   }
+  const listStyleEpoch = threadStyleTracker.topicId === topicId ? threadStyleTracker.epoch : 0;
   const shouldFetchThreadStylePref =
     !isPendingReplies && !isLoadingReplies && rawPageThreadStyle === undefined;
   const { data: webThreadStylePref } = useWebReplyThreadStyle(shouldFetchThreadStylePref);
@@ -569,6 +605,7 @@ export function TopicDetailContent({
 
   const {
     useFrostedIosHeader,
+    headerBackdropMounted,
     headerBackdropVisibility,
     handleTopicTitleLayout,
     handleTopicScrollBeginDrag,
@@ -758,7 +795,7 @@ export function TopicDetailContent({
   }, [resetOnManualPullRefresh]);
 
   const devMockRepliesContextRef = useRef({
-    isScreenFocused,
+    navigation,
     topicId,
     isLatestSort,
     repliesData,
@@ -771,7 +808,7 @@ export function TopicDetailContent({
 
   useEffect(() => {
     devMockRepliesContextRef.current = {
-      isScreenFocused,
+      navigation,
       topicId,
       isLatestSort,
       repliesData,
@@ -785,7 +822,7 @@ export function TopicDetailContent({
     accountKey,
     hasToken,
     isLatestSort,
-    isScreenFocused,
+    navigation,
     repliesData,
     showFeedback,
     topicId,
@@ -797,7 +834,7 @@ export function TopicDetailContent({
     if (!__DEV__) return;
     return subscribeDevMockTopicRepliesUpdate((count) => {
       const ctx = devMockRepliesContextRef.current;
-      if (!ctx.isScreenFocused || ctx.topicId <= 0 || !ctx.repliesData?.pages.length) {
+      if (!ctx.navigation.isFocused() || ctx.topicId <= 0 || !ctx.repliesData?.pages.length) {
         return false;
       }
 
@@ -1307,23 +1344,32 @@ export function TopicDetailContent({
   }, []);
 
   /** Opens the composer, or forwards the intent to it when it is already open. */
-  const openComposerWith = (intent: ReplyComposerIntent | null) => {
-    if (!hasWebSession) {
-      promptWebLoginForAction('发表回复');
-      return;
-    }
-    bottomBarRef.current?.open(intent);
-  };
+  const openComposerWith = useCallback(
+    (intent: ReplyComposerIntent | null) => {
+      if (!hasWebSession) {
+        promptWebLoginForAction('发表回复');
+        return;
+      }
+      bottomBarRef.current?.open(intent);
+    },
+    [hasWebSession, promptWebLoginForAction],
+  );
 
-  const handleOpenComposer = () => openComposerWith(null);
+  const handleOpenComposer = useCallback(() => openComposerWith(null), [openComposerWith]);
 
-  const handleReplyToUser = (username: string) => {
-    openComposerWith({ type: 'mention', username });
-  };
+  const handleReplyToUser = useCallback(
+    (username: string) => {
+      openComposerWith({ type: 'mention', username });
+    },
+    [openComposerWith],
+  );
 
-  const handleReplyToReply = (target: Reply) => {
-    openComposerWith({ type: 'reply', target });
-  };
+  const handleReplyToReply = useCallback(
+    (target: Reply) => {
+      openComposerWith({ type: 'reply', target });
+    },
+    [openComposerWith],
+  );
 
   const submitReplyNow = async (trimmed: string, parentReplyId?: number) => {
     if (submittingReplyRef.current || createReplyMutation.isPending) return;
@@ -1474,8 +1520,9 @@ export function TopicDetailContent({
           onAction={() => void refetchTopic()}
         />
       ) : (
-        <LegendList
-          key={`${topicId}-${listStyleEpoch}`}
+        <ReplyMenuReadyContext.Provider value={replyMenuReady}>
+          <LegendList
+            key={`${topicId}-${listStyleEpoch}`}
           ref={listRef}
           data={displayReplies}
           extraData={listExtraData}
@@ -1579,7 +1626,8 @@ export function TopicDetailContent({
               onManualRefresh={triggerManualBottomRefresh}
             />
           }
-        />
+          />
+        </ReplyMenuReadyContext.Provider>
       )}
 
       {/* Bottom action / reply bar: owns composer open state to avoid full-screen re-renders */}
@@ -1710,7 +1758,7 @@ export function TopicDetailContent({
         </Stack.Toolbar>
       ) : null}
       {mainBody}
-      {useFrostedIosHeader ? (
+      {useFrostedIosHeader && headerBackdropMounted ? (
         <TopicHeaderBackdrop
           visibility={headerBackdropVisibility}
           isDark={colors.isDark}

@@ -1,6 +1,6 @@
 import { onlineManager, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import { useIsFocused } from 'expo-router';
+import { useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, type AppStateStatus, type NativeEventSubscription } from 'react-native';
 import { useIsTabFocused } from 'react-native-collapsible-tab';
@@ -112,7 +112,8 @@ export function useForegroundFeedCheck({
   onStaleApply,
 }: UseForegroundFeedCheckOptions): UseForegroundFeedCheckResult {
   const queryClient = useQueryClient();
-  const isScreenFocused = useIsFocused();
+  const navigation = useNavigation();
+  const isScreenFocusedRef = useRef(navigation.isFocused());
   const isTabFocused = useIsTabFocused(feedKey);
   const { isHydrated, hasToken, accountKey, webSession } = useAuth();
   const webUsername = webSession?.username;
@@ -140,7 +141,6 @@ export function useForegroundFeedCheck({
 
   const latestRef = useRef({
     isHydrated,
-    isScreenFocused,
     isTabFocused,
     isFetching,
     currentTopics,
@@ -159,7 +159,6 @@ export function useForegroundFeedCheck({
   useEffect(() => {
     latestRef.current = {
       isHydrated,
-      isScreenFocused,
       isTabFocused,
       isFetching,
       currentTopics,
@@ -181,7 +180,6 @@ export function useForegroundFeedCheck({
     isFetching,
     isHotFeed,
     isHydrated,
-    isScreenFocused,
     isTabFocused,
     isTopicVisible,
     onAppliedUpdate,
@@ -298,9 +296,10 @@ export function useForegroundFeedCheck({
 
       const now = Date.now();
       const lastDataUpdatedAt = getLastDataUpdatedAt();
+      const isScreenFocused = isScreenFocusedRef.current;
       const canRun = shouldRunForegroundFeedCheck({
         trigger,
-        isScreenFocused: state.isScreenFocused,
+        isScreenFocused,
         isTabFocused: state.isTabFocused,
         lastForegroundResumeAt,
         isResumeConsumed: consumedResumeScopes.has(state.scopeSignature),
@@ -315,7 +314,7 @@ export function useForegroundFeedCheck({
 
       if (!canRun) {
         if (
-          state.isScreenFocused &&
+          isScreenFocused &&
           state.isTabFocused &&
           lastForegroundResumeAt > 0 &&
           (state.currentTopics.length === 0 ||
@@ -397,12 +396,32 @@ export function useForegroundFeedCheck({
     });
   }, [runCheckIfEligible]);
 
+  // Track screen focus via navigation listeners instead of reactive focus state so pushing/popping
+  // a topic detail screen does not force all mounted home FeedTabPanels to re-render during transition.
+  useEffect(() => {
+    isScreenFocusedRef.current = navigation.isFocused();
+    const unsubFocus = navigation.addListener('focus', () => {
+      isScreenFocusedRef.current = true;
+      const state = latestRef.current;
+      if (state.isHydrated && state.isTabFocused) {
+        void runCheckIfEligible('tab-focus');
+      }
+    });
+    const unsubBlur = navigation.addListener('blur', () => {
+      isScreenFocusedRef.current = false;
+    });
+    return () => {
+      unsubFocus();
+      unsubBlur();
+    };
+  }, [navigation, runCheckIfEligible]);
+
   // Trigger lazily when the user switches to a previously visited tab (after background resume
   // or after >= 2m of in-app idle time on that tab).
   useEffect(() => {
-    if (!isHydrated || !isScreenFocused || !isTabFocused) return;
+    if (!isHydrated || !isScreenFocusedRef.current || !isTabFocused) return;
     void runCheckIfEligible('tab-focus');
-  }, [isHydrated, isScreenFocused, isTabFocused, runCheckIfEligible, scopeSignature]);
+  }, [isHydrated, isTabFocused, runCheckIfEligible, scopeSignature]);
 
   // Dev-only hook to inject synthetic pending updates into the currently active home tab.
   useEffect(() => {

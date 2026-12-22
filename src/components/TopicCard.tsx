@@ -29,7 +29,7 @@ interface TopicCardProps {
   showTopicPreviewOverride?: boolean;
 }
 
-export function TopicCard({
+export const TopicCard = React.memo(function TopicCard({
   topic,
   onPress,
   onLongPress,
@@ -215,7 +215,7 @@ export function TopicCard({
       ) : null}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   base: {
