@@ -371,6 +371,24 @@ export function parseCanAppendFromTopicHtml(html: string, topicId: number): bool
   ).test(html);
 }
 
+/** 从主题详情页 HTML 中提取「放到首页」链接（含 once 参数），若无则返回 undefined */
+export function parseBoostHrefFromTopicHtml(html: string, topicId: number): string | undefined {
+  if (!Number.isInteger(topicId) || topicId <= 0 || !html) return undefined;
+  const hrefMatch = html.match(
+    new RegExp(
+      `(?:href=|location\\.href\\s*=\\s*)["'](?:https?:\\/\\/[^"']+)?(\\/t\\/${topicId}\\/boost(?:[?#][^"']*)?)["']`,
+      'i',
+    ),
+  );
+  const raw = hrefMatch?.[1]?.trim();
+  return raw ? raw.replace(/&amp;/g, '&') : undefined;
+}
+
+/** 判断主题详情页 HTML 是否包含当前用户的 PRO「放到首页」入口 */
+export function parseCanBoostFromTopicHtml(html: string, topicId: number): boolean {
+  return Boolean(parseBoostHrefFromTopicHtml(html, topicId));
+}
+
 /** 解析 `/append/topic/:topicId` 页面中的附言表单、once 凭证、syntax 字段格式与页面提示 */
 export function parseAppendTopicFormHtml(html: string, topicId: number): ParsedAppendTopicForm {
   const problem = parseProblemFromHtml(html);

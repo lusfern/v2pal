@@ -43,6 +43,7 @@ export {
 } from '@/api/hooks/replies';
 export {
   useAppendTopic,
+  useBoostTopic,
   useCreateTopic,
   useThankTopic,
   useToggleFavoriteTopic,

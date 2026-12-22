@@ -5,6 +5,7 @@ import { useCallback, useMemo } from 'react';
 import { Alert, Platform, Share } from 'react-native';
 
 import {
+  useBoostTopic,
   useThankReply,
   useThankTopic,
   useToggleFavoriteTopic,
@@ -56,6 +57,7 @@ interface UseTopicActionsOptions {
   actionState?: TopicActionState;
   supplementsCount: number;
   isSelfAuthor: boolean;
+  canBoostTopic: boolean;
   isCollected: boolean;
   isTopicThanked: boolean;
   thankedReplySet: ReadonlySet<number>;
@@ -68,6 +70,7 @@ export function useTopicActions({
   actionState,
   supplementsCount,
   isSelfAuthor,
+  canBoostTopic,
   isCollected,
   isTopicThanked,
   thankedReplySet,
@@ -80,6 +83,7 @@ export function useTopicActions({
   const toggleFavoriteMutation = useToggleFavoriteTopic(topicId);
   const thankTopicMutation = useThankTopic(topicId);
   const thankReplyMutation = useThankReply(topicId);
+  const boostTopicMutation = useBoostTopic(topicId);
 
   const promptWebLoginForAction = useCallback((actionLabel: string) => {
     Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
@@ -117,6 +121,40 @@ export function useTopicActions({
     hasWebSession,
     promptWebLoginForAction,
     topicId,
+  ]);
+
+  const handleBoostTopic = useCallback(() => {
+    if (boostTopicMutation.isPending) return;
+    if (!hasWebSession) {
+      promptWebLoginForAction('放到首页');
+      return;
+    }
+    Alert.alert('放到首页', '确定放到首页吗？消耗铜币 100。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确定放到首页',
+        onPress: async () => {
+          const currentOnce = actionState?.once;
+          try {
+            const result = await boostTopicMutation.mutateAsync(currentOnce);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            toastSuccess('已放到首页', {
+              message: result.message,
+              iosIcon: 'arrow.up.circle.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('放到首页失败', getErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  }, [
+    actionState?.once,
+    boostTopicMutation,
+    colors.brand,
+    hasWebSession,
+    promptWebLoginForAction,
   ]);
 
   const topicMenu = useMemo<TopicMenu>(() => {
@@ -179,11 +217,21 @@ export function useTopicActions({
     ];
 
     if (isSelfAuthor) {
-      options.unshift({
-        label: '添加附言',
-        icon: 'square.and.pencil',
-        onPress: handleOpenAppendTopic,
-      });
+      const selfOptions: TopicMenu['options'] = [
+        {
+          label: '添加附言',
+          icon: 'square.and.pencil',
+          onPress: handleOpenAppendTopic,
+        },
+      ];
+      if (canBoostTopic) {
+        selfOptions.push({
+          label: '放到首页',
+          icon: 'arrow.up.to.line',
+          onPress: handleBoostTopic,
+        });
+      }
+      options.unshift(...selfOptions);
     } else if (authorName) {
       options.push({
         label: `屏蔽作者 @${authorName}`,
@@ -216,7 +264,9 @@ export function useTopicActions({
     return { title: topic?.title ? `主题 #${topicId}` : '更多操作', options };
   }, [
     blockUser,
+    canBoostTopic,
     colors.brand,
+    handleBoostTopic,
     handleOpenAppendTopic,
     hideTopic,
     isSelfAuthor,
@@ -371,8 +421,10 @@ export function useTopicActions({
   return {
     isTogglingFavorite: toggleFavoriteMutation.isPending,
     isThankingTopic: thankTopicMutation.isPending,
+    isBoostingTopic: boostTopicMutation.isPending,
     promptWebLoginForAction,
     handleOpenAppendTopic,
+    handleBoostTopic,
     handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,

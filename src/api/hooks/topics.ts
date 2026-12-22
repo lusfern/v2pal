@@ -313,3 +313,36 @@ export function useAppendTopic(topicId: number) {
     },
   });
 }
+
+export function useBoostTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken, webSession, accountKey } = useAuth();
+  const actionKey = v2exKeys.topicActionState(topicId, webSession?.username);
+
+  return useMutation({
+    mutationKey: ['boostTopic', topicId],
+    mutationFn: (once?: string) => topics.boost(topicId, once),
+    onSuccess: (result) => {
+      queryClient.setQueryData<TopicActionState>(actionKey, (prev) => ({
+        isCollected: prev?.isCollected ?? false,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        canBoost: result.canBoost,
+      }));
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
+        prev ? (deductBalanceBronze(prev, 100) ?? prev) : prev,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed('latest', hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTabs() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+    },
+  });
+}

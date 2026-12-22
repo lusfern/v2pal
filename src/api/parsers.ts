@@ -33,7 +33,9 @@ export {
 export { parseReplyThreadSettingsHtml, parseTopicRepliesHtml } from '@/api/parsers/replies';
 export {
   parseAppendTopicFormHtml,
+  parseBoostHrefFromTopicHtml,
   parseCanAppendFromTopicHtml,
+  parseCanBoostFromTopicHtml,
   parseMemberRepliesHtml,
   parseMyNodesHtml,
   parseNodeTitleFromHtml,

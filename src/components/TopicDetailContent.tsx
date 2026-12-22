@@ -534,6 +534,10 @@ export function TopicDetailContent({
     currentUsername &&
     topic.member.username.toLowerCase() === currentUsername.toLowerCase(),
   );
+  const isCurrentUserPro = Boolean(
+    currentMember?.isPro || (isSelfAuthor && topic?.member?.isPro) || actionState?.canBoost,
+  );
+  const canBoostTopic = isSelfAuthor && isCurrentUserPro;
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicThanked = Boolean(actionState?.isThanked);
   const thankedReplySet = useMemo(
@@ -544,8 +548,10 @@ export function TopicDetailContent({
   const {
     isTogglingFavorite,
     isThankingTopic,
+    isBoostingTopic,
     promptWebLoginForAction,
     handleOpenAppendTopic,
+    handleBoostTopic,
     handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,
@@ -558,6 +564,7 @@ export function TopicDetailContent({
     actionState,
     supplementsCount: supplements?.length ?? 0,
     isSelfAuthor,
+    canBoostTopic,
     isCollected,
     isTopicThanked,
     thankedReplySet,
@@ -1460,6 +1467,8 @@ export function TopicDetailContent({
       isTopicPreview={isTopicPreview}
       isTopicPaused={isTopicPaused}
       isSelfAuthor={isSelfAuthor}
+      canBoostTopic={canBoostTopic}
+      isBoostingTopic={isBoostingTopic}
       hasWebSession={hasWebSession}
       activeWebThreadStyle={activeWebThreadStyle}
       isSavingThreadStyle={updateWebThreadStyleMutation.isPending}
@@ -1478,6 +1487,7 @@ export function TopicDetailContent({
       onOpenMember={handleOpenMember}
       onJumpToReply={handleJumpToReply}
       onOpenAppendTopic={handleOpenAppendTopic}
+      onBoostTopic={handleBoostTopic}
       onSelectWebThreadStyle={handleSelectWebThreadStyle}
       onToggleQuoteMode={handleToggleQuoteMode}
       onToggleReplySort={handleToggleReplySort}

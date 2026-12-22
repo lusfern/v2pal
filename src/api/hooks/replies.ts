@@ -341,6 +341,7 @@ export function useCreateReply(topicId: number) {
             isThanked: submission.bundle.actionState.isThanked,
             supplements: submission.bundle.actionState.supplements,
             canAppend: submission.bundle.actionState.canAppend,
+            canBoost: submission.bundle.actionState.canBoost,
             thankedReplyIds: Array.from(
               new Set([...prev.thankedReplyIds, ...submission.bundle.actionState.thankedReplyIds]),
             ),
