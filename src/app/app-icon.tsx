@@ -1,12 +1,12 @@
 import { router, Stack } from 'expo-router';
 import React from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppIconPicker } from '@/components/app-icon-picker';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius, spacing } from '@/theme/tokens';
+import { radius, spacing, typography } from '@/theme/tokens';
 
 export default function AppIconScreen() {
   const { colors } = useAppTheme();
@@ -33,6 +33,11 @@ export default function AppIconScreen() {
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
       >
+        {Platform.OS === 'android' ? (
+          <Text style={[typography.navTitle, styles.sheetTitle, { color: colors.textPrimary }]}>
+            应用图标
+          </Text>
+        ) : null}
         <View style={[styles.card, { backgroundColor: colors.card }]}>
           <AppIconPicker />
         </View>
@@ -46,8 +51,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    padding: spacing.lg,
-    paddingBottom: 40,
+    paddingHorizontal: spacing.lg,
+    paddingTop: Platform.OS === 'android' ? spacing.xl : spacing.sm,
+    paddingBottom: spacing.xl,
+  },
+  sheetTitle: {
+    marginBottom: spacing.md,
+    textAlign: 'center',
   },
   card: {
     borderRadius: radius.card,

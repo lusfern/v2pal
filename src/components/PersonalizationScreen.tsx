@@ -35,7 +35,7 @@ export function PersonalizationScreen({
         />
       ) : null}
       <View style={styles.container}>
-        <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} />
+        <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} deferMount />
         <ScrollView
           style={styles.container}
           contentContainerStyle={[

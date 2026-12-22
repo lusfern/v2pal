@@ -32,6 +32,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useTransitionSettled } from '@/hooks/useTransitionSettled';
+
 type RgbTuple = [number, number, number];
 
 function parseHexRgb(hex: string): RgbTuple {
@@ -58,6 +60,7 @@ const PRIMARY_RADIAL_CURVE = [1, 0.72, 0.42, 0.18, 0.045, 0];
 const SECONDARY_RADIAL_POSITIONS = [0, 0.28, 0.56, 0.82, 1];
 const SECONDARY_RADIAL_CURVE = [1, 0.58, 0.24, 0.055, 0];
 const AMBIENT_DRIFT_START_DELAY_MS = 380;
+const AMBIENT_FADE_IN_MS = 220;
 
 /**
  * 顶部主题色细腻氛围渐变：
@@ -65,8 +68,34 @@ const AMBIENT_DRIFT_START_DELAY_MS = 380;
  * - 所有透明收尾均使用同色相 rgba(r, g, b, 0)，避免浅色模式下发灰脏边；
  * - 画布高度大于光晕最大半径，彻底避免底部被裁切出硬边界；
  * - 线性顶层微光 + 双层多段缓动径向光晕，切换主题色时平滑插值过渡。
+ * - `deferMount` 为 true 时等待页面入场转场结束后再挂载 Skia Canvas 并柔和淡入，
+ *   避免 Modal 弹出首帧同步初始化 Skia Metal/Shader 造成掉帧。
  */
-export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; isDark: boolean }) {
+export function AmbientBrandGlow({
+  brandColor,
+  isDark,
+  deferMount = false,
+}: {
+  brandColor: string;
+  isDark: boolean;
+  deferMount?: boolean;
+}) {
+  const transitionSettled = useTransitionSettled({ enabled: deferMount });
+  if (deferMount && !transitionSettled) {
+    return null;
+  }
+  return <AmbientBrandGlowCanvas brandColor={brandColor} isDark={isDark} fadeIn={deferMount} />;
+}
+
+function AmbientBrandGlowCanvas({
+  brandColor,
+  isDark,
+  fadeIn,
+}: {
+  brandColor: string;
+  isDark: boolean;
+  fadeIn: boolean;
+}) {
   const [isFocused, setIsFocused] = useState(true);
   useFocusEffect(
     useCallback(() => {
@@ -91,6 +120,22 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
   const toRgb = useSharedValue<RgbTuple>(initialRgb);
   const colorProgress = useSharedValue(1);
   const drift = useSharedValue(0);
+  const mountOpacity = useSharedValue(fadeIn && !reducedMotion ? 0 : 1);
+
+  useEffect(() => {
+    if (!fadeIn || reducedMotion) {
+      mountOpacity.value = 1;
+      return;
+    }
+    mountOpacity.value = withTiming(1, {
+      duration: AMBIENT_FADE_IN_MS,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [fadeIn, mountOpacity, reducedMotion]);
+
+  const fadeStyle = useAnimatedStyle(() => ({
+    opacity: mountOpacity.value,
+  }));
 
   useEffect(() => {
     widthSv.value = width;
@@ -201,9 +246,9 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
   }
 
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
-      style={[styles.glowWrap, { height: canvasHeight }]}
+      style={[styles.glowWrap, { height: canvasHeight }, fadeStyle]}
       onLayout={
         Platform.OS === 'ios' && Platform.isPad
           ? (event) => setSheetWidth(event.nativeEvent.layout.width)
@@ -238,7 +283,7 @@ export function AmbientBrandGlow({ brandColor, isDark }: { brandColor: string; i
           </Circle>
         </Group>
       </Canvas>
-    </View>
+    </Animated.View>
   );
 }
 

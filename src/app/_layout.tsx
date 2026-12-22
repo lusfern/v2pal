@@ -355,11 +355,17 @@ function RootNavigator() {
             ...(Platform.OS === 'ios'
               ? {
                   presentation: 'formSheet',
-                  sheetAllowedDetents: [0.45, 0.75],
+                  sheetAllowedDetents: [0.32],
                   sheetGrabberVisible: true,
                 }
               : {
-                  headerBackButtonDisplayMode: 'minimal',
+                  presentation: 'formSheet',
+                  headerShown: false,
+                  sheetAllowedDetents: [0.38],
+                  sheetCornerRadius: 24,
+                  sheetGrabberVisible: true,
+                  sheetLargestUndimmedDetentIndex: 'none',
+                  contentStyle: { backgroundColor: colors.canvas },
                 }),
           }}
         />

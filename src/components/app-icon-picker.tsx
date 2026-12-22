@@ -1,6 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { useNavigation } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,6 +14,10 @@ import {
   View,
 } from 'react-native';
 
+import {
+  scheduleTransitionSettled,
+  type TransitionNavigationLike,
+} from '@/hooks/useTransitionSettled';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 
@@ -23,15 +28,27 @@ interface AppIconState {
   readError: boolean;
 }
 
-const APP_ICON_SYNC_DELAY_MS = 180;
-
 let cachedAppIconsModule: AppIconsModule | null | undefined;
 let hasCachedCurrentIcon = false;
 let cachedCurrentIconName: string | null | undefined;
+const currentIconListeners = new Set<(name: string | null) => void>();
 
 function setCachedCurrentIconName(name: string | null) {
+  const changed = !hasCachedCurrentIcon || cachedCurrentIconName !== name;
   hasCachedCurrentIcon = true;
   cachedCurrentIconName = name;
+  if (changed) {
+    for (const listener of currentIconListeners) {
+      listener(name);
+    }
+  }
+}
+
+export function subscribeCurrentAppIcon(listener: (name: string | null) => void): () => void {
+  currentIconListeners.add(listener);
+  return () => {
+    currentIconListeners.delete(listener);
+  };
 }
 
 function getAppIconsModule(): AppIconsModule | null {
@@ -69,9 +86,10 @@ function readAppIconState(mod: AppIconsModule | null): AppIconState {
   }
 }
 
-interface AppIconAsset {
+export interface AppIconAsset {
   readonly name: string | null;
   readonly label: string;
+  readonly shortLabel: string;
   readonly source: number;
 }
 
@@ -80,12 +98,67 @@ const ALL_APP_ICONS: readonly AppIconAsset[] = [
   {
     name: null,
     label: '深色 1（默认）',
+    shortLabel: '深色 1',
     source: require('@/assets/app-icons/previews/dark-1.webp'),
   },
-  { name: 'Dark2', label: '深色 2', source: require('@/assets/app-icons/previews/dark-2.webp') },
-  { name: 'Light1', label: '浅色 1', source: require('@/assets/app-icons/previews/light-1.webp') },
-  { name: 'Light2', label: '浅色 2', source: require('@/assets/app-icons/previews/light-2.webp') },
+  {
+    name: 'Dark2',
+    label: '深色 2',
+    shortLabel: '深色 2',
+    source: require('@/assets/app-icons/previews/dark-2.webp'),
+  },
+  {
+    name: 'Light1',
+    label: '浅色 1',
+    shortLabel: '浅色 1',
+    source: require('@/assets/app-icons/previews/light-1.webp'),
+  },
+  {
+    name: 'Light2',
+    label: '浅色 2',
+    shortLabel: '浅色 2',
+    source: require('@/assets/app-icons/previews/light-2.webp'),
+  },
 ];
+
+export function getAppIconAsset(name: string | null | undefined): AppIconAsset {
+  return ALL_APP_ICONS.find((icon) => icon.name === (name ?? null)) ?? ALL_APP_ICONS[0];
+}
+
+/**
+ * 读取并订阅当前应用图标：
+ * - 首帧仅读取内存缓存，未命中时回退默认图标，不阻塞页面入场转场；
+ * - 转场稳定后静默查询原生当前图标，并在弹窗内切换后实时同步。
+ */
+export function useCurrentAppIcon(): AppIconAsset {
+  const navigation = useNavigation() as unknown as TransitionNavigationLike;
+  const [iconName, setIconName] = useState<string | null | undefined>(() =>
+    hasCachedCurrentIcon ? cachedCurrentIconName : undefined,
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeCurrentAppIcon((nextName) => {
+      setIconName(nextName);
+    });
+    const cancelSchedule = scheduleTransitionSettled({
+      navigation,
+      onSettled: () => {
+        const mod = getAppIconsModule();
+        if (!mod) return;
+        const state = readAppIconState(mod);
+        if (state.currentIcon !== undefined) {
+          setIconName(state.currentIcon);
+        }
+      },
+    });
+    return () => {
+      unsubscribe();
+      cancelSchedule();
+    };
+  }, [navigation]);
+
+  return getAppIconAsset(iconName);
+}
 
 export function AppIconPicker() {
   const { colors } = useAppTheme();
@@ -110,25 +183,14 @@ export function AppIconPicker() {
     setIconState(readAppIconState(mod));
   }, []);
 
+  const navigation = useNavigation() as unknown as TransitionNavigationLike;
+
   useEffect(() => {
-    let cancelled = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-
-    const rafId = requestAnimationFrame(() => {
-      timerId = setTimeout(() => {
-        if (cancelled) return;
-        refreshIcon();
-      }, APP_ICON_SYNC_DELAY_MS);
+    return scheduleTransitionSettled({
+      navigation,
+      onSettled: () => refreshIcon(),
     });
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      if (timerId !== null) {
-        clearTimeout(timerId);
-      }
-    };
-  }, [refreshIcon]);
+  }, [navigation, refreshIcon]);
 
   useEffect(() => {
     if (!appIconsModule) return;
@@ -185,26 +247,44 @@ export function AppIconPicker() {
               disabled={disabled}
               onPress={() => void changeIcon(icon.name)}
               style={({ pressed }) => [
-                styles.tile,
+                styles.item,
                 {
-                  borderColor: selected ? colors.brand : 'transparent',
                   opacity: unavailable || (disabled && !pending) ? 0.5 : pressed ? 0.7 : 1,
                 },
               ]}
             >
-              <View style={[styles.iconWrap, { borderColor: colors.divider }]}>
-                <Image source={icon.source} contentFit="cover" style={styles.iconImage} />
-                {pending ? (
-                  <View style={[StyleSheet.absoluteFill, styles.pendingOverlay]}>
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  </View>
-                ) : null}
-                {selected && !pending ? (
-                  <View style={[styles.badge, { backgroundColor: colors.card }]}>
-                    <Ionicons name="checkmark-circle" size={18} color={colors.brand} />
-                  </View>
-                ) : null}
+              <View
+                style={[
+                  styles.tile,
+                  {
+                    borderColor: selected ? colors.brand : 'transparent',
+                  },
+                ]}
+              >
+                <View style={[styles.iconWrap, { borderColor: colors.divider }]}>
+                  <Image source={icon.source} contentFit="cover" style={styles.iconImage} />
+                  {pending ? (
+                    <View style={[StyleSheet.absoluteFill, styles.pendingOverlay]}>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                  {selected && !pending ? (
+                    <View style={[styles.badge, { backgroundColor: colors.card }]}>
+                      <Ionicons name="checkmark-circle" size={18} color={colors.brand} />
+                    </View>
+                  ) : null}
+                </View>
               </View>
+              <Text
+                numberOfLines={1}
+                style={[
+                  typography.metadata,
+                  styles.itemLabel,
+                  { color: selected ? colors.brand : colors.textSecondary },
+                ]}
+              >
+                {icon.shortLabel}
+              </Text>
             </Pressable>
           );
         })}
@@ -237,17 +317,24 @@ const styles = StyleSheet.create({
   },
   grid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  tile: {
+  item: {
     flex: 1,
-    minWidth: 48,
-    maxWidth: 64,
+    alignItems: 'center',
+    gap: 6,
+  },
+  tile: {
+    width: '100%',
+    maxWidth: 68,
     padding: 3,
     borderWidth: 2,
-    borderRadius: 17,
+    borderRadius: 18,
     borderCurve: 'continuous',
+  },
+  itemLabel: {
+    fontSize: 12,
   },
   iconWrap: {
     width: '100%',

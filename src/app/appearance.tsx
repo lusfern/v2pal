@@ -1,15 +1,19 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { useState } from 'react';
 import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { AppIconPicker } from '@/components/app-icon-picker';
+import { useCurrentAppIcon } from '@/components/app-icon-picker';
 import {
   PersonalizationScreen,
   PreferenceOptions,
   personalizationStyles as shared,
 } from '@/components/PersonalizationScreen';
+import { SettingsNavRow } from '@/components/settings/SettingsSectionUi';
+import { useTransitionSettled } from '@/hooks/useTransitionSettled';
 import { useAppTheme, useDeferredAccentColor } from '@/theme/ThemeProvider';
 import {
   ACCENT_COLOR_PRESETS,
@@ -19,34 +23,16 @@ import {
   typography,
 } from '@/theme/tokens';
 
-const NATIVE_COLOR_PICKER_MOUNT_DELAY_MS = 260;
+const NATIVE_COLOR_PICKER_STAGGER_DELAY_MS = 80;
 
 export default function AppearanceSettingsScreen() {
   const { themeMode, setThemeMode } = useAppTheme();
   const { colors, accentColor, setAccentColor } = useDeferredAccentColor();
-  const [showNativeColorPicker, setShowNativeColorPicker] = useState(false);
-
-  useEffect(() => {
-    if (Platform.OS !== 'ios') return;
-    let cancelled = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-
-    const rafId = requestAnimationFrame(() => {
-      timerId = setTimeout(() => {
-        if (!cancelled) {
-          setShowNativeColorPicker(true);
-        }
-      }, NATIVE_COLOR_PICKER_MOUNT_DELAY_MS);
-    });
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      if (timerId !== null) {
-        clearTimeout(timerId);
-      }
-    };
-  }, []);
+  const currentAppIcon = useCurrentAppIcon();
+  const showNativeColorPicker = useTransitionSettled({
+    enabled: Platform.OS === 'ios',
+    extraDelayMs: NATIVE_COLOR_PICKER_STAGGER_DELAY_MS,
+  });
 
   const brandHex = colors.brand.toUpperCase();
   const [hexDraft, setHexDraft] = useState<{ base: string; value: string } | null>(null);
@@ -207,13 +193,26 @@ export default function AppearanceSettingsScreen() {
         </View>
       </View>
 
-      <Text
-        style={[typography.sectionHeader, shared.sectionTitle, { color: colors.textSecondary }]}
-      >
-        应用图标
-      </Text>
-      <View style={[shared.card, { backgroundColor: colors.card }]}>
-        <AppIconPicker />
+      <View style={[shared.card, styles.appIconCard, { backgroundColor: colors.card }]}>
+        <SettingsNavRow
+          icon="apps-outline"
+          title="应用图标"
+          value={
+            <View style={[styles.currentIconThumbWrap, { borderColor: colors.divider }]}>
+              <Image
+                source={currentAppIcon.source}
+                contentFit="cover"
+                style={styles.currentIconThumb}
+              />
+            </View>
+          }
+          onPress={() => {
+            void Haptics.selectionAsync();
+            router.push('/app-icon');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`应用图标，当前为${currentAppIcon.label}`}
+        />
       </View>
     </PersonalizationScreen>
   );
@@ -287,5 +286,20 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  appIconCard: {
+    marginTop: spacing.lg,
+  },
+  currentIconThumbWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 7,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  currentIconThumb: {
+    width: '100%',
+    height: '100%',
   },
 });
