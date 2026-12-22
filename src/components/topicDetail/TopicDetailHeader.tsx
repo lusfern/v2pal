@@ -119,6 +119,8 @@ export function TopicDetailHeader({
   onReplyToReply,
 }: TopicDetailHeaderProps) {
   const { colors, typography } = useAppTheme();
+  const isLatestSort = replySortOrder === 'latest';
+  const sortTintColor = isLatestSort ? colors.brand : colors.textSecondary;
   const hasBody = Boolean(topic.content?.trim() || topic.contentRendered?.trim());
   const bodyCollapseState = resolveTopicBodyCollapseState({
     wasReadOnEntry: bodyReadOnEntry,
@@ -359,7 +361,7 @@ export function TopicDetailHeader({
             >
               全部回复 ({topic.replies})
             </Text>
-            {replySortOrder === 'latest' && onRefreshLatestHead ? (
+            {isLatestSort && onRefreshLatestHead ? (
               <Pressable
                 hitSlop={8}
                 disabled={isRefreshingLatestHead}
@@ -424,33 +426,34 @@ export function TopicDetailHeader({
               hitSlop={8}
               onPress={onToggleReplySort}
               accessibilityRole="button"
+              accessibilityState={{ selected: isLatestSort }}
               accessibilityLabel={
-                replySortOrder === 'latest'
+                isLatestSort
                   ? '当前按最新回复排序，点击切换为默认排序'
                   : '当前默认排序，点击切换为按最新回复排序'
               }
               style={({ pressed }) => [
                 styles.replyModeBtn,
                 {
-                  backgroundColor: colors.surface2,
+                  backgroundColor: isLatestSort ? `${colors.brand}16` : colors.surface2,
                   opacity: pressed ? 0.65 : 1,
                 },
               ]}
             >
               <Text
-                style={[styles.replyModeBtnText, { color: colors.textSecondary }]}
+                style={[styles.replyModeBtnText, { color: sortTintColor }]}
                 allowFontScaling={false}
               >
-                {replySortOrder === 'latest' ? '最新' : '默认'}
+                {isLatestSort ? '最新' : '默认'}
               </Text>
               {isSwitchingSort ? (
                 <ActivityIndicator
                   size="small"
-                  color={colors.textSecondary}
+                  color={sortTintColor}
                   style={styles.sortSpinner}
                 />
               ) : (
-                <Ionicons name="swap-vertical-outline" size={13} color={colors.textSecondary} />
+                <Ionicons name="swap-vertical-outline" size={13} color={sortTintColor} />
               )}
             </Pressable>
           </View>
