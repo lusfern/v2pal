@@ -6,11 +6,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ENABLE_MULTI_ACCOUNT, useCurrentMember, useTokenInfo } from '@/api';
-import {
-  SettingsDivider,
-  SettingsNavRow,
-  SettingsSection,
-} from '@/components/settings/SettingsSectionUi';
+import { SettingsDivider, SettingsSection } from '@/components/settings/SettingsSectionUi';
 import { useAuth, type SavedTokenAccount } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -143,18 +139,45 @@ export function SettingsAccountSection() {
               </View>
             )}
             <View style={styles.userMeta}>
-              <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
+              <Text style={[typography.navTitle, { color: colors.textPrimary }]} numberOfLines={1}>
                 {member?.username ?? '已登录'}
               </Text>
-              <Text style={[typography.metadata, { color: colors.brand }]}>
+              <Text style={[typography.metadata, { color: colors.brand }]} numberOfLines={1}>
                 {AUTH_MODE_LABEL[authMode]}
               </Text>
               {hasToken && tokenInfo?.created ? (
-                <Text style={[typography.metadata, { color: colors.textTertiary }]}>
+                <Text
+                  style={[typography.metadata, { color: colors.textTertiary }]}
+                  numberOfLines={1}
+                >
                   Token 创建于 {formatDate(tokenInfo.created)} • 已用 {tokenInfo.total_used} 次
                 </Text>
               ) : null}
             </View>
+            <Pressable
+              disabled={Boolean(switchingToken)}
+              accessibilityRole="button"
+              accessibilityLabel={hasToken ? '管理 API Token' : '配置 API Token'}
+              hitSlop={8}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                router.push({ pathname: '/web-signin', params: { mode: 'token' } });
+              }}
+              style={({ pressed }) => [
+                styles.tokenEntryBtn,
+                {
+                  backgroundColor: hasToken ? `${colors.brand}14` : colors.surface2,
+                  borderColor: hasToken ? `${colors.brand}38` : colors.divider,
+                  opacity: Boolean(switchingToken) ? 0.5 : pressed ? 0.65 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name="key-outline"
+                size={16}
+                color={hasToken ? colors.brand : colors.textSecondary}
+              />
+            </Pressable>
           </View>
 
           {ENABLE_MULTI_ACCOUNT && savedTokenAccounts.length > 0 ? (
@@ -356,21 +379,6 @@ export function SettingsAccountSection() {
           {quickTokenLoginRow}
         </View>
       )}
-
-      <SettingsDivider />
-
-      <SettingsNavRow
-        icon="key-outline"
-        title="API Token"
-        value={hasToken ? '已配置' : '未配置'}
-        disabled={Boolean(switchingToken)}
-        accessibilityRole="button"
-        accessibilityLabel="API Token"
-        onPress={() => {
-          void Haptics.selectionAsync();
-          router.push({ pathname: '/web-signin', params: { mode: 'token' } });
-        }}
-      />
     </SettingsSection>
   );
 }
@@ -516,6 +524,14 @@ const styles = StyleSheet.create({
   userMeta: {
     flex: 1,
     gap: 2,
+  },
+  tokenEntryBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   loginForm: {
     gap: spacing.md,

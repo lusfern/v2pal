@@ -24,7 +24,7 @@ import { radius, spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 import { isTokenScannerAvailable, scanTokenWithCamera } from '@/utils/tokenScanner';
 
-export function TokenSigninPanel() {
+export function TokenSigninPanel({ onBackToAccount }: { onBackToAccount?: () => void } = {}) {
   const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
   const { savedTokenAccounts, quickLoginAccount, loginWithToken, switchTokenAccount } = useAuth();
@@ -190,8 +190,7 @@ export function TokenSigninPanel() {
             官方访问令牌（API Token）
           </Text>
           <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-            不绑定也可正常浏览。配置后通过官方 API v2
-            加载数据，速度更快更稳，并支持完整分页与提醒管理（注：发新主题仍需账号登录）。
+            可选配置，通过官方接口加载数据。
           </Text>
 
           <View style={styles.tokenInputRow}>
@@ -273,6 +272,20 @@ export function TokenSigninPanel() {
             <Text style={[typography.button, { color: colors.link }]}>前往 V2EX 生成 Token</Text>
           </Pressable>
         </View>
+
+        {onBackToAccount ? (
+          <Pressable
+            onPress={onBackToAccount}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              signinSharedStyles.webSigninEntryBtn,
+              { opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="arrow-back-outline" size={16} color={colors.textSecondary} />
+            <Text style={[typography.button, { color: colors.textSecondary }]}>返回账号登录</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
       <SigninLegalFooter />
     </KeyboardAvoidingView>

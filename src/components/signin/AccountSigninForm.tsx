@@ -45,6 +45,7 @@ interface AccountSigninFormProps {
   onClearSolanaError: () => void;
   onRequire2fa: (payload: { once: string; signinHost?: string }) => void;
   onOpenWebView: () => void;
+  onOpenTokenSignin: () => void;
 }
 
 export function AccountSigninForm({
@@ -67,6 +68,7 @@ export function AccountSigninForm({
   onClearSolanaError,
   onRequire2fa,
   onOpenWebView,
+  onOpenTokenSignin,
 }: AccountSigninFormProps) {
   const closeSignin = useCloseSignin();
   const { colors } = useAppTheme();
@@ -156,11 +158,25 @@ export function AccountSigninForm({
 
   if (Platform.OS === 'web') {
     return (
-      <View style={[signinSharedStyles.webFallback, { backgroundColor: colors.canvas }]}>
+      <View style={[signinSharedStyles.webFallback, { backgroundColor: colors.canvas, gap: spacing.md }]}>
         <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
-          Web 预览环境受浏览器跨域限制不支持账号直连登录，请切换到上方的「Token 登录」，或在 iOS /
-          Android 客户端中使用账号登录。
+          Web 预览环境受浏览器跨域限制不支持账号直连登录，可在 iOS / Android 客户端中使用账号登录，或改用 API Token。
         </Text>
+        <Pressable
+          onPress={onOpenTokenSignin}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            signinSharedStyles.secondaryBtn,
+            {
+              borderColor: colors.divider,
+              paddingHorizontal: spacing.lg,
+              opacity: pressed ? 0.7 : 1,
+            },
+          ]}
+        >
+          <Ionicons name="key-outline" size={15} color={colors.link} />
+          <Text style={[typography.button, { color: colors.link }]}>使用 API Token</Text>
+        </Pressable>
       </View>
     );
   }
@@ -225,7 +241,21 @@ export function AccountSigninForm({
             </Pressable>
           </View>
 
+          <View style={styles.secondaryEntries}>
           <WebSigninEntryButton onPress={onOpenWebView} />
+          <View style={[styles.secondaryDivider, { backgroundColor: colors.divider }]} />
+          <Pressable
+            onPress={onOpenTokenSignin}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              signinSharedStyles.webSigninEntryBtn,
+              { opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="key-outline" size={15} color={colors.textSecondary} />
+            <Text style={[typography.button, { color: colors.textSecondary }]}>API Token</Text>
+          </Pressable>
+        </View>
         </ScrollView>
         <SigninLegalFooter />
       </View>
@@ -277,7 +307,21 @@ export function AccountSigninForm({
             {solanaSection}
           </View>
 
+          <View style={styles.secondaryEntries}>
           <WebSigninEntryButton onPress={onOpenWebView} />
+          <View style={[styles.secondaryDivider, { backgroundColor: colors.divider }]} />
+          <Pressable
+            onPress={onOpenTokenSignin}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              signinSharedStyles.webSigninEntryBtn,
+              { opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="key-outline" size={15} color={colors.textSecondary} />
+            <Text style={[typography.button, { color: colors.textSecondary }]}>API Token</Text>
+          </Pressable>
+        </View>
         </ScrollView>
         <SigninLegalFooter />
       </View>
@@ -514,7 +558,21 @@ export function AccountSigninForm({
           {solanaSection}
         </View>
 
-        <WebSigninEntryButton onPress={onOpenWebView} />
+        <View style={styles.secondaryEntries}>
+          <WebSigninEntryButton onPress={onOpenWebView} />
+          <View style={[styles.secondaryDivider, { backgroundColor: colors.divider }]} />
+          <Pressable
+            onPress={onOpenTokenSignin}
+            accessibilityRole="button"
+            style={({ pressed }) => [
+              signinSharedStyles.webSigninEntryBtn,
+              { opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="key-outline" size={15} color={colors.textSecondary} />
+            <Text style={[typography.button, { color: colors.textSecondary }]}>API Token</Text>
+          </Pressable>
+        </View>
       </ScrollView>
       <SigninLegalFooter />
     </KeyboardAvoidingView>
@@ -577,5 +635,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: spacing.xs,
     paddingHorizontal: spacing.md,
+  },
+  secondaryEntries: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.lg,
+    marginTop: spacing.xs,
+  },
+  secondaryDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+    marginTop: spacing.xs,
   },
 });
