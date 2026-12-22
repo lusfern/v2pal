@@ -36,6 +36,62 @@ import { extractQueryDataIds } from '@/utils/refreshResult';
 /** 非热门 Tab 下拉刷新时，联动刷新顶部「今日热议」的最小冷却间隔，避免连续下拉触发限流 */
 const HOT_PULL_REFRESH_COOLDOWN_MS = 30 * 1000;
 
+const topicKeyExtractor = (item: TopicSummary) => String(item.id);
+
+interface FeedPendingUpdateHostProps {
+  feedKey: string;
+  currentTopics: readonly TopicSummary[];
+  isFetching: boolean;
+  isTopicVisible: (topic: TopicSummary) => boolean;
+  onScrollToTop?: () => void;
+  onAppliedUpdate: (newTopicIds: number[]) => void;
+  onStaleApply: () => void;
+  dismissRef: React.MutableRefObject<(() => void) | null>;
+}
+
+/**
+ * 单独托管 useForegroundFeedCheck 与更新提示条，将 useIsTabFocused(feedKey) 和
+ * pendingUpdate 的重渲染隔离在 FeedTabPanel 主列表之外，避免切换首页标签时重建列表。
+ */
+const FeedPendingUpdateHost = React.memo(function FeedPendingUpdateHost({
+  feedKey,
+  currentTopics,
+  isFetching,
+  isTopicVisible,
+  onScrollToTop,
+  onAppliedUpdate,
+  onStaleApply,
+  dismissRef,
+}: FeedPendingUpdateHostProps) {
+  const { pendingUpdate, applyPendingUpdate, dismissPendingUpdate } = useForegroundFeedCheck({
+    feedKey,
+    currentTopics,
+    isFetching,
+    isTopicVisible,
+    onScrollToTop,
+    onAppliedUpdate,
+    onStaleApply,
+  });
+
+  useEffect(() => {
+    dismissRef.current = dismissPendingUpdate;
+    return () => {
+      if (dismissRef.current === dismissPendingUpdate) {
+        dismissRef.current = null;
+      }
+    };
+  }, [dismissPendingUpdate, dismissRef]);
+
+  return (
+    <PendingUpdatePill
+      count={pendingUpdate?.count ?? 0}
+      onPress={applyPendingUpdate}
+      onDismiss={dismissPendingUpdate}
+      followCollapsibleHeader
+    />
+  );
+});
+
 interface FeedTabPanelProps {
   feedKey: string;
   selectedTopicId?: number | null;
@@ -45,7 +101,7 @@ interface FeedTabPanelProps {
   onPressMoreLatest?: () => void;
 }
 
-export function FeedTabPanel({
+export const FeedTabPanel = React.memo(function FeedTabPanel({
   feedKey,
   selectedTopicId = null,
   onSelectTopic,
@@ -137,18 +193,10 @@ export function FeedTabPanel({
     triggerRefreshRef.current();
   }, []);
 
-  const { pendingUpdate, applyPendingUpdate, dismissPendingUpdate } = useForegroundFeedCheck({
-    feedKey,
-    currentTopics: topics,
-    isFetching,
-    isTopicVisible,
-    onScrollToTop,
-    onAppliedUpdate: handleAppliedPendingUpdate,
-    onStaleApply: handleStalePendingApply,
-  });
+  const dismissPendingUpdateRef = useRef<(() => void) | null>(null);
 
   const handleRefresh = useCallback(async () => {
-    dismissPendingUpdate();
+    dismissPendingUpdateRef.current?.();
     const staleBeforeTopics = staleApplyBeforeTopicsRef.current;
     staleApplyBeforeTopicsRef.current = null;
     const tasks: Promise<unknown>[] = [refetch()];
@@ -180,7 +228,6 @@ export function FeedTabPanel({
     }
     return feedResult;
   }, [
-    dismissPendingUpdate,
     isHotFeed,
     isTopicVisible,
     queryClient,
@@ -230,35 +277,49 @@ export function FeedTabPanel({
     [newlyArrivedTopicIds, selectedTopicId],
   );
 
+  const listStyle = useMemo(() => ({ backgroundColor: colors.canvas }), [colors.canvas]);
+
+  const listContentContainerStyle = useMemo(
+    () => [
+      viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
+      { paddingBottom: insets.bottom + spacing.lg },
+    ],
+    [insets.bottom, viewMode],
+  );
+
+  const renderTopicItem = useCallback(
+    ({ item }: { item: TopicSummary }) => (
+      <TopicCard
+        topic={item}
+        selected={selectedTopicId === item.id}
+        isNewlyArrived={newlyArrivedTopicIds.has(item.id)}
+        onPress={handleOpenTopic}
+        onPressNode={handleOpenNode}
+        onPressMember={handleOpenMember}
+      />
+    ),
+    [handleOpenMember, handleOpenNode, handleOpenTopic, newlyArrivedTopicIds, selectedTopicId],
+  );
+
+  const handleEndReached = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [error, fetchNextPage, hasNextPage, isFetchingNextPage, isRefetching]);
+
   const list = (
     <TabLegendList
       renderScrollComponent={renderFeedScrollView}
       data={topics}
       extraData={listExtraData}
-      keyExtractor={(item) => String(item.id)}
+      keyExtractor={topicKeyExtractor}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 116 : 84}
-      style={{ backgroundColor: colors.canvas }}
-      contentContainerStyle={[
-        viewMode === 'card' ? styles.cardListContent : styles.classicListContent,
-        { paddingBottom: insets.bottom + spacing.lg },
-      ]}
+      style={listStyle}
+      contentContainerStyle={listContentContainerStyle}
       refreshControl={refreshControl}
-      renderItem={({ item }) => (
-        <TopicCard
-          topic={item}
-          selected={selectedTopicId === item.id}
-          isNewlyArrived={newlyArrivedTopicIds.has(item.id)}
-          onPress={handleOpenTopic}
-          onPressNode={handleOpenNode}
-          onPressMember={handleOpenMember}
-        />
-      )}
-      onEndReached={() => {
-        if (hasNextPage && !isFetchingNextPage && !isRefetching && !error) {
-          void fetchNextPage({ cancelRefetch: false });
-        }
-      }}
+      renderItem={renderTopicItem}
+      onEndReached={handleEndReached}
       onEndReachedThreshold={1.2}
       ListEmptyComponent={
         isLoading || isRefetching ? (
@@ -304,16 +365,20 @@ export function FeedTabPanel({
     <>
       {list}
       <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} followCollapsibleHeader />
-      <PendingUpdatePill
-        count={pendingUpdate?.count ?? 0}
-        onPress={applyPendingUpdate}
-        onDismiss={dismissPendingUpdate}
-        followCollapsibleHeader
+      <FeedPendingUpdateHost
+        feedKey={feedKey}
+        currentTopics={topics}
+        isFetching={isFetching}
+        isTopicVisible={isTopicVisible}
+        onScrollToTop={onScrollToTop}
+        onAppliedUpdate={handleAppliedPendingUpdate}
+        onStaleApply={handleStalePendingApply}
+        dismissRef={dismissPendingUpdateRef}
       />
       {ready && <AdjacentFeedPrefetch feedKey={feedKey} />}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cardListContent: {

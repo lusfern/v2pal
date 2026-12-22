@@ -11,7 +11,7 @@ import {
 } from '@/api';
 import { useAuth } from '@/store/AuthProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
-import { getScopedPrefItem, saveHomeTabs, STORAGE_KEYS } from '@/store/storage';
+import { getScopedPrefItems, saveHomeTabs, STORAGE_KEYS } from '@/store/storage';
 
 interface HomeTabsContextValue {
   tabs: FeedTabConfig[];
@@ -179,10 +179,12 @@ export function HomeTabsProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const [saved, savedDefault] = await Promise.all([
-          getScopedPrefItem(STORAGE_KEYS.HOME_TABS, accountKey),
-          getScopedPrefItem(STORAGE_KEYS.HOME_DEFAULT_TAB, accountKey),
-        ]);
+        const prefs = await getScopedPrefItems(
+          [STORAGE_KEYS.HOME_TABS, STORAGE_KEYS.HOME_DEFAULT_TAB],
+          accountKey,
+        );
+        const saved = prefs.get(STORAGE_KEYS.HOME_TABS) ?? null;
+        const savedDefault = prefs.get(STORAGE_KEYS.HOME_DEFAULT_TAB) ?? null;
         if (!active) return;
         const nextTabs = resolveHomeTabs(saved, accountKey);
         setTabs(nextTabs);

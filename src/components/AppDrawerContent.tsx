@@ -84,7 +84,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const member = matchMemberForUsername(rawMember, activeUsername);
   const displayAvatar = member?.avatar ?? cachedTokenAccount?.avatar ?? webSession?.avatar;
   const displayUsername = member?.username ?? activeUsername;
-  const { data: myBalance } = useMyBalance();
+  const { data: myBalance } = useMyBalance(isDrawerOpen);
   const { data: checkinStatus, refetch: refetchCheckinStatus } =
     useDailyCheckinStatus(isDrawerOpen);
   const checkinMutation = useDailyCheckin();

@@ -17,7 +17,11 @@ import { members } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useAuth } from '@/store/AuthProvider';
-import { useModeration, type SyncedBlockedMemberProfile } from '@/store/ModerationProvider';
+import {
+  useModeration,
+  useModerationSyncStatus,
+  type SyncedBlockedMemberProfile,
+} from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatDate, formatRelativeTime } from '@/utils/format';
@@ -36,7 +40,6 @@ export default function ModerationScreen() {
     syncedBlockedMemberIds,
     syncedIgnoredTopicIds,
     syncedAt,
-    isSyncingRemote,
     blockedMemberProfiles,
     unblockUser,
     unhideTopic,
@@ -45,6 +48,7 @@ export default function ModerationScreen() {
     cacheBlockedMemberProfiles,
     clearAllModeration,
   } = useModeration();
+  const isSyncingRemote = useModerationSyncStatus();
 
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [resolvingIds, setResolvingIds] = useState<Set<number>>(() => new Set());

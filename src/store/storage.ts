@@ -222,6 +222,39 @@ export async function getScopedPrefItem(
   return null;
 }
 
+/** Batch-read scoped preference keys in a single AsyncStorage.multiGet round trip. */
+export async function getScopedPrefItems(
+  baseKeys: readonly string[],
+  accountKey: string,
+): Promise<Map<string, string | null>> {
+  const result = new Map<string, string | null>();
+  if (baseKeys.length === 0) {
+    return result;
+  }
+
+  const keysToRead: string[] = [];
+  for (const baseKey of baseKeys) {
+    keysToRead.push(scopedPrefKey(baseKey, accountKey));
+    if (accountKey === 'guest') {
+      keysToRead.push(baseKey);
+    }
+  }
+
+  const rawMap = await getPrefItems(keysToRead);
+  for (const baseKey of baseKeys) {
+    const scoped = rawMap.get(scopedPrefKey(baseKey, accountKey)) ?? null;
+    if (scoped !== null) {
+      result.set(baseKey, scoped);
+    } else if (accountKey === 'guest') {
+      result.set(baseKey, rawMap.get(baseKey) ?? null);
+    } else {
+      result.set(baseKey, null);
+    }
+  }
+
+  return result;
+}
+
 export async function setScopedPrefItem(
   baseKey: string,
   accountKey: string,

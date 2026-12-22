@@ -32,7 +32,7 @@ import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRef
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { matchMemberForUsername, shouldFetchCurrentMemberForHome } from '@/utils/memberProfilePolicy';
 
-const HOME_TAB_WINDOW_CONFIG = { ahead: 2, behind: 2 };
+const HOME_TAB_WINDOW_CONFIG = { ahead: 1, behind: 1 };
 const HOME_HEADER_HEIGHT = 44;
 
 function CollapsibleHomeTopBar({ children }: { children: React.ReactNode }) {

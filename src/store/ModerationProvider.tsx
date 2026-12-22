@@ -57,7 +57,6 @@ interface ModerationContextValue {
   syncedBlockedMemberIds: number[];
   syncedIgnoredTopicIds: number[];
   syncedAt: number | null;
-  isSyncingRemote: boolean;
   blockedMemberProfiles: Record<number, SyncedBlockedMemberProfile>;
   eulaAccepted: boolean;
   isLoaded: boolean;
@@ -89,7 +88,6 @@ const ModerationContext = createContext<ModerationContextValue>({
   syncedBlockedMemberIds: [],
   syncedIgnoredTopicIds: [],
   syncedAt: null,
-  isSyncingRemote: false,
   blockedMemberProfiles: {},
   eulaAccepted: false,
   isLoaded: false,
@@ -108,6 +106,8 @@ const ModerationContext = createContext<ModerationContextValue>({
   acceptEula: async () => {},
   clearAllModeration: async () => {},
 });
+
+const ModerationSyncStatusContext = createContext<boolean>(false);
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
   const { accountKey, hasWebSession, webSession, isHydrated } = useAuth();
@@ -657,7 +657,6 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       syncedBlockedMemberIds: syncedBlacklist.blockedMemberIds,
       syncedIgnoredTopicIds: syncedBlacklist.ignoredTopicIds,
       syncedAt: syncedBlacklist.syncedAt,
-      isSyncingRemote,
       blockedMemberProfiles: memberProfiles,
       eulaAccepted,
       isLoaded,
@@ -683,7 +682,6 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       syncedBlacklist.blockedMemberIds,
       syncedBlacklist.ignoredTopicIds,
       syncedBlacklist.syncedAt,
-      isSyncingRemote,
       memberProfiles,
       eulaAccepted,
       isLoaded,
@@ -707,9 +705,17 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
   // Keep syncedIgnoredTopicSet referenced cleanly if needed in future expansions
   void syncedIgnoredTopicSet;
 
-  return <ModerationContext.Provider value={value}>{children}</ModerationContext.Provider>;
+  return (
+    <ModerationSyncStatusContext.Provider value={isSyncingRemote}>
+      <ModerationContext.Provider value={value}>{children}</ModerationContext.Provider>
+    </ModerationSyncStatusContext.Provider>
+  );
 }
 
 export function useModeration() {
   return useContext(ModerationContext);
+}
+
+export function useModerationSyncStatus() {
+  return useContext(ModerationSyncStatusContext);
 }

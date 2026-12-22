@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { stripHtml, type TopicSummary } from '@/api';
@@ -49,13 +49,16 @@ export const TopicCard = React.memo(function TopicCard({
   const typography = typographyOverride ?? theme.typography;
   const showTopicPreview = showTopicPreviewOverride ?? theme.showTopicPreview;
   const isCard = viewMode === 'card';
-  const previewText =
-    showTopicPreview && showPreview
-      ? (topic.content || stripHtml(topic.contentRendered))
-          .slice(0, 320)
-          .replace(/\s+/g, ' ')
-          .trim()
-      : '';
+  const previewText = useMemo(
+    () =>
+      showTopicPreview && showPreview
+        ? (topic.content || stripHtml(topic.contentRendered))
+            .slice(0, 320)
+            .replace(/\s+/g, ' ')
+            .trim()
+        : '',
+    [showPreview, showTopicPreview, topic.content, topic.contentRendered],
+  );
 
   return (
     <Pressable
