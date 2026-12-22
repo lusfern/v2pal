@@ -49,6 +49,7 @@ import {
 import { AuthProvider, useAuth } from '@/store/AuthProvider';
 import { configureImageCache } from '@/utils/storageCache';
 import { preloadHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { hydrateTopicBodyReadStore } from '@/utils/topicBodyReadStore';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
 import { HomeTabsProvider, useHomeTabs } from '@/store/HomeTabsProvider';
 import { ImageServiceProvider } from '@/store/ImageServiceProvider';
@@ -84,6 +85,10 @@ function AppBackgroundEffects({ rootReady }: { rootReady: boolean }) {
   useHotTopicPushSync();
   useNotificationResponseHandler(rootReady);
   useSilentOtaUpdates();
+  useEffect(() => {
+    if (!rootReady) return;
+    void hydrateTopicBodyReadStore();
+  }, [rootReady]);
   return null;
 }
 

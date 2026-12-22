@@ -98,6 +98,13 @@ import {
   isTopicReplySortStoreHydrated,
   setTopicReplySort,
 } from '@/utils/topicReplySortStore';
+import { hasScrolledPastTopicBody } from '@/utils/topicBodyReadState';
+import {
+  hydrateTopicBodyReadStore,
+  isTopicBodyRead,
+  isTopicBodyReadStoreHydrated,
+  markTopicBodyRead,
+} from '@/utils/topicBodyReadStore';
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -192,6 +199,8 @@ export function TopicDetailContent({
   const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
     getCachedTopicReplySort(topicId, initialReplyId),
   );
+  const [bodyReadOnEntry, setBodyReadOnEntry] = useState(() => isTopicBodyRead(topicId));
+  const [isBodyExpanded, setIsBodyExpanded] = useState(false);
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
@@ -206,6 +215,8 @@ export function TopicDetailContent({
     setListStyleEpoch(0);
     setPullUpReady(false);
     setReplySortOrder(getCachedTopicReplySort(topicId, initialReplyId));
+    setBodyReadOnEntry(isTopicBodyRead(topicId));
+    setIsBodyExpanded(false);
   }
 
   const bottomBarRef = useRef<TopicBottomBarHandle>(null);
@@ -229,6 +240,9 @@ export function TopicDetailContent({
   const pendingPreserveScrollYRef = useRef<number | null>(null);
   const preserveScrollRafRef = useRef<number | null>(null);
   const userToggledSortRef = useRef(false);
+  const hasUserScrolledBodyRef = useRef(false);
+  const markedBodyReadRef = useRef(false);
+  const measuredBodyHeightRef = useRef(0);
 
   useEffect(() => {
     pendingScrollReplyIdRef.current = null;
@@ -241,6 +255,9 @@ export function TopicDetailContent({
     headerHeightRef.current = 0;
     pendingPreserveScrollYRef.current = null;
     userToggledSortRef.current = false;
+    hasUserScrolledBodyRef.current = false;
+    markedBodyReadRef.current = false;
+    measuredBodyHeightRef.current = 0;
     if (preserveScrollRafRef.current !== null) {
       cancelAnimationFrame(preserveScrollRafRef.current);
       preserveScrollRafRef.current = null;
@@ -272,6 +289,12 @@ export function TopicDetailContent({
       cancelled = true;
     };
   }, [topicId, initialReplyId]);
+
+  useEffect(() => {
+    if (isTopicBodyReadStoreHydrated()) return;
+    // Warm up the store for subsequent visits without retroactively collapsing the current screen.
+    void hydrateTopicBodyReadStore();
+  }, []);
 
   useEffect(() => {
     pendingInitialReplyRef.current = initialReplyId
@@ -826,6 +849,7 @@ export function TopicDetailContent({
         handleTopicScrollBeginDrag(event);
       }
       isDraggingListRef.current = true;
+      hasUserScrolledBodyRef.current = true;
       pullUpReadyRef.current = false;
       setPullUpReady(false);
       const y = event.nativeEvent.contentOffset.y;
@@ -865,6 +889,23 @@ export function TopicDetailContent({
       };
       const nearLatestHead = isScrollNearLatestHead(latestHeadGeometry);
       isNearTopRef.current = isScrollNearTop(geometry) || (isLatestSort && nearLatestHead);
+
+      if (
+        !markedBodyReadRef.current &&
+        !bodyReadOnEntry &&
+        hasScrolledPastTopicBody({
+          isTopicPreview,
+          hasUserScrolled: hasUserScrolledBodyRef.current,
+          bodyHeight: measuredBodyHeightRef.current,
+          repliesStartY: headerHeightRef.current,
+          contentOffsetY: contentOffset.y,
+          layoutHeight: layoutMeasurement.height,
+          hasReplies: (topic?.replies ?? 0) > 0 || replies.length > 0,
+        })
+      ) {
+        markedBodyReadRef.current = true;
+        markTopicBodyRead(topicId);
+      }
 
       if (
         isLatestSort &&
@@ -914,6 +955,7 @@ export function TopicDetailContent({
       }
     },
     [
+      bodyReadOnEntry,
       bottomRefreshState.kind,
       embedded,
       handleTopicScroll,
@@ -923,10 +965,13 @@ export function TopicDetailContent({
       isLatestSort,
       isRefetchingReplies,
       isSwitchingSort,
+      isTopicPreview,
       notifyReachedBottom,
       notifyReachedLatestHead,
       replies.length,
       repliesError,
+      topic?.replies,
+      topicId,
       useFrostedIosHeader,
     ],
   );
@@ -1011,6 +1056,15 @@ export function TopicDetailContent({
 
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
     headerHeightRef.current = event.nativeEvent.layout.height;
+  }, []);
+
+  const handleBodyLayout = useCallback((height: number) => {
+    if (!Number.isFinite(height) || height <= 0) return;
+    measuredBodyHeightRef.current = height;
+  }, []);
+
+  const handleToggleBodyExpanded = useCallback(() => {
+    setIsBodyExpanded((prev) => !prev);
   }, []);
 
   const handleManualLatestHeadRefresh = useCallback(() => {
@@ -1357,8 +1411,12 @@ export function TopicDetailContent({
       isRefreshingLatestHead={isRefreshingLatestHead}
       visibleJustPostedReplies={visibleJustPostedReplies}
       highlightedReplyId={highlightedReplyId}
+      bodyReadOnEntry={bodyReadOnEntry}
+      isBodyExpanded={isBodyExpanded}
       onHeaderLayout={handleHeaderLayout}
       onTopicTitleLayout={handleTopicTitleLayout}
+      onBodyLayout={handleBodyLayout}
+      onToggleBodyExpanded={handleToggleBodyExpanded}
       onOpenMember={handleOpenMember}
       onJumpToReply={handleJumpToReply}
       onOpenAppendTopic={handleOpenAppendTopic}

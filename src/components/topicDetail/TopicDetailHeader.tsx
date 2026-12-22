@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
@@ -21,6 +21,31 @@ import type { ReplySortOrder } from '@/api/replySortUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
+import {
+  COLLAPSED_BODY_MAX_HEIGHT,
+  resolveTopicBodyCollapseState,
+} from '@/utils/topicBodyReadState';
+
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.trim().replace(/^#/, '');
+  const expanded =
+    cleaned.length === 3
+      ? cleaned
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : cleaned;
+  if (expanded.length !== 6) {
+    return `rgba(255, 255, 255, ${alpha})`;
+  }
+  const r = Number.parseInt(expanded.slice(0, 2), 16);
+  const g = Number.parseInt(expanded.slice(2, 4), 16);
+  const b = Number.parseInt(expanded.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(255, 255, 255, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 interface TopicDetailHeaderProps {
   topicId: number;
@@ -40,8 +65,12 @@ interface TopicDetailHeaderProps {
   isRefreshingLatestHead?: boolean;
   visibleJustPostedReplies: readonly Reply[];
   highlightedReplyId: number | null;
+  bodyReadOnEntry?: boolean;
+  isBodyExpanded?: boolean;
   onHeaderLayout?: (event: LayoutChangeEvent) => void;
   onTopicTitleLayout: (event: LayoutChangeEvent) => void;
+  onBodyLayout?: (height: number) => void;
+  onToggleBodyExpanded?: () => void;
   onOpenMember: (username?: string) => void;
   onJumpToReply: (targetReplyId?: number, targetPage?: number, targetFloor?: number) => void;
   onOpenAppendTopic: () => void;
@@ -72,8 +101,12 @@ export function TopicDetailHeader({
   isRefreshingLatestHead = false,
   visibleJustPostedReplies,
   highlightedReplyId,
+  bodyReadOnEntry = false,
+  isBodyExpanded = false,
   onHeaderLayout,
   onTopicTitleLayout,
+  onBodyLayout,
+  onToggleBodyExpanded,
   onOpenMember,
   onJumpToReply,
   onOpenAppendTopic,
@@ -87,6 +120,15 @@ export function TopicDetailHeader({
 }: TopicDetailHeaderProps) {
   const { colors, typography } = useAppTheme();
   const hasBody = Boolean(topic.content?.trim() || topic.contentRendered?.trim());
+  const bodyCollapseState = resolveTopicBodyCollapseState({
+    wasReadOnEntry: bodyReadOnEntry,
+    isExpanded: isBodyExpanded,
+  });
+  const bodyFadeGradient = useMemo(
+    () =>
+      `linear-gradient(to bottom, ${hexToRgba(colors.card, 0)} 0%, ${hexToRgba(colors.card, 0.52)} 46%, ${hexToRgba(colors.card, 0.92)} 82%, ${colors.card} 100%)`,
+    [colors.card],
+  );
 
   return (
     <View onLayout={onHeaderLayout}>
@@ -170,13 +212,66 @@ export function TopicDetailHeader({
         </Text>
 
         {hasBody ? (
-          <RichContent
-            preferImgurPreviews
-            content={topic.content}
-            contentRendered={topic.contentRendered}
-            currentTopicId={topicId}
-            onJumpToReply={onJumpToReply}
-          />
+          <View style={styles.bodySection}>
+            <View style={bodyCollapseState.shouldClip ? styles.bodyClipped : undefined}>
+              <View
+                collapsable={false}
+                style={styles.bodyMeasure}
+                onLayout={
+                  !bodyReadOnEntry && onBodyLayout
+                    ? (event) => onBodyLayout(event.nativeEvent.layout.height)
+                    : undefined
+                }
+              >
+                <RichContent
+                  preferImgurPreviews
+                  content={topic.content}
+                  contentRendered={topic.contentRendered}
+                  currentTopicId={topicId}
+                  onJumpToReply={onJumpToReply}
+                />
+              </View>
+              {bodyCollapseState.showExpandControl ? (
+                <View
+                  pointerEvents="none"
+                  style={[styles.bodyFadeOverlay, { backgroundImage: bodyFadeGradient }]}
+                />
+              ) : null}
+            </View>
+            {bodyCollapseState.showExpandControl ? (
+              <Pressable
+                hitSlop={8}
+                onPress={onToggleBodyExpanded}
+                accessibilityRole="button"
+                accessibilityLabel="查看全文"
+                style={({ pressed }) => [styles.bodyToggleBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Text
+                  style={[styles.bodyToggleText, { color: colors.brand }]}
+                  allowFontScaling={false}
+                >
+                  查看全文
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={colors.brand} />
+              </Pressable>
+            ) : bodyCollapseState.showCollapseControl ? (
+              <Pressable
+                hitSlop={8}
+                onPress={onToggleBodyExpanded}
+                accessibilityRole="button"
+                accessibilityLabel="收起正文"
+                style={({ pressed }) => [styles.bodyToggleBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Text
+                  style={[styles.bodyToggleText, { color: colors.textSecondary }]}
+                  allowFontScaling={false}
+                >
+                  收起正文
+                </Text>
+                <Ionicons name="chevron-up" size={14} color={colors.textSecondary} />
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
 
         {isTopicPreview &&
@@ -465,6 +560,37 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     lineHeight: 27,
+  },
+  bodySection: {
+    position: 'relative',
+  },
+  bodyClipped: {
+    maxHeight: COLLAPSED_BODY_MAX_HEIGHT,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  bodyMeasure: {
+    flexShrink: 0,
+  },
+  bodyFadeOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 76,
+  },
+  bodyToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingTop: 6,
+    paddingBottom: 2,
+  },
+  bodyToggleText: {
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 18,
   },
   supplementsWrap: {
     gap: spacing.sm,
