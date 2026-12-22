@@ -8,6 +8,11 @@ import { nextReadPage, topics, type ReadPage } from '@/api/api';
 import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { PaginatedResult, Reply, TopicDetail } from '@/api/types';
+import {
+  mergeProbedHeadPages,
+  normalizePageRepliesFloors,
+  type ReplySortOrder,
+} from '@/api/replySortUtils';
 import { useAuth } from '@/store/AuthProvider';
 import {
   buildLastPageProbeParam,
@@ -16,11 +21,13 @@ import {
   mergeProbedTailPages,
   shouldRunTopicBottomAutoCheck,
   shouldRunTopicForegroundCheck,
+  shouldRunTopicLatestHeadAutoCheck,
 } from '@/utils/topicReplyRefresh';
 
 export interface PendingTopicReplyUpdate {
   scopeSignature: string;
   count: number;
+  newReplyIds: number[];
   firstNewReplyId: number;
   firstNewFloor?: number;
   fetchedAt: number;
@@ -44,6 +51,7 @@ interface ProbeTailResult {
 export interface UseTopicReplyRefreshOptions {
   topicId: number;
   enabled: boolean;
+  sortOrder?: ReplySortOrder;
   repliesData: InfiniteData<PaginatedResult<Reply>, unknown> | undefined;
   repliesDataUpdatedAt: number;
   hasNextPage: boolean;
@@ -54,16 +62,28 @@ export interface UseTopicReplyRefreshOptions {
   isReplyHidden: (replyId: number) => boolean;
   isUserBlocked: (username?: string, memberId?: number) => boolean;
   isNearBottomRef: React.RefObject<boolean>;
+  isNearTopRef?: React.RefObject<boolean>;
   onScrollToNewReply: (replyId: number) => void;
+  onAutoLatestHeadUpdated?: (count: number) => void;
+  onNewRepliesCommitted?: (replyIds: number[]) => void;
 }
+
+export type LatestHeadManualRefreshResult =
+  | { outcome: 'updated'; count: number }
+  | { outcome: 'upToDate' }
+  | { outcome: 'error' }
+  | { outcome: 'skipped' };
 
 export interface UseTopicReplyRefreshResult {
   pendingReplyUpdate: PendingTopicReplyUpdate | null;
   bottomRefreshState: TopicBottomRefreshState;
+  isRefreshingLatestHead: boolean;
   applyPendingReplyUpdate: () => void;
   dismissPendingReplyUpdate: () => void;
   notifyReachedBottom: () => void;
   triggerManualBottomRefresh: () => void;
+  notifyReachedLatestHead: () => void;
+  triggerManualLatestHeadRefresh: () => Promise<LatestHeadManualRefreshResult>;
   resetOnManualPullRefresh: () => void;
 }
 
@@ -72,6 +92,7 @@ const BOTTOM_STATUS_RESET_MS = 2400;
 export function useTopicReplyRefresh({
   topicId,
   enabled,
+  sortOrder = 'default',
   repliesData,
   repliesDataUpdatedAt,
   hasNextPage,
@@ -82,7 +103,10 @@ export function useTopicReplyRefresh({
   isReplyHidden,
   isUserBlocked,
   isNearBottomRef,
+  isNearTopRef,
   onScrollToNewReply,
+  onAutoLatestHeadUpdated,
+  onNewRepliesCommitted,
 }: UseTopicReplyRefreshOptions): UseTopicReplyRefreshResult {
   const queryClient = useQueryClient();
   const isScreenFocused = useIsFocused();
@@ -90,14 +114,24 @@ export function useTopicReplyRefresh({
   const webUsername = webSession?.username;
 
   const repliesQueryKey = useMemo(
-    () => v2exKeys.topicReplies(topicId, hasToken, accountKey, webUsername),
-    [topicId, hasToken, accountKey, webUsername],
+    () =>
+      sortOrder === 'latest'
+        ? v2exKeys.topicRepliesLatest(topicId, hasToken, accountKey, webUsername)
+        : v2exKeys.topicReplies(topicId, hasToken, accountKey, webUsername),
+    [sortOrder, topicId, hasToken, accountKey, webUsername],
+  );
+  const siblingRepliesQueryKey = useMemo(
+    () =>
+      sortOrder === 'latest'
+        ? v2exKeys.topicReplies(topicId, hasToken, accountKey, webUsername)
+        : v2exKeys.topicRepliesLatest(topicId, hasToken, accountKey, webUsername),
+    [sortOrder, topicId, hasToken, accountKey, webUsername],
   );
   const topicQueryKey = useMemo(
     () => v2exKeys.topic(topicId, hasToken, accountKey),
     [topicId, hasToken, accountKey],
   );
-  const scopeSignature = `${topicId}:${hasToken ? '1' : '0'}:${accountKey}:${webUsername ?? ''}`;
+  const scopeSignature = `${topicId}:${sortOrder}:${hasToken ? '1' : '0'}:${accountKey}:${webUsername ?? ''}`;
 
   const [pendingUpdateState, setPendingUpdateState] = useState<PendingTopicReplyUpdate | null>(
     null,
@@ -106,6 +140,7 @@ export function useTopicReplyRefresh({
     scopeSignature,
     kind: 'idle',
   });
+  const [latestHeadRefreshingScope, setLatestHeadRefreshingScope] = useState<string | null>(null);
 
   const pendingUpdateRef = useRef<PendingTopicReplyUpdate | null>(null);
   const probeInFlightRef = useRef(false);
@@ -120,6 +155,7 @@ export function useTopicReplyRefresh({
   const latestRef = useRef({
     topicId,
     enabled,
+    sortOrder,
     isScreenFocused,
     hasToken,
     repliesData,
@@ -132,15 +168,19 @@ export function useTopicReplyRefresh({
     isReplyHidden,
     isUserBlocked,
     repliesQueryKey,
+    siblingRepliesQueryKey,
     topicQueryKey,
     scopeSignature,
     onScrollToNewReply,
+    onAutoLatestHeadUpdated,
+    onNewRepliesCommitted,
   });
 
   useEffect(() => {
     latestRef.current = {
       topicId,
       enabled,
+      sortOrder,
       isScreenFocused,
       hasToken,
       repliesData,
@@ -153,9 +193,12 @@ export function useTopicReplyRefresh({
       isReplyHidden,
       isUserBlocked,
       repliesQueryKey,
+      siblingRepliesQueryKey,
       topicQueryKey,
       scopeSignature,
       onScrollToNewReply,
+      onAutoLatestHeadUpdated,
+      onNewRepliesCommitted,
     };
   });
 
@@ -209,12 +252,39 @@ export function useTopicReplyRefresh({
     [],
   );
 
-  const commitProbedTail = useCallback(
-    (probedPages: PaginatedResult<Reply>[], probedPageParams: ReadPage[], addedCount: number) => {
-      const { repliesQueryKey: rKey, topicQueryKey: tKey } = latestRef.current;
+  const commitProbedPages = useCallback(
+    (
+      probedPages: PaginatedResult<Reply>[],
+      probedPageParams: ReadPage[],
+      addedCount: number,
+      newReplyIds?: number[],
+    ) => {
+      const {
+        repliesQueryKey: rKey,
+        siblingRepliesQueryKey: sKey,
+        topicQueryKey: tKey,
+        sortOrder: currentSort,
+        onNewRepliesCommitted: notifyCommitted,
+      } = latestRef.current;
       queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>, unknown>>(rKey, (prev) =>
-        mergeProbedTailPages(prev, probedPages, probedPageParams),
+        currentSort === 'latest'
+          ? mergeProbedHeadPages(prev, probedPages, probedPageParams)
+          : mergeProbedTailPages(prev, probedPages, probedPageParams),
       );
+      // Keep single-page sibling sort cache in sync when already populated, so toggling sort shows fresh replies.
+      if (probedPages.length === 1 && probedPages[0].page === 1 && !probedPages[0].hasMore) {
+        const sibling = queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>, unknown>>(sKey);
+        if (sibling && sibling.pages.length === 1 && sibling.pages[0].page === 1) {
+          const syncedPage =
+            currentSort === 'default'
+              ? { ...probedPages[0], items: normalizePageRepliesFloors(probedPages[0]) }
+              : probedPages[0];
+          queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>, unknown>>(sKey, {
+            ...sibling,
+            pages: [syncedPage],
+          });
+        }
+      }
       if (addedCount > 0) {
         queryClient.setQueryData<TopicDetail>(tKey, (prev) => {
           if (!prev) return prev;
@@ -223,12 +293,15 @@ export function useTopicReplyRefresh({
             replies: prev.replies + addedCount,
           };
         });
+        if (newReplyIds && newReplyIds.length > 0) {
+          notifyCommitted?.(newReplyIds);
+        }
       }
     },
     [queryClient],
   );
 
-  const probeTailPages = useCallback(async (debugSource: string): Promise<ProbeTailResult | null> => {
+  const probeNewestPages = useCallback(async (debugSource: string): Promise<ProbeTailResult | null> => {
     const snapshot = latestRef.current;
     const currentData =
       queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>, unknown>>(
@@ -236,30 +309,38 @@ export function useTopicReplyRefresh({
       ) ?? snapshot.repliesData;
     if (!currentData || currentData.pages.length === 0) return null;
 
-    const lastIndex = currentData.pages.length - 1;
-    const lastPage = currentData.pages[lastIndex];
-    const lastPageParam = currentData.pageParams[lastIndex];
-    const probeParam = buildLastPageProbeParam(lastPage, lastPageParam);
+    const targetIndex = snapshot.sortOrder === 'latest' ? 0 : currentData.pages.length - 1;
+    const targetPage = currentData.pages[targetIndex];
+    const targetPageParam = currentData.pageParams[targetIndex];
+    const probeParam = buildLastPageProbeParam(targetPage, targetPageParam);
 
-    const refreshedLastPage = await withRequestDebugSource(debugSource, () =>
+    const rawRefreshedPage = await withRequestDebugSource(debugSource, () =>
       topics.replies(snapshot.topicId, probeParam, () => true),
     );
+    const refreshedPage: PaginatedResult<Reply> =
+      snapshot.sortOrder === 'latest'
+        ? { ...rawRefreshedPage, items: normalizePageRepliesFloors(rawRefreshedPage) }
+        : rawRefreshedPage;
 
-    const probedPages: PaginatedResult<Reply>[] = [refreshedLastPage];
+    const probedPages: PaginatedResult<Reply>[] = [refreshedPage];
     const probedPageParams: ReadPage[] = [probeParam];
 
     // If new replies crossed into a brand new page, fetch that next page too so we capture them seamlessly.
-    if (refreshedLastPage.hasMore) {
-      const nextParam = nextReadPage(refreshedLastPage, snapshot.hasToken);
+    if (refreshedPage.hasMore) {
+      const nextParam = nextReadPage(refreshedPage, snapshot.hasToken);
       if (nextParam !== undefined) {
         try {
-          const nextPage = await withRequestDebugSource(debugSource, () =>
+          const rawNextPage = await withRequestDebugSource(debugSource, () =>
             topics.replies(snapshot.topicId, nextParam, () => true),
           );
+          const nextPage: PaginatedResult<Reply> =
+            snapshot.sortOrder === 'latest'
+              ? { ...rawNextPage, items: normalizePageRepliesFloors(rawNextPage) }
+              : rawNextPage;
           probedPages.push(nextPage);
           probedPageParams.push(nextParam);
         } catch {
-          // Keep refreshedLastPage even if the newly opened next page fails; user can paginate it normally.
+          // Keep refreshedPage even if the newly opened next page fails; user can paginate it normally.
         }
       }
     }
@@ -290,6 +371,7 @@ export function useTopicReplyRefresh({
     const snap = latestRef.current;
     const now = Date.now();
     const effectiveUpdatedAt = Math.max(snap.repliesDataUpdatedAt, lastCheckedAtRef.current);
+    const nearTop = Boolean(isNearTopRef?.current);
 
     if (
       !shouldRunTopicForegroundCheck({
@@ -302,6 +384,8 @@ export function useTopicReplyRefresh({
         isSubmittingReply: snap.isSubmittingReply,
         isProbeInFlight: probeInFlightRef.current,
         isNearBottom: isNearBottomRef.current,
+        isNearTop: nearTop,
+        sortOrder: snap.sortOrder,
         effectiveUpdatedAt,
         lastCheckedAt: lastCheckedAtRef.current,
         now,
@@ -315,26 +399,41 @@ export function useTopicReplyRefresh({
     const targetScope = snap.scopeSignature;
 
     try {
-      const result = await probeTailPages('TopicForegroundCheck');
+      const result = await probeNewestPages('TopicForegroundCheck');
       if (!result || !mountedRef.current || latestRef.current.scopeSignature !== targetScope) {
         return;
       }
 
       if (result.diff.count > 0 && result.diff.firstNewReplyId !== null) {
-        if (isNearBottomRef.current) {
-          // User is already at the bottom: append directly without requiring a manual tap or haptic.
+        const newReplyIds = result.diff.newReplies.map((r) => r.id);
+        const isAtFreshEdge =
+          snap.sortOrder === 'latest' ? Boolean(isNearTopRef?.current) : isNearBottomRef.current;
+        if (isAtFreshEdge) {
+          // User is already at the fresh edge (top for latest, bottom for default): merge directly.
           setPendingUpdateSynced(null);
-          commitProbedTail(result.probedPages, result.probedPageParams, result.diff.count);
-          setTransientBottomState(
-            { scopeSignature: targetScope, kind: 'updated', count: result.diff.count },
-            BOTTOM_STATUS_RESET_MS,
+          commitProbedPages(
+            result.probedPages,
+            result.probedPageParams,
+            result.diff.count,
+            newReplyIds,
           );
+          if (snap.sortOrder === 'default') {
+            setTransientBottomState(
+              { scopeSignature: targetScope, kind: 'updated', count: result.diff.count },
+              BOTTOM_STATUS_RESET_MS,
+            );
+          }
         } else {
+          const jumpTarget =
+            snap.sortOrder === 'latest'
+              ? result.diff.newReplies[result.diff.newReplies.length - 1]
+              : result.diff.newReplies[0];
           setPendingUpdateSynced({
             scopeSignature: targetScope,
             count: result.diff.count,
-            firstNewReplyId: result.diff.firstNewReplyId,
-            firstNewFloor: result.diff.firstNewFloor,
+            newReplyIds,
+            firstNewReplyId: jumpTarget?.id ?? result.diff.firstNewReplyId,
+            firstNewFloor: jumpTarget?.floor ?? result.diff.firstNewFloor,
             fetchedAt: Date.now(),
             probedPages: result.probedPages,
             probedPageParams: result.probedPageParams,
@@ -346,7 +445,14 @@ export function useTopicReplyRefresh({
     } finally {
       probeInFlightRef.current = false;
     }
-  }, [commitProbedTail, isNearBottomRef, probeTailPages, setPendingUpdateSynced, setTransientBottomState]);
+  }, [
+    commitProbedPages,
+    isNearBottomRef,
+    isNearTopRef,
+    probeNewestPages,
+    setPendingUpdateSynced,
+    setTransientBottomState,
+  ]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -364,6 +470,10 @@ export function useTopicReplyRefresh({
   const runBottomCheck = useCallback(
     async (source: 'auto' | 'manual') => {
       const snap = latestRef.current;
+      // In latest-first sort, newest replies live at the top; bottom refresh is disabled.
+      if (snap.sortOrder === 'latest') {
+        return;
+      }
       const now = Date.now();
       const targetScope = snap.scopeSignature;
 
@@ -375,7 +485,12 @@ export function useTopicReplyRefresh({
         isPendingTopicUpdateFresh(buffered.fetchedAt, now)
       ) {
         setPendingUpdateSynced(null);
-        commitProbedTail(buffered.probedPages, buffered.probedPageParams, buffered.count);
+        commitProbedPages(
+          buffered.probedPages,
+          buffered.probedPageParams,
+          buffered.count,
+          buffered.newReplyIds,
+        );
         lastCheckedAtRef.current = now;
         if (source === 'manual') {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -432,7 +547,7 @@ export function useTopicReplyRefresh({
       setTransientBottomState({ scopeSignature: targetScope, kind: 'checking', source });
 
       try {
-        const result = await probeTailPages(
+        const result = await probeNewestPages(
           source === 'auto' ? 'TopicBottomAutoCheck' : 'TopicBottomPullRefresh',
         );
         if (!result || !mountedRef.current || latestRef.current.scopeSignature !== targetScope) {
@@ -441,7 +556,12 @@ export function useTopicReplyRefresh({
 
         if (result.diff.count > 0) {
           setPendingUpdateSynced(null);
-          commitProbedTail(result.probedPages, result.probedPageParams, result.diff.count);
+          commitProbedPages(
+            result.probedPages,
+            result.probedPageParams,
+            result.diff.count,
+            result.diff.newReplies.map((r) => r.id),
+          );
           if (source === 'manual') {
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           }
@@ -472,7 +592,7 @@ export function useTopicReplyRefresh({
         probeInFlightRef.current = false;
       }
     },
-    [commitProbedTail, probeTailPages, setPendingUpdateSynced, setTransientBottomState],
+    [commitProbedPages, probeNewestPages, setPendingUpdateSynced, setTransientBottomState],
   );
 
   const notifyReachedBottom = useCallback(() => {
@@ -483,6 +603,132 @@ export function useTopicReplyRefresh({
     void runBottomCheck('manual');
   }, [runBottomCheck]);
 
+  const notifyReachedLatestHead = useCallback(() => {
+    const snap = latestRef.current;
+    if (snap.sortOrder !== 'latest') return;
+    const now = Date.now();
+    const targetScope = snap.scopeSignature;
+
+    const buffered = pendingUpdateRef.current;
+    if (
+      buffered &&
+      buffered.scopeSignature === targetScope &&
+      isPendingTopicUpdateFresh(buffered.fetchedAt, now)
+    ) {
+      setPendingUpdateSynced(null);
+      commitProbedPages(buffered.probedPages, buffered.probedPageParams, buffered.count);
+      lastCheckedAtRef.current = now;
+      latestRef.current.onAutoLatestHeadUpdated?.(buffered.count);
+      return;
+    }
+
+    const effectiveUpdatedAt = Math.max(snap.repliesDataUpdatedAt, lastCheckedAtRef.current);
+    if (
+      !shouldRunTopicLatestHeadAutoCheck({
+        enabled: snap.enabled && snap.isScreenFocused,
+        isOnline: onlineManager.isOnline(),
+        hasPages: Boolean(snap.repliesData?.pages.length),
+        isLoadingOrRefetching: snap.isLoadingOrRefetching,
+        isFetchingNextPage: snap.isFetchingNextPage,
+        isSubmittingReply: snap.isSubmittingReply,
+        isProbeInFlight: probeInFlightRef.current,
+        effectiveUpdatedAt,
+        lastCheckedAt: lastCheckedAtRef.current,
+        now,
+      })
+    ) {
+      return;
+    }
+
+    probeInFlightRef.current = true;
+    lastCheckedAtRef.current = now;
+
+    void probeNewestPages('TopicLatestHeadAutoCheck')
+      .then((result) => {
+        if (!result || !mountedRef.current || latestRef.current.scopeSignature !== targetScope) {
+          return;
+        }
+        if (result.diff.count > 0) {
+          setPendingUpdateSynced(null);
+          commitProbedPages(
+            result.probedPages,
+            result.probedPageParams,
+            result.diff.count,
+            result.diff.newReplies.map((r) => r.id),
+          );
+          latestRef.current.onAutoLatestHeadUpdated?.(result.diff.count);
+        }
+      })
+      .catch(() => {
+        // Silent best-effort auto-check when scrolling back up near the first reply.
+      })
+      .finally(() => {
+        probeInFlightRef.current = false;
+      });
+  }, [commitProbedPages, probeNewestPages, setPendingUpdateSynced]);
+
+  const triggerManualLatestHeadRefresh = useCallback(async (): Promise<LatestHeadManualRefreshResult> => {
+    const snap = latestRef.current;
+    if (
+      snap.sortOrder !== 'latest' ||
+      !snap.enabled ||
+      !snap.repliesData?.pages.length ||
+      snap.isLoadingOrRefetching ||
+      snap.isSubmittingReply ||
+      probeInFlightRef.current
+    ) {
+      return { outcome: 'skipped' };
+    }
+
+    const now = Date.now();
+    const targetScope = snap.scopeSignature;
+
+    const buffered = pendingUpdateRef.current;
+    if (
+      buffered &&
+      buffered.scopeSignature === targetScope &&
+      isPendingTopicUpdateFresh(buffered.fetchedAt, now)
+    ) {
+      setPendingUpdateSynced(null);
+      commitProbedPages(buffered.probedPages, buffered.probedPageParams, buffered.count);
+      lastCheckedAtRef.current = now;
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return { outcome: 'updated', count: buffered.count };
+    }
+
+    if (!onlineManager.isOnline()) {
+      return { outcome: 'error' };
+    }
+
+    probeInFlightRef.current = true;
+    lastCheckedAtRef.current = now;
+    setLatestHeadRefreshingScope(targetScope);
+
+    try {
+      const result = await probeNewestPages('TopicLatestHeadManualRefresh');
+      if (!result || !mountedRef.current || latestRef.current.scopeSignature !== targetScope) {
+        return { outcome: 'skipped' };
+      }
+
+      if (result.diff.count > 0) {
+        setPendingUpdateSynced(null);
+        commitProbedPages(result.probedPages, result.probedPageParams, result.diff.count);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return { outcome: 'updated', count: result.diff.count };
+      }
+
+      void Haptics.selectionAsync();
+      return { outcome: 'upToDate' };
+    } catch {
+      return { outcome: 'error' };
+    } finally {
+      probeInFlightRef.current = false;
+      if (mountedRef.current) {
+        setLatestHeadRefreshingScope((curr) => (curr === targetScope ? null : curr));
+      }
+    }
+  }, [commitProbedPages, probeNewestPages, setPendingUpdateSynced]);
+
   const applyPendingReplyUpdate = useCallback(() => {
     const current = pendingUpdateRef.current;
     const snap = latestRef.current;
@@ -492,38 +738,52 @@ export function useTopicReplyRefresh({
     void Haptics.selectionAsync();
 
     if (isPendingTopicUpdateFresh(current.fetchedAt, Date.now())) {
-      commitProbedTail(current.probedPages, current.probedPageParams, current.count);
+      commitProbedPages(
+        current.probedPages,
+        current.probedPageParams,
+        current.count,
+        current.newReplyIds,
+      );
       lastCheckedAtRef.current = Date.now();
       snap.onScrollToNewReply(current.firstNewReplyId);
       return;
     }
 
-    // Buffer expired (>2m): run a fresh probe and jump to the first newly arrived reply.
+    // Buffer expired (>2m): run a fresh probe and jump to the newly arrived reply.
     if (probeInFlightRef.current) return;
     probeInFlightRef.current = true;
     lastCheckedAtRef.current = Date.now();
     const targetScope = snap.scopeSignature;
 
-    void probeTailPages('TopicPendingUpdateStaleApply')
+    void probeNewestPages('TopicPendingUpdateStaleApply')
       .then((result) => {
         if (!result || !mountedRef.current || latestRef.current.scopeSignature !== targetScope) {
           return;
         }
         if (result.diff.count > 0 && result.diff.firstNewReplyId !== null) {
-          commitProbedTail(result.probedPages, result.probedPageParams, result.diff.count);
-          latestRef.current.onScrollToNewReply(result.diff.firstNewReplyId);
+          commitProbedPages(
+            result.probedPages,
+            result.probedPageParams,
+            result.diff.count,
+            result.diff.newReplies.map((r) => r.id),
+          );
+          const jumpTarget =
+            latestRef.current.sortOrder === 'latest'
+              ? result.diff.newReplies[result.diff.newReplies.length - 1]
+              : result.diff.newReplies[0];
+          latestRef.current.onScrollToNewReply(jumpTarget?.id ?? result.diff.firstNewReplyId);
         } else {
-          // Even if count became 0 (e.g. deleted), still fall back to jumping to the original floor if present.
-          commitProbedTail(result.probedPages, result.probedPageParams, 0);
+          // Even if count became 0 (e.g. deleted), still sync the refreshed page.
+          commitProbedPages(result.probedPages, result.probedPageParams, 0);
         }
       })
       .catch(() => {
-        // Silent failure; user can still pull up at the bottom or pull down at the top.
+        // Silent failure; user can still pull to refresh.
       })
       .finally(() => {
         probeInFlightRef.current = false;
       });
-  }, [commitProbedTail, probeTailPages, setPendingUpdateSynced]);
+  }, [commitProbedPages, probeNewestPages, setPendingUpdateSynced]);
 
   const dismissPendingReplyUpdate = useCallback(() => {
     setPendingUpdateSynced(null);
@@ -545,10 +805,13 @@ export function useTopicReplyRefresh({
   return {
     pendingReplyUpdate: activePendingUpdate,
     bottomRefreshState: activeBottomRefreshState,
+    isRefreshingLatestHead: latestHeadRefreshingScope === scopeSignature,
     applyPendingReplyUpdate,
     dismissPendingReplyUpdate,
     notifyReachedBottom,
     triggerManualBottomRefresh,
+    notifyReachedLatestHead,
+    triggerManualLatestHeadRefresh,
     resetOnManualPullRefresh,
   };
 }

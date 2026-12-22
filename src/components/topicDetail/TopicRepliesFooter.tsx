@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from '
 
 import { ListFooter } from '@/components/ListFooter';
 import { ReplyListSkeleton } from '@/components/ReplyListSkeleton';
+import type { ReplySortOrder } from '@/api/replySortUtils';
 import type { TopicBottomRefreshState } from '@/hooks/useTopicReplyRefresh';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -15,6 +16,7 @@ interface TopicRepliesFooterProps {
   hasError: boolean;
   pullUpReady: boolean;
   bottomRefreshState: TopicBottomRefreshState;
+  sortOrder?: ReplySortOrder;
   onRetryError: () => void;
   onManualRefresh: () => void;
 }
@@ -26,6 +28,7 @@ export function TopicRepliesFooter({
   hasError,
   pullUpReady,
   bottomRefreshState,
+  sortOrder = 'default',
   onRetryError,
   onManualRefresh,
 }: TopicRepliesFooterProps) {
@@ -49,6 +52,14 @@ export function TopicRepliesFooter({
 
   if (hasMore || !hasItems) {
     return null;
+  }
+
+  if (sortOrder === 'latest') {
+    return (
+      <View style={styles.container}>
+        <Text style={[typography.metadata, { color: colors.textTertiary }]}>— 已加载全部回复 —</Text>
+      </View>
+    );
   }
 
   if (bottomRefreshState.kind === 'checking' && bottomRefreshState.source === 'manual') {

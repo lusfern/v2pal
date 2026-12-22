@@ -24,6 +24,15 @@ export const TOPIC_PULL_UP_TRIGGER_OFFSET = 56;
 /** Distance from the bottom edge (pt) considered "at the bottom" for auto-checking. */
 export const TOPIC_NEAR_BOTTOM_THRESHOLD = 96;
 
+/** Distance from the top edge (pt) considered "at the top" for latest-first foreground checks. */
+export const TOPIC_NEAR_TOP_THRESHOLD = 96;
+
+/** Max distance below the first reply (pt) considered "near the first reply" when scrolling up. */
+export const TOPIC_LATEST_HEAD_NEAR_THRESHOLD = 160;
+
+/** Distance below the first reply (pt) required before scrolling back up triggers an auto-check. */
+export const TOPIC_LATEST_HEAD_AWAY_THRESHOLD = 280;
+
 export interface TopicForegroundCheckInput {
   enabled: boolean;
   isOnline: boolean;
@@ -34,6 +43,8 @@ export interface TopicForegroundCheckInput {
   isSubmittingReply: boolean;
   isProbeInFlight: boolean;
   isNearBottom?: boolean;
+  isNearTop?: boolean;
+  sortOrder?: 'default' | 'latest';
   effectiveUpdatedAt: number;
   lastCheckedAt: number;
   now: number;
@@ -52,23 +63,32 @@ export function shouldRunTopicForegroundCheck(input: TopicForegroundCheckInput):
     isSubmittingReply,
     isProbeInFlight,
     isNearBottom = false,
+    isNearTop = false,
+    sortOrder = 'default',
     effectiveUpdatedAt,
     lastCheckedAt,
     now,
-    cooldownMs = isNearBottom
-      ? TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS
-      : TOPIC_FOREGROUND_CHECK_COOLDOWN_MS,
-    minDataAgeMs = isNearBottom
-      ? TOPIC_BOTTOM_AUTO_CHECK_STALE_MS
-      : TOPIC_FOREGROUND_MIN_DATA_AGE_MS,
+    cooldownMs,
+    minDataAgeMs,
   } = input;
 
-  if (!enabled || !isOnline || !hasPages || hasNextPage) return false;
+  const nearFreshEdge = sortOrder === 'latest' ? isNearTop : isNearBottom;
+  const effectiveCooldownMs =
+    cooldownMs ??
+    (nearFreshEdge ? TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS : TOPIC_FOREGROUND_CHECK_COOLDOWN_MS);
+  const effectiveMinDataAgeMs =
+    minDataAgeMs ??
+    (nearFreshEdge ? TOPIC_BOTTOM_AUTO_CHECK_STALE_MS : TOPIC_FOREGROUND_MIN_DATA_AGE_MS);
+
+  if (!enabled || !isOnline || !hasPages) return false;
+  // In default (ascending) order, only probe when the user has already loaded the tail page.
+  // In latest (descending) order, the newest page is always at the top (pages[0]), even while older pages remain.
+  if (sortOrder === 'default' && hasNextPage) return false;
   if (isLoadingOrRefetching || isFetchingNextPage || isSubmittingReply || isProbeInFlight) {
     return false;
   }
-  if (lastCheckedAt > 0 && now - lastCheckedAt < cooldownMs) return false;
-  if (effectiveUpdatedAt <= 0 || now - effectiveUpdatedAt < minDataAgeMs) return false;
+  if (lastCheckedAt > 0 && now - lastCheckedAt < effectiveCooldownMs) return false;
+  if (effectiveUpdatedAt <= 0 || now - effectiveUpdatedAt < effectiveMinDataAgeMs) return false;
   return true;
 }
 
@@ -106,6 +126,38 @@ export function shouldRunTopicBottomAutoCheck(input: TopicBottomAutoCheckInput):
   } = input;
 
   if (!enabled || !isOnline || !hasPages || hasNextPage) return false;
+  if (isLoadingOrRefetching || isFetchingNextPage || isSubmittingReply || isProbeInFlight) {
+    return false;
+  }
+  if (lastCheckedAt > 0 && now - lastCheckedAt < cooldownMs) return false;
+  if (effectiveUpdatedAt <= 0 || now - effectiveUpdatedAt < staleMs) return false;
+  return true;
+}
+
+export type TopicLatestHeadAutoCheckInput = Omit<TopicBottomAutoCheckInput, 'hasNextPage'>;
+
+/**
+ * Mirrors `shouldRunTopicBottomAutoCheck` for latest-first sorting: when the user scrolls back up
+ * near the first reply after browsing lower comments, silently probe the newest page after a 10s
+ * stale/cooldown window (regardless of whether older pages remain unloaded).
+ */
+export function shouldRunTopicLatestHeadAutoCheck(input: TopicLatestHeadAutoCheckInput): boolean {
+  const {
+    enabled,
+    isOnline,
+    hasPages,
+    isLoadingOrRefetching,
+    isFetchingNextPage,
+    isSubmittingReply,
+    isProbeInFlight,
+    effectiveUpdatedAt,
+    lastCheckedAt,
+    now,
+    staleMs = TOPIC_BOTTOM_AUTO_CHECK_STALE_MS,
+    cooldownMs = TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS,
+  } = input;
+
+  if (!enabled || !isOnline || !hasPages) return false;
   if (isLoadingOrRefetching || isFetchingNextPage || isSubmittingReply || isProbeInFlight) {
     return false;
   }
@@ -247,4 +299,55 @@ export function isScrollNearBottom(
   if (layoutHeight <= 0) return false;
   const maxScrollY = Math.max(restOffsetY, contentHeight - layoutHeight);
   return contentOffsetY >= maxScrollY - threshold;
+}
+
+export function isScrollNearTop(
+  geometry: Pick<ScrollGeometry, 'contentOffsetY' | 'restOffsetY'>,
+  threshold = TOPIC_NEAR_TOP_THRESHOLD,
+): boolean {
+  const { contentOffsetY, restOffsetY = 0 } = geometry;
+  return contentOffsetY <= restOffsetY + threshold;
+}
+
+export interface LatestHeadScrollGeometry {
+  contentOffsetY: number;
+  /** Height of the topic header above the first reply item. */
+  repliesStartY: number;
+  /** Viewport height; when provided, ensures the first reply is actually near/within view. */
+  layoutHeight?: number;
+  /** Resting scroll offset at the top (may be negative on iOS with automatic nav bar insets). */
+  restOffsetY?: number;
+}
+
+/**
+ * Distance (pt) scrolled past the top of the first reply item.
+ * `0` means the first reply sits flush with the top of the viewport (below nav bar on iOS).
+ */
+export function computeOffsetBelowLatestHead({
+  contentOffsetY,
+  repliesStartY,
+  restOffsetY = 0,
+}: LatestHeadScrollGeometry): number {
+  const safeStartY = Math.max(0, repliesStartY);
+  return contentOffsetY - (safeStartY + restOffsetY);
+}
+
+export function isScrollBelowLatestHead(
+  geometry: LatestHeadScrollGeometry,
+  awayThreshold = TOPIC_LATEST_HEAD_AWAY_THRESHOLD,
+): boolean {
+  return computeOffsetBelowLatestHead(geometry) > awayThreshold;
+}
+
+export function isScrollNearLatestHead(
+  geometry: LatestHeadScrollGeometry,
+  nearThreshold = TOPIC_LATEST_HEAD_NEAR_THRESHOLD,
+): boolean {
+  const delta = computeOffsetBelowLatestHead(geometry);
+  if (delta > nearThreshold) return false;
+  // When layoutHeight is known, avoid triggering while still reading far above the replies in a long topic body.
+  if (geometry.layoutHeight !== undefined && geometry.layoutHeight > 0 && delta < -geometry.layoutHeight) {
+    return false;
+  }
+  return true;
 }

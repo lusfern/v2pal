@@ -13,6 +13,13 @@ import { nextReadPage, nodes, notifications, topics, type ReadPage } from '@/api
 import { QUERY_STALE_TIME } from '@/api/config';
 import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
+import {
+  estimateLatestReplyPage,
+  normalizePageRepliesFloors,
+  prevReadPageForLatest,
+  type LatestReadPage,
+  type ReplySortOrder,
+} from '@/api/replySortUtils';
 import type {
   NodeSummary,
   NotificationItem,
@@ -67,8 +74,126 @@ export function replyOptions(
   });
 }
 
+export function latestReplyOptions(
+  topicId: number,
+  { hasToken, accountKey, webUsername }: ReadScope,
+) {
+  return infiniteQueryOptions({
+    queryKey: v2exKeys.topicRepliesLatest(topicId, hasToken, accountKey, webUsername),
+    queryFn: async ({ pageParam, client, queryKey }) => {
+      const detailKey = v2exKeys.topic(topicId, hasToken, accountKey);
+      const previewKey = v2exKeys.topicPreview(topicId, hasToken, accountKey);
+      const defaultRepliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webUsername);
+
+      const expectReplies = () => {
+        const detail = client.getQueryData<TopicDetail>(detailKey);
+        const preview = client.getQueryData<TopicSummary>(previewKey);
+        const previous = client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey);
+        const defaultData =
+          client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(defaultRepliesKey);
+        return (
+          (detail?.replies ??
+            preview?.replies ??
+            previous?.pages[0]?.items.length ??
+            defaultData?.pages[0]?.items.length ??
+            0) > 0
+        );
+      };
+
+      const fetchNormalized = async (
+        target: ReadPage,
+      ): Promise<PaginatedResult<Reply>> => {
+        const res = await topics.replies(topicId, target, expectReplies);
+        return {
+          ...res,
+          items: normalizePageRepliesFloors(res),
+        };
+      };
+
+      if (pageParam.kind === 'page') {
+        const result = await fetchNormalized({ page: pageParam.page, source: pageParam.source });
+        if (result.page === 1 && result.source === 'web' && result.replyThreadStyle && webUsername) {
+          client.setQueryData(v2exKeys.replyThreadStyle(webUsername), result.replyThreadStyle);
+        }
+        return result;
+      }
+
+      // `latest-head`: resolve the newest page using known reply count + active source.
+      const detail = client.getQueryData<TopicDetail>(detailKey);
+      const preview = client.getQueryData<TopicSummary>(previewKey);
+      const defaultData =
+        client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(defaultRepliesKey);
+      const knownSource = defaultData?.pages[0]?.source;
+      const targetSource = knownSource ?? (webUsername ? 'web' : hasToken ? 'v2' : 'web');
+
+      const defaultLoadedCount =
+        defaultData?.pages.reduce((sum, p) => sum + p.items.length, 0) ?? 0;
+      const knownTotal = Math.max(detail?.replies ?? 0, preview?.replies ?? 0, defaultLoadedCount);
+      const estimatedLastPage = estimateLatestReplyPage(knownTotal, targetSource);
+
+      let result: PaginatedResult<Reply>;
+      if (estimatedLastPage <= 1 || targetSource === 'v1') {
+        result = await fetchNormalized(1);
+      } else {
+        result = await fetchNormalized({ page: estimatedLastPage, source: targetSource });
+      }
+
+      // If new replies spilled over into a later page while cached total was stale, step forward.
+      let forwardSteps = 0;
+      while (result.hasMore && result.source !== 'v1' && forwardSteps < 3) {
+        forwardSteps += 1;
+        try {
+          const next = await fetchNormalized({
+            page: result.page + 1,
+            source: result.source,
+          });
+          if (next.items.length === 0) {
+            break;
+          }
+          result = next;
+        } catch {
+          break;
+        }
+      }
+
+      // If deleted replies made the estimated page empty, step back to the actual last non-empty page.
+      let backwardSteps = 0;
+      while (
+        result.items.length === 0 &&
+        result.page > 1 &&
+        result.source !== 'v1' &&
+        backwardSteps < 2
+      ) {
+        backwardSteps += 1;
+        try {
+          result = await fetchNormalized({
+            page: result.page - 1,
+            source: result.source,
+          });
+        } catch {
+          break;
+        }
+      }
+
+      if (result.page === 1 && result.source === 'web' && result.replyThreadStyle && webUsername) {
+        client.setQueryData(v2exKeys.replyThreadStyle(webUsername), result.replyThreadStyle);
+      }
+
+      return result;
+    },
+    initialPageParam: { kind: 'latest-head' } as LatestReadPage,
+    getNextPageParam: (lastPage) => prevReadPageForLatest(lastPage),
+    staleTime: QUERY_STALE_TIME.REPLIES,
+  });
+}
+
 // 只在确认打开主题时调用。摘要单独存放，不能让详情查询误判正文和附言已经加载。
-export function prefetchTopic(client: QueryClient, topic: TopicSummary | number, scope: ReadScope) {
+export function prefetchTopic(
+  client: QueryClient,
+  topic: TopicSummary | number,
+  scope: ReadScope,
+  sortOrder: ReplySortOrder = 'default',
+) {
   const id = typeof topic === 'number' ? topic : topic.id;
   if (!Number.isSafeInteger(id) || id <= 0) return;
 
@@ -80,6 +205,13 @@ export function prefetchTopic(client: QueryClient, topic: TopicSummary | number,
   void client.query(detail).catch(noop);
 
   // 已有多页时交给详情页处理刷新，避免预取重拉所有页或截断已有回复。
+  if (sortOrder === 'latest') {
+    const latestReplies = latestReplyOptions(id, scope);
+    if (!client.getQueryData(latestReplies.queryKey)) {
+      void client.infiniteQuery({ ...latestReplies, pages: 1 }).catch(noop);
+    }
+    return;
+  }
   const replies = replyOptions(id, scope);
   if (!client.getQueryData(replies.queryKey)) {
     void client.infiniteQuery({ ...replies, pages: 1 }).catch(noop);

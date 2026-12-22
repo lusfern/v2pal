@@ -48,4 +48,5 @@ export {
   useTopicActionState,
   useTopicDetail,
   useTopicReplies,
+  useTopicRepliesLatest,
 } from '@/api/hooks/topics';

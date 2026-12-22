@@ -1,10 +1,12 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
+import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   StyleSheet,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
@@ -12,11 +14,14 @@ import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  latestReplyOptions,
+  refreshFirstPage,
   useCreateReply,
   useCurrentMember,
   useTopicActionState,
   useTopicDetail,
   useTopicReplies,
+  useTopicRepliesLatest,
   useUpdateWebReplyThreadStyle,
   useWebReplyThreadStyle,
   type Reply,
@@ -37,6 +42,12 @@ import {
   dedupeAndFilterReplies,
   resolveTopicSupplements,
 } from '@/components/topicDetail/replyListUtils';
+import {
+  resolveEffectiveThreadStyle,
+  sortRepliesAscending,
+  sortRepliesDescending,
+  type ReplySortOrder,
+} from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
@@ -72,8 +83,16 @@ import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import {
   computeBottomOverscroll,
   isScrollNearBottom,
+  isScrollNearLatestHead,
+  isScrollNearTop,
   TOPIC_PULL_UP_TRIGGER_OFFSET,
 } from '@/utils/topicReplyRefresh';
+import {
+  getCachedTopicReplySort,
+  hydrateTopicReplySortStore,
+  isTopicReplySortStoreHydrated,
+  setTopicReplySort,
+} from '@/utils/topicReplySortStore';
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -116,7 +135,8 @@ export function TopicDetailContent({
   embeddedSinglePane = false,
 }: TopicDetailContentProps) {
   const { colors, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
-  const { hasWebSession, webSession } = useAuth();
+  const { hasToken, accountKey, hasWebSession, webSession } = useAuth();
+  const queryClient = useQueryClient();
   const { recordTopicView } = useBrowsingHistoryActions();
   const { eulaAccepted, acceptEula, isTopicHidden, isUserBlocked, isReplyHidden } = useModeration();
   const { isDuo } = useDuo();
@@ -139,6 +159,9 @@ export function TopicDetailContent({
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [duoComposerOpen, setDuoComposerOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
+  const [newlyArrivedReplyIds, setNewlyArrivedReplyIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const [justPostedReplies, setJustPostedReplies] = useState<Reply[]>([]);
   const [justPostedBanner, setJustPostedBanner] = useState<{
     replyId: number;
@@ -159,11 +182,15 @@ export function TopicDetailContent({
   const [committedThreadStyle, setCommittedThreadStyle] = useState<ReplyThreadStyle | null>(null);
   const [listStyleEpoch, setListStyleEpoch] = useState(0);
   const [pullUpReady, setPullUpReady] = useState(false);
+  const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
+    getCachedTopicReplySort(topicId, initialReplyId),
+  );
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
     setDuoComposerOpen(false);
     setHighlightedReplyId(null);
+    setNewlyArrivedReplyIds(new Set());
     setJustPostedReplies([]);
     setJustPostedBanner(null);
     setCollapsedTreeIds(new Set());
@@ -172,11 +199,13 @@ export function TopicDetailContent({
     setCommittedThreadStyle(null);
     setListStyleEpoch(0);
     setPullUpReady(false);
+    setReplySortOrder(getCachedTopicReplySort(topicId, initialReplyId));
   }
 
   const bottomBarRef = useRef<TopicBottomBarHandle>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const newlyArrivedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingScrollReplyIdRef = useRef<number | null>(null);
   const pendingInitialReplyRef = useRef<{ replyId: number; page?: number } | null>(
@@ -186,16 +215,31 @@ export function TopicDetailContent({
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
   const isNearBottomRef = useRef(false);
+  const isNearTopRef = useRef(true);
   const isDraggingListRef = useRef(false);
   const pullUpReadyRef = useRef(false);
   const restScrollOffsetYRef = useRef<number | null>(null);
+  const currentScrollOffsetYRef = useRef<number | null>(null);
+  const headerHeightRef = useRef(0);
+  const pendingPreserveScrollYRef = useRef<number | null>(null);
+  const preserveScrollRafRef = useRef<number | null>(null);
+  const userToggledSortRef = useRef(false);
 
   useEffect(() => {
     pendingScrollReplyIdRef.current = null;
     isNearBottomRef.current = false;
+    isNearTopRef.current = true;
     isDraggingListRef.current = false;
     pullUpReadyRef.current = false;
     restScrollOffsetYRef.current = null;
+    currentScrollOffsetYRef.current = null;
+    headerHeightRef.current = 0;
+    pendingPreserveScrollYRef.current = null;
+    userToggledSortRef.current = false;
+    if (preserveScrollRafRef.current !== null) {
+      cancelAnimationFrame(preserveScrollRafRef.current);
+      preserveScrollRafRef.current = null;
+    }
     if (initialScrollRafRef.current !== null) {
       cancelAnimationFrame(initialScrollRafRef.current);
       initialScrollRafRef.current = null;
@@ -204,12 +248,29 @@ export function TopicDetailContent({
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
     }
+    if (newlyArrivedTimerRef.current) {
+      clearTimeout(newlyArrivedTimerRef.current);
+      newlyArrivedTimerRef.current = null;
+    }
     if (bannerTimerRef.current) {
       clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = null;
     }
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [topicId]);
+
+  useEffect(() => {
+    if (isTopicReplySortStoreHydrated()) return;
+    let cancelled = false;
+    void hydrateTopicReplySortStore().then(() => {
+      if (cancelled || userToggledSortRef.current) return;
+      const persisted = getCachedTopicReplySort(topicId, initialReplyId);
+      setReplySortOrder((curr) => (curr === persisted ? curr : persisted));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [topicId, initialReplyId]);
 
   useEffect(() => {
     pendingInitialReplyRef.current = initialReplyId
@@ -222,8 +283,14 @@ export function TopicDetailContent({
       if (initialScrollRafRef.current !== null) {
         cancelAnimationFrame(initialScrollRafRef.current);
       }
+      if (preserveScrollRafRef.current !== null) {
+        cancelAnimationFrame(preserveScrollRafRef.current);
+      }
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
+      }
+      if (newlyArrivedTimerRef.current) {
+        clearTimeout(newlyArrivedTimerRef.current);
       }
       if (bannerTimerRef.current) {
         clearTimeout(bannerTimerRef.current);
@@ -241,20 +308,81 @@ export function TopicDetailContent({
   } = useTopicDetail(topicId);
 
   const {
-    data: repliesData,
-    dataUpdatedAt: repliesDataUpdatedAt,
-    isPending: isPendingReplies,
-    isLoading: isLoadingReplies,
-    isRefetching: isRefetchingReplies,
-    isFetchingNextPage,
-    hasNextPage,
-    error: repliesError,
-    refetch: refetchReplies,
-    fetchNextPage,
-  } = useTopicReplies(topicId);
+    data: defaultRepliesData,
+    dataUpdatedAt: defaultRepliesDataUpdatedAt,
+    isPending: isPendingDefaultReplies,
+    isLoading: isLoadingDefaultReplies,
+    isRefetching: isRefetchingDefaultReplies,
+    isFetchingNextPage: isFetchingDefaultNextPage,
+    hasNextPage: hasDefaultNextPage,
+    error: defaultRepliesError,
+    refetch: refetchDefaultReplies,
+    fetchNextPage: fetchDefaultNextPage,
+  } = useTopicReplies(topicId, { enabled: replySortOrder === 'default' });
+
+  const {
+    data: latestRepliesData,
+    dataUpdatedAt: latestRepliesDataUpdatedAt,
+    isPending: isPendingLatestReplies,
+    isLoading: isLoadingLatestReplies,
+    isRefetching: isRefetchingLatestReplies,
+    isFetchingNextPage: isFetchingLatestNextPage,
+    hasNextPage: hasLatestNextPage,
+    error: latestRepliesError,
+    fetchNextPage: fetchLatestNextPage,
+  } = useTopicRepliesLatest(topicId, {
+    enabled: replySortOrder === 'latest',
+    defaultData: defaultRepliesData,
+    defaultDataUpdatedAt: defaultRepliesDataUpdatedAt,
+    defaultHasNextPage: hasDefaultNextPage,
+  });
+
+  const isLatestSort = replySortOrder === 'latest';
+  const repliesData = isLatestSort ? latestRepliesData : defaultRepliesData;
+  const repliesDataUpdatedAt = isLatestSort
+    ? latestRepliesDataUpdatedAt
+    : defaultRepliesDataUpdatedAt;
+  const isPendingReplies = isLatestSort ? isPendingLatestReplies : isPendingDefaultReplies;
+  const isLoadingReplies = isLatestSort ? isLoadingLatestReplies : isLoadingDefaultReplies;
+  const isRefetchingReplies = isLatestSort
+    ? isRefetchingLatestReplies
+    : isRefetchingDefaultReplies;
+  const isFetchingNextPage = isLatestSort ? isFetchingLatestNextPage : isFetchingDefaultNextPage;
+  const hasNextPage = isLatestSort ? hasLatestNextPage : hasDefaultNextPage;
+  const repliesError = isLatestSort ? latestRepliesError : defaultRepliesError;
+  const fetchNextPage = isLatestSort ? fetchLatestNextPage : fetchDefaultNextPage;
+
+  const refetchLatestReplies = useCallback(
+    () =>
+      refreshFirstPage(
+        queryClient,
+        latestReplyOptions(topicId, {
+          hasToken,
+          accountKey,
+          webUsername: webSession?.username,
+        }),
+      ),
+    [accountKey, hasToken, queryClient, topicId, webSession?.username],
+  );
+
+  const refetchReplies = isLatestSort ? refetchLatestReplies : refetchDefaultReplies;
+
+  const fallbackRepliesData = isLatestSort ? defaultRepliesData : latestRepliesData;
+  const isSwitchingSort =
+    !repliesData &&
+    Boolean(fallbackRepliesData?.pages.length) &&
+    (isPendingReplies || isLoadingReplies) &&
+    !repliesError;
+  const displayRepliesData = isSwitchingSort ? fallbackRepliesData : repliesData;
+  const displaySortOrder: ReplySortOrder = isSwitchingSort
+    ? isLatestSort
+      ? 'default'
+      : 'latest'
+    : replySortOrder;
 
   const showRepliesSkeleton =
-    (topicId > 0 && (isPendingReplies || isLoadingReplies)) || isRefetchingReplies;
+    !isSwitchingSort &&
+    ((topicId > 0 && (isPendingReplies || isLoadingReplies)) || isRefetchingReplies);
   const initialReplySkeletonCount =
     topic?.replies && topic.replies > 0 ? Math.min(5, Math.max(2, topic.replies)) : 3;
 
@@ -262,28 +390,76 @@ export function TopicDetailContent({
   const { data: currentMember } = useCurrentMember();
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
 
-  const firstRepliesPage = repliesData?.pages[0];
-  const pageThreadStyle =
+  const firstRepliesPage = displayRepliesData?.pages[0] ?? defaultRepliesData?.pages[0];
+  const rawPageThreadStyle =
     firstRepliesPage?.source === 'web' ? firstRepliesPage.replyThreadStyle : undefined;
-  if (pageThreadStyle !== undefined) {
+  const pageThreadStyle = resolveEffectiveThreadStyle(rawPageThreadStyle, displaySortOrder);
+  // Only remount LegendList when the underlying V2EX web thread style changes (not on sort toggle),
+  // so toggling between default/latest keeps the current scroll position intact.
+  if (rawPageThreadStyle !== undefined) {
     if (committedThreadStyle === null) {
-      setCommittedThreadStyle(pageThreadStyle);
-    } else if (committedThreadStyle !== pageThreadStyle) {
-      setCommittedThreadStyle(pageThreadStyle);
+      setCommittedThreadStyle(rawPageThreadStyle);
+    } else if (committedThreadStyle !== rawPageThreadStyle) {
+      setCommittedThreadStyle(rawPageThreadStyle);
       setListStyleEpoch((prev) => prev + 1);
     }
   }
   const shouldFetchThreadStylePref =
-    !isPendingReplies && !isLoadingReplies && pageThreadStyle === undefined;
+    !isPendingReplies && !isLoadingReplies && rawPageThreadStyle === undefined;
   const { data: webThreadStylePref } = useWebReplyThreadStyle(shouldFetchThreadStylePref);
   const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
 
   const resetReplyRefreshRef = useRef<(() => void) | null>(null);
+  const triggerNewlyArrivedReplies = useCallback((replyIds: number[]) => {
+    if (replyIds.length === 0) return;
+    setNewlyArrivedReplyIds(new Set(replyIds));
+    if (newlyArrivedTimerRef.current) {
+      clearTimeout(newlyArrivedTimerRef.current);
+    }
+    newlyArrivedTimerRef.current = setTimeout(() => {
+      newlyArrivedTimerRef.current = null;
+      setNewlyArrivedReplyIds(new Set());
+    }, 2000);
+  }, []);
 
-  const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
+  const { refreshControl, feedback, showFeedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
       resetReplyRefreshRef.current?.();
-      const tasks: Promise<unknown>[] = [refetchTopic(), refetchReplies()];
+      if (isLatestSort) {
+        const beforeIds = new Set<number>();
+        for (const page of repliesData?.pages ?? []) {
+          for (const item of page.items) {
+            beforeIds.add(item.id);
+          }
+        }
+        // Refresh topic detail first so latest-head knows the up-to-date reply count across page boundaries.
+        const headTasks: Promise<unknown>[] = [refetchTopic()];
+        if (hasWebSession) {
+          headTasks.push(refetchActionState());
+        }
+        const [topicResult] = await Promise.allSettled(headTasks);
+        const [repliesResult] = await Promise.allSettled([refetchLatestReplies()]);
+        if (
+          beforeIds.size > 0 &&
+          repliesResult.status === 'fulfilled' &&
+          !repliesResult.value.isError &&
+          repliesResult.value.data
+        ) {
+          const addedIds: number[] = [];
+          for (const page of repliesResult.value.data.pages) {
+            for (const item of page.items) {
+              if (!beforeIds.has(item.id)) {
+                addedIds.push(item.id);
+              }
+            }
+          }
+          if (addedIds.length > 0) {
+            triggerNewlyArrivedReplies(addedIds);
+          }
+        }
+        return [topicResult, repliesResult];
+      }
+      const tasks: Promise<unknown>[] = [refetchTopic(), refetchDefaultReplies()];
       if (hasWebSession) {
         tasks.push(refetchActionState());
       }
@@ -344,20 +520,28 @@ export function TopicDetailContent({
     onLeaveTopic: handleLeaveTopic,
   });
 
+  const rawFilteredReplies = useMemo<Reply[]>(
+    () => dedupeAndFilterReplies(displayRepliesData?.pages, isReplyHidden, isUserBlocked),
+    [displayRepliesData, isReplyHidden, isUserBlocked],
+  );
+
   const replies = useMemo<Reply[]>(
-    () => dedupeAndFilterReplies(repliesData?.pages, isReplyHidden, isUserBlocked),
-    [repliesData, isReplyHidden, isUserBlocked],
+    () =>
+      displaySortOrder === 'latest'
+        ? sortRepliesDescending(rawFilteredReplies)
+        : rawFilteredReplies,
+    [displaySortOrder, rawFilteredReplies],
   );
 
   const loadedReplyIdSet = useMemo(() => {
     const ids = new Set<number>();
-    for (const page of repliesData?.pages ?? []) {
+    for (const page of displayRepliesData?.pages ?? []) {
       for (const item of page.items) {
         ids.add(item.id);
       }
     }
     return ids;
-  }, [repliesData]);
+  }, [displayRepliesData]);
 
   const visibleJustPostedReplies = useMemo(
     () =>
@@ -371,7 +555,7 @@ export function TopicDetailContent({
   );
 
   const isWebThreaded = pageThreadStyle !== undefined;
-  const activeWebThreadStyle: ReplyThreadStyle = pageThreadStyle ?? webThreadStylePref ?? 'off';
+  const activeWebThreadStyle: ReplyThreadStyle = rawPageThreadStyle ?? webThreadStylePref ?? 'off';
 
   const {
     useFrostedIosHeader,
@@ -449,13 +633,12 @@ export function TopicDetailContent({
     [pageThreadStyle, displayReplies],
   );
 
-  const quotedRepliesMap = useMemo(
-    () =>
-      !isWebThreaded && replyQuoteMode
-        ? buildReplyQuotesMap(replies, topic?.member?.username)
-        : null,
-    [isWebThreaded, replyQuoteMode, replies, topic?.member?.username],
-  );
+  const quotedRepliesMap = useMemo(() => {
+    if (isWebThreaded || !replyQuoteMode) return null;
+    const chronologicalReplies =
+      displaySortOrder === 'latest' ? sortRepliesAscending(replies) : replies;
+    return buildReplyQuotesMap(chronologicalReplies, topic?.member?.username);
+  }, [displaySortOrder, isWebThreaded, replyQuoteMode, replies, topic?.member?.username]);
 
   const pinnedLineState = useMemo(
     () =>
@@ -477,6 +660,7 @@ export function TopicDetailContent({
       replyQuoteMode,
       pageThreadStyle,
       highlightedReplyId,
+      newlyArrivedReplyIds,
       quotedRepliesMap,
       treeRowById,
       linesLayout,
@@ -492,6 +676,7 @@ export function TopicDetailContent({
       replyQuoteMode,
       pageThreadStyle,
       highlightedReplyId,
+      newlyArrivedReplyIds,
       quotedRepliesMap,
       treeRowById,
       linesLayout,
@@ -520,17 +705,28 @@ export function TopicDetailContent({
     [triggerReplyHighlight],
   );
 
+  const handleAutoLatestHeadUpdated = useCallback(
+    (count: number) => {
+      showFeedback({ message: `更新了 ${count} 条`, tone: 'updated' });
+    },
+    [showFeedback],
+  );
+
   const {
     pendingReplyUpdate,
     bottomRefreshState,
+    isRefreshingLatestHead,
     applyPendingReplyUpdate,
     dismissPendingReplyUpdate,
     notifyReachedBottom,
     triggerManualBottomRefresh,
+    notifyReachedLatestHead,
+    triggerManualLatestHeadRefresh,
     resetOnManualPullRefresh,
   } = useTopicReplyRefresh({
     topicId,
     enabled: !isTopicModerated && topicId > 0,
+    sortOrder: replySortOrder,
     repliesData,
     repliesDataUpdatedAt,
     hasNextPage: Boolean(hasNextPage),
@@ -541,7 +737,10 @@ export function TopicDetailContent({
     isReplyHidden,
     isUserBlocked,
     isNearBottomRef,
+    isNearTopRef,
     onScrollToNewReply: handleScrollToNewReply,
+    onAutoLatestHeadUpdated: handleAutoLatestHeadUpdated,
+    onNewRepliesCommitted: triggerNewlyArrivedReplies,
   });
 
   useEffect(() => {
@@ -571,6 +770,9 @@ export function TopicDetailContent({
         handleTopicScroll(event);
       }
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const prevScrollY = currentScrollOffsetYRef.current;
+      currentScrollOffsetYRef.current = contentOffset.y;
+      const isScrollingUp = prevScrollY !== null && contentOffset.y < prevScrollY - 1;
       const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
       const restOffsetY = restScrollOffsetYRef.current ?? expectedRestY;
       const geometry = {
@@ -582,8 +784,30 @@ export function TopicDetailContent({
 
       const nearBottom = isScrollNearBottom(geometry);
       isNearBottomRef.current = nearBottom;
+      const latestHeadGeometry = {
+        contentOffsetY: contentOffset.y,
+        repliesStartY: headerHeightRef.current,
+        layoutHeight: layoutMeasurement.height,
+        restOffsetY,
+      };
+      const nearLatestHead = isScrollNearLatestHead(latestHeadGeometry);
+      isNearTopRef.current = isScrollNearTop(geometry) || (isLatestSort && nearLatestHead);
 
       if (
+        isLatestSort &&
+        isScrollingUp &&
+        nearLatestHead &&
+        !isSwitchingSort &&
+        !isFetchingNextPage &&
+        !isRefetchingReplies &&
+        !repliesError &&
+        contentSize.height > 0
+      ) {
+        notifyReachedLatestHead();
+      }
+
+      if (
+        !isLatestSort &&
         nearBottom &&
         !hasNextPage &&
         !isFetchingNextPage &&
@@ -595,6 +819,7 @@ export function TopicDetailContent({
       }
 
       if (
+        !isLatestSort &&
         Platform.OS === 'ios' &&
         isDraggingListRef.current &&
         !hasNextPage &&
@@ -622,8 +847,11 @@ export function TopicDetailContent({
       hasNextPage,
       insets.top,
       isFetchingNextPage,
+      isLatestSort,
       isRefetchingReplies,
+      isSwitchingSort,
       notifyReachedBottom,
+      notifyReachedLatestHead,
       replies.length,
       repliesError,
       useFrostedIosHeader,
@@ -635,9 +863,11 @@ export function TopicDetailContent({
     if (pullUpReadyRef.current) {
       pullUpReadyRef.current = false;
       setPullUpReady(false);
-      triggerManualBottomRefresh();
+      if (!isLatestSort) {
+        triggerManualBottomRefresh();
+      }
     }
-  }, [triggerManualBottomRefresh]);
+  }, [isLatestSort, triggerManualBottomRefresh]);
 
   const dismissJustPostedBanner = useCallback(() => {
     if (bannerTimerRef.current) {
@@ -677,18 +907,68 @@ export function TopicDetailContent({
         {
           index: idx,
           animated: true,
-          viewPosition: 0.5,
+          viewPosition: isLatestSort ? 0.2 : 0.5,
         },
-        'end',
+        isLatestSort ? 'top' : 'end',
       );
     });
     return () => cancelAnimationFrame(rafId);
-  }, [displayReplies]);
+  }, [displayReplies, isLatestSort]);
 
   const handleToggleQuoteMode = useCallback(() => {
     void Haptics.selectionAsync();
     setReplyQuoteMode(!replyQuoteMode);
   }, [replyQuoteMode, setReplyQuoteMode]);
+
+  const handleToggleReplySort = useCallback(() => {
+    void Haptics.selectionAsync();
+    userToggledSortRef.current = true;
+    pullUpReadyRef.current = false;
+    setPullUpReady(false);
+    setPinnedLine(null);
+    if (currentScrollOffsetYRef.current !== null) {
+      pendingPreserveScrollYRef.current = currentScrollOffsetYRef.current;
+    }
+    setReplySortOrder((prev) => {
+      const next: ReplySortOrder = prev === 'default' ? 'latest' : 'default';
+      setTopicReplySort(topicId, next);
+      return next;
+    });
+  }, [topicId]);
+
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    headerHeightRef.current = event.nativeEvent.layout.height;
+  }, []);
+
+  const handleManualLatestHeadRefresh = useCallback(() => {
+    void Haptics.selectionAsync();
+    void triggerManualLatestHeadRefresh().then((result) => {
+      if (result.outcome === 'updated') {
+        showFeedback({ message: `更新了 ${result.count} 条`, tone: 'updated' });
+      } else if (result.outcome === 'upToDate') {
+        showFeedback({ message: '已是最新', tone: 'upToDate' });
+      } else if (result.outcome === 'error') {
+        toastError('刷新失败', '请检查网络连接后重试');
+      }
+    });
+  }, [showFeedback, triggerManualLatestHeadRefresh]);
+
+  useEffect(() => {
+    if (isSwitchingSort) return;
+    const savedY = pendingPreserveScrollYRef.current;
+    if (savedY === null) return;
+    pendingPreserveScrollYRef.current = null;
+    if (preserveScrollRafRef.current !== null) {
+      cancelAnimationFrame(preserveScrollRafRef.current);
+    }
+    preserveScrollRafRef.current = requestAnimationFrame(() => {
+      preserveScrollRafRef.current = null;
+      const currentY = currentScrollOffsetYRef.current;
+      if (currentY === null || Math.abs(currentY - savedY) > 2) {
+        listRef.current?.scrollToOffset({ offset: savedY, animated: false });
+      }
+    });
+  }, [displaySortOrder, displayReplies, isSwitchingSort]);
 
   const handleSelectWebThreadStyle = useCallback(
     async (nextStyle: ReplyThreadStyle): Promise<boolean> => {
@@ -739,14 +1019,16 @@ export function TopicDetailContent({
 
   const handlePressQuotedReply = useCallback(
     (quoted: QuotedReply) => {
-      listRef.current?.scrollToIndex({
-        index: quoted.listIndex,
+      const targetIndex = displayReplies.findIndex((item) => item.id === quoted.reply.id);
+      const scrollIndex = targetIndex !== -1 ? targetIndex : quoted.listIndex;
+      safeScrollToIndex(listRef, {
+        index: scrollIndex,
         animated: true,
         viewPosition: 0.2,
       });
       triggerReplyHighlight(quoted.reply.id, 1400);
     },
-    [triggerReplyHighlight],
+    [displayReplies, triggerReplyHighlight],
   );
 
   const handleJumpToReply = useCallback(
@@ -783,12 +1065,12 @@ export function TopicDetailContent({
       }
 
       const loadedPagesCount = repliesData?.pages.length ?? 0;
-      if (
-        targetReplyId &&
-        targetPage === loadedPagesCount + 1 &&
-        hasNextPage &&
-        !isFetchingNextPage
-      ) {
+      const lastLoadedPageNum =
+        loadedPagesCount > 0 ? repliesData?.pages[loadedPagesCount - 1]?.page : undefined;
+      const canFetchAdjacentPage = isLatestSort
+        ? Boolean(lastLoadedPageNum && targetPage === lastLoadedPageNum - 1)
+        : targetPage === loadedPagesCount + 1;
+      if (targetReplyId && canFetchAdjacentPage && hasNextPage && !isFetchingNextPage) {
         pendingScrollReplyIdRef.current = targetReplyId;
         triggerReplyHighlight(targetReplyId, 1600);
         void fetchNextPage({ cancelRefetch: false });
@@ -809,9 +1091,10 @@ export function TopicDetailContent({
       fetchNextPage,
       hasNextPage,
       isFetchingNextPage,
+      isLatestSort,
       pageThreadStyle,
       replies,
-      repliesData?.pages.length,
+      repliesData?.pages,
       triggerReplyHighlight,
     ],
   );
@@ -923,6 +1206,7 @@ export function TopicDetailContent({
       .mutateAsync({
         content: trimmed,
         parentReplyId,
+        sortOrder: replySortOrder,
       })
       .then(({ reply, insertedIntoList }) => {
         bottomBarRef.current?.close();
@@ -995,14 +1279,20 @@ export function TopicDetailContent({
       activeWebThreadStyle={activeWebThreadStyle}
       isSavingThreadStyle={updateWebThreadStyleMutation.isPending}
       replyQuoteMode={replyQuoteMode}
+      replySortOrder={replySortOrder}
+      isSwitchingSort={isSwitchingSort}
+      isRefreshingLatestHead={isRefreshingLatestHead}
       visibleJustPostedReplies={visibleJustPostedReplies}
       highlightedReplyId={highlightedReplyId}
+      onHeaderLayout={handleHeaderLayout}
       onTopicTitleLayout={handleTopicTitleLayout}
       onOpenMember={handleOpenMember}
       onJumpToReply={handleJumpToReply}
       onOpenAppendTopic={handleOpenAppendTopic}
       onSelectWebThreadStyle={handleSelectWebThreadStyle}
       onToggleQuoteMode={handleToggleQuoteMode}
+      onToggleReplySort={handleToggleReplySort}
+      onRefreshLatestHead={handleManualLatestHeadRefresh}
       onCollapseJustPosted={() => setJustPostedReplies([])}
       onReplyToUser={handleReplyToUser}
       onReplyToReply={handleReplyToReply}
@@ -1092,6 +1382,7 @@ export function TopicDetailContent({
               quotedReplies={quotedRepliesMap?.get(item.id)}
               repliesById={repliesById}
               isHighlighted={highlightedReplyId === item.id}
+              isNewlyArrived={newlyArrivedReplyIds.has(item.id)}
               threadStyle={pageThreadStyle}
               rowIndex={index}
               treeRow={treeRowById?.get(item.id)}
@@ -1119,6 +1410,7 @@ export function TopicDetailContent({
             if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies && !repliesError) {
               void fetchNextPage({ cancelRefetch: false });
             } else if (
+              !isLatestSort &&
               !hasNextPage &&
               !isFetchingNextPage &&
               !isRefetchingReplies &&
@@ -1149,8 +1441,9 @@ export function TopicDetailContent({
               hasMore={Boolean(hasNextPage) && !repliesError}
               hasItems={replies.length > 0}
               hasError={Boolean(repliesError)}
-              pullUpReady={pullUpReady}
+              pullUpReady={isLatestSort ? false : pullUpReady}
               bottomRefreshState={bottomRefreshState}
+              sortOrder={replySortOrder}
               onRetryError={() => void refetchReplies()}
               onManualRefresh={triggerManualBottomRefresh}
             />

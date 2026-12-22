@@ -38,6 +38,19 @@ export const v2exKeys = {
       webUsername ? `web:${webUsername.toLowerCase()}` : isAuthenticated ? 'v2' : 'v1',
       accountKey,
     ] as const,
+  topicRepliesLatest: (
+    topicId: number,
+    isAuthenticated: boolean,
+    accountKey: string,
+    webUsername?: string,
+  ) =>
+    [
+      ...v2exKeys.topics(),
+      topicId,
+      'replies-latest',
+      webUsername ? `web:${webUsername.toLowerCase()}` : isAuthenticated ? 'v2' : 'v1',
+      accountKey,
+    ] as const,
   replyThreadStyle: (webUsername?: string) =>
     [
       ...v2exKeys.all,

@@ -106,13 +106,12 @@ export function ReplyStyleMenuButton({
         modifiers={menuModifiers}
         label={
           <SwiftUIHStack spacing={4} alignment="center" modifiers={labelModifiers}>
+            <SwiftUIText modifiers={textModifiers}>{currentMeta.shortLabel}</SwiftUIText>
             {isSaving ? (
               <SwiftUIProgressView modifiers={spinnerModifiers} />
             ) : (
-              <SwiftUIImage systemName={currentMeta.sfSymbol} size={13} color={tintColor} />
+              <SwiftUIImage systemName="chevron.up.chevron.down" size={10} color={tintColor} />
             )}
-            <SwiftUIText modifiers={textModifiers}>{currentMeta.shortLabel}</SwiftUIText>
-            <SwiftUIImage systemName="chevron.up.chevron.down" size={10} color={tintColor} />
           </SwiftUIHStack>
         }
       >

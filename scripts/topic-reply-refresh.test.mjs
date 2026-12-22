@@ -4,17 +4,24 @@ import test from 'node:test';
 import {
   buildLastPageProbeParam,
   computeBottomOverscroll,
+  computeOffsetBelowLatestHead,
   diffNewReplies,
   formatPendingRepliesMessage,
   isPendingTopicUpdateFresh,
+  isScrollBelowLatestHead,
   isScrollNearBottom,
+  isScrollNearLatestHead,
+  isScrollNearTop,
   mergeProbedTailPages,
   shouldRunTopicBottomAutoCheck,
   shouldRunTopicForegroundCheck,
+  shouldRunTopicLatestHeadAutoCheck,
   TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS,
   TOPIC_BOTTOM_AUTO_CHECK_STALE_MS,
   TOPIC_FOREGROUND_CHECK_COOLDOWN_MS,
   TOPIC_FOREGROUND_MIN_DATA_AGE_MS,
+  TOPIC_LATEST_HEAD_AWAY_THRESHOLD,
+  TOPIC_LATEST_HEAD_NEAR_THRESHOLD,
   TOPIC_PENDING_REPLY_TTL_MS,
   TOPIC_PULL_UP_TRIGGER_OFFSET,
 } from '../src/utils/topicReplyRefresh.ts';
@@ -281,5 +288,157 @@ test('computeBottomOverscroll and isScrollNearBottom handle long and short topic
       restOffsetY: -98,
     }),
     60,
+  );
+});
+
+test('shouldRunTopicForegroundCheck supports latest sortOrder even when older pages remain', () => {
+  const now = 2_000_000;
+  const tenSecAgo = now - TOPIC_BOTTOM_AUTO_CHECK_STALE_MS;
+  const baseLatest = {
+    enabled: true,
+    isOnline: true,
+    hasPages: true,
+    hasNextPage: true,
+    sortOrder: 'latest',
+    isLoadingOrRefetching: false,
+    isFetchingNextPage: false,
+    isSubmittingReply: false,
+    isProbeInFlight: false,
+    isNearTop: false,
+    effectiveUpdatedAt: now - TOPIC_FOREGROUND_MIN_DATA_AGE_MS,
+    lastCheckedAt: now - TOPIC_FOREGROUND_CHECK_COOLDOWN_MS,
+    now,
+  };
+
+  assert.equal(shouldRunTopicForegroundCheck(baseLatest), true);
+  // Near top uses the shorter 10s cadence; away from top uses 30s.
+  assert.equal(
+    shouldRunTopicForegroundCheck({
+      ...baseLatest,
+      isNearTop: false,
+      effectiveUpdatedAt: tenSecAgo,
+      lastCheckedAt: tenSecAgo,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRunTopicForegroundCheck({
+      ...baseLatest,
+      isNearTop: true,
+      effectiveUpdatedAt: tenSecAgo,
+      lastCheckedAt: tenSecAgo,
+    }),
+    true,
+  );
+});
+
+test('isScrollNearTop respects top resting inset', () => {
+  assert.equal(isScrollNearTop({ contentOffsetY: 0, restOffsetY: 0 }), true);
+  assert.equal(isScrollNearTop({ contentOffsetY: 96, restOffsetY: 0 }), true);
+  assert.equal(isScrollNearTop({ contentOffsetY: 97, restOffsetY: 0 }), false);
+  assert.equal(isScrollNearTop({ contentOffsetY: -10, restOffsetY: -98 }), true);
+  assert.equal(isScrollNearTop({ contentOffsetY: 50, restOffsetY: -98 }), false);
+});
+
+test('shouldRunTopicLatestHeadAutoCheck mirrors bottom auto-check with 10s stale & cooldown without requiring !hasNextPage', () => {
+  const now = 4_000_000;
+  const base = {
+    enabled: true,
+    isOnline: true,
+    hasPages: true,
+    isLoadingOrRefetching: false,
+    isFetchingNextPage: false,
+    isSubmittingReply: false,
+    isProbeInFlight: false,
+    effectiveUpdatedAt: now - TOPIC_BOTTOM_AUTO_CHECK_STALE_MS,
+    lastCheckedAt: now - TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS,
+    now,
+  };
+
+  assert.equal(shouldRunTopicLatestHeadAutoCheck(base), true);
+  assert.equal(shouldRunTopicLatestHeadAutoCheck({ ...base, enabled: false }), false);
+  assert.equal(shouldRunTopicLatestHeadAutoCheck({ ...base, isOnline: false }), false);
+  assert.equal(shouldRunTopicLatestHeadAutoCheck({ ...base, hasPages: false }), false);
+  assert.equal(shouldRunTopicLatestHeadAutoCheck({ ...base, isProbeInFlight: true }), false);
+  assert.equal(
+    shouldRunTopicLatestHeadAutoCheck({
+      ...base,
+      lastCheckedAt: now - TOPIC_BOTTOM_AUTO_CHECK_COOLDOWN_MS + 1,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRunTopicLatestHeadAutoCheck({
+      ...base,
+      effectiveUpdatedAt: now - TOPIC_BOTTOM_AUTO_CHECK_STALE_MS + 1,
+    }),
+    false,
+  );
+});
+
+test('latest-head scroll geometry detects scrolling below first reply and returning near it on long topics', () => {
+  // Long topic header = 1200pt, iOS automatic nav bar restOffsetY = -98pt
+  // First reply sits flush under nav bar at contentOffsetY = 1200 + (-98) = 1102
+  assert.equal(
+    computeOffsetBelowLatestHead({ contentOffsetY: 1102, repliesStartY: 1200, restOffsetY: -98 }),
+    0,
+  );
+
+  // Scrolled deep into comments (delta = 300 > 280)
+  assert.equal(
+    isScrollBelowLatestHead({
+      contentOffsetY: 1102 + TOPIC_LATEST_HEAD_AWAY_THRESHOLD + 20,
+      repliesStartY: 1200,
+      restOffsetY: -98,
+    }),
+    true,
+  );
+  assert.equal(
+    isScrollBelowLatestHead({
+      contentOffsetY: 1102 + TOPIC_LATEST_HEAD_AWAY_THRESHOLD,
+      repliesStartY: 1200,
+      restOffsetY: -98,
+    }),
+    false,
+  );
+
+  // Scrolled back up near the first reply (without reaching the top of the long topic body)
+  assert.equal(
+    isScrollNearLatestHead({
+      contentOffsetY: 1102 + TOPIC_LATEST_HEAD_NEAR_THRESHOLD,
+      repliesStartY: 1200,
+      layoutHeight: 800,
+      restOffsetY: -98,
+    }),
+    true,
+  );
+  assert.equal(
+    isScrollNearLatestHead({
+      contentOffsetY: 1102 + TOPIC_LATEST_HEAD_NEAR_THRESHOLD + 1,
+      repliesStartY: 1200,
+      layoutHeight: 800,
+      restOffsetY: -98,
+    }),
+    false,
+  );
+  // Still reading the very top of a long topic body (first reply is below the viewport) -> false
+  assert.equal(
+    isScrollNearLatestHead({
+      contentOffsetY: -98,
+      repliesStartY: 1200,
+      layoutHeight: 800,
+      restOffsetY: -98,
+    }),
+    false,
+  );
+  // Short topic (header = 200pt, viewport = 800pt): first reply is already in view at top -> true
+  assert.equal(
+    isScrollNearLatestHead({
+      contentOffsetY: -98,
+      repliesStartY: 200,
+      layoutHeight: 800,
+      restOffsetY: -98,
+    }),
+    true,
   );
 });

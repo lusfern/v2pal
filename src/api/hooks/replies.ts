@@ -10,6 +10,7 @@ import { deductBalanceBronze, type BalanceInfo } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import type { Member, PaginatedResult, Reply, TopicDetail } from '@/api/types';
 import { consumeTopicReplySubmission, getCachedWebOnce, type TopicActionState } from '@/api/web';
+import { normalizePageRepliesFloors, type LatestReadPage, type ReplySortOrder } from '@/api/replySortUtils';
 import { useAuth } from '@/store/AuthProvider';
 
 export function useThankReply(topicId: number) {
@@ -17,6 +18,12 @@ export function useThankReply(topicId: number) {
   const { hasToken, accountKey, webSession } = useAuth();
   const actionStateKey = v2exKeys.topicActionState(topicId, webSession?.username);
   const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
+  const latestRepliesKey = v2exKeys.topicRepliesLatest(
+    topicId,
+    hasToken,
+    accountKey,
+    webSession?.username,
+  );
 
   return useMutation({
     mutationKey: ['thankReply', topicId],
@@ -26,13 +33,18 @@ export function useThankReply(topicId: number) {
       await Promise.all([
         queryClient.cancelQueries({ queryKey: actionStateKey }),
         queryClient.cancelQueries({ queryKey: repliesKey }),
+        queryClient.cancelQueries({ queryKey: latestRepliesKey }),
       ]);
 
       const previousActionState = queryClient.getQueryData<TopicActionState>(actionStateKey);
       const previousReplies =
         queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+      const previousLatestReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(latestRepliesKey);
 
-      const existingReply = findReplyInInfinitePages(previousReplies, replyId);
+      const existingReply =
+        findReplyInInfinitePages(previousReplies, replyId) ??
+        findReplyInInfinitePages(previousLatestReplies, replyId);
 
       const hadActionState = previousActionState !== undefined;
       const prevActionThanked = (previousActionState?.thankedReplyIds ?? []).includes(replyId);
@@ -57,6 +69,16 @@ export function useThankReply(topicId: number) {
 
       if (previousReplies) {
         queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey, (prev) =>
+          patchReplyInInfinitePages(prev, replyId, (item) => ({
+            ...item,
+            thanked: true,
+            thanks: nextCount,
+          })),
+        );
+      }
+
+      if (previousLatestReplies) {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(latestRepliesKey, (prev) =>
           patchReplyInInfinitePages(prev, replyId, (item) => ({
             ...item,
             thanked: true,
@@ -120,6 +142,14 @@ export function useThankReply(topicId: number) {
         })),
       );
 
+      queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(latestRepliesKey, (current) =>
+        patchReplyInInfinitePages(current, ctx.replyId, (item) => ({
+          ...item,
+          thanked: ctx.prevReplyThanked,
+          thanks: ctx.prevReplyThanks,
+        })),
+      );
+
       if (queryClient.isMutating({ mutationKey: ['thankReply', topicId] }) <= 1) {
         void queryClient.invalidateQueries({ queryKey: actionStateKey });
       }
@@ -132,7 +162,9 @@ export interface CreateReplyResult {
   insertedIntoList: boolean;
 }
 
-export type CreateReplyInput = string | { content: string; parentReplyId?: number };
+export type CreateReplyInput =
+  | string
+  | { content: string; parentReplyId?: number; sortOrder?: ReplySortOrder };
 
 export function useCreateReply(topicId: number) {
   const queryClient = useQueryClient();
@@ -142,16 +174,28 @@ export function useCreateReply(topicId: number) {
     mutationFn: async (input: CreateReplyInput): Promise<CreateReplyResult> => {
       const content = typeof input === 'string' ? input : input.content;
       const parentReplyId = typeof input === 'string' ? undefined : input.parentReplyId;
+      const sortOrder: ReplySortOrder =
+        typeof input === 'string' ? 'default' : (input.sortOrder ?? 'default');
       const repliesKey = v2exKeys.topicReplies(topicId, hasToken, accountKey, webSession?.username);
+      const latestRepliesKey = v2exKeys.topicRepliesLatest(
+        topicId,
+        hasToken,
+        accountKey,
+        webSession?.username,
+      );
       const topicKey = v2exKeys.topic(topicId, hasToken, accountKey);
       const actionStateKey = v2exKeys.topicActionState(topicId, webSession?.username);
       const preReplies = queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+      const preLatestReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(latestRepliesKey);
+
+      const parentFieldName =
+        preReplies?.pages[0]?.replyParentFieldName ??
+        preLatestReplies?.pages[0]?.replyParentFieldName;
 
       const rawReply = await topics.reply(topicId, content, {
         ...(parentReplyId ? { parentReplyId } : {}),
-        ...(preReplies?.pages[0]?.replyParentFieldName
-          ? { replyParentFieldName: preReplies.pages[0].replyParentFieldName }
-          : {}),
+        ...(parentFieldName ? { replyParentFieldName: parentFieldName } : {}),
       });
       const submission = consumeTopicReplySubmission(topicId);
       const cachedMe = queryClient.getQueryData<Member>(v2exKeys.me());
@@ -159,6 +203,8 @@ export function useCreateReply(topicId: number) {
 
       const prevReplies =
         queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(repliesKey);
+      const prevLatestReplies =
+        queryClient.getQueryData<InfiniteData<PaginatedResult<Reply>>>(latestRepliesKey);
       const prevTopic = queryClient.getQueryData<TopicDetail>(topicKey);
 
       const pages = prevReplies?.pages ?? [];
@@ -168,11 +214,21 @@ export function useCreateReply(topicId: number) {
         knownTotalReplies,
       );
 
-      const fallbackFloor = isAtEnd
-        ? Math.max(maxLoadedFloor, loadedCount, knownTotalReplies) + 1
-        : knownTotalReplies > 0
-          ? knownTotalReplies + 1
-          : undefined;
+      let latestMaxFloor = maxLoadedFloor;
+      for (const page of prevLatestReplies?.pages ?? []) {
+        for (const item of page.items) {
+          if (item.floor !== undefined && item.floor > latestMaxFloor) {
+            latestMaxFloor = item.floor;
+          }
+        }
+      }
+
+      const fallbackFloor =
+        isAtEnd || sortOrder === 'latest'
+          ? Math.max(latestMaxFloor, loadedCount, knownTotalReplies) + 1
+          : knownTotalReplies > 0
+            ? knownTotalReplies + 1
+            : undefined;
 
       const resolvedUsername =
         rawReply.member.username && rawReply.member.username !== '未知用户'
@@ -205,6 +261,72 @@ export function useCreateReply(topicId: number) {
             lastReplyBy: enrichedReply.member.username,
           };
         });
+      }
+
+      // Sync latest-first cache if it is populated (head page is pages[0]).
+      let insertedIntoLatest = false;
+      if (prevLatestReplies && prevLatestReplies.pages.length > 0) {
+        const headPage = prevLatestReplies.pages[0];
+        if (submission) {
+          const normalizedSubPage: PaginatedResult<Reply> = {
+            ...submission.bundle.replies,
+            items: normalizePageRepliesFloors(submission.bundle.replies),
+          };
+          if (submission.page === headPage.page) {
+            queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>, LatestReadPage>>(
+              latestRepliesKey,
+              (prev) => {
+                if (!prev || prev.pages.length === 0) return prev;
+                return {
+                  ...prev,
+                  pages: [normalizedSubPage, ...prev.pages.slice(1)],
+                };
+              },
+            );
+            insertedIntoLatest = true;
+          } else if (submission.page > headPage.page) {
+            queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>, LatestReadPage>>(
+              latestRepliesKey,
+              (prev) => {
+                if (!prev || prev.pages.length === 0) return prev;
+                const oldHead = prev.pages[0];
+                const oldHeadParam: LatestReadPage = {
+                  kind: 'page',
+                  page: oldHead.page,
+                  source: oldHead.source === 'v2' ? 'v2' : 'web',
+                };
+                return {
+                  pages: [normalizedSubPage, ...prev.pages],
+                  pageParams: [{ kind: 'latest-head' }, oldHeadParam, ...prev.pageParams.slice(1)],
+                };
+              },
+            );
+            insertedIntoLatest = true;
+          }
+        }
+
+        if (!insertedIntoLatest) {
+          const alreadyExists = prevLatestReplies.pages.some((p) =>
+            p.items.some((item) => item.id === enrichedReply.id),
+          );
+          queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>, LatestReadPage>>(
+            latestRepliesKey,
+            (prev) => {
+              if (!prev || prev.pages.length === 0) return prev;
+              return {
+                ...prev,
+                pages: prev.pages.map((page, idx) => {
+                  if (idx !== 0) return page;
+                  return {
+                    ...page,
+                    items: alreadyExists ? page.items : [...page.items, enrichedReply],
+                  };
+                }),
+              };
+            },
+          );
+          insertedIntoLatest = true;
+        }
       }
 
       if (submission) {
@@ -254,7 +376,10 @@ export function useCreateReply(topicId: number) {
             return { reply: enrichedReply, insertedIntoList: true };
           }
           if (!isAtEnd) {
-            return { reply: enrichedReply, insertedIntoList: false };
+            return {
+              reply: enrichedReply,
+              insertedIntoList: sortOrder === 'latest' ? insertedIntoLatest : false,
+            };
           }
         }
       }
@@ -291,7 +416,10 @@ export function useCreateReply(topicId: number) {
       if (shouldRefreshThreaded && prevReplies) {
         void queryClient.invalidateQueries({ queryKey: repliesKey });
       }
-      return { reply: enrichedReply, insertedIntoList: false };
+      return {
+        reply: enrichedReply,
+        insertedIntoList: sortOrder === 'latest' ? insertedIntoLatest : false,
+      };
     },
   });
 }

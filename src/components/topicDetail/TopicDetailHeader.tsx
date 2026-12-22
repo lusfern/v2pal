@@ -17,6 +17,7 @@ import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
 import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
+import type { ReplySortOrder } from '@/api/replySortUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
@@ -34,14 +35,20 @@ interface TopicDetailHeaderProps {
   activeWebThreadStyle: ReplyThreadStyle;
   isSavingThreadStyle: boolean;
   replyQuoteMode: boolean;
+  replySortOrder: ReplySortOrder;
+  isSwitchingSort?: boolean;
+  isRefreshingLatestHead?: boolean;
   visibleJustPostedReplies: readonly Reply[];
   highlightedReplyId: number | null;
+  onHeaderLayout?: (event: LayoutChangeEvent) => void;
   onTopicTitleLayout: (event: LayoutChangeEvent) => void;
   onOpenMember: (username?: string) => void;
   onJumpToReply: (targetReplyId?: number, targetPage?: number, targetFloor?: number) => void;
   onOpenAppendTopic: () => void;
   onSelectWebThreadStyle: (nextStyle: ReplyThreadStyle) => Promise<boolean>;
   onToggleQuoteMode: () => void;
+  onToggleReplySort: () => void;
+  onRefreshLatestHead?: () => void;
   onCollapseJustPosted: () => void;
   onReplyToUser: (username: string) => void;
   onReplyToReply: (target: Reply) => void;
@@ -60,14 +67,20 @@ export function TopicDetailHeader({
   activeWebThreadStyle,
   isSavingThreadStyle,
   replyQuoteMode,
+  replySortOrder,
+  isSwitchingSort = false,
+  isRefreshingLatestHead = false,
   visibleJustPostedReplies,
   highlightedReplyId,
+  onHeaderLayout,
   onTopicTitleLayout,
   onOpenMember,
   onJumpToReply,
   onOpenAppendTopic,
   onSelectWebThreadStyle,
   onToggleQuoteMode,
+  onToggleReplySort,
+  onRefreshLatestHead,
   onCollapseJustPosted,
   onReplyToUser,
   onReplyToReply,
@@ -76,7 +89,7 @@ export function TopicDetailHeader({
   const hasBody = Boolean(topic.content?.trim() || topic.contentRendered?.trim());
 
   return (
-    <View>
+    <View onLayout={onHeaderLayout}>
       {useFrostedIosHeader ? (
         <View
           pointerEvents="none"
@@ -240,48 +253,123 @@ export function TopicDetailHeader({
         ) : null}
 
         <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
-          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
-            全部回复 ({topic.replies})
-          </Text>
-          {hasWebSession ? (
-            <ReplyStyleMenuButton
-              key={topicId}
-              currentStyle={activeWebThreadStyle}
-              isSaving={isSavingThreadStyle}
-              onSelect={onSelectWebThreadStyle}
-            />
-          ) : (
+          <View style={styles.repliesHeaderLeft}>
+            <Text
+              numberOfLines={1}
+              style={[
+                typography.sectionHeader,
+                styles.repliesHeaderTitle,
+                { color: colors.textSecondary },
+              ]}
+            >
+              全部回复 ({topic.replies})
+            </Text>
+            {replySortOrder === 'latest' && onRefreshLatestHead ? (
+              <Pressable
+                hitSlop={8}
+                disabled={isRefreshingLatestHead}
+                onPress={onRefreshLatestHead}
+                accessibilityRole="button"
+                accessibilityLabel="刷新最新回复"
+                style={({ pressed }) => [
+                  styles.inlineRefreshBtn,
+                  { opacity: pressed ? 0.55 : 1 },
+                ]}
+              >
+                {isRefreshingLatestHead ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={colors.brand}
+                    style={styles.sortSpinner}
+                  />
+                ) : (
+                  <Ionicons name="refresh-outline" size={14} color={colors.textSecondary} />
+                )}
+              </Pressable>
+            ) : null}
+          </View>
+          <View style={styles.repliesHeaderActions}>
+            {hasWebSession ? (
+              <ReplyStyleMenuButton
+                key={topicId}
+                currentStyle={activeWebThreadStyle}
+                isSaving={isSavingThreadStyle}
+                onSelect={onSelectWebThreadStyle}
+              />
+            ) : (
+              <Pressable
+                hitSlop={10}
+                onPress={onToggleQuoteMode}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
+                }
+                style={({ pressed }) => [
+                  styles.replyModeBtn,
+                  {
+                    backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
+                    opacity: pressed ? 0.65 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
+                  size={14}
+                  color={replyQuoteMode ? colors.brand : colors.textSecondary}
+                />
+                <Text
+                  style={[
+                    styles.replyModeBtnText,
+                    { color: replyQuoteMode ? colors.brand : colors.textSecondary },
+                  ]}
+                  allowFontScaling={false}
+                >
+                  {replyQuoteMode ? '引用' : '平铺'}
+                </Text>
+              </Pressable>
+            )}
             <Pressable
-              hitSlop={10}
-              onPress={onToggleQuoteMode}
+              hitSlop={8}
+              onPress={onToggleReplySort}
               accessibilityRole="button"
               accessibilityLabel={
-                replyQuoteMode ? '当前引用模式，点击切换为平铺' : '当前平铺模式，点击切换为引用'
+                replySortOrder === 'latest'
+                  ? '当前按最新回复排序，点击切换为默认排序'
+                  : '当前默认排序，点击切换为按最新回复排序'
               }
               style={({ pressed }) => [
                 styles.replyModeBtn,
                 {
-                  backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
+                  backgroundColor:
+                    replySortOrder === 'latest' ? `${colors.brand}14` : colors.surface2,
                   opacity: pressed ? 0.65 : 1,
                 },
               ]}
             >
-              <Ionicons
-                name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
-                size={14}
-                color={replyQuoteMode ? colors.brand : colors.textSecondary}
-              />
               <Text
                 style={[
                   styles.replyModeBtnText,
-                  { color: replyQuoteMode ? colors.brand : colors.textSecondary },
+                  { color: replySortOrder === 'latest' ? colors.brand : colors.textSecondary },
                 ]}
                 allowFontScaling={false}
               >
-                {replyQuoteMode ? '引用' : '平铺'}
+                {replySortOrder === 'latest' ? '最新' : '默认'}
               </Text>
+              {isSwitchingSort ? (
+                <ActivityIndicator
+                  size="small"
+                  color={replySortOrder === 'latest' ? colors.brand : colors.textSecondary}
+                  style={styles.sortSpinner}
+                />
+              ) : (
+                <Ionicons
+                  name={replySortOrder === 'latest' ? 'swap-vertical' : 'swap-vertical-outline'}
+                  size={13}
+                  color={replySortOrder === 'latest' ? colors.brand : colors.textSecondary}
+                />
+              )}
             </Pressable>
-          )}
+          </View>
         </View>
       </View>
 
@@ -430,13 +518,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
     paddingTop: spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  repliesHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+  },
+  repliesHeaderTitle: {
+    flexShrink: 1,
+  },
+  inlineRefreshBtn: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    flexShrink: 0,
+  },
+  repliesHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    flexShrink: 0,
   },
   replyModeBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minHeight: 26,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 6,
@@ -445,6 +558,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 16,
+  },
+  sortSpinner: {
+    transform: [{ scale: 0.65 }],
+    width: 13,
+    height: 13,
   },
   justPostedSection: {
     marginTop: 0,

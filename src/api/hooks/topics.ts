@@ -10,7 +10,11 @@ import { topics } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import { deductBalanceBronze, type BalanceInfo } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
-import { replyOptions, topicOptions } from '@/api/readingQueries';
+import { latestReplyOptions, replyOptions, topicOptions } from '@/api/readingQueries';
+import {
+  normalizePageRepliesFloors,
+  type LatestReadPage,
+} from '@/api/replySortUtils';
 import type {
   Member,
   NodeSummary,
@@ -36,11 +40,67 @@ export function useTopicDetail(topicId: number) {
   });
 }
 
-export function useTopicReplies(topicId: number) {
+export function useTopicReplies(topicId: number, options?: { enabled?: boolean }) {
   const { hasToken, isHydrated, accountKey, webSession } = useAuth();
+  const enabled = options?.enabled ?? true;
   return useInfiniteQuery({
     ...replyOptions(topicId, { hasToken, accountKey, webUsername: webSession?.username }),
-    enabled: isHydrated && topicId > 0,
+    enabled: isHydrated && topicId > 0 && enabled,
+  });
+}
+
+export interface UseTopicRepliesLatestOptions {
+  enabled: boolean;
+  defaultData?: InfiniteData<PaginatedResult<Reply>, unknown>;
+  defaultDataUpdatedAt?: number;
+  defaultHasNextPage?: boolean;
+}
+
+export function useTopicRepliesLatest(
+  topicId: number,
+  {
+    enabled,
+    defaultData,
+    defaultDataUpdatedAt,
+    defaultHasNextPage,
+  }: UseTopicRepliesLatestOptions,
+) {
+  const { hasToken, isHydrated, accountKey, webSession } = useAuth();
+  const canSeedFromDefault = Boolean(
+    enabled &&
+      defaultData &&
+      defaultData.pages.length > 0 &&
+      !defaultHasNextPage &&
+      !defaultData.pages[defaultData.pages.length - 1]?.hasMore,
+  );
+
+  return useInfiniteQuery({
+    ...latestReplyOptions(topicId, { hasToken, accountKey, webUsername: webSession?.username }),
+    enabled: isHydrated && topicId > 0 && enabled,
+    initialData: canSeedFromDefault
+      ? () => {
+          const reversedPages = [...(defaultData?.pages ?? [])]
+            .reverse()
+            .map((page) => ({
+              ...page,
+              items: normalizePageRepliesFloors(page),
+            }));
+          const pageParams: LatestReadPage[] = reversedPages.map((page, idx) =>
+            idx === 0
+              ? { kind: 'latest-head' }
+              : {
+                  kind: 'page',
+                  page: page.page,
+                  source: page.source === 'v2' ? 'v2' : 'web',
+                },
+          );
+          return {
+            pages: reversedPages,
+            pageParams,
+          };
+        }
+      : undefined,
+    initialDataUpdatedAt: canSeedFromDefault ? defaultDataUpdatedAt : undefined,
   });
 }
 

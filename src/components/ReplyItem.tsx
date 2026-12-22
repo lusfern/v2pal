@@ -1,8 +1,16 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
 import type { Reply, ReplyChipRef, ReplyThreadStyle } from '@/api';
 import { ProBadge } from '@/components/ProBadge';
@@ -23,6 +31,58 @@ import type { ReplyTreeRow } from '@/utils/replyTreeLayout';
 const AVATAR_TRANSITION = { duration: 120, skipOnCacheHit: 'all' } as const;
 const QUOTED_AVATAR_TRANSITION = { duration: 100, skipOnCacheHit: 'all' } as const;
 
+function NewlyArrivedHighlightOverlay({
+  brandColor,
+  borderRadius,
+}: {
+  brandColor: string;
+  borderRadius?: {
+    topLeft?: number;
+    topRight?: number;
+    bottomLeft?: number;
+    bottomRight?: number;
+  };
+}) {
+  const highlightOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    highlightOpacity.value = withSequence(
+      withTiming(0.14, {
+        duration: 160,
+        easing: Easing.out(Easing.cubic),
+      }),
+      withDelay(
+        750,
+        withTiming(0, {
+          duration: 950,
+          easing: Easing.out(Easing.quad),
+        }),
+      ),
+    );
+  }, [highlightOpacity]);
+
+  const highlightStyle = useAnimatedStyle(() => ({
+    opacity: highlightOpacity.value,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          backgroundColor: brandColor,
+          borderTopLeftRadius: borderRadius?.topLeft ?? 0,
+          borderTopRightRadius: borderRadius?.topRight ?? 0,
+          borderBottomLeftRadius: borderRadius?.bottomLeft ?? 0,
+          borderBottomRightRadius: borderRadius?.bottomRight ?? 0,
+        },
+        highlightStyle,
+      ]}
+    />
+  );
+}
+
 interface ReplyItemProps {
   topicId?: number;
   reply: Reply;
@@ -35,6 +95,7 @@ interface ReplyItemProps {
   quotedReplies?: QuotedReply[];
   repliesById?: ReadonlyMap<number, Reply>;
   isHighlighted?: boolean;
+  isNewlyArrived?: boolean;
   threadStyle?: ReplyThreadStyle;
   rowIndex?: number;
   treeRow?: ReplyTreeRow;
@@ -77,6 +138,7 @@ export function ReplyItem({
   quotedReplies,
   repliesById,
   isHighlighted = false,
+  isNewlyArrived = false,
   threadStyle,
   rowIndex = 0,
   treeRow,
@@ -677,6 +739,17 @@ export function ReplyItem({
           ]}
         >
           {replyBody}
+          {isNewlyArrived ? (
+            <NewlyArrivedHighlightOverlay
+              brandColor={colors.brand}
+              borderRadius={{
+                topLeft: isTopRounded ? radius.md : 0,
+                topRight: isTopRounded ? radius.md : 0,
+                bottomLeft: isBottomRounded ? radius.md : 0,
+                bottomRight: isBottomRounded ? radius.md : 0,
+              }}
+            />
+          ) : null}
         </View>
       </View>
     );
@@ -737,6 +810,7 @@ export function ReplyItem({
       {isTreeMode ? <View style={styles.treeAvatarCol}>{avatarButton}</View> : null}
 
       {replyBody}
+      {isNewlyArrived ? <NewlyArrivedHighlightOverlay brandColor={colors.brand} /> : null}
     </View>
   );
 }

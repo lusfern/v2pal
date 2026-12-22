@@ -40,6 +40,7 @@ export interface UsePullToRefreshResult {
   triggerRefresh: () => void;
   refreshControl: ReactElement<RefreshControlProps> | undefined;
   feedback: RefreshFeedbackState | null;
+  showFeedback: (next: Omit<RefreshFeedbackState, 'id'>) => void;
   clearFeedback: (id?: number) => void;
 }
 
@@ -141,6 +142,15 @@ export function usePullToRefresh({
     [enabled, minDurationMs, successMessage],
   );
 
+  const showFeedback = useCallback((next: Omit<RefreshFeedbackState, 'id'>) => {
+    if (!mountedRef.current) return;
+    feedbackIdRef.current += 1;
+    setFeedback({
+      id: feedbackIdRef.current,
+      ...next,
+    });
+  }, []);
+
   const clearFeedback = useCallback((id?: number) => {
     setFeedback((curr) => (curr && (id === undefined || curr.id === id) ? null : curr));
   }, []);
@@ -173,6 +183,7 @@ export function usePullToRefresh({
     triggerRefresh,
     refreshControl,
     feedback,
+    showFeedback,
     clearFeedback,
   };
 }

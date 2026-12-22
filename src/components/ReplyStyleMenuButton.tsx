@@ -61,7 +61,6 @@ export function ReplyStyleMenuButton({
           },
         ]}
       >
-        <Ionicons name={currentMeta.icon} size={14} color={tintColor} />
         <Text style={[styles.buttonText, { color: tintColor }]} allowFontScaling={false}>
           {currentMeta.shortLabel}
         </Text>
