@@ -425,7 +425,7 @@ export function TopicDetailContent({
     topic?.replies && topic.replies > 0 ? Math.min(5, Math.max(2, topic.replies)) : 3;
 
   const createReplyMutation = useCreateReply(topicId);
-  const { data: currentMember } = useCurrentMember();
+  const { data: currentMember } = useCurrentMember({ enabled: !webSession?.username });
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
 
   const firstRepliesPage = displayRepliesData?.pages[0] ?? defaultRepliesData?.pages[0];

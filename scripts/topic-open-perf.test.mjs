@@ -91,4 +91,9 @@ test('TopicDetailContent avoids focus subscriptions, first-mount scroll reset, a
     /const isMenuReady = useContext\(ReplyMenuReadyContext\);[\s\S]*?if \(!isMenuReady\)/,
     'ReplyMoreMenu.ios should render a lightweight placeholder until ReplyMenuReadyContext is ready',
   );
+  assert.match(
+    detailSource,
+    /useCurrentMember\(\{\s*enabled:\s*!webSession\?\.username\s*\}\)/,
+    'TopicDetailContent should skip useCurrentMember() when webSession.username is already available',
+  );
 });
