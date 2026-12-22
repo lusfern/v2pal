@@ -106,34 +106,54 @@ export function buildWorldBootstrapScript(options?: { blockMicrophone?: boolean 
   var suspendTimer = null;
   var blockMicrophone = ${blockMic};
 
-  if (
-    blockMicrophone &&
-    typeof navigator !== 'undefined' &&
-    navigator.mediaDevices &&
-    typeof navigator.mediaDevices.getUserMedia === 'function'
-  ) {
-    var nativeGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = function (constraints) {
-      if (constraints && constraints.audio) {
-        try {
-          if (
-            window.ReactNativeWebView &&
-            typeof window.ReactNativeWebView.postMessage === 'function'
-          ) {
-            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'mic-unavailable' }));
-          }
-        } catch (e) {}
-        var err =
-          typeof DOMException === 'function'
-            ? new DOMException(
-                'Microphone permission is not available in this app build.',
-                'NotAllowedError',
-              )
-            : new Error('Microphone permission is not available in this app build.');
-        return Promise.reject(err);
-      }
-      return nativeGetUserMedia(constraints);
+  if (blockMicrophone && typeof navigator !== 'undefined' && navigator.mediaDevices) {
+    var notifyMicUnavailable = function () {
+      try {
+        if (
+          window.ReactNativeWebView &&
+          typeof window.ReactNativeWebView.postMessage === 'function'
+        ) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'mic-unavailable' }));
+        }
+      } catch (e) {}
     };
+    var createMicDeniedError = function () {
+      return typeof DOMException === 'function'
+        ? new DOMException(
+            'Microphone permission is not available in this app build.',
+            'NotAllowedError',
+          )
+        : new Error('Microphone permission is not available in this app build.');
+    };
+    var wrapGetUserMedia = function (orig) {
+      return function (constraints) {
+        if (constraints && constraints.audio) {
+          notifyMicUnavailable();
+          return Promise.reject(createMicDeniedError());
+        }
+        return orig.apply(this, arguments);
+      };
+    };
+    if (
+      typeof window.MediaDevices === 'function' &&
+      window.MediaDevices.prototype &&
+      typeof window.MediaDevices.prototype.getUserMedia === 'function'
+    ) {
+      window.MediaDevices.prototype.getUserMedia = wrapGetUserMedia(
+        window.MediaDevices.prototype.getUserMedia,
+      );
+    }
+    if (typeof navigator.mediaDevices.getUserMedia === 'function') {
+      var hasOwnGetUserMedia = Object.prototype.hasOwnProperty.call(
+        navigator.mediaDevices,
+        'getUserMedia',
+      );
+      if (hasOwnGetUserMedia || typeof window.MediaDevices !== 'function') {
+        navigator.mediaDevices.getUserMedia = wrapGetUserMedia(
+          navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices),
+        );
+      }
+    }
   }
 
   var nativeConnect =

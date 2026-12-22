@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useCallback, useId, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 
 import { stripHtml } from '@/api/parsers';
 import { prefetchTopic } from '@/api/readingQueries';
@@ -34,7 +35,7 @@ import type { ImageSize, OpenImageViewerParams } from '@/components/rich-content
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
-import { openExternalUrl } from '@/utils/externalLink';
+import { normalizeSafeExternalUrl, openExternalUrl } from '@/utils/externalLink';
 import { formatCount, normalizeAvatarUrl } from '@/utils/format';
 import { getCachedTopicReplySort } from '@/utils/topicReplySortStore';
 
@@ -308,9 +309,22 @@ export const V2exNodePreviewCard = React.memo(function V2exNodePreviewCard({
   );
 });
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function buildTwitterVideoHtml(video: TwitterVideo): string {
-  const safeSrc = video.url.replace(/"/g, '&quot;');
-  const safePoster = video.thumbnailUrl ? video.thumbnailUrl.replace(/"/g, '&quot;') : '';
+  const safeVideoUrl = normalizeSafeExternalUrl(video.url);
+  if (!safeVideoUrl) {
+    return '<!DOCTYPE html><html><body style="margin:0;background:#000;"></body></html>';
+  }
+  const safePosterUrl = video.thumbnailUrl ? normalizeSafeExternalUrl(video.thumbnailUrl) : null;
+  const safeSrc = escapeHtmlAttr(safeVideoUrl);
+  const safePoster = safePosterUrl ? escapeHtmlAttr(safePosterUrl) : '';
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -321,7 +335,27 @@ video{width:100%;height:100%;object-fit:contain;background:#000;}
 </style>
 </head>
 <body>
-<video src="${safeSrc}"${safePoster ? ` poster="${safePoster}"` : ''} autoplay playsinline webkit-playsinline controls${video.isGif ? ' loop muted' : ''}></video>
+<video id="v" src="${safeSrc}"${safePoster ? ` poster="${safePoster}"` : ''} autoplay playsinline webkit-playsinline controls${video.isGif ? ' loop muted' : ''}></video>
+<script>
+(function(){
+  function post(active){
+    try{
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'fullscreen',active:Boolean(active)}));
+    }catch(e){}
+  }
+  var v = document.getElementById('v');
+  if (v) {
+    v.addEventListener('webkitbeginfullscreen', function(){ post(true); });
+    v.addEventListener('webkitendfullscreen', function(){ post(false); });
+  }
+  document.addEventListener('fullscreenchange', function(){
+    post(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+  });
+  document.addEventListener('webkitfullscreenchange', function(){
+    post(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+  });
+})();
+</script>
 </body>
 </html>`;
 }
@@ -335,7 +369,34 @@ const TwitterVideoPlayer = React.memo(function TwitterVideoPlayer({
 }) {
   const isVideoPlaying = useIsVideoActive(instanceKey);
   const containerRef = useRef<VideoContainerRef | null>(null);
-  useAutoStopVideoWhenOffscreen(containerRef, instanceKey, isVideoPlaying);
+  const isFullscreenRef = useRef(false);
+
+  useEffect(() => {
+    if (!isVideoPlaying) {
+      isFullscreenRef.current = false;
+    }
+  }, [isVideoPlaying]);
+
+  useAutoStopVideoWhenOffscreen(containerRef, instanceKey, isVideoPlaying, isFullscreenRef);
+
+  const handleWebViewMessage = useCallback((event: WebViewMessageEvent) => {
+    try {
+      const payload = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        active?: boolean;
+      } | null;
+      if (payload?.type === 'fullscreen') {
+        isFullscreenRef.current = Boolean(payload.active);
+      }
+    } catch {
+      // Ignore unrelated messages
+    }
+  }, []);
+
+  const handleShouldStartLoad = useCallback((request: ShouldStartLoadRequest): boolean => {
+    const url = request.url || '';
+    return url === 'about:blank' || url === 'https://x.com' || url === 'https://x.com/';
+  }, []);
 
   const durationLabel = video.isGif
     ? 'GIF'
@@ -348,12 +409,17 @@ const TwitterVideoPlayer = React.memo(function TwitterVideoPlayer({
       {isVideoPlaying ? (
         <WebView
           source={{ html: buildTwitterVideoHtml(video), baseUrl: 'https://x.com' }}
-          originWhitelist={['*']}
+          originWhitelist={['https://*', 'about:*']}
           style={styles.tweetVideoWebView}
           allowsInlineMediaPlayback
           allowsFullscreenVideo
           mediaPlaybackRequiresUserAction={false}
+          sharedCookiesEnabled={false}
+          thirdPartyCookiesEnabled={false}
+          setSupportMultipleWindows={false}
           javaScriptEnabled
+          onMessage={handleWebViewMessage}
+          onShouldStartLoadWithRequest={handleShouldStartLoad}
         />
       ) : (
         <Pressable

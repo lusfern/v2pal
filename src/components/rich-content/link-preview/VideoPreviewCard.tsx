@@ -1,9 +1,10 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React, { useCallback, useId, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 
 import {
   formatVideoDuration,
@@ -28,7 +29,7 @@ import { formatCount } from '@/utils/format';
 
 const IMAGE_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 const BILIBILI_HEADERS = { Referer: 'https://www.bilibili.com/' } as const;
-const YOUTUBE_EMBED_ORIGIN = 'https://www.v2ex.com';
+const YOUTUBE_EMBED_ORIGIN = 'https://www.youtube-nocookie.com';
 
 function buildYouTubeEmbedHtml(videoId: string): string {
   const safeId = encodeURIComponent(videoId);
@@ -49,6 +50,18 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;}
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
   allowfullscreen
 ></iframe>
+<script>
+(function(){
+  function report(){
+    try{
+      var active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'fullscreen',active:active}));
+    }catch(e){}
+  }
+  document.addEventListener('fullscreenchange', report);
+  document.addEventListener('webkitfullscreenchange', report);
+})();
+</script>
 </body>
 </html>`;
 }
@@ -63,8 +76,45 @@ export const YouTubePreviewCard = React.memo(function YouTubePreviewCard({
   const instanceKey = `${target.key}::${uniqueId}`;
   const isPlaying = useIsVideoActive(instanceKey);
   const containerRef = useRef<VideoContainerRef | null>(null);
+  const isFullscreenRef = useRef(false);
 
-  useAutoStopVideoWhenOffscreen(containerRef, instanceKey, isPlaying);
+  useEffect(() => {
+    if (!isPlaying) {
+      isFullscreenRef.current = false;
+    }
+  }, [isPlaying]);
+
+  useAutoStopVideoWhenOffscreen(containerRef, instanceKey, isPlaying, isFullscreenRef);
+
+  const handleWebViewMessage = useCallback((event: WebViewMessageEvent) => {
+    try {
+      const payload = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        active?: boolean;
+      } | null;
+      if (payload?.type === 'fullscreen') {
+        isFullscreenRef.current = Boolean(payload.active);
+      }
+    } catch {
+      // Ignore unrelated messages
+    }
+  }, []);
+
+  const handleShouldStartLoad = useCallback((request: ShouldStartLoadRequest): boolean => {
+    const url = request.url || '';
+    if (
+      url === 'about:blank' ||
+      url.startsWith('https://www.youtube-nocookie.com/') ||
+      url.startsWith('https://www.youtube.com/embed/') ||
+      request.isTopFrame === false
+    ) {
+      return true;
+    }
+    if (/^https?:\/\//i.test(url)) {
+      void openExternalUrl(url);
+    }
+    return false;
+  }, []);
 
   const { data } = useLinkPreviewQuery(target);
   const thumbnailUrl = data?.thumbnailUrl ?? getYouTubeThumbnailUrl(target.videoId);
@@ -101,14 +151,19 @@ export const YouTubePreviewCard = React.memo(function YouTubePreviewCard({
         {isPlaying ? (
           <WebView
             source={{ html: embedHtml, baseUrl: YOUTUBE_EMBED_ORIGIN }}
-            originWhitelist={['*']}
+            originWhitelist={['https://*', 'about:*']}
             style={styles.webview}
             allowsInlineMediaPlayback
             allowsFullscreenVideo
             mediaPlaybackRequiresUserAction={false}
+            sharedCookiesEnabled={false}
+            thirdPartyCookiesEnabled={false}
+            setSupportMultipleWindows={false}
             javaScriptEnabled
             domStorageEnabled
             startInLoadingState
+            onMessage={handleWebViewMessage}
+            onShouldStartLoadWithRequest={handleShouldStartLoad}
           />
         ) : (
           <Pressable

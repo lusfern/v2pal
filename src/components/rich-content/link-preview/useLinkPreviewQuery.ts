@@ -66,6 +66,6 @@ export function useLinkPreviewQuery<T extends ParsedLinkPreview>(target: T) {
     gcTime: LINK_PREVIEW_GC_TIME_MS,
     retry: false,
     refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
+    refetchOnReconnect: true,
   });
 }

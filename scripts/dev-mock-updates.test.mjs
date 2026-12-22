@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
   buildMockIncomingReplies,
   buildMockIncomingTopics,
 } from '../src/dev/mockUpdatePayloads.ts';
+
+function collectSourceFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectSourceFiles(full, out);
+    } else if (/\.[cm]?[jt]sx?$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
 
 function makeTopic(id) {
   return {
@@ -58,4 +72,26 @@ test('buildMockIncomingReplies increments floors monotonically with unique negat
   assert.ok(batch[0].created < batch[1].created);
   assert.equal(batch[0].member.avatar, 'https://example.com/r.png');
   assert.deepEqual(buildMockIncomingReplies(existing, 0), []);
+});
+
+test('production source files never statically import @/dev/* (blocked by metro.config.js in release/OTA builds)', () => {
+  const srcRoot = path.resolve(import.meta.dirname, '..', 'src');
+  const devDir = path.join(srcRoot, 'dev') + path.sep;
+  const developerAppDir = path.join(srcRoot, 'app', 'developer') + path.sep;
+  const staticDevImportRe = /^\s*import\s+(?!type\b)[\s\S]*?\sfrom\s+['"]@\/dev\//m;
+
+  const offenders = [];
+  for (const file of collectSourceFiles(srcRoot)) {
+    if (file.startsWith(devDir) || file.startsWith(developerAppDir)) continue;
+    const content = fs.readFileSync(file, 'utf8');
+    if (staticDevImportRe.test(content)) {
+      offenders.push(path.relative(srcRoot, file));
+    }
+  }
+
+  assert.deepEqual(
+    offenders,
+    [],
+    `Found static @/dev/* imports in production files (must use conditional require inside if (__DEV__)): ${offenders.join(', ')}`,
+  );
 });

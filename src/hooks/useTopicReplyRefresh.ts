@@ -616,7 +616,12 @@ export function useTopicReplyRefresh({
       isPendingTopicUpdateFresh(buffered.fetchedAt, now)
     ) {
       setPendingUpdateSynced(null);
-      commitProbedPages(buffered.probedPages, buffered.probedPageParams, buffered.count);
+      commitProbedPages(
+        buffered.probedPages,
+        buffered.probedPageParams,
+        buffered.count,
+        buffered.newReplyIds,
+      );
       lastCheckedAtRef.current = now;
       latestRef.current.onAutoLatestHeadUpdated?.(buffered.count);
       return;
@@ -690,7 +695,12 @@ export function useTopicReplyRefresh({
       isPendingTopicUpdateFresh(buffered.fetchedAt, now)
     ) {
       setPendingUpdateSynced(null);
-      commitProbedPages(buffered.probedPages, buffered.probedPageParams, buffered.count);
+      commitProbedPages(
+        buffered.probedPages,
+        buffered.probedPageParams,
+        buffered.count,
+        buffered.newReplyIds,
+      );
       lastCheckedAtRef.current = now;
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       return { outcome: 'updated', count: buffered.count };
@@ -712,7 +722,12 @@ export function useTopicReplyRefresh({
 
       if (result.diff.count > 0) {
         setPendingUpdateSynced(null);
-        commitProbedPages(result.probedPages, result.probedPageParams, result.diff.count);
+        commitProbedPages(
+          result.probedPages,
+          result.probedPageParams,
+          result.diff.count,
+          result.diff.newReplies.map((r) => r.id),
+        );
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         return { outcome: 'updated', count: result.diff.count };
       }

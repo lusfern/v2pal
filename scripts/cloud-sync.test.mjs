@@ -422,6 +422,7 @@ async function tokenLoginFixture(t) {
       }),
     },
     '@/services/backgroundNotifications': { clearNotificationTrackingState() {} },
+    '@/services/world/state': { closeWorld() {} },
     '@/utils/homeSnapshotCache': { clearHomeSnapshot: async () => {} },
     '@/utils/userListsSnapshotCache': { clearUserListsSnapshot: async () => {} },
   }).AuthProvider({});
@@ -513,6 +514,7 @@ test('恢复 Token 时第二次 Keychain 写入失败，保留原账号并且不
       useQueryClient: () => ({ setQueryData() {}, invalidateQueries() {} }),
     },
     '@/services/backgroundNotifications': {},
+    '@/services/world/state': { closeWorld() {} },
     '@/utils/homeSnapshotCache': { clearHomeSnapshot: async () => {} },
     '@/utils/userListsSnapshotCache': { clearUserListsSnapshot: async () => {} },
   }).AuthProvider({});

@@ -64,8 +64,6 @@ import {
   useTopicScrollHeader,
 } from '@/components/topicDetail/useTopicScrollHeader';
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
-import { buildMockIncomingReplies } from '@/dev/mockUpdatePayloads';
-import { subscribeDevMockTopicRepliesUpdate } from '@/dev/mockUpdates';
 import { useDuo } from '@/hooks/useDuo';
 import { useNewlyArrivedHighlight } from '@/hooks/useNewlyArrivedHighlight';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
@@ -831,53 +829,64 @@ export function TopicDetailContent({
   ]);
 
   useEffect(() => {
-    if (!__DEV__) return;
-    return subscribeDevMockTopicRepliesUpdate((count) => {
-      const ctx = devMockRepliesContextRef.current;
-      if (!ctx.navigation.isFocused() || ctx.topicId <= 0 || !ctx.repliesData?.pages.length) {
-        return false;
-      }
+    if (__DEV__) {
+      const { buildMockIncomingReplies } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdatePayloads') as typeof import('@/dev/mockUpdatePayloads');
+      const { subscribeDevMockTopicRepliesUpdate } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+      return subscribeDevMockTopicRepliesUpdate((count) => {
+        const ctx = devMockRepliesContextRef.current;
+        if (!ctx.navigation.isFocused() || ctx.topicId <= 0 || !ctx.repliesData?.pages.length) {
+          return false;
+        }
 
-      const existingReplies = ctx.repliesData.pages.flatMap((page) => page.items);
-      const mockReplies = buildMockIncomingReplies(existingReplies, count);
-      if (mockReplies.length === 0) return false;
+        const existingReplies = ctx.repliesData.pages.flatMap((page) => page.items);
+        const mockReplies = buildMockIncomingReplies(existingReplies, count);
+        if (mockReplies.length === 0) return false;
 
-      const queryKey = ctx.isLatestSort
-        ? latestReplyOptions(ctx.topicId, {
-            hasToken: ctx.hasToken,
-            accountKey: ctx.accountKey,
-            webUsername: ctx.webUsername,
-          }).queryKey
-        : replyOptions(ctx.topicId, {
-            hasToken: ctx.hasToken,
-            accountKey: ctx.accountKey,
-            webUsername: ctx.webUsername,
-          }).queryKey;
+        const queryKey = ctx.isLatestSort
+          ? latestReplyOptions(ctx.topicId, {
+              hasToken: ctx.hasToken,
+              accountKey: ctx.accountKey,
+              webUsername: ctx.webUsername,
+            }).queryKey
+          : replyOptions(ctx.topicId, {
+              hasToken: ctx.hasToken,
+              accountKey: ctx.accountKey,
+              webUsername: ctx.webUsername,
+            }).queryKey;
 
-      queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey, (prev) => {
-        if (!prev?.pages.length) return prev;
-        if (ctx.isLatestSort) {
-          const [head, ...rest] = prev.pages;
+        queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey, (prev) => {
+          if (!prev?.pages.length) return prev;
+          if (ctx.isLatestSort) {
+            const [head, ...rest] = prev.pages;
+            return {
+              ...prev,
+              pages: [
+                { ...head, items: [...sortRepliesDescending(mockReplies), ...head.items] },
+                ...rest,
+              ],
+            };
+          }
+          const lastIndex = prev.pages.length - 1;
+          const lastPage = prev.pages[lastIndex];
           return {
             ...prev,
-            pages: [{ ...head, items: [...sortRepliesDescending(mockReplies), ...head.items] }, ...rest],
+            pages: [
+              ...prev.pages.slice(0, lastIndex),
+              { ...lastPage, items: [...lastPage.items, ...mockReplies] },
+            ],
           };
-        }
-        const lastIndex = prev.pages.length - 1;
-        const lastPage = prev.pages[lastIndex];
-        return {
-          ...prev,
-          pages: [
-            ...prev.pages.slice(0, lastIndex),
-            { ...lastPage, items: [...lastPage.items, ...mockReplies] },
-          ],
-        };
-      });
+        });
 
-      ctx.triggerNewlyArrivedReplies(mockReplies.map((item) => item.id));
-      ctx.showFeedback({ message: `更新了 ${mockReplies.length} 条新回复`, tone: 'updated' });
-      return true;
-    });
+        ctx.triggerNewlyArrivedReplies(mockReplies.map((item) => item.id));
+        ctx.showFeedback({ message: `更新了 ${mockReplies.length} 条新回复`, tone: 'updated' });
+        return true;
+      });
+    }
+    return undefined;
   }, [queryClient]);
 
   const handleListScrollBeginDrag = useCallback(
@@ -1382,6 +1391,9 @@ export function TopicDetailContent({
         sortOrder: replySortOrder,
       })
       .then(({ reply, insertedIntoList }) => {
+        // Drop any pre-reply buffered snapshot so edge auto-refresh or banner tap cannot
+        // overwrite the freshly inserted reply.
+        dismissPendingReplyUpdate();
         bottomBarRef.current?.close();
 
         if (insertedIntoList) {

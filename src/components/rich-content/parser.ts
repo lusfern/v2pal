@@ -683,18 +683,26 @@ export function prepareMarkdownSource(
     : false;
   const hasRenderedRichHtml = contentRendered ? hasRichMarkdownHtml(contentRendered) : false;
 
-  let source = (content?.trim() ?? '').replace(/\r\n/g, '\n');
+  let source = (content?.trim() ?? '').replace(/\r\n?/g, '\n');
   if (contentRendered) {
+    const safeHtmlToMarkdown = (html: string, fallback: string): string => {
+      try {
+        return htmlToMarkdown(html);
+      } catch {
+        return fallback;
+      }
+    };
+
     if (!source) {
-      source = htmlToMarkdown(contentRendered);
+      source = safeHtmlToMarkdown(contentRendered, stripHtml(contentRendered).replace(/\r\n?/g, '\n'));
     } else if (
       renderedImages.length > 0 ||
       hasRenderedAnchors ||
       hasRenderedIframes ||
       hasRenderedRichHtml
     ) {
-      if (source === stripHtml(contentRendered)) {
-        source = htmlToMarkdown(contentRendered);
+      if (source === stripHtml(contentRendered).replace(/\r\n?/g, '\n')) {
+        source = safeHtmlToMarkdown(contentRendered, source);
       } else if (renderedImages.length > 0) {
         const missingImages = renderedImages.filter((uri) => !sourceContainsImageUri(source, uri));
         if (missingImages.length > 0) {

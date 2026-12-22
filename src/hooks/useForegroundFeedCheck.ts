@@ -9,8 +9,6 @@ import { mergeHotTopics, topics } from '@/api/api';
 import { feedOptions, hotApiOptions, hotWebOptions } from '@/api/readingQueries';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
-import { buildMockIncomingTopics } from '@/dev/mockUpdatePayloads';
-import { subscribeDevMockHomeFeedUpdate } from '@/dev/mockUpdates';
 import { useAuth } from '@/store/AuthProvider';
 import {
   collectNewTopicIds,
@@ -425,39 +423,47 @@ export function useForegroundFeedCheck({
 
   // Dev-only hook to inject synthetic pending updates into the currently active home tab.
   useEffect(() => {
-    if (!__DEV__) return;
-    return subscribeDevMockHomeFeedUpdate((count) => {
-      const state = latestRef.current;
-      if (!state.isTabFocused || state.currentTopics.length === 0) return false;
+    if (__DEV__) {
+      const { buildMockIncomingTopics } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdatePayloads') as typeof import('@/dev/mockUpdatePayloads');
+      const { subscribeDevMockHomeFeedUpdate } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+      return subscribeDevMockHomeFeedUpdate((count) => {
+        const state = latestRef.current;
+        if (!state.isTabFocused || state.currentTopics.length === 0) return false;
 
-      const mockTopics = buildMockIncomingTopics(state.currentTopics, count);
-      if (mockTopics.length === 0) return false;
+        const mockTopics = buildMockIncomingTopics(state.currentTopics, count);
+        if (mockTopics.length === 0) return false;
 
-      const merged = [...mockTopics, ...state.currentTopics];
-      const fetchedAt = Date.now();
-      if (state.isHotFeed) {
-        setPendingUpdateSynced({
-          scopeSignature: state.scopeSignature,
-          count: mockTopics.length,
-          fetchedAt,
-          payload: {
-            kind: 'hot',
-            hotApi: { items: merged, page: 1, hasMore: false, source: 'v1' },
-          },
-        });
-      } else {
-        setPendingUpdateSynced({
-          scopeSignature: state.scopeSignature,
-          count: mockTopics.length,
-          fetchedAt,
-          payload: {
-            kind: 'standard',
-            page: { items: merged, page: 1, hasMore: true, source: 'web' },
-          },
-        });
-      }
-      return true;
-    });
+        const merged = [...mockTopics, ...state.currentTopics];
+        const fetchedAt = Date.now();
+        if (state.isHotFeed) {
+          setPendingUpdateSynced({
+            scopeSignature: state.scopeSignature,
+            count: mockTopics.length,
+            fetchedAt,
+            payload: {
+              kind: 'hot',
+              hotApi: { items: merged, page: 1, hasMore: false, source: 'v1' },
+            },
+          });
+        } else {
+          setPendingUpdateSynced({
+            scopeSignature: state.scopeSignature,
+            count: mockTopics.length,
+            fetchedAt,
+            payload: {
+              kind: 'standard',
+              page: { items: merged, page: 1, hasMore: true, source: 'web' },
+            },
+          });
+        }
+        return true;
+      });
+    }
+    return undefined;
   }, [setPendingUpdateSynced]);
 
   const activePendingUpdate =

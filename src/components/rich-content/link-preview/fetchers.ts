@@ -167,10 +167,36 @@ function normalizeHttpsUrl(url?: string | null): string | undefined {
   return trimmed;
 }
 
+class LinkPreviewTransientError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LinkPreviewTransientError';
+  }
+}
+
+function createAbortError(): Error {
+  const err = new Error('Link preview request aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+let githubRateLimitedUntil = 0;
+
+export function resetGitHubPreviewRateLimitForTest(): void {
+  githubRateLimitedUntil = 0;
+}
+
+interface JsonFetchResult<T> {
+  status: number;
+  data: T | null;
+  transientError: boolean;
+  rateLimitResetMs?: number;
+}
+
 async function fetchJsonWithTimeout<T>(
   url: string,
   options?: { headers?: Record<string, string>; signal?: AbortSignal; timeoutMs?: number },
-): Promise<{ status: number; data: T | null }> {
+): Promise<JsonFetchResult<T>> {
   const timeoutMs = options?.timeoutMs ?? 8000;
   const controller = new AbortController();
   const externalSignal = options?.signal;
@@ -178,12 +204,16 @@ async function fetchJsonWithTimeout<T>(
   const onExternalAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) {
-      return { status: 0, data: null };
+      throw createAbortError();
     }
     externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -193,13 +223,32 @@ async function fetchJsonWithTimeout<T>(
       },
       signal: controller.signal,
     });
+    const resetHeader = res.headers?.get?.('x-ratelimit-reset');
+    const resetSec = resetHeader ? Number.parseInt(resetHeader, 10) : Number.NaN;
+    const rateLimitResetMs =
+      Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1000 : undefined;
+
     if (!res.ok) {
-      return { status: res.status, data: null };
+      return {
+        status: res.status,
+        data: null,
+        transientError: res.status >= 500 || res.status === 408 || res.status === 429,
+        rateLimitResetMs,
+      };
     }
     const data = (await res.json()) as T;
-    return { status: res.status, data };
-  } catch {
-    return { status: 0, data: null };
+    return { status: res.status, data, transientError: false, rateLimitResetMs };
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw createAbortError();
+    }
+    if (timedOut) {
+      return { status: 0, data: null, transientError: true };
+    }
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    return { status: 0, data: null, transientError: true };
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -270,7 +319,7 @@ async function fetchYouTubePreview(
 ): Promise<YouTubePreviewData> {
   const thumbnailUrl = getYouTubeThumbnailUrl(target.videoId);
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(target.videoId)}`;
-  const { data } = await fetchJsonWithTimeout<{
+  const res = await fetchJsonWithTimeout<{
     title?: string;
     author_name?: string;
     thumbnail_url?: string;
@@ -278,9 +327,13 @@ async function fetchYouTubePreview(
     signal,
   });
 
+  if (res.transientError) {
+    throw new LinkPreviewTransientError('YouTube oEmbed fetch failed transiently');
+  }
+
   return {
-    title: data?.title?.trim() || undefined,
-    authorName: data?.author_name?.trim() || undefined,
+    title: res.data?.title?.trim() || undefined,
+    authorName: res.data?.author_name?.trim() || undefined,
     thumbnailUrl,
   };
 }
@@ -404,13 +457,21 @@ async function fetchTwitterPreview(
   }
 
   // Fallback to publish.twitter.com/oembed
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
   const canonicalUrl = `https://twitter.com/${encodeURIComponent(target.username)}/status/${encodeURIComponent(target.tweetId)}`;
   const oembed = await fetchJsonWithTimeout<TwitterOEmbedResponse>(
     `https://publish.twitter.com/oembed?url=${encodeURIComponent(canonicalUrl)}&omit_script=true`,
     { signal },
   );
 
-  if (!oembed.data?.html) return null;
+  if (!oembed.data?.html) {
+    if (fx.transientError || oembed.transientError) {
+      throw new LinkPreviewTransientError('Twitter preview fetch failed transiently');
+    }
+    return null;
+  }
   const text = stripHtml(oembed.data.html).replace(/\s+/g, ' ').trim();
   if (!text) return null;
 
@@ -452,16 +513,34 @@ interface GitHubReleaseApi {
   author?: { avatar_url?: string };
 }
 
+function recordGitHubRateLimit(resetMs?: number): void {
+  const now = Date.now();
+  const defaultUntil = now + 5 * 60 * 1000;
+  const maxUntil = now + 15 * 60 * 1000;
+  githubRateLimitedUntil =
+    resetMs && resetMs > now ? Math.min(resetMs, maxUntil) : defaultUntil;
+}
+
 async function fetchGitHubPreview(
   target: GitHubPreviewTarget,
   signal?: AbortSignal,
 ): Promise<GitHubPreviewData | null> {
+  if (Date.now() < githubRateLimitedUntil) {
+    throw new LinkPreviewTransientError('GitHub API rate limited');
+  }
   const headers = { Accept: 'application/vnd.github+json' };
   const base = `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
 
   if (target.subType === 'repo') {
     const res = await fetchJsonWithTimeout<GitHubRepoApi>(base, { headers, signal });
-    if (res.status === 403 || res.status === 429 || !res.data?.full_name) {
+    if (res.status === 403 || res.status === 429) {
+      recordGitHubRateLimit(res.rateLimitResetMs);
+      throw new LinkPreviewTransientError(`GitHub API HTTP ${res.status}`);
+    }
+    if (res.transientError) {
+      throw new LinkPreviewTransientError('GitHub repo preview fetch failed transiently');
+    }
+    if (!res.data?.full_name) {
       return null;
     }
     const license =
@@ -486,7 +565,14 @@ async function fetchGitHubPreview(
         ? `${base}/pulls/${target.number}`
         : `${base}/issues/${target.number}`;
     const res = await fetchJsonWithTimeout<GitHubIssueApi>(endpoint, { headers, signal });
-    if (res.status === 403 || res.status === 429 || !res.data?.title) {
+    if (res.status === 403 || res.status === 429) {
+      recordGitHubRateLimit(res.rateLimitResetMs);
+      throw new LinkPreviewTransientError(`GitHub API HTTP ${res.status}`);
+    }
+    if (res.transientError) {
+      throw new LinkPreviewTransientError('GitHub issue preview fetch failed transiently');
+    }
+    if (!res.data?.title) {
       return null;
     }
     let state: 'open' | 'closed' | 'merged' | 'draft' =
@@ -515,7 +601,14 @@ async function fetchGitHubPreview(
     `${base}/releases/tags/${encodeURIComponent(target.tag ?? '')}`,
     { headers, signal },
   );
-  if (res.status === 403 || res.status === 429 || !res.data?.tag_name) {
+  if (res.status === 403 || res.status === 429) {
+    recordGitHubRateLimit(res.rateLimitResetMs);
+    throw new LinkPreviewTransientError(`GitHub API HTTP ${res.status}`);
+  }
+  if (res.transientError) {
+    throw new LinkPreviewTransientError('GitHub release preview fetch failed transiently');
+  }
+  if (!res.data?.tag_name) {
     return null;
   }
   return {
@@ -569,6 +662,9 @@ async function fetchBilibiliPreview(
     },
   );
 
+  if (res.transientError) {
+    throw new LinkPreviewTransientError('Bilibili preview fetch failed transiently');
+  }
   const d = res.data?.code === 0 ? res.data.data : undefined;
   if (!d?.title || !d.pic) return null;
 
@@ -613,14 +709,24 @@ async function fetchAppStorePreview(
 
   let res = await lookup(target.country || 'cn');
   let app = res.data?.results?.[0];
+  let hadTransientError = res.transientError;
 
   // Fallback to US storefront if not found in CN
-  if (!app && (target.country || 'cn') === 'cn') {
+  if (!app && !res.transientError && (target.country || 'cn') === 'cn') {
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
     res = await lookup('us');
     app = res.data?.results?.[0];
+    hadTransientError = hadTransientError || res.transientError;
   }
 
-  if (!app?.trackName) return null;
+  if (!app?.trackName) {
+    if (hadTransientError) {
+      throw new LinkPreviewTransientError('App Store preview fetch failed transiently');
+    }
+    return null;
+  }
 
   const priceText =
     app.price === 0
@@ -651,6 +757,7 @@ export async function fetchLinkPreviewData<T extends ParsedLinkPreview>(
     case 'v2ex_topic': {
       const cached = findCachedV2exTopic(queryClient, target.topicId);
       if (cached) return cached as LinkPreviewDataMap[T['kind']];
+      if (signal?.aborted) throw createAbortError();
       try {
         const topic = await v1.topics.get(target.topicId, { timeoutMs: 8000 });
         return {
@@ -659,21 +766,36 @@ export async function fetchLinkPreviewData<T extends ParsedLinkPreview>(
             ? { ...topic.member, avatar: normalizeAvatarUrl(topic.member.avatar) }
             : undefined,
         } as LinkPreviewDataMap[T['kind']];
-      } catch {
-        return null as LinkPreviewDataMap[T['kind']];
+      } catch (err) {
+        const status =
+          typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : undefined;
+        if (status === 404 || status === 410) {
+          return null as LinkPreviewDataMap[T['kind']];
+        }
+        throw err;
       }
     }
     case 'v2ex_node': {
       const cached = findCachedV2exNode(queryClient, target.nodeName);
       if (cached) return cached as LinkPreviewDataMap[T['kind']];
+      if (signal?.aborted) throw createAbortError();
       try {
         const node = await v1.nodes.get(target.nodeName, { timeoutMs: 8000 });
         return {
           ...node,
           avatar: normalizeAvatarUrl(node.avatar),
         } as LinkPreviewDataMap[T['kind']];
-      } catch {
-        return null as LinkPreviewDataMap[T['kind']];
+      } catch (err) {
+        const status =
+          typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : undefined;
+        if (status === 404 || status === 410) {
+          return null as LinkPreviewDataMap[T['kind']];
+        }
+        throw err;
       }
     }
     case 'youtube':

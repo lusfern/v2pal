@@ -236,6 +236,10 @@ export function resolveEffectiveThreadStyle(
  * crossed into a brand new page). In `latest` mode, `pages[0]` is the newest page, so
  * any newly opened page `N+1` is prepended ahead of the updated `pageN`, keeping older
  * loaded pages (`pageN-1 ... 1`) intact.
+ *
+ * `pageParams[0]` must remain `{ kind: 'latest-head' }` while any displaced page
+ * receives an explicit `{ kind: 'page', page, source }` cursor so subsequent multi-page
+ * React Query refetches do not re-fetch `latest-head` twice and overwrite page N.
  */
 export function mergeProbedHeadPages(
   current: InfiniteData<PaginatedResult<Reply>, unknown> | undefined,
@@ -252,14 +256,55 @@ export function mergeProbedHeadPages(
     return current;
   }
 
-  const preservedHeadParam = current.pageParams[0] ?? probedPageParams[0];
+  const preservedHeadParam: unknown = current.pageParams[0] ?? probedPageParams[0] ?? {
+    kind: 'latest-head',
+  };
   const extraPagesReversed = probedPages.slice(1).reverse();
-  const extraParamsReversed = probedPageParams.slice(1).reverse();
+
+  if (extraPagesReversed.length === 0) {
+    return {
+      pages: [probedBase, ...current.pages.slice(1)],
+      pageParams: [preservedHeadParam, ...current.pageParams.slice(1)],
+    };
+  }
+
+  const displacedPages = [...extraPagesReversed.slice(1), probedBase];
+  const displacedParams: LatestReadPage[] = displacedPages.map((p) => ({
+    kind: 'page',
+    page: p.page,
+    source: p.source === 'v2' ? 'v2' : 'web',
+  }));
 
   return {
     pages: [...extraPagesReversed, probedBase, ...current.pages.slice(1)],
-    pageParams: [...extraParamsReversed, preservedHeadParam, ...current.pageParams.slice(1)],
+    pageParams: [preservedHeadParam, ...displacedParams, ...current.pageParams.slice(1)],
   };
+}
+
+/**
+ * When V2EX web clamps an overestimated `/t/:id?p=N` request to an earlier last page,
+ * every item's floor on that page is `<= (N - 1) * 100` (original floors on a real page N
+ * always start at `>= (N - 1) * 100 + 1`). Correcting `result.page` prevents reverse
+ * pagination from requesting duplicate clamped pages `N-1`, `N-2`, ...
+ */
+export function resolveClampedWebReplyPage(
+  result: PaginatedResult<Reply>,
+): PaginatedResult<Reply> {
+  if (result.source !== 'web' || result.hasMore || result.page <= 1 || result.items.length === 0) {
+    return result;
+  }
+  const firstFloor = result.items[0]?.floor;
+  if (typeof firstFloor !== 'number' || firstFloor <= 0) {
+    return result;
+  }
+  const pageSize = WEB_REPLIES_PAGE_SIZE;
+  if (firstFloor <= (result.page - 1) * pageSize) {
+    const inferredPage = Math.max(1, Math.ceil(firstFloor / pageSize));
+    if (inferredPage < result.page) {
+      return { ...result, page: inferredPage };
+    }
+  }
+  return result;
 }
 
 /**

@@ -17,6 +17,7 @@ import {
   estimateLatestReplyPage,
   normalizePageRepliesFloors,
   prevReadPageForLatest,
+  resolveClampedWebReplyPage,
   type LatestReadPage,
   type ReplySortOrder,
 } from '@/api/replySortUtils';
@@ -119,35 +120,59 @@ export function latestReplyOptions(
       }
 
       // `latest-head`: resolve the newest page using known reply count + active source.
-      const detail = client.getQueryData<TopicDetail>(detailKey);
+      let detail = client.getQueryData<TopicDetail>(detailKey);
       const preview = client.getQueryData<TopicSummary>(previewKey);
       const defaultData =
         client.getQueryData<InfiniteData<PaginatedResult<Reply>>>(defaultRepliesKey);
       const knownSource = defaultData?.pages[0]?.source;
-      const targetSource = knownSource ?? (webUsername ? 'web' : hasToken ? 'v2' : 'web');
+      const isGuest = !webUsername && !hasToken;
 
       const defaultLoadedCount =
         defaultData?.pages.reduce((sum, p) => sum + p.items.length, 0) ?? 0;
-      const knownTotal = Math.max(detail?.replies ?? 0, preview?.replies ?? 0, defaultLoadedCount);
+      let knownTotal = Math.max(detail?.replies ?? 0, preview?.replies ?? 0, defaultLoadedCount);
+
+      // Cold-open (e.g. deep link / notification) without cached detail/preview: await the
+      // deduplicated topic detail query first so we jump straight to the actual last page.
+      if (knownTotal === 0 && !isGuest) {
+        try {
+          detail = await client.fetchQuery(
+            topicOptions(client, topicId, { hasToken, accountKey, webUsername }),
+          );
+          knownTotal = Math.max(detail?.replies ?? 0, defaultLoadedCount);
+        } catch {
+          // Proceed with page 1 fallback if detail fetch fails
+        }
+      }
+
+      const targetSource = knownSource ?? (webUsername ? 'web' : hasToken ? 'v2' : 'v1');
       const estimatedLastPage = estimateLatestReplyPage(knownTotal, targetSource);
 
       let result: PaginatedResult<Reply>;
-      if (estimatedLastPage <= 1 || targetSource === 'v1') {
+      if (estimatedLastPage <= 1 || targetSource === 'v1' || (isGuest && knownSource !== 'web')) {
         result = await fetchNormalized(1);
       } else {
         result = await fetchNormalized({ page: estimatedLastPage, source: targetSource });
       }
+      result = resolveClampedWebReplyPage(result);
 
       // If new replies spilled over into a later page while cached total was stale, step forward.
       let forwardSteps = 0;
-      while (result.hasMore && result.source !== 'v1' && forwardSteps < 3) {
+      const MAX_FORWARD_STEPS = 10;
+      while (result.hasMore && result.source !== 'v1' && forwardSteps < MAX_FORWARD_STEPS) {
         forwardSteps += 1;
         try {
-          const next = await fetchNormalized({
-            page: result.page + 1,
-            source: result.source,
-          });
+          const prevLastId = result.items[result.items.length - 1]?.id;
+          const next = resolveClampedWebReplyPage(
+            await fetchNormalized({
+              page: result.page + 1,
+              source: result.source,
+            }),
+          );
           if (next.items.length === 0) {
+            break;
+          }
+          const nextLastId = next.items[next.items.length - 1]?.id;
+          if (prevLastId !== undefined && nextLastId === prevLastId) {
             break;
           }
           result = next;

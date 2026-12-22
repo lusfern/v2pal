@@ -624,3 +624,23 @@ test('topic 1266687 upgrades http:// images (including extensionless Qiniu URLs)
     '![macOS](https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G)\n\n[文档](<http://example.com/docs>)',
   );
 });
+
+test('prepareMarkdownSource handles CRLF in web contentRendered and deeply nested unclosed HTML without crashing', () => {
+  // CRLF in contentRendered must not bypass htmlToMarkdown
+  const crlfHtml =
+    '<div class="markdown_body">\r\n<h2>更新日志</h2>\r\n<p>详见 <a href="https://example.com/v2">说明</a></p>\r\n</div>';
+  const crlfResult = prepareMarkdownSource(stripHtml(crlfHtml), crlfHtml);
+  assert.ok(
+    crlfResult.includes('## 更新日志'),
+    `Expected heading preserved for CRLF web HTML, got:\n${crlfResult}`,
+  );
+  assert.ok(
+    crlfResult.includes('[说明](<https://example.com/v2>)'),
+    `Expected link preserved for CRLF web HTML, got:\n${crlfResult}`,
+  );
+
+  // Pathological deeply nested unclosed HTML must not throw RangeError (stack overflow)
+  const deeplyNested = '<div>'.repeat(1500) + '深层文本' + '</div>'.repeat(1500);
+  const nestedResult = prepareMarkdownSource('', deeplyNested);
+  assert.equal(nestedResult, '深层文本');
+});

@@ -46,6 +46,7 @@ import {
   writeSavedTokenAccounts,
 } from '@/store/storage';
 import { clearHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { closeWorld } from '@/services/world/state';
 import { clearUserListsSnapshot } from '@/utils/userListsSnapshotCache';
 
 export interface SavedTokenAccount {
@@ -332,6 +333,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRateLimitStore(null);
         configureApiClient({ token: null, webSession: null });
         clearWebRuntimeCaches();
+        closeWorld();
         queryClient.clear();
         loggingOutRef.current = null;
       }
@@ -616,6 +618,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setHostState(DEFAULT_API_HOST);
         setRateLimitStore(null);
         clearWebRuntimeCaches();
+        closeWorld();
         queryClient.clear();
         loggingOutRef.current = null;
       }

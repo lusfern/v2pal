@@ -52,7 +52,10 @@ import { normalizeSafeExternalUrl, openExternalUrl } from '@/utils/externalLink'
 const WORLD_ICON = require('@/assets/images/world.webp');
 const WORLD_ORIGIN_WHITELIST = ['http://*', 'https://*'];
 const WORLD_BACKDROP_COLOR = '#08111D';
-const WORLD_BOOTSTRAP_JS = buildWorldBootstrapScript({ blockMicrophone: Platform.OS === 'ios' });
+const WORLD_BOOTSTRAP_JS = buildWorldBootstrapScript({
+  blockMicrophone: Platform.OS !== 'web',
+});
+const MIC_ALERT_COOLDOWN_MS = 2_000;
 const HEADER_HEIGHT = 48;
 const FLOATING_PILL_SIZE = 48;
 const FLOATING_EDGE_MARGIN = 6;
@@ -116,6 +119,8 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
   const progressBarRef = useRef<WorldProgressBarHandle>(null);
   const canGoBackRef = useRef(false);
   const currentUrlRef = useRef(WORLD_URL);
+  const pendingCrashReloadRef = useRef(false);
+  const lastMicAlertAtRef = useRef(0);
   const [webViewKey, setWebViewKey] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [appState, setAppState] = useState(() => AppState.currentState || 'active');
@@ -130,10 +135,21 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
   const isRenderPaused = shouldPauseWorldRender(mode, appState);
   const isAudioPaused = shouldPauseWorldAudio(mode, appState, keepAudioWhenMinimized);
   const pauseStateRef = useRef({ render: isRenderPaused, audio: isAudioPaused });
+  const isForegroundActiveRef = useRef(isExpanded && appState === 'active');
 
   useEffect(() => {
     pauseStateRef.current = { render: isRenderPaused, audio: isAudioPaused };
   }, [isRenderPaused, isAudioPaused]);
+
+  useEffect(() => {
+    const activeNow = isExpanded && appState === 'active';
+    isForegroundActiveRef.current = activeNow;
+    if (activeNow && pendingCrashReloadRef.current) {
+      pendingCrashReloadRef.current = false;
+      setLoadError(null);
+      setWebViewKey((k) => k + 1);
+    }
+  }, [isExpanded, appState]);
 
   const syncPausedState = useCallback((renderPaused: boolean, audioPaused: boolean) => {
     webViewRef.current?.injectJavaScript(buildWorldPauseScript(renderPaused, audioPaused));
@@ -214,6 +230,9 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
       try {
         const data = JSON.parse(event.nativeEvent.data) as { type?: string } | null;
         if (data?.type === 'mic-unavailable') {
+          const now = Date.now();
+          if (now - lastMicAlertAtRef.current < MIC_ALERT_COOLDOWN_MS) return;
+          lastMicAlertAtRef.current = now;
           Alert.alert(
             'V2Pal 暂不支持麦克风',
             '如需使用麦克风功能，请在系统浏览器中打开。',
@@ -339,6 +358,7 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
               domStorageEnabled
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
+              mediaCapturePermissionGrantType={Platform.OS === 'ios' ? 'deny' : undefined}
               allowsBackForwardNavigationGestures
               decelerationRate={0.998}
               onNavigationStateChange={(navState) => {
@@ -363,11 +383,19 @@ function WorldOverlay({ mode }: { mode: Exclude<WorldHostMode, 'closed'> }) {
               }}
               onContentProcessDidTerminate={() => {
                 setLoadError(null);
-                webViewRef.current?.reload();
+                if (isForegroundActiveRef.current) {
+                  webViewRef.current?.reload();
+                } else {
+                  pendingCrashReloadRef.current = true;
+                }
               }}
               onRenderProcessGone={() => {
                 setLoadError(null);
-                setWebViewKey((k) => k + 1);
+                if (isForegroundActiveRef.current) {
+                  setWebViewKey((k) => k + 1);
+                } else {
+                  pendingCrashReloadRef.current = true;
+                }
               }}
               style={styles.webview}
             />

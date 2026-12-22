@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -7,6 +9,7 @@ import {
   mergeProbedHeadPages,
   normalizePageRepliesFloors,
   prevReadPageForLatest,
+  resolveClampedWebReplyPage,
   resolveEffectiveThreadStyle,
   sortRepliesAscending,
   sortRepliesDescending,
@@ -313,8 +316,47 @@ test('mergeProbedHeadPages updates pages[0] in place and prepends newly opened p
   assert.equal(mergedSpillover.pages[0], page3New);
   assert.equal(mergedSpillover.pages[1], page2Full);
   assert.equal(mergedSpillover.pages[2], page1Old);
+  // pageParams[0] MUST remain latest-head while displaced page 2 gets explicit { kind: 'page' }
+  assert.deepEqual(mergedSpillover.pageParams, [
+    { kind: 'latest-head' },
+    { kind: 'page', page: 2, source: 'web' },
+    { kind: 'page', page: 1, source: 'web' },
+  ]);
 
   // Page mismatch guard returns original reference
   const mismatched = mergeProbedHeadPages(current, [page3New], [{ page: 3, source: 'web' }]);
   assert.equal(mismatched, current);
+});
+
+test('resolveClampedWebReplyPage corrects clamped web page numbers without altering real pages', () => {
+  // Overestimated page 3 clamped by V2EX to page 2 (firstFloor 171 <= 200)
+  const clamped = makePage(3, [makeReply(171, 171), makeReply(200, 200)], {
+    hasMore: false,
+    source: 'web',
+  });
+  assert.equal(resolveClampedWebReplyPage(clamped).page, 2);
+
+  // Genuine page 3 (firstFloor 201 > 200) stays page 3
+  const realPage3 = makePage(3, [makeReply(201, 201), makeReply(250, 250)], {
+    hasMore: false,
+    source: 'web',
+  });
+  assert.equal(resolveClampedWebReplyPage(realPage3).page, 3);
+
+  // Genuine page 3 after earlier deletions (firstFloor 211 > 200) stays page 3
+  const realAfterDeletes = makePage(3, [makeReply(211, 211), makeReply(250, 250)], {
+    hasMore: false,
+    source: 'web',
+  });
+  assert.equal(resolveClampedWebReplyPage(realAfterDeletes).page, 3);
+
+  // TopicDetailContent dismisses pending reply buffer when user posts a reply
+  const detailSource = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'components', 'TopicDetailContent.tsx'),
+    'utf8',
+  );
+  assert.match(
+    detailSource,
+    /\.then\(\(\{ reply, insertedIntoList \}\) => \{[\s\S]{0,200}dismissPendingReplyUpdate\(\);/,
+  );
 });

@@ -5,6 +5,7 @@ import {
   markTopicBodyReadInSet,
   parseTopicBodyReadEntries,
   serializeTopicBodyReadEntries,
+  trimTopicBodyReadSet,
 } from '@/utils/topicBodyReadState';
 
 const readTopicIds = new Set<number>();
@@ -13,6 +14,13 @@ const dirtyBeforeHydrate = new Set<number>();
 
 let hydrated = false;
 let hydratePromise: Promise<void> | null = null;
+
+function persistReadTopicIds(): void {
+  const serialized = serializeTopicBodyReadEntries(readTopicIds);
+  void AsyncStorage.setItem(STORAGE_KEYS.TOPIC_BODY_READ, serialized).catch((err) => {
+    console.warn('[topicBodyReadStore] Failed to persist:', err);
+  });
+}
 
 export function isTopicBodyReadStoreHydrated(): boolean {
   return hydrated;
@@ -32,7 +40,8 @@ export function hydrateTopicBodyReadStore(): Promise<void> {
   hydratePromise = AsyncStorage.getItem(STORAGE_KEYS.TOPIC_BODY_READ)
     .then((raw) => {
       const diskSet = parseTopicBodyReadEntries(raw);
-      if (dirtyBeforeHydrate.size > 0) {
+      const hadDirtyWrites = dirtyBeforeHydrate.size > 0;
+      if (hadDirtyWrites) {
         const recentIds = Array.from(readTopicIds.values());
         readTopicIds.clear();
         for (const id of diskSet) {
@@ -43,6 +52,8 @@ export function hydrateTopicBodyReadStore(): Promise<void> {
         for (const id of recentIds) {
           readTopicIds.add(id);
         }
+        trimTopicBodyReadSet(readTopicIds);
+        persistReadTopicIds();
       } else {
         readTopicIds.clear();
         for (const id of diskSet) {
@@ -68,12 +79,12 @@ export function hydrateTopicBodyReadStore(): Promise<void> {
 export function markTopicBodyRead(topicId: number): void {
   if (!hydrated) {
     dirtyBeforeHydrate.add(topicId);
+    markTopicBodyReadInSet(readTopicIds, topicId);
+    void hydrateTopicBodyReadStore();
+    return;
   }
   const changed = markTopicBodyReadInSet(readTopicIds, topicId);
   if (!changed) return;
 
-  const serialized = serializeTopicBodyReadEntries(readTopicIds);
-  void AsyncStorage.setItem(STORAGE_KEYS.TOPIC_BODY_READ, serialized).catch((err) => {
-    console.warn('[topicBodyReadStore] Failed to persist:', err);
-  });
+  persistReadTopicIds();
 }

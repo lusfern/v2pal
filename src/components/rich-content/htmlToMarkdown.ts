@@ -148,6 +148,8 @@ function autoCloseBeforeOpen(stack: ElementNode[], nextTag: string): void {
   }
 }
 
+const MAX_HTML_NESTING_DEPTH = 64;
+
 function parseHtmlTree(html: string): ElementNode {
   const root: ElementNode = { type: 'element', tag: 'root', attrs: '', children: [] };
   const stack: ElementNode[] = [root];
@@ -231,7 +233,7 @@ function parseHtmlTree(html: string): ElementNode {
     };
     stack[stack.length - 1].children.push(node);
 
-    if (!selfClosing && !VOID_TAGS.has(tagName)) {
+    if (!selfClosing && !VOID_TAGS.has(tagName) && stack.length < MAX_HTML_NESTING_DEPTH) {
       stack.push(node);
     }
   }

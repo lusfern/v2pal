@@ -1,6 +1,8 @@
 import * as WebBrowser from 'expo-web-browser';
 import { Linking, Platform } from 'react-native';
 
+import { setActiveVideoKey } from '@/components/rich-content/link-preview/videoPlayerStore';
+
 export type ExternalLinkMode = 'in_app' | 'external';
 
 let runtimeExternalLinkMode: ExternalLinkMode = 'in_app';
@@ -34,6 +36,9 @@ export function normalizeSafeExternalUrl(rawUrl: string): string | null {
 export async function openExternalUrl(url: string): Promise<void> {
   const safeUrl = normalizeSafeExternalUrl(url);
   if (!safeUrl) return;
+
+  // Stop any inline preview video before presenting an external/in-app browser overlay.
+  setActiveVideoKey(null);
 
   if (runtimeExternalLinkMode === 'external') {
     try {

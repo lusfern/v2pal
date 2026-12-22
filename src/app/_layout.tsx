@@ -28,7 +28,6 @@ import { ActionMenuHost } from '@/components/ActionMenuHost';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { EchFloatingHost } from '@/components/EchFloatingHost';
 import { WorldHost } from '@/components/WorldHost';
-import { DevFloatingHost } from '@/dev/DevFloatingHost';
 import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
 import { UserListsSnapshotSync } from '@/components/UserListsSnapshotSync';
 import { useDuo } from '@/hooks/useDuo';
@@ -76,6 +75,11 @@ SplashScreen.setOptions({
   duration: 300,
   fade: true,
 });
+
+const DevFloatingHost: React.ComponentType | null = __DEV__
+  ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('@/dev/DevFloatingHost') as typeof import('@/dev/DevFloatingHost')).DevFloatingHost
+  : null;
 
 const AppBackgroundEffects = React.memo(function AppBackgroundEffects({
   rootReady,
@@ -395,7 +399,7 @@ function RootNavigator() {
       {Platform.OS === 'android' ? <ActionMenuHost /> : null}
       <EchFloatingHost />
       <WorldHost />
-      {__DEV__ ? <DevFloatingHost /> : null}
+      {DevFloatingHost ? <DevFloatingHost /> : null}
       <RootStartupAndEffects />
     </ThemeProvider>
   );

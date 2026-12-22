@@ -5,6 +5,42 @@ import { after, test } from 'node:test';
 
 const hooks = registerHooks({
   resolve(name, context, next) {
+    if (name === 'expo-router') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            'export const useNavigation = () => ({ isFocused: () => true, addListener: () => () => {} });',
+          ),
+      };
+    }
+    if (name === 'react-native') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            'export const AppState = { addEventListener: () => ({ remove() {} }) }; export const Dimensions = { get: () => ({ width: 390, height: 844 }) };',
+          ),
+      };
+    }
+    if (name === '@/api/v1') {
+      return {
+        shortCircuit: true,
+        url:
+          'data:text/javascript,' +
+          encodeURIComponent(
+            'export const v1 = { topics: { get: async () => null }, nodes: { get: async () => null } };',
+          ),
+      };
+    }
+    if (name === '@/api/parsers') {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/api/parsers.ts', import.meta.url).href,
+      };
+    }
     if (name === '@/api') {
       return {
         shortCircuit: true,
@@ -36,6 +72,12 @@ const hooks = registerHooks({
 const { prepareMarkdownSource } = await import('../src/components/rich-content/parser.ts');
 const { extractLinkPreviews, parseLinkPreviewUrl, MAX_LINK_PREVIEWS } = await import(
   '../src/components/rich-content/link-preview/parser.ts'
+);
+const { isVideoMeasuredOffscreen } = await import(
+  '../src/components/rich-content/link-preview/videoPlayerStore.ts'
+);
+const { fetchLinkPreviewData, resetGitHubPreviewRateLimitForTest } = await import(
+  '../src/components/rich-content/link-preview/fetchers.ts'
 );
 
 after(() => {
@@ -342,4 +384,180 @@ test('embedded video iframe HTML in contentRendered or content is preserved and 
       aid: '5483091',
     },
   ]);
+});
+
+test('isVideoMeasuredOffscreen never kills fullscreen or landscape-rotated video playback', () => {
+  // Normal visible card in portrait
+  assert.equal(
+    isVideoMeasuredOffscreen({
+      x: 16,
+      y: 300,
+      width: 358,
+      height: 200,
+      windowWidth: 390,
+      windowHeight: 844,
+      initialWindowWidth: 390,
+      initialWindowHeight: 844,
+      isFullscreen: false,
+    }),
+    false,
+  );
+
+  // Portrait card rotated into landscape fullscreen (y=450 now > windowHeight=390)
+  assert.equal(
+    isVideoMeasuredOffscreen({
+      x: 16,
+      y: 450,
+      width: 358,
+      height: 200,
+      windowWidth: 844,
+      windowHeight: 390,
+      initialWindowWidth: 390,
+      initialWindowHeight: 844,
+      isFullscreen: false,
+    }),
+    false,
+  );
+
+  // Android Modal fullscreen hides underlying WebView rootView -> width/height=0
+  assert.equal(
+    isVideoMeasuredOffscreen({
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      windowWidth: 390,
+      windowHeight: 844,
+      initialWindowWidth: 390,
+      initialWindowHeight: 844,
+      isFullscreen: true,
+    }),
+    false,
+  );
+
+  // Scrolled off-screen vertically or horizontally while not fullscreen -> stop
+  assert.equal(
+    isVideoMeasuredOffscreen({
+      x: 16,
+      y: -240,
+      width: 358,
+      height: 200,
+      windowWidth: 390,
+      windowHeight: 844,
+      initialWindowWidth: 390,
+      initialWindowHeight: 844,
+      isFullscreen: false,
+    }),
+    true,
+  );
+  assert.equal(
+    isVideoMeasuredOffscreen({
+      x: 400,
+      y: 300,
+      width: 358,
+      height: 200,
+      windowWidth: 390,
+      windowHeight: 844,
+      initialWindowWidth: 390,
+      initialWindowHeight: 844,
+      isFullscreen: false,
+    }),
+    true,
+  );
+});
+
+test('fetchLinkPreviewData throws on abort/transient errors instead of caching null, returns null on 404, and cools down GitHub 429', async () => {
+  const originalFetch = globalThis.fetch;
+  const dummyQueryClient = {
+    getQueryData: () => undefined,
+    getQueriesData: () => [],
+  };
+
+  try {
+    resetGitHubPreviewRateLimitForTest();
+
+    // 1. Pre-aborted signal must throw AbortError (must not resolve null)
+    const aborted = new AbortController();
+    aborted.abort();
+    await assert.rejects(
+      () =>
+        fetchLinkPreviewData(
+          {
+            kind: 'github',
+            key: 'github:repo:expo/expo',
+            url: 'https://github.com/expo/expo',
+            subType: 'repo',
+            owner: 'expo',
+            repo: 'expo',
+          },
+          dummyQueryClient,
+          aborted.signal,
+        ),
+      (err) => err?.name === 'AbortError',
+    );
+
+    // 2. Network failure must throw transient error (not resolve null)
+    globalThis.fetch = async () => {
+      throw new TypeError('Network request failed');
+    };
+    await assert.rejects(
+      () =>
+        fetchLinkPreviewData(
+          {
+            kind: 'bilibili',
+            key: 'bilibili:BV1xx411c7mD',
+            url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+            bvid: 'BV1xx411c7mD',
+          },
+          dummyQueryClient,
+        ),
+      /transiently/,
+    );
+
+    // 3. Definitive 404 resolves null
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 404,
+      headers: new Headers(),
+      json: async () => ({}),
+    });
+    const notFound = await fetchLinkPreviewData(
+      {
+        kind: 'github',
+        key: 'github:repo:nonexistent/repo',
+        url: 'https://github.com/nonexistent/repo',
+        subType: 'repo',
+        owner: 'nonexistent',
+        repo: 'repo',
+      },
+      dummyQueryClient,
+    );
+    assert.equal(notFound, null);
+
+    // 4. GitHub 429 triggers cooldown and skips subsequent HTTP requests
+    let ghCalls = 0;
+    globalThis.fetch = async () => {
+      ghCalls += 1;
+      return {
+        ok: false,
+        status: 429,
+        headers: new Headers(),
+        json: async () => ({}),
+      };
+    };
+    const ghTarget = {
+      kind: 'github',
+      key: 'github:repo:expo/expo',
+      url: 'https://github.com/expo/expo',
+      subType: 'repo',
+      owner: 'expo',
+      repo: 'expo',
+    };
+    await assert.rejects(() => fetchLinkPreviewData(ghTarget, dummyQueryClient), /HTTP 429/);
+    await assert.rejects(() => fetchLinkPreviewData(ghTarget, dummyQueryClient), /rate limited/);
+    assert.equal(ghCalls, 1);
+  } finally {
+    resetGitHubPreviewRateLimitForTest();
+    globalThis.fetch = originalFetch;
+  }
 });

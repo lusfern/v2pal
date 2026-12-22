@@ -132,7 +132,7 @@ test('WorldHost keeps WebView mounted when minimized without display:none and pa
 
   assert.match(source, /if \(mode === 'closed'\) return null;/);
   assert.match(source, /injectedJavaScriptBeforeContentLoaded=\{WORLD_BOOTSTRAP_JS\}/);
-  assert.match(source, /buildWorldBootstrapScript\(\{ blockMicrophone: Platform\.OS === 'ios' \}\)/);
+  assert.match(source, /buildWorldBootstrapScript\(\{\s*blockMicrophone:\s*Platform\.OS !== 'web',?\s*\}\)/);
   assert.match(source, /mic-unavailable/);
   assert.match(source, /sharedCookiesEnabled/);
   assert.match(source, /thirdPartyCookiesEnabled/);
@@ -581,4 +581,67 @@ test('buildWorldBootstrapScript blocks audio getUserMedia safely when blockMicro
   const videoRes = await fakeNavigator.mediaDevices.getUserMedia({ video: true });
   assert.deepEqual(videoRes, { constraints: { video: true } });
   assert.equal(nativeCalls, 1);
+});
+
+test('buildWorldBootstrapScript also intercepts MediaDevices.prototype.getUserMedia and WorldHost hardens iOS/Android mic & lifecycle', async () => {
+  const messages = [];
+  let nativeCalls = 0;
+
+  function FakeMediaDevices() {}
+  FakeMediaDevices.prototype.getUserMedia = function (constraints) {
+    nativeCalls += 1;
+    return Promise.resolve({ constraints });
+  };
+
+  const fakeMediaDevices = new FakeMediaDevices();
+  const fakeWindow = {
+    MediaDevices: FakeMediaDevices,
+    requestAnimationFrame() {
+      return 1;
+    },
+    cancelAnimationFrame() {},
+    ReactNativeWebView: {
+      postMessage(msg) {
+        messages.push(JSON.parse(msg));
+      },
+    },
+  };
+
+  const context = vm.createContext({
+    window: fakeWindow,
+    document: { querySelectorAll: () => [] },
+    navigator: { mediaDevices: fakeMediaDevices },
+    Map,
+    Array,
+    Boolean,
+    Object,
+    JSON,
+    Promise,
+    Error,
+  });
+
+  vm.runInContext(buildWorldBootstrapScript({ blockMicrophone: true }), context);
+
+  // Calling via MediaDevices.prototype directly must also be blocked
+  await assert.rejects(
+    () => FakeMediaDevices.prototype.getUserMedia.call(fakeMediaDevices, { audio: true }),
+    /Microphone permission is not available/,
+  );
+  assert.equal(nativeCalls, 0);
+  assert.deepEqual(messages, [{ type: 'mic-unavailable' }]);
+
+  const worldHostSource = readRepoFile('src/components/WorldHost.tsx');
+  assert.match(
+    worldHostSource,
+    /mediaCapturePermissionGrantType=\{Platform\.OS === 'ios' \? 'deny' : undefined\}/,
+  );
+  assert.match(worldHostSource, /blockMicrophone:\s*Platform\.OS !== 'web'/);
+  assert.match(worldHostSource, /pendingCrashReloadRef/);
+
+  const authProviderSource = readRepoFile('src/store/AuthProvider.tsx');
+  const closeWorldMatches = authProviderSource.match(/closeWorld\(\)/g) ?? [];
+  assert.ok(
+    closeWorldMatches.length >= 2,
+    'AuthProvider must call closeWorld() on both logout and resetAppAuth',
+  );
 });
