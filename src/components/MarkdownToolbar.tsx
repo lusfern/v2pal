@@ -151,6 +151,12 @@ export function MarkdownToolbar({
       onPress: () => runDirect(() => onAction('quote')),
     },
     {
+      key: 'divider',
+      icon: 'remove-outline',
+      accessibilityLabel: '插入分割线',
+      onPress: () => runDirect(() => onAction('divider')),
+    },
+    {
       key: 'link',
       icon: 'link-outline',
       accessibilityLabel: '插入链接',

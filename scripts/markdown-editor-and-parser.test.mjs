@@ -8,6 +8,7 @@ const {
   toggleLinePrefix,
   toggleOrderedList,
   insertCodeBlock,
+  insertHorizontalRule,
   insertLink,
   insertAtSelection,
   applySmartNewline,
@@ -127,6 +128,50 @@ test('insertCodeBlock, insertLink, and insertAtSelection handle boundaries and s
   assert.deepEqual(insertAtSelection('hello ', { start: 6, end: 6 }, '@alice'), {
     text: 'hello @alice',
     selection: { start: 12, end: 12 },
+  });
+});
+
+test('insertHorizontalRule inserts --- with blank-line isolation to avoid Setext headings', () => {
+  // Empty document
+  assert.deepEqual(insertHorizontalRule('', { start: 0, end: 0 }), {
+    text: '---\n\n',
+    selection: { start: 5, end: 5 },
+  });
+
+  // End of non-empty line adds blank line before and after
+  assert.deepEqual(insertHorizontalRule('hello', { start: 5, end: 5 }), {
+    text: 'hello\n\n---\n\n',
+    selection: { start: 12, end: 12 },
+  });
+
+  // Single trailing newline still adds one more newline so `hello` does not become H2
+  assert.deepEqual(insertHorizontalRule('hello\n', { start: 6, end: 6 }), {
+    text: 'hello\n\n---\n\n',
+    selection: { start: 12, end: 12 },
+  });
+
+  // Existing blank line before cursor does not duplicate blank lines
+  assert.deepEqual(insertHorizontalRule('hello\n\n', { start: 7, end: 7 }), {
+    text: 'hello\n\n---\n\n',
+    selection: { start: 12, end: 12 },
+  });
+
+  // Replacing selected text between two words isolates both sides
+  assert.deepEqual(insertHorizontalRule('hello world', { start: 5, end: 6 }), {
+    text: 'hello\n\n---\n\nworld',
+    selection: { start: 12, end: 12 },
+  });
+
+  // Between paragraphs separated by blank line keeps clean spacing
+  assert.deepEqual(insertHorizontalRule('hello\n\nworld', { start: 7, end: 7 }), {
+    text: 'hello\n\n---\n\nworld',
+    selection: { start: 12, end: 12 },
+  });
+
+  // Immediately before existing blank line avoids extra newlines after ---
+  assert.deepEqual(insertHorizontalRule('hello\n\nworld', { start: 5, end: 5 }), {
+    text: 'hello\n\n---\n\nworld',
+    selection: { start: 10, end: 10 },
   });
 });
 

@@ -57,6 +57,7 @@ import {
   applyInlineWrap,
   insertAtSelection,
   insertCodeBlock,
+  insertHorizontalRule,
   insertLink,
   toggleHeading,
   toggleLinePrefix,
@@ -291,6 +292,9 @@ export default function CreateTopicScreen() {
           break;
         case 'quote':
           mutation = toggleLinePrefix(currentText, sel, '> ');
+          break;
+        case 'divider':
+          mutation = insertHorizontalRule(currentText, sel);
           break;
         case 'unordered-list':
           mutation = toggleLinePrefix(currentText, sel, '- ');

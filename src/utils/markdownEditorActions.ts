@@ -233,6 +233,35 @@ export function insertCodeBlock(
   };
 }
 
+export function insertHorizontalRule(
+  text: string,
+  rawSelection: EditorSelection | null | undefined,
+): EditorMutation {
+  const { start, end } = clampSelection(text, rawSelection);
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+
+  // Ensure a blank line before `---` when preceded by non-empty content so CommonMark
+  // doesn't interpret the preceding line as a Setext H2 heading.
+  const leadingNewline =
+    before.length === 0 || before === '\n' || before.endsWith('\n\n')
+      ? ''
+      : before.endsWith('\n')
+        ? '\n'
+        : '\n\n';
+
+  const trailingNewline = after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+
+  const snippet = `${leadingNewline}---${trailingNewline}`;
+  const nextText = `${before}${snippet}${after}`;
+  const cursor = start + snippet.length;
+
+  return {
+    text: nextText,
+    selection: { start: cursor, end: cursor },
+  };
+}
+
 export function insertLink(
   text: string,
   rawSelection: EditorSelection | null | undefined,

@@ -273,6 +273,15 @@ function IosFloatingBarBody({
           />
         </SwiftUIButton>
 
+        <SwiftUIButton modifiers={plainButtonModifiers} onPress={() => triggerAction('divider')}>
+          <SwiftUIImage
+            systemName="minus"
+            size={15}
+            color={colors.textPrimary}
+            modifiers={itemFrameModifiers}
+          />
+        </SwiftUIButton>
+
         <SwiftUIButton modifiers={plainButtonModifiers} onPress={() => triggerAction('link')}>
           <SwiftUIImage
             systemName="link"
