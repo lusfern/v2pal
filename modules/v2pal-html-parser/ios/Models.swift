@@ -41,6 +41,7 @@ struct TopicSummaryDTO: Encodable {
   let lastReplyBy: String?
   let member: TopicMemberDTO?
   let node: TopicNodeDTO?
+  let isPinned: Bool?
 }
 
 struct TopicDetailDTO: Encodable {

@@ -107,6 +107,7 @@ test('trimTopicForSnapshot and trimPageForSnapshot sanitize HTML previews, drop 
   const trimmed = cache.trimTopicForSnapshot(
     makeTopic(1, {
       contentRendered: longHtml,
+      isPinned: true,
       member: { id: 5, username: 'alice', avatar: 'https://a/1.png', isPro: true, proTier: 5 },
     }),
   );
@@ -115,8 +116,11 @@ test('trimTopicForSnapshot and trimPageForSnapshot sanitize HTML previews, drop 
   assert.equal('contentRendered' in trimmed, false);
   assert.equal(trimmed.content?.startsWith("Hello & World's test "), true);
   assert.equal(trimmed.content?.length, cache.MAX_PREVIEW_CHARS);
+  assert.equal(trimmed.isPinned, true);
   assert.equal(trimmed.member?.isPro, true);
   assert.equal(trimmed.member?.proTier, 5);
+  const unpinned = cache.trimTopicForSnapshot(makeTopic(2, { isPinned: false }));
+  assert.equal('isPinned' in unpinned, false);
 
   assert.equal(cache.trimTopicForSnapshot(null), null);
   assert.equal(cache.trimTopicForSnapshot({ id: -1, title: 'bad' }), null);

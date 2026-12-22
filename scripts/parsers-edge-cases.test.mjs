@@ -80,7 +80,26 @@ test('tiered badges stay scoped to the feed author, topic author and individual 
     readFileSync(new URL('./html-parser-fixtures/' + name, import.meta.url), 'utf8');
   const feed = parseWebTopicsHtml(fixture('feed-tab-all.html'), 1);
   assert.equal(feed.items[0].member.proTier, 2);
+  assert.equal(feed.items[0].isPinned, true);
   assert.equal(feed.items[1].member.isPro, undefined);
+  assert.equal(feed.items[1].isPinned, undefined);
+
+  const pinnedEdgeHtml = `
+    <div class="cell item-pinned item from_10"><span class="item_title"><a href="/t/1">Pinned before item</a></span></div>
+    <div class="cell item not-item-pinned"><span class="item_title"><a href="/t/2">Prefix mismatch</a></span></div>
+    <div class="cell item item-pinned-extra"><span class="item_title"><a href="/t/3">Suffix mismatch</a></span></div>
+    <div class="cell from_20 ITEM-PINNED"><span class="item_title"><a href="/t/4">Case insensitive</a></span></div>
+  `;
+  const edgeFeed = parseWebTopicsHtml(pinnedEdgeHtml, 1);
+  assert.deepEqual(
+    edgeFeed.items.map(({ id, isPinned }) => [id, isPinned]),
+    [
+      [1, true],
+      [2, undefined],
+      [3, undefined],
+      [4, true],
+    ],
+  );
   const html = fixture('topic-thread-badge.html');
   assert.equal(parseTopicDetailHtml(html, 200002).member.proTier, 5);
   const replies = parseTopicRepliesHtml(html, 1).items;

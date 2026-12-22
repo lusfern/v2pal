@@ -58,6 +58,7 @@ enum WebTopicsParser {
 
     for cell in cells {
       let cellClass = HtmlDom.attr(cell, "class") ?? ""
+      let isPinned = HtmlDom.hasClassToken(cellClass, "item-pinned")
       let memberId = V2exHtmlUtils.firstCapture(fromClassRegex, in: cellClass)
         .flatMap(Int.init)
         .flatMap { $0 > 0 ? $0 : nil }
@@ -177,7 +178,8 @@ enum WebTopicsParser {
           lastTouched: created > 0 ? created : nil,
           lastReplyBy: lastReplyBy,
           member: memberDto,
-          node: nodeDto
+          node: nodeDto,
+          isPinned: isPinned ? true : nil
         )
       )
     }

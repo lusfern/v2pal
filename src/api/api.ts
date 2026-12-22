@@ -296,6 +296,7 @@ export function mergeHotTopics(apiItems: TopicSummary[], webItems: TopicSummary[
       replies: Math.max(apiItem.replies, webItem.replies),
       lastTouched,
       lastReplyBy: webItem.lastReplyBy ?? apiItem.lastReplyBy,
+      ...(apiItem.isPinned || webItem.isPinned ? { isPinned: true } : {}),
       member: apiItem.member
         ? {
             ...apiItem.member,

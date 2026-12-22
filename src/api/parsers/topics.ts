@@ -147,21 +147,23 @@ export function parseWebTopicsHtml(
   // Match topic cell containers (<div class="cell item"...> or <div class="cell from_<id> item"...>)
   const cellRegex =
     /<div\b[^>]*class=["']([^"']*\bcell\b[^"']*(?:\bitem\b|\bfrom_\d+\b)[^"']*)["'][^>]*>/gi;
-  const starts: { index: number; endOfTag: number; memberId?: number }[] = [];
+  const starts: { index: number; endOfTag: number; memberId?: number; isPinned: boolean }[] = [];
   let cellMatch: RegExpExecArray | null;
   while ((cellMatch = cellRegex.exec(html)) !== null) {
     const classAttr = cellMatch[1] ?? '';
     const fromMatch = classAttr.match(/\bfrom_(\d+)\b/i);
     const memberId = fromMatch ? Number(fromMatch[1]) : undefined;
+    const isPinned = /(?:^|\s)item-pinned(?:\s|$)/i.test(classAttr);
     starts.push({
       index: cellMatch.index,
       endOfTag: cellMatch.index + cellMatch[0].length,
       memberId: memberId && Number.isFinite(memberId) && memberId > 0 ? memberId : undefined,
+      isPinned,
     });
   }
 
   for (let i = 0; i < starts.length; i += 1) {
-    const { endOfTag, memberId } = starts[i];
+    const { endOfTag, memberId, isPinned } = starts[i];
     const nextStart = i + 1 < starts.length ? starts[i + 1].index : html.length;
     const rawChunk = html.slice(endOfTag, nextStart);
     // Limit chunk to before the next non-topic section if any
@@ -235,6 +237,7 @@ export function parseWebTopicsHtml(
         ? { id: memberId, username, avatar, ...parseProBadge(chunk, false) }
         : undefined,
       node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
+      ...(isPinned ? { isPinned: true } : {}),
     });
   }
 

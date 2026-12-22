@@ -41,6 +41,7 @@ internal data class TopicSummaryDTO(
   val lastReplyBy: String?,
   val member: TopicMemberDTO?,
   val node: TopicNodeDTO?,
+  val isPinned: Boolean? = null,
 )
 
 internal data class TopicDetailDTO(
@@ -363,6 +364,7 @@ internal class JsonWriter(initialCapacity: Int = 4096) {
       if (dto.node != null) {
         fieldRaw("node") { writeNode(dto.node) }
       }
+      fieldOpt("isPinned", dto.isPinned)
     }
   }
 

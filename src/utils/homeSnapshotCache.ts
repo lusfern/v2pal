@@ -176,6 +176,7 @@ export function trimTopicForSnapshot(topic: unknown): TopicSummary | null {
     ...(imageUrl ? { imageUrl } : {}),
     ...(imageStatus ? { imageStatus } : {}),
     ...(thumbhash ? { thumbhash } : {}),
+    ...(candidate.isPinned === true ? { isPinned: true } : {}),
   };
 }
 

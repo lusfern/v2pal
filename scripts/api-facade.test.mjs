@@ -338,7 +338,7 @@ test('mergeHotTopics merges overlapping fields and appends unique web topics', (
     { id: 1, title: 'Dup', replies: 5, created: 100 },
   ];
   const webItems = [
-    { id: 1, title: 'T1', replies: 12, created: 100, lastTouched: 200, lastReplyBy: 'bob', member: { id: 9, username: 'a', avatar: 'av', isPro: true, proTier: 2 } },
+    { id: 1, title: 'T1', replies: 12, created: 100, lastTouched: 200, lastReplyBy: 'bob', isPinned: true, member: { id: 9, username: 'a', avatar: 'av', isPro: true, proTier: 2 } },
     { id: 2, title: 'T2', replies: 3, created: 150 },
   ];
 
@@ -350,11 +350,13 @@ test('mergeHotTopics merges overlapping fields and appends unique web topics', (
   assert.equal(merged[0].replies, 12);
   assert.equal(merged[0].lastTouched, 200);
   assert.equal(merged[0].lastReplyBy, 'bob');
+  assert.equal(merged[0].isPinned, true);
   assert.equal(merged[0].member.isPro, true);
   assert.equal(merged[0].member.proTier, 2);
   apiItems[0].member.proTier = 5;
   assert.equal(mergeHotTopics(apiItems, webItems)[0].member.proTier, 5);
   assert.equal(merged[1].id, 2);
+  assert.equal(merged[1].isPinned, undefined);
 });
 
 test('nodes, topics, members, notifications, search, and settings facades cover auth guards & routing', async () => {

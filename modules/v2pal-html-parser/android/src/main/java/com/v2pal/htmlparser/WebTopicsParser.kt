@@ -50,6 +50,7 @@ internal object WebTopicsParser {
 
     for (cell in cells) {
       val cellClass = HtmlDom.attr(cell, "class") ?: ""
+      val isPinned = HtmlDom.hasClassToken(cellClass, "item-pinned")
       val memberId = V2exHtmlUtils.firstCapture(fromClassRegex, cellClass)
         ?.toIntOrNull()
         ?.takeIf { it > 0 }
@@ -193,6 +194,7 @@ internal object WebTopicsParser {
           lastReplyBy = lastReplyBy,
           member = memberDto,
           node = nodeDto,
+          isPinned = if (isPinned) true else null,
         ),
       )
     }
