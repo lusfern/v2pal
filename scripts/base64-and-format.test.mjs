@@ -2,9 +2,12 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-const { encodeTextToBase64, decodeBase64Text, canDecodeBase64Again } = await import(
-  '../src/utils/base64.ts'
-);
+const {
+  encodeTextToBase64,
+  decodeBase64Text,
+  canDecodeBase64Again,
+  detectBase64Candidates,
+} = await import('../src/utils/base64.ts');
 const {
   formatRelativeTime,
   formatViewedTime,
@@ -105,6 +108,86 @@ test('canDecodeBase64Again detects double-encoded strings and rejects plain text
   assert.equal(canDecodeBase64Again('secret_handle'), false);
   assert.equal(canDecodeBase64Again(`${once} extra`), false);
   assert.equal(canDecodeBase64Again('abc'), false);
+});
+
+test('detectBase64Candidates detects padded, unpadded, hint-assisted, and deduplicated Base64', () => {
+  const paddedWechat = encodeTextToBase64('wx_v2pal_2026');
+  const unpaddedChinese = encodeTextToBase64('你好世界'); // 5L2g5aW95LiW55WM (16 chars, no =)
+  const paddedEmail = encodeTextToBase64('dev@example.com');
+  const shortPadded = encodeTextToBase64('vx123'); // dngxMjM= (8 chars, with =)
+
+  const content = [
+    `联系我：${paddedWechat}，或者中文 ${unpaddedChinese}`,
+    `重复一次：${paddedWechat}`,
+    `邮箱 (${paddedEmail})，短码 ${shortPadded}`,
+  ].join('\n');
+
+  const detected = detectBase64Candidates(content);
+  assert.deepEqual(
+    detected.map((item) => item.decoded),
+    ['wx_v2pal_2026', '你好世界', 'dev@example.com', 'vx123'],
+  );
+  assert.equal(detected[0].encoded, paddedWechat);
+  assert.equal(detected[1].encoded, unpaddedChinese);
+
+  // Context hint relaxes unpadded length threshold to >= 8 (e.g. "testid" -> "dGVzdGlk")
+  const shortUnpadded = encodeTextToBase64('testid');
+  assert.equal(shortUnpadded.length, 8);
+  assert.equal(shortUnpadded.endsWith('='), false);
+  assert.equal(detectBase64Candidates(`随便写点 ${shortUnpadded} 结束`).length, 0);
+  assert.deepEqual(
+    detectBase64Candidates(`绿色：${shortUnpadded}`).map((i) => i.decoded),
+    ['testid'],
+  );
+  assert.deepEqual(
+    detectBase64Candidates(`vx: ${shortUnpadded}`).map((i) => i.decoded),
+    ['testid'],
+  );
+  assert.deepEqual(
+    detectBase64Candidates(`base64: ${shortUnpadded}`).map((i) => i.decoded),
+    ['testid'],
+  );
+
+  // Caps at 5 unique items
+  const many = Array.from({ length: 7 }, (_, i) => encodeTextToBase64(`contact_id_${i + 1}`)).join(
+    ' ',
+  );
+  assert.equal(detectBase64Candidates(many).length, 5);
+});
+
+test('detectBase64Candidates skips code blocks, inline code, URLs, digits, hex hashes, identifiers, and gibberish', () => {
+  const realToken = encodeTextToBase64('should_not_detect_here');
+  const gibberishBytes = bytesToBase64([0x5e, 0x7e, 0x7c, 0x60, 0x5c, 0x24, 0x7b, 0x7d, 0x5e]); // ^~|`\${}^
+  const badUtf8 = bytesToBase64([0xff, 0xfe, 0xfd, 0xfc, 0xfb, 0xfa]);
+  const shortPaddedUnder8 = encodeTextToBase64('hi'); // aGk= (4 chars < 8)
+
+  const markdown = [
+    '```js',
+    `const secret = "${realToken}";`,
+    '```',
+    '',
+    `行内代码 \`${realToken}\` 不应触发`,
+    `链接 [点击这里](https://example.com/?token=${realToken}) 和图片 ![img](https://img.example.com/${realToken}.png)`,
+    `裸链接 https://example.com/path/${realToken} 与 www.example.com/${realToken}`,
+    '纯数字 123456789012 和 2026122218300000',
+    '十六进制哈希 e3b0c44298fc1c149afbf4c8996fb924 与 deadbeef1234 与 A1B2C3D4E5F6',
+    '英文标识符 AuthenticationProvider NotificationCenter ReactNativeViewController abcdefghijkl',
+    `短填充 ${shortPaddedUnder8}`,
+    `乱码 ${gibberishBytes} 和无效UTF8 ${badUtf8}`,
+  ].join('\n');
+
+  assert.deepEqual(detectBase64Candidates(markdown), []);
+
+  // Fast-path Chinese prose & pathological backtick lines return shared empty result cleanly
+  const chineseOnly = '这是一条普通的中文回复，没有任何编码内容，只是随便聊聊技术话题。';
+  assert.equal(detectBase64Candidates(chineseOnly), detectBase64Candidates(chineseOnly));
+  assert.equal(detectBase64Candidates(chineseOnly).length, 0);
+
+  const manyBackticks = `${'`a'.repeat(500)} ${realToken} ${'`'.repeat(500)}`;
+  assert.deepEqual(
+    detectBase64Candidates(manyBackticks).map((i) => i.decoded),
+    ['should_not_detect_here'],
+  );
 });
 
 test('formatRelativeTime and date/viewed/uploaded helpers format all time buckets accurately', () => {

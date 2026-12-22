@@ -10,6 +10,7 @@ import {
 } from 'react-native-enriched-markdown';
 
 import { openBase64Decode } from '@/components/Base64DecodeModal';
+import { Base64DecodeBar } from '@/components/rich-content/Base64DecodeBar';
 import { BlockImage } from '@/components/rich-content/ContentImages';
 import { openImageViewer } from '@/components/rich-content/imageViewerSession';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
@@ -23,6 +24,7 @@ import {
 } from '@/components/rich-content/types';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
+import { detectBase64Candidates, type DetectedBase64Item } from '@/utils/base64';
 import { getImgurPreviewUri } from '@/utils/imgurPreview';
 
 export type { RichContentProps };
@@ -196,6 +198,7 @@ function collectKnownSizesSnapshot(
 interface RichContentWithImagesProps {
   markdown: string;
   allImageUris: string[];
+  detectedBase64: readonly DetectedBase64Item[];
   preferImgurPreviews: boolean;
   currentTopicId?: number;
   onJumpToReply?: (replyId?: number, page?: number, floor?: number) => void;
@@ -207,6 +210,7 @@ interface RichContentWithImagesProps {
 function RichContentWithImages({
   markdown,
   allImageUris,
+  detectedBase64,
   preferImgurPreviews,
   currentTopicId,
   onJumpToReply,
@@ -280,6 +284,7 @@ function RichContentWithImages({
         onImagePress={({ url }) => handleOpenPreview(url)}
         renderers={renderers}
       />
+      <Base64DecodeBar items={detectedBase64} />
     </View>
   );
 }
@@ -301,6 +306,7 @@ export function RichContent({
   );
 
   const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
+  const detectedBase64 = useMemo(() => detectBase64Candidates(markdown), [markdown]);
   const markdownStyle = useMemo<MarkdownStyle>(
     () => getCachedMarkdownStyle(colors, typography),
     [colors, typography],
@@ -328,6 +334,7 @@ export function RichContent({
             })
           }
         />
+        <Base64DecodeBar items={detectedBase64} />
       </View>
     );
   }
@@ -336,6 +343,7 @@ export function RichContent({
     <RichContentWithImages
       markdown={markdown}
       allImageUris={allImageUris}
+      detectedBase64={detectedBase64}
       preferImgurPreviews={preferImgurPreviews}
       currentTopicId={currentTopicId}
       onJumpToReply={onJumpToReply}
