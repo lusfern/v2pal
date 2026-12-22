@@ -171,6 +171,40 @@ test('legacy native feeds recover PRO tiers by topic ID while preserving ordinar
   assert.equal(requests.length, 1);
 });
 
+test('legacy native feeds recover item-pinned flags by topic ID without overwriting native data', async () => {
+  const cell = (id, extraClass = '') => `<div class="cell item${extraClass ? ' ' + extraClass : ''}">
+    <span class="item_title"><a href="/t/${id}">Topic ${id}</a></span>
+    <strong><a href="/member/user${id}">user${id}</a></strong>
+  </div>`;
+  const html = signedInWrap(
+    cell(10, 'item-pinned') + cell(11, 'not-item-pinned') + cell(12, 'from_5 item-pinned') + cell(13),
+  );
+  nativeStub.topics = {
+    items: [13, 12, 11, 10].map((id) => ({
+      id,
+      title: 'native',
+      replies: 0,
+      created: 0,
+      member: { username: 'user' + id },
+    })),
+    page: 1,
+    source: 'web',
+    hasMore: false,
+  };
+  responses.push(new Response(html));
+  const { items } = await web.topics.all();
+  assert.deepEqual(
+    items.map(({ id, isPinned }) => [id, isPinned]),
+    [
+      [13, undefined],
+      [12, true],
+      [11, undefined],
+      [10, true],
+    ],
+  );
+  assert.ok(items.every((t) => t.title === 'native'));
+});
+
 test('node pages match publication times by topic ID and retain the visible activity time', async () => {
   const cell = (id) => `<div class="cell item">
     <span class="item_title"><a href="/t/${id}#reply2">Topic ${id}</a></span>

@@ -143,6 +143,33 @@ function restoreLegacyProTiers(
   }
 }
 
+/** 旧安装包的原生解析器不返回 isPinned。仅在整页无置顶标记且网页含 item-pinned 时补齐。 */
+function restoreLegacyPinnedTopics(
+  html: string,
+  items: TopicSummary[],
+  parseItems: () => TopicSummary[],
+): void {
+  if (
+    items.length === 0 ||
+    items.some((item) => item.isPinned) ||
+    !/(?:^|["'\s])item-pinned(?:["'\s]|$)/i.test(html)
+  ) {
+    return;
+  }
+
+  const pinnedIds = new Set<number>();
+  for (const item of parseItems()) {
+    if (item.isPinned) pinnedIds.add(item.id);
+  }
+  if (pinnedIds.size === 0) return;
+
+  for (const item of items) {
+    if (pinnedIds.has(item.id)) {
+      item.isPinned = true;
+    }
+  }
+}
+
 function scheduleShadowVerifyTopicPage(
   html: string,
   topicId: number,
@@ -239,11 +266,10 @@ export async function parseWebTopicsAsync(
 ): Promise<PaginatedResult<TopicSummary>> {
   const nativeResult = await parseWebTopicsNative(html, page, defaultNode);
   if (nativeResult) {
-    restoreLegacyProTiers(
-      html,
-      nativeResult.items,
-      () => parseWebTopicsHtml(html, page, defaultNode).items,
-    );
+    let jsItems: TopicSummary[] | null = null;
+    const getJsItems = () => (jsItems ??= parseWebTopicsHtml(html, page, defaultNode).items);
+    restoreLegacyProTiers(html, nativeResult.items, getJsItems);
+    restoreLegacyPinnedTopics(html, nativeResult.items, getJsItems);
     return nativeResult;
   }
   return parseWebTopicsHtml(html, page, defaultNode);

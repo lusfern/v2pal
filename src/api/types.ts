@@ -91,6 +91,7 @@ export interface TopicSummary {
   imageUrl?: string;
   imageStatus?: string;
   thumbhash?: string;
+  isPinned?: boolean;
 }
 
 export interface TopicDetail extends TopicSummary {
