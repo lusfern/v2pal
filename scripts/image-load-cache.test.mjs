@@ -13,6 +13,12 @@ const hooks = registerHooks({
         url: new URL('../src/utils/imgurPreview.ts', import.meta.url).href,
       };
     }
+    if (name.startsWith('@/components/rich-content/')) {
+      return {
+        shortCircuit: true,
+        url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
+      };
+    }
     if (name === 'expo-image') {
       return {
         shortCircuit: true,
@@ -113,6 +119,17 @@ test('prefetchImages skips local, already-loaded, and already-prefetched URIs', 
   assert.equal(prefetchCalls.length, 2);
   assert.deepEqual(prefetchCalls[1], {
     urls: ['https://example.com/c.png'],
+    options: { cachePolicy: 'disk' },
+  });
+
+  // Plain http:// image URLs are upgraded to https:// before prefetch and deduped against https://
+  prefetchImages([
+    'http://example.com/a.png',
+    'http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G',
+  ]);
+  assert.equal(prefetchCalls.length, 3);
+  assert.deepEqual(prefetchCalls[2], {
+    urls: ['https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G'],
     options: { cachePolicy: 'disk' },
   });
 });

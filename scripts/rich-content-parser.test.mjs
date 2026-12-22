@@ -39,6 +39,7 @@ const hooks = registerHooks({
   },
 });
 
+const { upgradeInsecureImageUrl } = await import('../src/components/rich-content/imageUrl.ts');
 const { extractMarkdownImageUris, prepareMarkdownSource } =
   await import('../src/components/rich-content/parser.ts');
 const { parseV2exInternalLink } = await import('../src/components/rich-content/v2exLink.ts');
@@ -540,4 +541,86 @@ test('raw API Markdown content is preserved verbatim instead of overwritten by r
   const result = prepareMarkdownSource(rawMarkdown, html);
 
   assert.equal(result, rawMarkdown);
+});
+
+test('upgradeInsecureImageUrl upgrades public http image URLs to https while preserving local, IP, and custom-port URLs', () => {
+  assert.equal(
+    upgradeInsecureImageUrl('http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G'),
+    'https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G',
+  );
+  assert.equal(
+    upgradeInsecureImageUrl('HTTP://cdn.example.com/img.png?w=600&h=400#top'),
+    'https://cdn.example.com/img.png?w=600&h=400#top',
+  );
+  assert.equal(
+    upgradeInsecureImageUrl('http://cdn.example.com:80/img.png'),
+    'https://cdn.example.com/img.png',
+  );
+
+  for (const unchanged of [
+    '',
+    'https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G',
+    'file:///tmp/photo.png',
+    'data:image/png;base64,abc',
+    'http://localhost/img.png',
+    'http://localhost:8081/img.png',
+    'http://dev.localhost/img.png',
+    'http://nas.local/img.png',
+    'http://192.168.1.10/img.png',
+    'http://127.0.0.1/img.png',
+    'http://[::1]/img.png',
+    'http://cdn.example.com:8080/img.png',
+  ]) {
+    assert.equal(upgradeInsecureImageUrl(unchanged), unchanged);
+  }
+});
+
+test('topic 1266687 upgrades http:// images (including extensionless Qiniu URLs) to https:// without altering regular http:// links', () => {
+  const apiContent = [
+    '# 玫枫五笔输入法',
+    '',
+    '![macOS](http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G)',
+    '',
+    '普通网页链接 http://example.com/docs 不应改写为 https',
+    '裸图片链接 http://cdn.example.com/demo.png',
+  ].join('\n');
+
+  const apiRendered = [
+    '<h1>玫枫五笔输入法</h1>',
+    '<p><img alt="macOS" class="embedded_image" src="http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G"/></p>',
+    '<p>普通网页链接 <a href="http://example.com/docs">http://example.com/docs</a> 不应改写为 https</p>',
+    '<p>裸图片链接 <a href="http://cdn.example.com/demo.png"><img src="http://cdn.example.com/demo.png"/></a></p>',
+  ].join('\n');
+
+  const fromApi = prepareMarkdownSource(apiContent, apiRendered);
+  assert.ok(
+    fromApi.includes('![macOS](https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G)'),
+    `Expected upgraded Markdown image, got:\n${fromApi}`,
+  );
+  assert.ok(
+    fromApi.includes('![](https://cdn.example.com/demo.png)'),
+    `Expected upgraded bare image URL, got:\n${fromApi}`,
+  );
+  assert.ok(
+    fromApi.includes('<http://example.com/docs>'),
+    `Expected non-image http link to stay http, got:\n${fromApi}`,
+  );
+  assert.deepEqual(extractMarkdownImageUris(fromApi), [
+    'https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G',
+    'https://cdn.example.com/demo.png',
+  ]);
+
+  // Web-scraped HTML-only path (including redundant <a><img></a> wrapping an extensionless http image)
+  const webHtml = [
+    '<div class="markdown_body">',
+    '<p><a href="http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G">' +
+      '<img alt="macOS" src="http://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G"/></a></p>',
+    '<p><a href="http://example.com/docs">文档</a></p>',
+    '</div>',
+  ].join('\n');
+  const fromWeb = prepareMarkdownSource(stripHtml(webHtml), webHtml);
+  assert.equal(
+    fromWeb,
+    '![macOS](https://diary-container.kylebing.cn/FhxH5P5-3I5x-oqPl88rssvplT4G)\n\n[文档](<http://example.com/docs>)',
+  );
 });

@@ -2,6 +2,7 @@ import { File, FileMode, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { Alert, Linking, Platform } from 'react-native';
 
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 const RECOGNIZED_IMAGE_EXTENSIONS = new Set([
@@ -220,7 +221,9 @@ export async function saveImageToGallery(uri: string): Promise<boolean> {
         localUriToSave = tempFile.uri;
       }
     } else if (/^(?:https?:)?\/\//i.test(trimmed)) {
-      const normalizedUrl = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+      const normalizedUrl = upgradeInsecureImageUrl(
+        trimmed.startsWith('//') ? `https:${trimmed}` : trimmed,
+      );
       const urlExt = extractExtensionFromPathOrUrl(normalizedUrl);
 
       let cachedPath: string | null = null;

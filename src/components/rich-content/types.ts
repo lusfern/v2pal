@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import { clearImgurPreviewFallbackCache } from '@/utils/imgurPreview';
 
 export interface ImageSize {
@@ -120,7 +121,8 @@ export function isImageKnownLoaded(uri: string): boolean {
 
 export function prefetchImages(uris: readonly string[]): void {
   const pending: string[] = [];
-  for (const uri of uris) {
+  for (const rawUri of uris) {
+    const uri = upgradeInsecureImageUrl(rawUri);
     if (!uri || !/^https?:\/\//i.test(uri)) continue;
     if (loadedImageUris.has(uri) || prefetchedImageUris.has(uri)) continue;
     addToBoundedSet(prefetchedImageUris, uri);

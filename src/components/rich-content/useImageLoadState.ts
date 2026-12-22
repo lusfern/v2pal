@@ -2,6 +2,7 @@ import type { ImageLoadEventData, ImageProgressEventData, ImageSource } from 'ex
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import { isImageKnownLoaded, markImageLoaded } from '@/components/rich-content/types';
 import {
   recordPreviewFallbackSuccess,
@@ -49,7 +50,8 @@ function buildInitialState(uri: string, attempt: number, isFastPath: boolean): I
   };
 }
 
-export function useImageLoadState(uri: string, externalAttempt = 0) {
+export function useImageLoadState(rawUri: string, externalAttempt = 0) {
+  const uri = upgradeInsecureImageUrl(rawUri);
   const [retryCounter, setRetryCounter] = useState<RetryCounter>(() => ({ uri, count: 0 }));
   const effectiveAttempt = externalAttempt + (retryCounter.uri === uri ? retryCounter.count : 0);
   const isFastPath =

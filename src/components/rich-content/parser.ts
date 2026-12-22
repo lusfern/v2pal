@@ -4,6 +4,7 @@ import {
   hasRichMarkdownHtml,
   type HtmlToMarkdownHelpers,
 } from '@/components/rich-content/htmlToMarkdown';
+import { upgradeInsecureImageUrl } from '@/components/rich-content/imageUrl';
 import { isImgurEmojiUri } from '@/utils/imgurPreview';
 
 const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
@@ -159,7 +160,9 @@ function isLikelyInlineEmoji(url: string): boolean {
 
 function isRedundantImageLink(imgUrl: string, linkUrl: string): boolean {
   if (!linkUrl) return true;
-  if (linkUrl === imgUrl) return true;
+  if (linkUrl === imgUrl || upgradeInsecureImageUrl(linkUrl) === upgradeInsecureImageUrl(imgUrl)) {
+    return true;
+  }
   if (isImageUrl(linkUrl)) return true;
 
   try {
@@ -229,7 +232,7 @@ function formatMarkdownImage(alt: string, url: string): string {
     .replace(/[\r\n]+/g, ' ')
     .replace(/[[\]]/g, '')
     .trim();
-  return `![${safeAlt}](${url})`;
+  return `![${safeAlt}](${upgradeInsecureImageUrl(url)})`;
 }
 
 function extractHtmlAttr(tag: string, attrName: string): string {
@@ -359,7 +362,7 @@ function extractHtmlImageUris(html: string): string[] {
 
   let match: RegExpExecArray | null;
   while ((match = HTML_IMG_TAG_REGEX.exec(html)) !== null) {
-    const resolved = resolveUrl(extractHtmlAttr(match[0], 'src'));
+    const resolved = upgradeInsecureImageUrl(resolveUrl(extractHtmlAttr(match[0], 'src')));
     if (resolved && /^https?:\/\//i.test(resolved) && !seen.has(resolved)) {
       seen.add(resolved);
       uris.push(resolved);
@@ -773,8 +776,9 @@ export function prepareMarkdownSource(
 
       if (bareUrl) {
         const { url, trailing } = stripTrailingPunct(bareUrl);
-        if (isImageUrl(url) || renderedImageSet.has(url)) {
-          return `![](${url})${trailing}`;
+        const upgradedUrl = upgradeInsecureImageUrl(url);
+        if (isImageUrl(url) || renderedImageSet.has(upgradedUrl)) {
+          return `${formatMarkdownImage('', upgradedUrl)}${trailing}`;
         }
         if (isValidAutolinkUrl(url)) {
           return `<${sanitizeAutolinkUrl(url)}>${trailing}`;
