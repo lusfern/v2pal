@@ -23,6 +23,7 @@ export type {
   BoostTopicResult,
   CreateTopicParams,
   CreateTopicResult,
+  FadeTopicResult,
   MemberActionState,
   NodeActionState,
   SearchSortMode,

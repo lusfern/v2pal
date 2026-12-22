@@ -36,6 +36,8 @@ export {
   parseBoostHrefFromTopicHtml,
   parseCanAppendFromTopicHtml,
   parseCanBoostFromTopicHtml,
+  parseCanFadeFromTopicHtml,
+  parseFadeHrefFromTopicHtml,
   parseMemberRepliesHtml,
   parseMyNodesHtml,
   parseNodeTitleFromHtml,

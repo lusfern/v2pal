@@ -346,3 +346,32 @@ export function useBoostTopic(topicId: number) {
     },
   });
 }
+
+export function useFadeTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken, webSession, accountKey } = useAuth();
+  const actionKey = v2exKeys.topicActionState(topicId, webSession?.username);
+
+  return useMutation({
+    mutationKey: ['fadeTopic', topicId],
+    mutationFn: (once?: string) => topics.fade(topicId, once),
+    onSuccess: (result) => {
+      queryClient.setQueryData<TopicActionState>(actionKey, (prev) => ({
+        isCollected: prev?.isCollected ?? false,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        canFade: result.canFade,
+      }));
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed('latest', hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTabs() });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+    },
+  });
+}
