@@ -8,7 +8,12 @@ import {
 } from '@/components/PersonalizationScreen';
 import { ReadingPreview } from '@/components/ReadingPreview';
 import { SplitLayoutSettings } from '@/components/SplitLayoutSettings';
-import { useAppTheme, type FontSizeMode, type ViewMode } from '@/theme/ThemeProvider';
+import {
+  useAppTheme,
+  type FontSizeMode,
+  type LinkPreviewMode,
+  type ViewMode,
+} from '@/theme/ThemeProvider';
 
 function useOptimisticPreference<T>(committedValue: T, commit: (next: T) => void) {
   const [pending, setPending] = useState<{ base: T; value: T } | null>(null);
@@ -34,6 +39,8 @@ export default function ReadingSettingsScreen() {
     setShowTopicPreview,
     fullWidthImages,
     setFullWidthImages,
+    linkPreviewMode,
+    setLinkPreviewMode,
     fontSizeMode,
     setFontSizeMode,
   } = useAppTheme();
@@ -50,6 +57,8 @@ export default function ReadingSettingsScreen() {
     fullWidthImages,
     setFullWidthImages,
   );
+  const [activeLinkPreviewMode, handleLinkPreviewModeChange] =
+    useOptimisticPreference<LinkPreviewMode>(linkPreviewMode, setLinkPreviewMode);
   const [activeFontSizeMode, handleFontSizeModeChange] = useOptimisticPreference<FontSizeMode>(
     fontSizeMode,
     setFontSizeMode,
@@ -94,6 +103,19 @@ export default function ReadingSettingsScreen() {
           ]}
           value={activeFullWidthImages}
           onChange={handleFullWidthImagesChange}
+        />
+        {divider}
+
+        <PreferenceOptions
+          title="链接预览"
+          colors={colors}
+          options={[
+            ['all', '正文与回复'],
+            ['topic_only', '仅主题正文'],
+            ['off', '关闭'],
+          ]}
+          value={activeLinkPreviewMode}
+          onChange={handleLinkPreviewModeChange}
         />
         {divider}
 

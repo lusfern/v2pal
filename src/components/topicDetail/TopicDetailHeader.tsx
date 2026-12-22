@@ -17,6 +17,13 @@ import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
 import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
+import { LinkPreviewList } from '@/components/rich-content/link-preview/LinkPreviewList';
+import {
+  extractLinkPreviews,
+  MAX_LINK_PREVIEWS,
+  type ParsedLinkPreview,
+} from '@/components/rich-content/link-preview/parser';
+import { prepareMarkdownSource } from '@/components/rich-content/parser';
 import type { ReplySortOrder } from '@/api/replySortUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
@@ -25,6 +32,8 @@ import {
   COLLAPSED_BODY_MAX_HEIGHT,
   resolveTopicBodyCollapseState,
 } from '@/utils/topicBodyReadState';
+
+const EMPTY_LINK_PREVIEWS: readonly ParsedLinkPreview[] = Object.freeze([]);
 
 function hexToRgba(hex: string, alpha: number): string {
   const cleaned = hex.trim().replace(/^#/, '');
@@ -118,10 +127,44 @@ export function TopicDetailHeader({
   onReplyToUser,
   onReplyToReply,
 }: TopicDetailHeaderProps) {
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, linkPreviewMode } = useAppTheme();
   const isLatestSort = replySortOrder === 'latest';
   const sortTintColor = isLatestSort ? colors.brand : colors.textSecondary;
   const hasBody = Boolean(topic.content?.trim() || topic.contentRendered?.trim());
+  const topicLinkPreviews = useMemo(() => {
+    if (linkPreviewMode === 'off') {
+      return EMPTY_LINK_PREVIEWS;
+    }
+    const seen = new Set<string>();
+    const combined: ParsedLinkPreview[] = [];
+
+    const collectFrom = (content?: string | null, contentRendered?: string | null) => {
+      if (combined.length >= MAX_LINK_PREVIEWS) return;
+      const md = prepareMarkdownSource(content, contentRendered);
+      if (!md) return;
+      const extracted = extractLinkPreviews(md, {
+        currentTopicId: topicId,
+        maxCount: MAX_LINK_PREVIEWS,
+      });
+      for (const item of extracted) {
+        if (seen.has(item.key)) continue;
+        seen.add(item.key);
+        combined.push(item);
+        if (combined.length >= MAX_LINK_PREVIEWS) break;
+      }
+    };
+
+    if (hasBody) {
+      collectFrom(topic.content, topic.contentRendered);
+    }
+    if (supplements && supplements.length > 0) {
+      for (const sup of supplements) {
+        collectFrom(sup.content, sup.content_rendered);
+      }
+    }
+
+    return combined.length > 0 ? combined : EMPTY_LINK_PREVIEWS;
+  }, [hasBody, linkPreviewMode, supplements, topic.content, topic.contentRendered, topicId]);
   const bodyCollapseState = resolveTopicBodyCollapseState({
     wasReadOnEntry: bodyReadOnEntry,
     isExpanded: isBodyExpanded,
@@ -227,6 +270,7 @@ export function TopicDetailHeader({
               >
                 <RichContent
                   preferImgurPreviews
+                  linkPreviewContext="none"
                   content={topic.content}
                   contentRendered={topic.contentRendered}
                   currentTopicId={topicId}
@@ -309,6 +353,7 @@ export function TopicDetailHeader({
                 </Text>
                 <RichContent
                   preferImgurPreviews
+                  linkPreviewContext="none"
                   content={sup.content}
                   contentRendered={sup.content_rendered}
                   currentTopicId={topicId}
@@ -318,6 +363,8 @@ export function TopicDetailHeader({
             ))}
           </View>
         ) : null}
+
+        <LinkPreviewList items={topicLinkPreviews} />
 
         {isSelfAuthor && !isTopicPreview ? (
           <View style={styles.appendEntryRow}>

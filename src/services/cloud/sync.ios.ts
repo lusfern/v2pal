@@ -192,6 +192,7 @@ function fields(scope: string): Spec[] {
       K.SHOW_HOT_TOPICS,
       K.WEEKLY_HOT_LAYOUT_MODE,
       K.FULL_WIDTH_IMAGES,
+      K.LINK_PREVIEW_MODE,
       K.REPLY_QUOTE_MODE,
       K.EXTERNAL_LINK_MODE,
     ].map((key) => ({ group: 'appearance' as const, keys: [key] })),

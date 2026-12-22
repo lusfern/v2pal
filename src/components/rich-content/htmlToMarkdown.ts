@@ -502,6 +502,14 @@ function renderInlineNodes(
       continue;
     }
 
+    if (tag === 'iframe') {
+      const src = helpers.resolveUrl(helpers.extractHtmlAttr(node.attrs, 'src'));
+      if (src && helpers.isValidAutolinkUrl(src)) {
+        out += helpers.formatMarkdownLink('', src);
+      }
+      continue;
+    }
+
     if (tag === 'input') {
       const inputType = helpers.extractHtmlAttr(node.attrs, 'type').toLowerCase();
       if (inputType === 'checkbox') {

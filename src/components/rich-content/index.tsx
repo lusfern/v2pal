@@ -13,6 +13,11 @@ import { openBase64Decode } from '@/components/Base64DecodeModal';
 import { Base64DecodeBar } from '@/components/rich-content/Base64DecodeBar';
 import { BlockImage } from '@/components/rich-content/ContentImages';
 import { openImageViewer } from '@/components/rich-content/imageViewerSession';
+import { LinkPreviewList } from '@/components/rich-content/link-preview/LinkPreviewList';
+import {
+  extractLinkPreviews,
+  type ParsedLinkPreview,
+} from '@/components/rich-content/link-preview/parser';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
 import { extractMarkdownImageUris, prepareMarkdownSource } from '@/components/rich-content/parser';
 import {
@@ -199,6 +204,7 @@ interface RichContentWithImagesProps {
   markdown: string;
   allImageUris: string[];
   detectedBase64: readonly DetectedBase64Item[];
+  linkPreviews: readonly ParsedLinkPreview[];
   preferImgurPreviews: boolean;
   currentTopicId?: number;
   onJumpToReply?: (replyId?: number, page?: number, floor?: number) => void;
@@ -211,6 +217,7 @@ function RichContentWithImages({
   markdown,
   allImageUris,
   detectedBase64,
+  linkPreviews,
   preferImgurPreviews,
   currentTopicId,
   onJumpToReply,
@@ -284,29 +291,45 @@ function RichContentWithImages({
         onImagePress={({ url }) => handleOpenPreview(url)}
         renderers={renderers}
       />
+      <LinkPreviewList items={linkPreviews} onOpenImageGallery={onOpenImageGallery} />
       <Base64DecodeBar items={detectedBase64} />
     </View>
   );
 }
 
+const EMPTY_LINK_PREVIEWS: readonly ParsedLinkPreview[] = Object.freeze([]);
+
 export function RichContent({
   content,
   contentRendered,
   preferImgurPreviews = false,
+  linkPreviewContext = 'topic',
   currentTopicId,
   onJumpToReply,
   style,
   onOpenImageGallery,
 }: RichContentProps) {
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, linkPreviewMode } = useAppTheme();
 
   const markdown = useMemo(
     () => prepareMarkdownSource(content, contentRendered),
     [content, contentRendered],
   );
 
+  const shouldShowLinkPreviews =
+    linkPreviewContext !== 'none' &&
+    (linkPreviewMode === 'all' ||
+      (linkPreviewMode === 'topic_only' && linkPreviewContext === 'topic'));
+
   const allImageUris = useMemo(() => extractMarkdownImageUris(markdown), [markdown]);
   const detectedBase64 = useMemo(() => detectBase64Candidates(markdown), [markdown]);
+  const linkPreviews = useMemo(
+    () =>
+      shouldShowLinkPreviews
+        ? extractLinkPreviews(markdown, { currentTopicId })
+        : EMPTY_LINK_PREVIEWS,
+    [currentTopicId, markdown, shouldShowLinkPreviews],
+  );
   const markdownStyle = useMemo<MarkdownStyle>(
     () => getCachedMarkdownStyle(colors, typography),
     [colors, typography],
@@ -334,6 +357,7 @@ export function RichContent({
             })
           }
         />
+        <LinkPreviewList items={linkPreviews} onOpenImageGallery={onOpenImageGallery} />
         <Base64DecodeBar items={detectedBase64} />
       </View>
     );
@@ -344,6 +368,7 @@ export function RichContent({
       markdown={markdown}
       allImageUris={allImageUris}
       detectedBase64={detectedBase64}
+      linkPreviews={linkPreviews}
       preferImgurPreviews={preferImgurPreviews}
       currentTopicId={currentTopicId}
       onJumpToReply={onJumpToReply}

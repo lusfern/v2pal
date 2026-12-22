@@ -35,6 +35,7 @@ import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/exter
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'card' | 'classic';
+export type LinkPreviewMode = 'off' | 'topic_only' | 'all';
 export type { AccentColorKey, AccentColorValue, ExternalLinkMode, FontSizeMode };
 
 interface AppThemeContextValue {
@@ -56,6 +57,8 @@ interface AppThemeContextValue {
   setShowHotTopics: (enabled: boolean) => void;
   fullWidthImages: boolean;
   setFullWidthImages: (enabled: boolean) => void;
+  linkPreviewMode: LinkPreviewMode;
+  setLinkPreviewMode: (mode: LinkPreviewMode) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
   externalLinkMode: ExternalLinkMode;
@@ -82,6 +85,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setShowHotTopics: () => {},
   fullWidthImages: false,
   setFullWidthImages: () => {},
+  linkPreviewMode: 'all',
+  setLinkPreviewMode: () => {},
   replyQuoteMode: true,
   setReplyQuoteMode: () => {},
   externalLinkMode: 'in_app',
@@ -105,6 +110,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.SHOW_TOPIC_PREVIEW,
   STORAGE_KEYS.SHOW_HOT_TOPICS,
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
+  STORAGE_KEYS.LINK_PREVIEW_MODE,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
   STORAGE_KEYS.FONT_SIZE,
   STORAGE_KEYS.ACCENT_COLOR,
@@ -196,6 +202,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [showTopicPreview, setShowTopicPreviewState] = useState(false);
   const [showHotTopics, setShowHotTopicsState] = useState(true);
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
+  const [linkPreviewMode, setLinkPreviewModeState] = useState<LinkPreviewMode>('all');
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
@@ -207,6 +214,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedTopicPreview = prefs.get(STORAGE_KEYS.SHOW_TOPIC_PREVIEW);
     const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
+    const savedLinkPreviewMode = prefs.get(STORAGE_KEYS.LINK_PREVIEW_MODE) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
     const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
     const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
@@ -221,6 +229,13 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setShowTopicPreviewState(savedTopicPreview === '1');
     setShowHotTopicsState(savedShowHotTopics !== '0');
     setFullWidthImagesState(savedFullWidthImages === '1');
+    setLinkPreviewModeState(
+      savedLinkPreviewMode === 'off' ||
+        savedLinkPreviewMode === 'topic_only' ||
+        savedLinkPreviewMode === 'all'
+        ? savedLinkPreviewMode
+        : 'all',
+    );
     setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
     setFontSizeModeState(
       savedFontSize === 'small' ||
@@ -314,6 +329,13 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.FULL_WIDTH_IMAGES, enabled ? '1' : '0');
   }, []);
 
+  const setLinkPreviewMode = useCallback((mode: LinkPreviewMode) => {
+    startTransition(() => {
+      setLinkPreviewModeState(mode);
+    });
+    void setPrefItem(STORAGE_KEYS.LINK_PREVIEW_MODE, mode);
+  }, []);
+
   const setReplyQuoteMode = useCallback((enabled: boolean) => {
     setReplyQuoteModeState(enabled);
     void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
@@ -355,6 +377,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setShowTopicPreviewState(false);
     setShowHotTopicsState(true);
     setFullWidthImagesState(false);
+    setLinkPreviewModeState('all');
     resetSplitMode();
     setReplyQuoteModeState(true);
     setFontSizeModeState('standard');
@@ -399,6 +422,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowHotTopics,
       fullWidthImages,
       setFullWidthImages,
+      linkPreviewMode,
+      setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,
@@ -424,6 +449,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowHotTopics,
       fullWidthImages,
       setFullWidthImages,
+      linkPreviewMode,
+      setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
       externalLinkMode,

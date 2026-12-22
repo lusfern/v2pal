@@ -15,10 +15,13 @@ export interface OpenImageViewerParams {
   onMeasureImage?: (uri: string, size: ImageSize) => void;
 }
 
+export type LinkPreviewContext = 'topic' | 'reply' | 'none';
+
 export interface RichContentProps {
   content?: string | null;
   contentRendered?: string | null;
   preferImgurPreviews?: boolean;
+  linkPreviewContext?: LinkPreviewContext;
   currentTopicId?: number;
   onJumpToReply?: (replyId?: number, page?: number, floor?: number) => void;
   style?: StyleProp<ViewStyle>;

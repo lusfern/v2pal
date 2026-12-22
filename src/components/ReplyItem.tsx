@@ -517,6 +517,7 @@ export const ReplyItem = React.memo(function ReplyItem({
 
       <RichContent
         preferImgurPreviews
+        linkPreviewContext="reply"
         content={displayContent}
         contentRendered={displayContentRendered}
         currentTopicId={topicId}

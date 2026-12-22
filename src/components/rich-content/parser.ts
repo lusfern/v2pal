@@ -10,6 +10,8 @@ const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
 const HTML_LINKED_IMG_TAG_REGEX = /<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi;
 const HTML_ANCHOR_TAG_REGEX = /<a\b[^>]*>([\s\S]*?)<\/a>/gi;
 const HTML_ANCHOR_HREF_TEST_REGEX = /<a\b[^>]*\bhref\s*=/i;
+const HTML_IFRAME_TAG_REGEX = /<iframe\b[^>]*>(?:[\s\S]*?<\/iframe>)?/gi;
+const HTML_IFRAME_SRC_TEST_REGEX = /<iframe\b[^>]*\bsrc\s*=/i;
 
 const IMAGE_EXT_REGEX = /\.(?:png|jpe?g|gif|webp|bmp|avif|heic|heif|svg)(?:[?#][^\s]*|![^\s]*)?$/i;
 
@@ -28,6 +30,7 @@ const PREPROCESS_REGEX = new RegExp(
     '(<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*<\\/a>)',
     '(<img\\b[^>]*>)',
     '(<a\\b[^>]*>(?:(?!<img\\b)[\\s\\S])*?<\\/a>)',
+    '(<iframe\\b[^>]*>(?:[\\s\\S]*?<\\/iframe>)?)',
     '(<\\/?[a-zA-Z][a-zA-Z0-9-]*(?:\\s+[^<>\\n]*)?\\/?>)',
     `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
     `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
@@ -302,6 +305,12 @@ function convertHtmlAnchorTag(tag: string, innerHtml: string): string | null {
   return formatMarkdownLink(label, href);
 }
 
+function convertHtmlIframeTag(tag: string): string | null {
+  const src = resolveUrl(extractHtmlAttr(tag, 'src'));
+  if (!src || !isValidAutolinkUrl(src)) return null;
+  return formatMarkdownLink('', src);
+}
+
 const HTML_TO_MD_HELPERS: HtmlToMarkdownHelpers = {
   extractHtmlAttr,
   resolveUrl,
@@ -331,6 +340,10 @@ function htmlToMarkdown(html: string): string {
     .replace(HTML_ANCHOR_TAG_REGEX, (tag, inner: string) => {
       const converted = convertHtmlAnchorTag(tag, inner);
       return converted ? stash(converted) : inner;
+    })
+    .replace(HTML_IFRAME_TAG_REGEX, (tag) => {
+      const converted = convertHtmlIframeTag(tag);
+      return converted ? stash(converted) : '';
     });
 
   return stripHtml(withTokens).replace(
@@ -662,13 +675,21 @@ export function prepareMarkdownSource(
   const hasRenderedAnchors = contentRendered
     ? HTML_ANCHOR_HREF_TEST_REGEX.test(contentRendered)
     : false;
+  const hasRenderedIframes = contentRendered
+    ? HTML_IFRAME_SRC_TEST_REGEX.test(contentRendered)
+    : false;
   const hasRenderedRichHtml = contentRendered ? hasRichMarkdownHtml(contentRendered) : false;
 
   let source = (content?.trim() ?? '').replace(/\r\n/g, '\n');
   if (contentRendered) {
     if (!source) {
       source = htmlToMarkdown(contentRendered);
-    } else if (renderedImages.length > 0 || hasRenderedAnchors || hasRenderedRichHtml) {
+    } else if (
+      renderedImages.length > 0 ||
+      hasRenderedAnchors ||
+      hasRenderedIframes ||
+      hasRenderedRichHtml
+    ) {
       if (source === stripHtml(contentRendered)) {
         source = htmlToMarkdown(contentRendered);
       } else if (renderedImages.length > 0) {
@@ -695,6 +716,7 @@ export function prepareMarkdownSource(
       htmlLinkedImg?: string,
       htmlImg?: string,
       htmlAnchor?: string,
+      htmlIframe?: string,
       htmlTag?: string,
       linkedMdImg?: string,
       mdImg?: string,
@@ -721,6 +743,10 @@ export function prepareMarkdownSource(
       if (htmlAnchor) {
         const inner = htmlAnchor.replace(/^<a\b[^>]*>/i, '').replace(/<\/a>$/i, '');
         return convertHtmlAnchorTag(htmlAnchor, inner) ?? fullMatch;
+      }
+
+      if (htmlIframe) {
+        return convertHtmlIframeTag(htmlIframe) ?? fullMatch;
       }
 
       if (linkedMdImg) {

@@ -74,7 +74,7 @@ export function TopicPreviewPane({
       <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
 
       {previewContent.trim().length > 0 ? (
-        <RichContent content={previewContent} />
+        <RichContent content={previewContent} linkPreviewContext="none" />
       ) : (
         <Text style={[typography.body, { color: colors.textTertiary }]}>
           暂无正文内容，切换回「编辑」继续编写。
