@@ -12,6 +12,55 @@ export const TAB_SWITCH_STALE_CHECK_MS = 2 * 60 * 1000;
 /** Max lifetime of a pre-fetched pending update buffer before falling back to a fresh refetch (2m). */
 export const PENDING_UPDATE_BUFFER_TTL_MS = 2 * 60 * 1000;
 
+/** Enter animation duration for the pending update capsule. */
+export const PENDING_UPDATE_ENTER_DURATION_MS = 220;
+
+/** Auto-dismiss idle hold duration for the pending update capsule (5s). */
+export const PENDING_UPDATE_AUTO_DISMISS_MS = 5 * 1000;
+
+/** Exit animation duration for the pending update capsule (matches RefreshFeedbackPill). */
+export const PENDING_UPDATE_EXIT_DURATION_MS = 220;
+
+export interface SchedulePendingUpdateAutoDismissOptions {
+  holdDurationMs?: number;
+  exitDurationMs?: number;
+  onStartExit: () => void;
+  onCompleteDismiss: () => void;
+}
+
+/**
+ * Schedule the two-stage auto-dismiss lifecycle for PendingUpdatePill:
+ * hold for `holdDurationMs`, trigger exit animation, then invoke `onCompleteDismiss`
+ * after `exitDurationMs`. Returns an idempotent cancel function for reset/manual actions/unmount.
+ */
+export function schedulePendingUpdateAutoDismiss({
+  holdDurationMs = PENDING_UPDATE_AUTO_DISMISS_MS,
+  exitDurationMs = PENDING_UPDATE_EXIT_DURATION_MS,
+  onStartExit,
+  onCompleteDismiss,
+}: SchedulePendingUpdateAutoDismissOptions): () => void {
+  let cancelled = false;
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const exitTimer = setTimeout(() => {
+    if (cancelled) return;
+    onStartExit();
+    hideTimer = setTimeout(() => {
+      if (cancelled) return;
+      onCompleteDismiss();
+    }, Math.max(0, exitDurationMs));
+  }, Math.max(0, holdDurationMs));
+
+  return () => {
+    cancelled = true;
+    clearTimeout(exitTimer);
+    if (hideTimer !== null) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+  };
+}
+
 export type ForegroundCheckTrigger = 'resume' | 'tab-focus';
 
 export interface ShouldRunForegroundFeedCheckParams {

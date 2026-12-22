@@ -1,7 +1,7 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView } from 'expo-symbols';
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCollapsingTabsContext } from 'react-native-collapsible-tab';
 import Animated, {
@@ -14,42 +14,120 @@ import Animated, {
 
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
-import { formatPendingUpdateMessage } from '@/utils/foregroundFeedCheck';
+import {
+  formatPendingUpdateMessage,
+  PENDING_UPDATE_AUTO_DISMISS_MS,
+  PENDING_UPDATE_ENTER_DURATION_MS,
+  PENDING_UPDATE_EXIT_DURATION_MS,
+  schedulePendingUpdateAutoDismiss,
+} from '@/utils/foregroundFeedCheck';
 
 const PILL_HEIGHT = 32;
-const ENTER_DURATION_MS = 220;
 
 export interface PendingUpdatePillProps {
   count: number;
+  updateKey?: number | string;
   onPress: () => void;
   onDismiss?: () => void;
+  autoDismissDelayMs?: number;
   topOffset?: number;
   followCollapsibleHeader?: boolean;
 }
 
 function PendingUpdatePillContent({
   count,
+  updateKey,
   onPress,
   onDismiss,
+  autoDismissDelayMs = PENDING_UPDATE_AUTO_DISMISS_MS,
 }: {
   count: number;
+  updateKey?: number | string;
   onPress: () => void;
   onDismiss?: () => void;
+  autoDismissDelayMs?: number;
 }) {
   const { colors } = useAppTheme();
   const progress = useSharedValue(0);
+  const onDismissRef = useRef(onDismiss);
+  const cancelAutoDismissRef = useRef<(() => void) | null>(null);
+  const hasEnteredRef = useRef(false);
+  const isExitingRef = useRef(false);
+  const hasDismissHandler = Boolean(onDismiss);
 
   useEffect(() => {
-    progress.value = 0;
-    progress.value = withTiming(1, {
-      duration: ENTER_DURATION_MS,
-      easing: Easing.out(Easing.cubic),
-    });
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
 
+  useEffect(() => {
+    const isInitialEnter = !hasEnteredRef.current;
+    const isRecoveringFromExit = isExitingRef.current;
+    hasEnteredRef.current = true;
+    isExitingRef.current = false;
+
+    if (isInitialEnter || isRecoveringFromExit) {
+      if (isRecoveringFromExit) {
+        cancelAnimation(progress);
+      }
+      progress.value = withTiming(1, {
+        duration: PENDING_UPDATE_ENTER_DURATION_MS,
+        easing: Easing.out(Easing.cubic),
+      });
+    }
+
+    if (!hasDismissHandler || autoDismissDelayMs <= 0) {
+      return;
+    }
+
+    const holdDurationMs =
+      isInitialEnter || isRecoveringFromExit
+        ? PENDING_UPDATE_ENTER_DURATION_MS + autoDismissDelayMs
+        : autoDismissDelayMs;
+
+    const cancel = schedulePendingUpdateAutoDismiss({
+      holdDurationMs,
+      exitDurationMs: PENDING_UPDATE_EXIT_DURATION_MS,
+      onStartExit: () => {
+        isExitingRef.current = true;
+        progress.value = withTiming(0, {
+          duration: PENDING_UPDATE_EXIT_DURATION_MS,
+          easing: Easing.in(Easing.quad),
+        });
+      },
+      onCompleteDismiss: () => {
+        isExitingRef.current = false;
+        onDismissRef.current?.();
+      },
+    });
+    cancelAutoDismissRef.current = cancel;
+
+    return () => {
+      cancel();
+      if (cancelAutoDismissRef.current === cancel) {
+        cancelAutoDismissRef.current = null;
+      }
+    };
+  }, [autoDismissDelayMs, count, hasDismissHandler, progress, updateKey]);
+
+  useEffect(() => {
     return () => {
       cancelAnimation(progress);
     };
   }, [progress]);
+
+  const handlePress = useCallback(() => {
+    cancelAutoDismissRef.current?.();
+    cancelAutoDismissRef.current = null;
+    isExitingRef.current = false;
+    onPress();
+  }, [onPress]);
+
+  const handleDismiss = useCallback(() => {
+    cancelAutoDismissRef.current?.();
+    cancelAutoDismissRef.current = null;
+    isExitingRef.current = false;
+    onDismiss?.();
+  }, [onDismiss]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
@@ -65,7 +143,7 @@ function PendingUpdatePillContent({
   const inner = (
     <View style={styles.pillRow}>
       <Pressable
-        onPress={onPress}
+        onPress={handlePress}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 2 }}
         accessibilityRole="button"
         accessibilityLabel={message}
@@ -92,7 +170,7 @@ function PendingUpdatePillContent({
         <>
           <View style={[styles.divider, { backgroundColor: colors.divider }]} />
           <Pressable
-            onPress={onDismiss}
+            onPress={handleDismiss}
             hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="关闭更新提示"
@@ -162,8 +240,10 @@ function CollapsibleHeaderOverlay({
  */
 export function PendingUpdatePill({
   count,
+  updateKey,
   onPress,
   onDismiss,
+  autoDismissDelayMs = PENDING_UPDATE_AUTO_DISMISS_MS,
   topOffset = spacing.sm,
   followCollapsibleHeader = false,
 }: PendingUpdatePillProps) {
@@ -171,7 +251,15 @@ export function PendingUpdatePill({
     return null;
   }
 
-  const pill = <PendingUpdatePillContent count={count} onPress={onPress} onDismiss={onDismiss} />;
+  const pill = (
+    <PendingUpdatePillContent
+      count={count}
+      updateKey={updateKey}
+      onPress={onPress}
+      onDismiss={onDismiss}
+      autoDismissDelayMs={autoDismissDelayMs}
+    />
+  );
 
   if (followCollapsibleHeader) {
     return <CollapsibleHeaderOverlay topOffset={topOffset}>{pill}</CollapsibleHeaderOverlay>;

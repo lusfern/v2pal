@@ -85,6 +85,7 @@ const FeedPendingUpdateHost = React.memo(function FeedPendingUpdateHost({
   return (
     <PendingUpdatePill
       count={pendingUpdate?.count ?? 0}
+      updateKey={pendingUpdate?.fetchedAt}
       onPress={applyPendingUpdate}
       onDismiss={dismissPendingUpdate}
       followCollapsibleHeader

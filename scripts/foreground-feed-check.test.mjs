@@ -8,7 +8,11 @@ import {
   FOREGROUND_CHECK_MIN_DATA_AGE_MS,
   formatPendingUpdateMessage,
   isPendingUpdateBufferFresh,
+  PENDING_UPDATE_AUTO_DISMISS_MS,
   PENDING_UPDATE_BUFFER_TTL_MS,
+  PENDING_UPDATE_ENTER_DURATION_MS,
+  PENDING_UPDATE_EXIT_DURATION_MS,
+  schedulePendingUpdateAutoDismiss,
   shouldRunForegroundFeedCheck,
   TAB_SWITCH_STALE_CHECK_MS,
 } from '../src/utils/foregroundFeedCheck.ts';
@@ -214,4 +218,74 @@ test('collectNewTopicIds returns unique new visible topic IDs in incoming order'
 test('formatPendingUpdateMessage formats update prompt copy', () => {
   assert.equal(formatPendingUpdateMessage(3), '有 3 条更新，点击刷新');
   assert.equal(formatPendingUpdateMessage(12), '有 12 条更新，点击刷新');
+});
+
+test('PendingUpdatePill auto-dismiss constants use 5s hold and 220ms enter/exit durations', () => {
+  assert.equal(PENDING_UPDATE_AUTO_DISMISS_MS, 5_000);
+  assert.equal(PENDING_UPDATE_ENTER_DURATION_MS, 220);
+  assert.equal(PENDING_UPDATE_EXIT_DURATION_MS, 220);
+});
+
+test('schedulePendingUpdateAutoDismiss runs exit animation then invokes dismiss after hold + exit', async () => {
+  const events = [];
+  const startedAt = Date.now();
+
+  await new Promise((resolve) => {
+    schedulePendingUpdateAutoDismiss({
+      holdDurationMs: 25,
+      exitDurationMs: 20,
+      onStartExit: () => {
+        events.push({ kind: 'exit', elapsed: Date.now() - startedAt });
+      },
+      onCompleteDismiss: () => {
+        events.push({ kind: 'dismiss', elapsed: Date.now() - startedAt });
+        resolve();
+      },
+    });
+  });
+
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ['exit', 'dismiss'],
+  );
+  assert.ok(events[1].elapsed >= events[0].elapsed);
+});
+
+test('schedulePendingUpdateAutoDismiss cancellation resets timer before exit and during exit without calling dismiss', async () => {
+  let exitCalls = 0;
+  let dismissCalls = 0;
+
+  // Cancel before hold expires (e.g. new update count arrived or user tapped refresh/close)
+  const cancelBeforeExit = schedulePendingUpdateAutoDismiss({
+    holdDurationMs: 25,
+    exitDurationMs: 20,
+    onStartExit: () => {
+      exitCalls += 1;
+    },
+    onCompleteDismiss: () => {
+      dismissCalls += 1;
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  cancelBeforeExit();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(exitCalls, 0);
+  assert.equal(dismissCalls, 0);
+
+  // Cancel mid-exit (e.g. new update count arrives while exit animation is running)
+  let cancelDuringExit = () => {};
+  cancelDuringExit = schedulePendingUpdateAutoDismiss({
+    holdDurationMs: 15,
+    exitDurationMs: 40,
+    onStartExit: () => {
+      exitCalls += 1;
+      cancelDuringExit();
+    },
+    onCompleteDismiss: () => {
+      dismissCalls += 1;
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  assert.equal(exitCalls, 1);
+  assert.equal(dismissCalls, 0);
 });
