@@ -73,6 +73,7 @@ export interface TopicActionState {
   supplements?: TopicSupplement[];
   canAppend?: boolean;
   canBoost?: boolean;
+  canFade?: boolean;
   once?: string;
   isCollected: boolean;
   isThanked: boolean;
@@ -123,6 +124,11 @@ export interface AppendTopicResult {
 
 export interface BoostTopicResult {
   canBoost: boolean;
+  message?: string;
+}
+
+export interface FadeTopicResult {
+  canFade: boolean;
   message?: string;
 }
 

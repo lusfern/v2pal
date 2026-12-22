@@ -1,6 +1,7 @@
 import {
   parseCanAppendFromTopicHtml,
   parseCanBoostFromTopicHtml,
+  parseCanFadeFromTopicHtml,
   parseOnceFromHtml,
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
@@ -19,6 +20,7 @@ import {
 
 export type ParsedTopicActionState = NativeTopicActionStatePayload & {
   canBoost?: boolean;
+  canFade?: boolean;
 };
 
 export type ParsedTopicPageBundle = Omit<NativeTopicPagePayload, 'actionState'> & {
@@ -95,6 +97,7 @@ function buildActionStateFromJs(
     supplements,
     canAppend: parseCanAppendFromTopicHtml(html, topicId),
     canBoost: parseCanBoostFromTopicHtml(html, topicId),
+    canFade: parseCanFadeFromTopicHtml(html, topicId),
   };
 }
 
@@ -196,6 +199,7 @@ export async function parseTopicPageAsync(
         actionState: {
           ...nativeResult.actionState,
           canBoost: parseCanBoostFromTopicHtml(html, topicId),
+          canFade: parseCanFadeFromTopicHtml(html, topicId),
         },
       };
       if (!enrichedBundle.detail?.member?.proTier) {

@@ -548,10 +548,8 @@ export function TopicDetailContent({
   const {
     isTogglingFavorite,
     isThankingTopic,
-    isBoostingTopic,
     promptWebLoginForAction,
     handleOpenAppendTopic,
-    handleBoostTopic,
     handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,
@@ -1467,8 +1465,6 @@ export function TopicDetailContent({
       isTopicPreview={isTopicPreview}
       isTopicPaused={isTopicPaused}
       isSelfAuthor={isSelfAuthor}
-      canBoostTopic={canBoostTopic}
-      isBoostingTopic={isBoostingTopic}
       hasWebSession={hasWebSession}
       activeWebThreadStyle={activeWebThreadStyle}
       isSavingThreadStyle={updateWebThreadStyleMutation.isPending}
@@ -1487,7 +1483,6 @@ export function TopicDetailContent({
       onOpenMember={handleOpenMember}
       onJumpToReply={handleJumpToReply}
       onOpenAppendTopic={handleOpenAppendTopic}
-      onBoostTopic={handleBoostTopic}
       onSelectWebThreadStyle={handleSelectWebThreadStyle}
       onToggleQuoteMode={handleToggleQuoteMode}
       onToggleReplySort={handleToggleReplySort}

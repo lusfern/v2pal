@@ -40,6 +40,7 @@ import {
   type BoostTopicResult,
   type CreateTopicParams,
   type CreateTopicResult,
+  type FadeTopicResult,
   type MemberActionState,
   type NodeActionState,
   type SearchSortMode,
@@ -547,6 +548,14 @@ export const topics = {
       return web.topics.boost(topicId, onceOverride);
     }
     throw new V2exApiError('放到首页需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
+  },
+
+  /** 将自己发布的主题下沉 10 天（仅支持 Web 会话，官方 API 暂未开放） */
+  fade(topicId: number, onceOverride?: string): Promise<FadeTopicResult> {
+    if (hasWebSession()) {
+      return web.topics.fade(topicId, onceOverride);
+    }
+    throw new V2exApiError('下沉主题需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
   },
 
   /** 获取主题的收藏/感谢及回复感谢状态（仅 Web 会话） */

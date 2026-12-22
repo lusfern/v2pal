@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { radius, spacing } from '@/theme/tokens';
+import { spacing } from '@/theme/tokens';
 import { registerActionMenuPresenter, type ActionMenuRequest } from '@/utils/moderationActions';
 
 /**
@@ -12,7 +12,7 @@ import { registerActionMenuPresenter, type ActionMenuRequest } from '@/utils/mod
  */
 export function ActionMenuHost() {
   const [menu, setMenu] = useState<ActionMenuRequest | null>(null);
-  const { colors, typography } = useAppTheme();
+  const { colors } = useAppTheme();
 
   useEffect(() => {
     return registerActionMenuPresenter((request) => {
@@ -32,12 +32,10 @@ export function ActionMenuHost() {
           {menu.title || menu.message ? (
             <View style={styles.header}>
               {menu.title ? (
-                <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
-                  {menu.title}
-                </Text>
+                <Text style={[styles.titleText, { color: colors.textPrimary }]}>{menu.title}</Text>
               ) : null}
               {menu.message ? (
-                <Text style={[typography.metadata, styles.message, { color: colors.textSecondary }]}>
+                <Text style={[styles.message, { color: colors.textSecondary }]}>
                   {menu.message}
                 </Text>
               ) : null}
@@ -58,7 +56,7 @@ export function ActionMenuHost() {
                 <Text
                   style={[
                     styles.row,
-                    typography.body,
+                    styles.optionText,
                     { color: destructive ? colors.alert : colors.textPrimary },
                   ]}
                 >
@@ -75,11 +73,7 @@ export function ActionMenuHost() {
             onPress={close}
             android_ripple={{ color: colors.divider }}
           >
-            <Text
-              style={[styles.row, typography.button, { color: colors.brand, textAlign: 'right' }]}
-            >
-              取消
-            </Text>
+            <Text style={[styles.row, styles.cancelText, { color: colors.brand }]}>取消</Text>
           </Pressable>
         </View>
       </View>
@@ -97,24 +91,41 @@ const styles = StyleSheet.create({
   },
   dialog: {
     width: '100%',
-    maxWidth: 360,
+    maxWidth: 320,
     maxHeight: '85%',
-    borderRadius: radius.card,
+    borderRadius: 14,
     overflow: 'hidden',
   },
   header: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.sm,
-    gap: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 14,
+    paddingBottom: 6,
+    gap: 3,
+  },
+  titleText: {
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 20,
   },
   message: {
-    lineHeight: 19,
+    fontSize: 12,
+    lineHeight: 17,
   },
   row: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-    minHeight: 48,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 10,
+    minHeight: 42,
+  },
+  optionText: {
+    fontSize: 14,
+    fontWeight: '400',
+    lineHeight: 20,
+  },
+  cancelText: {
+    fontSize: 14,
+    fontWeight: '600',
+    lineHeight: 20,
+    textAlign: 'right',
   },
   divider: {
     height: StyleSheet.hairlineWidth,

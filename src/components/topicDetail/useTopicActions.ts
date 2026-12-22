@@ -6,6 +6,7 @@ import { Alert, Platform, Share } from 'react-native';
 
 import {
   useBoostTopic,
+  useFadeTopic,
   useThankReply,
   useThankTopic,
   useToggleFavoriteTopic,
@@ -84,6 +85,7 @@ export function useTopicActions({
   const thankTopicMutation = useThankTopic(topicId);
   const thankReplyMutation = useThankReply(topicId);
   const boostTopicMutation = useBoostTopic(topicId);
+  const fadeTopicMutation = useFadeTopic(topicId);
 
   const promptWebLoginForAction = useCallback((actionLabel: string) => {
     Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
@@ -157,6 +159,40 @@ export function useTopicActions({
     promptWebLoginForAction,
   ]);
 
+  const handleFadeTopic = useCallback(() => {
+    if (fadeTopicMutation.isPending) return;
+    if (!hasWebSession) {
+      promptWebLoginForAction('下沉主题');
+      return;
+    }
+    Alert.alert('下沉 10 天', '确定将此主题下沉 10 天吗？下沉后主题将不再出现在首页最新列表。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确定下沉',
+        onPress: async () => {
+          const currentOnce = actionState?.once;
+          try {
+            const result = await fadeTopicMutation.mutateAsync(currentOnce);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            toastSuccess('已下沉 10 天', {
+              message: result.message,
+              iosIcon: 'arrow.down.circle.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('下沉失败', getErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  }, [
+    actionState?.once,
+    colors.brand,
+    fadeTopicMutation,
+    hasWebSession,
+    promptWebLoginForAction,
+  ]);
+
   const topicMenu = useMemo<TopicMenu>(() => {
     const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
@@ -216,22 +252,21 @@ export function useTopicActions({
       },
     ];
 
+    const secondaryOptions: TopicMenu['options'] = [];
+
     if (isSelfAuthor) {
-      const selfOptions: TopicMenu['options'] = [
-        {
-          label: '添加附言',
-          icon: 'square.and.pencil',
-          onPress: handleOpenAppendTopic,
-        },
-      ];
       if (canBoostTopic) {
-        selfOptions.push({
+        secondaryOptions.push({
           label: '放到首页',
           icon: 'arrow.up.to.line',
           onPress: handleBoostTopic,
         });
       }
-      options.unshift(...selfOptions);
+      secondaryOptions.push({
+        label: '下沉 10 天',
+        icon: 'arrow.down.to.line',
+        onPress: handleFadeTopic,
+      });
     } else if (authorName) {
       options.push({
         label: `屏蔽作者 @${authorName}`,
@@ -261,13 +296,17 @@ export function useTopicActions({
       });
     }
 
-    return { title: topic?.title ? `主题 #${topicId}` : '更多操作', options };
+    return {
+      title: topic?.title ? `主题 #${topicId}` : '更多操作',
+      options,
+      secondaryOptions: secondaryOptions.length > 0 ? secondaryOptions : undefined,
+    };
   }, [
     blockUser,
     canBoostTopic,
     colors.brand,
     handleBoostTopic,
-    handleOpenAppendTopic,
+    handleFadeTopic,
     hideTopic,
     isSelfAuthor,
     onLeaveTopic,
@@ -422,9 +461,11 @@ export function useTopicActions({
     isTogglingFavorite: toggleFavoriteMutation.isPending,
     isThankingTopic: thankTopicMutation.isPending,
     isBoostingTopic: boostTopicMutation.isPending,
+    isFadingTopic: fadeTopicMutation.isPending,
     promptWebLoginForAction,
     handleOpenAppendTopic,
     handleBoostTopic,
+    handleFadeTopic,
     handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,

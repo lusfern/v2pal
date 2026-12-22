@@ -1,4 +1,4 @@
-import { Button, Host, Image, Menu } from '@expo/ui/swift-ui';
+import { Button, Divider, Host, Image, Menu } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   contentShape,
@@ -29,6 +29,20 @@ export function TopicMoreMenu({ menu, embedded }: TopicMoreMenuProps) {
               {label}
             </Stack.Toolbar.MenuAction>
           ))}
+          {menu.secondaryOptions && menu.secondaryOptions.length > 0 ? (
+            <Stack.Toolbar.Menu inline>
+              {menu.secondaryOptions.map(({ label, icon, destructive, onPress }) => (
+                <Stack.Toolbar.MenuAction
+                  key={label}
+                  icon={icon}
+                  destructive={destructive}
+                  onPress={onPress}
+                >
+                  {label}
+                </Stack.Toolbar.MenuAction>
+              ))}
+            </Stack.Toolbar.Menu>
+          ) : null}
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
     );
@@ -56,6 +70,20 @@ export function TopicMoreMenu({ menu, embedded }: TopicMoreMenuProps) {
             onPress={onPress}
           />
         ))}
+        {menu.secondaryOptions && menu.secondaryOptions.length > 0 ? (
+          <>
+            <Divider />
+            {menu.secondaryOptions.map(({ label, icon, destructive, onPress }) => (
+              <Button
+                key={label}
+                label={label}
+                systemImage={icon}
+                role={destructive ? 'destructive' : undefined}
+                onPress={onPress}
+              />
+            ))}
+          </>
+        ) : null}
       </Menu>
     </Host>
   );
