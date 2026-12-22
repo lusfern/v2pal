@@ -5,6 +5,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { stripHtml, type TopicSummary } from '@/api';
+import { NewlyArrivedHighlightOverlay } from '@/components/NewlyArrivedHighlightOverlay';
 import { ProBadge } from '@/components/ProBadge';
 import { useAppTheme, type ViewMode } from '@/theme/ThemeProvider';
 import { radius, spacing, type AppTypography } from '@/theme/tokens';
@@ -22,6 +23,7 @@ interface TopicCardProps {
   showPreview?: boolean;
   timestampLabel?: string;
   selected?: boolean;
+  isNewlyArrived?: boolean;
   typographyOverride?: AppTypography;
   viewModeOverride?: ViewMode;
   showTopicPreviewOverride?: boolean;
@@ -36,6 +38,7 @@ export function TopicCard({
   showPreview = true,
   timestampLabel,
   selected = false,
+  isNewlyArrived = false,
   typographyOverride,
   viewModeOverride,
   showTopicPreviewOverride,
@@ -203,6 +206,13 @@ export function TopicCard({
           </Text>
         ) : null}
       </View>
+      {isNewlyArrived ? (
+        <NewlyArrivedHighlightOverlay
+          key={topic.id}
+          brandColor={colors.brand}
+          borderRadius={isCard ? radius.card : 0}
+        />
+      ) : null}
     </Pressable>
   );
 }

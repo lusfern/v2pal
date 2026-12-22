@@ -9,8 +9,11 @@ import { mergeHotTopics, topics } from '@/api/api';
 import { feedOptions, hotApiOptions, hotWebOptions } from '@/api/readingQueries';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
+import { buildMockIncomingTopics } from '@/dev/mockUpdatePayloads';
+import { subscribeDevMockHomeFeedUpdate } from '@/dev/mockUpdates';
 import { useAuth } from '@/store/AuthProvider';
 import {
+  collectNewTopicIds,
   countNewTopics,
   isPendingUpdateBufferFresh,
   shouldRunForegroundFeedCheck,
@@ -41,8 +44,8 @@ export interface UseForegroundFeedCheckOptions {
   isFetching: boolean;
   isTopicVisible?: (topic: TopicSummary) => boolean;
   onScrollToTop?: () => void;
-  /** Called after applying a fresh buffered update (e.g. to refresh companion HotTopicsHeader). */
-  onAppliedUpdate?: () => void;
+  /** Called after applying a fresh buffered update (e.g. to refresh companion HotTopicsHeader and highlight newly arrived topics). */
+  onAppliedUpdate?: (newTopicIds: number[]) => void;
   /** Called instead of applying the buffer when the user taps an expired (>2m) update pill. */
   onStaleApply?: () => void;
 }
@@ -213,6 +216,8 @@ export function useForegroundFeedCheck({
     const current = pendingUpdateRef.current;
     const {
       scopeSignature: activeScope,
+      currentTopics: activeTopics,
+      isTopicVisible: activeIsTopicVisible,
       standardFeedOpts: feedOpts,
       hotWebOpts: webOpts,
       onScrollToTop: scrollToTop,
@@ -237,7 +242,9 @@ export function useForegroundFeedCheck({
       return;
     }
 
+    let incomingTopics: readonly TopicSummary[] = [];
     if (current.payload.kind === 'standard') {
+      incomingTopics = current.payload.page.items;
       queryClient.setQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(
         feedOpts.queryKey,
         {
@@ -247,6 +254,10 @@ export function useForegroundFeedCheck({
         { updatedAt: current.fetchedAt },
       );
     } else {
+      incomingTopics = mergeHotTopics(
+        current.payload.hotApi?.items ?? [],
+        current.payload.hotWeb?.items ?? [],
+      );
       if (current.payload.hotApi) {
         queryClient.setQueryData<PaginatedResult<TopicSummary>>(
           hotApiOptions.queryKey,
@@ -263,8 +274,9 @@ export function useForegroundFeedCheck({
       }
     }
 
+    const newTopicIds = collectNewTopicIds(activeTopics, incomingTopics, activeIsTopicVisible);
     scrollToTop?.();
-    notifyApplied?.();
+    notifyApplied?.(newTopicIds);
   }, [queryClient, setPendingUpdateSynced]);
 
   const runCheckIfEligible = useCallback(
@@ -391,6 +403,43 @@ export function useForegroundFeedCheck({
     if (!isHydrated || !isScreenFocused || !isTabFocused) return;
     void runCheckIfEligible('tab-focus');
   }, [isHydrated, isScreenFocused, isTabFocused, runCheckIfEligible, scopeSignature]);
+
+  // Dev-only hook to inject synthetic pending updates into the currently active home tab.
+  useEffect(() => {
+    if (!__DEV__) return;
+    return subscribeDevMockHomeFeedUpdate((count) => {
+      const state = latestRef.current;
+      if (!state.isTabFocused || state.currentTopics.length === 0) return false;
+
+      const mockTopics = buildMockIncomingTopics(state.currentTopics, count);
+      if (mockTopics.length === 0) return false;
+
+      const merged = [...mockTopics, ...state.currentTopics];
+      const fetchedAt = Date.now();
+      if (state.isHotFeed) {
+        setPendingUpdateSynced({
+          scopeSignature: state.scopeSignature,
+          count: mockTopics.length,
+          fetchedAt,
+          payload: {
+            kind: 'hot',
+            hotApi: { items: merged, page: 1, hasMore: false, source: 'v1' },
+          },
+        });
+      } else {
+        setPendingUpdateSynced({
+          scopeSignature: state.scopeSignature,
+          count: mockTopics.length,
+          fetchedAt,
+          payload: {
+            kind: 'standard',
+            page: { items: merged, page: 1, hasMore: true, source: 'web' },
+          },
+        });
+      }
+      return true;
+    });
+  }, [setPendingUpdateSynced]);
 
   const activePendingUpdate =
     pendingUpdate?.scopeSignature === scopeSignature ? pendingUpdate : null;

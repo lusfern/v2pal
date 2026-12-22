@@ -5,7 +5,15 @@ import { StyleSheet } from 'react-native';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useTopicsFeed, V2exApiError, v2exKeys, type TopicSummary } from '@/api';
+import {
+  mergeHotTopics,
+  useTopicsFeed,
+  V2exApiError,
+  v2exKeys,
+  type PaginatedResult,
+  type TopicSummary,
+} from '@/api';
+import { hotApiOptions, hotWebOptions } from '@/api/readingQueries';
 import { AdjacentFeedPrefetch } from '@/components/AdjacentFeedPrefetch';
 import { EmptyState } from '@/components/EmptyState';
 import { renderFeedScrollView } from '@/components/FeedScrollView';
@@ -15,11 +23,14 @@ import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useForegroundFeedCheck } from '@/hooks/useForegroundFeedCheck';
+import { useNewlyArrivedHighlight } from '@/hooks/useNewlyArrivedHighlight';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useAuth } from '@/store/AuthProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { collectNewTopicIds } from '@/utils/foregroundFeedCheck';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 
 /** 非热门 Tab 下拉刷新时，联动刷新顶部「今日热议」的最小冷却间隔，避免连续下拉触发限流 */
@@ -43,9 +54,12 @@ export function FeedTabPanel({
   onPressMoreLatest,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
+  const { webSession } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
+  const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
+  const webUsername = webSession?.username;
 
   const {
     data,
@@ -95,12 +109,31 @@ export function FeedTabPanel({
   }, [feedKey, queryClient]);
 
   const triggerRefreshRef = useRef<() => void>(() => {});
+  const topicsRef = useRef(topics);
+  const staleApplyBeforeTopicsRef = useRef<readonly TopicSummary[] | null>(null);
+  const {
+    newlyArrivedIds: newlyArrivedTopicIds,
+    triggerNewlyArrived: triggerNewlyArrivedTopics,
+  } = useNewlyArrivedHighlight(feedKey);
 
-  const handleAppliedPendingUpdate = useCallback(() => {
-    void refreshHotApiIfNeeded();
-  }, [refreshHotApiIfNeeded]);
+  useEffect(() => {
+    topicsRef.current = topics;
+  }, [topics]);
+
+  useEffect(() => {
+    staleApplyBeforeTopicsRef.current = null;
+  }, [feedKey]);
+
+  const handleAppliedPendingUpdate = useCallback(
+    (newTopicIds: number[]) => {
+      triggerNewlyArrivedTopics(newTopicIds);
+      void refreshHotApiIfNeeded();
+    },
+    [refreshHotApiIfNeeded, triggerNewlyArrivedTopics],
+  );
 
   const handleStalePendingApply = useCallback(() => {
+    staleApplyBeforeTopicsRef.current = topicsRef.current;
     triggerRefreshRef.current();
   }, []);
 
@@ -116,6 +149,8 @@ export function FeedTabPanel({
 
   const handleRefresh = useCallback(async () => {
     dismissPendingUpdate();
+    const staleBeforeTopics = staleApplyBeforeTopicsRef.current;
+    staleApplyBeforeTopicsRef.current = null;
     const tasks: Promise<unknown>[] = [refetch()];
 
     const hotTask = refreshHotApiIfNeeded();
@@ -124,8 +159,36 @@ export function FeedTabPanel({
     }
 
     const [feedResult] = await Promise.allSettled(tasks);
+    if (staleBeforeTopics && feedResult.status === 'fulfilled') {
+      let incomingTopics: readonly TopicSummary[] = [];
+      if (isHotFeed) {
+        const hotApi = queryClient.getQueryData<PaginatedResult<TopicSummary>>(
+          hotApiOptions.queryKey,
+        );
+        const hotWeb = queryClient.getQueryData<PaginatedResult<TopicSummary>>(
+          hotWebOptions(webUsername).queryKey,
+        );
+        incomingTopics = mergeHotTopics(hotApi?.items ?? [], hotWeb?.items ?? []);
+      } else {
+        const refreshed = feedResult.value as
+          | { pages?: readonly PaginatedResult<TopicSummary>[] }
+          | undefined;
+        incomingTopics = refreshed?.pages?.flatMap((page) => page.items) ?? [];
+      }
+      const newIds = collectNewTopicIds(staleBeforeTopics, incomingTopics, isTopicVisible);
+      triggerNewlyArrivedTopics(newIds);
+    }
     return feedResult;
-  }, [dismissPendingUpdate, refetch, refreshHotApiIfNeeded]);
+  }, [
+    dismissPendingUpdate,
+    isHotFeed,
+    isTopicVisible,
+    queryClient,
+    refetch,
+    refreshHotApiIfNeeded,
+    triggerNewlyArrivedTopics,
+    webUsername,
+  ]);
 
   const { refreshControl, triggerRefresh, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: handleRefresh,
@@ -162,11 +225,16 @@ export function FeedTabPanel({
     router.push({ pathname: '/member/[username]', params: { username } });
   };
 
+  const listExtraData = useMemo(
+    () => ({ selectedTopicId, newlyArrivedTopicIds }),
+    [newlyArrivedTopicIds, selectedTopicId],
+  );
+
   const list = (
     <TabLegendList
       renderScrollComponent={renderFeedScrollView}
       data={topics}
-      extraData={selectedTopicId}
+      extraData={listExtraData}
       keyExtractor={(item) => String(item.id)}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 116 : 84}
@@ -180,6 +248,7 @@ export function FeedTabPanel({
         <TopicCard
           topic={item}
           selected={selectedTopicId === item.id}
+          isNewlyArrived={newlyArrivedTopicIds.has(item.id)}
           onPress={handleOpenTopic}
           onPressNode={handleOpenNode}
           onPressMember={handleOpenMember}

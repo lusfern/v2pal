@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  collectNewTopicIds,
   countNewTopics,
   FOREGROUND_CHECK_COOLDOWN_MS,
   FOREGROUND_CHECK_MIN_DATA_AGE_MS,
@@ -187,6 +188,27 @@ test('countNewTopics counts unique new visible topics and ignores existing or fi
   // Empty lists
   assert.equal(countNewTopics([], incoming), 0);
   assert.equal(countNewTopics(current, []), 0);
+});
+
+test('collectNewTopicIds returns unique new visible topic IDs in incoming order', () => {
+  const current = [makeTopic(10), makeTopic(9), makeTopic(8)];
+  const incoming = [
+    makeTopic(13, 'carol'),
+    makeTopic(12, 'bob'),
+    makeTopic(11, 'blockedUser'),
+    makeTopic(12, 'bob'), // duplicate
+    makeTopic(10, 'alice'),
+    makeTopic(9, 'alice'),
+  ];
+
+  assert.deepEqual(collectNewTopicIds(current, incoming), [13, 12, 11]);
+  assert.deepEqual(
+    collectNewTopicIds(current, incoming, (topic) => topic.member?.username !== 'blockedUser'),
+    [13, 12],
+  );
+  assert.deepEqual(collectNewTopicIds(current, [makeTopic(10), makeTopic(9)]), []);
+  assert.deepEqual(collectNewTopicIds([], incoming), []);
+  assert.deepEqual(collectNewTopicIds(current, []), []);
 });
 
 test('formatPendingUpdateMessage formats update prompt copy', () => {

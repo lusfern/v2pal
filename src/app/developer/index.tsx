@@ -12,6 +12,7 @@ import {
   SettingsSection,
 } from '@/components/settings/SettingsSectionUi';
 import { DeveloperScreen } from '@/dev/DeveloperScreen';
+import { triggerDevMockHomeFeedUpdate } from '@/dev/mockUpdates';
 import { hydrateBackgroundSession } from '@/services/backgroundSession';
 import { useAuth } from '@/store/AuthProvider';
 import { setDevKeychainReadFailureKeys, STORAGE_KEYS } from '@/store/storage';
@@ -113,6 +114,19 @@ export default function DeveloperOptionsScreen() {
     }
   };
 
+  const handleSimulateHomeFeedUpdate = () => {
+    const triggered = triggerDevMockHomeFeedUpdate(3);
+    if (!triggered) {
+      toastInfo('未找到已加载的首页 Tab', '请先打开首页等待列表加载后再试');
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   return (
     <>
       <HeaderToolbar
@@ -140,7 +154,20 @@ export default function DeveloperOptionsScreen() {
         </SettingsSection>
 
         {__DEV__ && Platform.OS !== 'web' ? (
-          <SettingsSection title="网页会话调试">
+          <>
+            <SettingsSection title="列表更新调试">
+              <SettingsNavRow
+                icon="sparkles-outline"
+                title="模拟首页 3 条新主题更新"
+                value="返回首页弹出更新胶囊"
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="模拟首页 3 条新主题更新"
+                onPress={handleSimulateHomeFeedUpdate}
+              />
+            </SettingsSection>
+
+            <SettingsSection title="网页会话调试">
             <SettingsNavRow
               icon="shield-checkmark-outline"
               title="查看 Cookie / 会话状态"
@@ -188,6 +215,7 @@ export default function DeveloperOptionsScreen() {
               onPress={() => void handleSimulateBgKeychainFailure()}
             />
           </SettingsSection>
+          </>
         ) : null}
       </DeveloperScreen>
     </>

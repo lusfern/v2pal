@@ -93,15 +93,15 @@ export function isPendingUpdateBufferFresh(fetchedAt: number, now = Date.now()):
 }
 
 /**
- * Count how many visible incoming topics are not present in the currently displayed list.
+ * Collect unique visible incoming topic IDs that are not present in the currently displayed list.
  */
-export function countNewTopics(
+export function collectNewTopicIds(
   currentTopics: readonly Pick<TopicSummary, 'id'>[],
   incomingTopics: readonly TopicSummary[],
   isVisible?: (topic: TopicSummary) => boolean,
-): number {
+): number[] {
   if (currentTopics.length === 0 || incomingTopics.length === 0) {
-    return 0;
+    return [];
   }
 
   const currentIds = new Set<number>();
@@ -120,7 +120,18 @@ export function countNewTopics(
     newIds.add(topic.id);
   }
 
-  return newIds.size;
+  return Array.from(newIds);
+}
+
+/**
+ * Count how many visible incoming topics are not present in the currently displayed list.
+ */
+export function countNewTopics(
+  currentTopics: readonly Pick<TopicSummary, 'id'>[],
+  incomingTopics: readonly TopicSummary[],
+  isVisible?: (topic: TopicSummary) => boolean,
+): number {
+  return collectNewTopicIds(currentTopics, incomingTopics, isVisible).length;
 }
 
 /**

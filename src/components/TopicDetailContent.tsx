@@ -1,7 +1,7 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useIsFocused } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
@@ -24,11 +24,13 @@ import {
   useTopicRepliesLatest,
   useUpdateWebReplyThreadStyle,
   useWebReplyThreadStyle,
+  type PaginatedResult,
   type Reply,
   type ReplyChipRef,
   type ReplyPreviewData,
   type ReplyThreadStyle,
 } from '@/api';
+import { replyOptions } from '@/api/readingQueries';
 import { EmptyState } from '@/components/EmptyState';
 import { ToolbarActionButton } from '@/components/HeaderToolbar';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
@@ -60,7 +62,10 @@ import {
   useTopicScrollHeader,
 } from '@/components/topicDetail/useTopicScrollHeader';
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
+import { buildMockIncomingReplies } from '@/dev/mockUpdatePayloads';
+import { subscribeDevMockTopicRepliesUpdate } from '@/dev/mockUpdates';
 import { useDuo } from '@/hooks/useDuo';
+import { useNewlyArrivedHighlight } from '@/hooks/useNewlyArrivedHighlight';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useTopicReplyRefresh } from '@/hooks/useTopicReplyRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -152,6 +157,7 @@ export function TopicDetailContent({
     }
   }, [embedded, onEmbeddedBack]);
 
+  const isScreenFocused = useIsFocused();
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
   const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
@@ -159,9 +165,10 @@ export function TopicDetailContent({
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [duoComposerOpen, setDuoComposerOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
-  const [newlyArrivedReplyIds, setNewlyArrivedReplyIds] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
+  const {
+    newlyArrivedIds: newlyArrivedReplyIds,
+    triggerNewlyArrived: triggerNewlyArrivedReplies,
+  } = useNewlyArrivedHighlight(topicId);
   const [justPostedReplies, setJustPostedReplies] = useState<Reply[]>([]);
   const [justPostedBanner, setJustPostedBanner] = useState<{
     replyId: number;
@@ -190,7 +197,6 @@ export function TopicDetailContent({
     setPrevTopicId(topicId);
     setDuoComposerOpen(false);
     setHighlightedReplyId(null);
-    setNewlyArrivedReplyIds(new Set());
     setJustPostedReplies([]);
     setJustPostedBanner(null);
     setCollapsedTreeIds(new Set());
@@ -205,7 +211,6 @@ export function TopicDetailContent({
   const bottomBarRef = useRef<TopicBottomBarHandle>(null);
   const listRef = useRef<LegendListRef>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const newlyArrivedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingScrollReplyIdRef = useRef<number | null>(null);
   const pendingInitialReplyRef = useRef<{ replyId: number; page?: number } | null>(
@@ -248,10 +253,6 @@ export function TopicDetailContent({
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
     }
-    if (newlyArrivedTimerRef.current) {
-      clearTimeout(newlyArrivedTimerRef.current);
-      newlyArrivedTimerRef.current = null;
-    }
     if (bannerTimerRef.current) {
       clearTimeout(bannerTimerRef.current);
       bannerTimerRef.current = null;
@@ -288,9 +289,6 @@ export function TopicDetailContent({
       }
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
-      }
-      if (newlyArrivedTimerRef.current) {
-        clearTimeout(newlyArrivedTimerRef.current);
       }
       if (bannerTimerRef.current) {
         clearTimeout(bannerTimerRef.current);
@@ -410,17 +408,6 @@ export function TopicDetailContent({
   const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
 
   const resetReplyRefreshRef = useRef<(() => void) | null>(null);
-  const triggerNewlyArrivedReplies = useCallback((replyIds: number[]) => {
-    if (replyIds.length === 0) return;
-    setNewlyArrivedReplyIds(new Set(replyIds));
-    if (newlyArrivedTimerRef.current) {
-      clearTimeout(newlyArrivedTimerRef.current);
-    }
-    newlyArrivedTimerRef.current = setTimeout(() => {
-      newlyArrivedTimerRef.current = null;
-      setNewlyArrivedReplyIds(new Set());
-    }, 2000);
-  }, []);
 
   const { refreshControl, feedback, showFeedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
@@ -746,6 +733,92 @@ export function TopicDetailContent({
   useEffect(() => {
     resetReplyRefreshRef.current = resetOnManualPullRefresh;
   }, [resetOnManualPullRefresh]);
+
+  const devMockRepliesContextRef = useRef({
+    isScreenFocused,
+    topicId,
+    isLatestSort,
+    repliesData,
+    hasToken,
+    accountKey,
+    webUsername: webSession?.username,
+    triggerNewlyArrivedReplies,
+    showFeedback,
+  });
+
+  useEffect(() => {
+    devMockRepliesContextRef.current = {
+      isScreenFocused,
+      topicId,
+      isLatestSort,
+      repliesData,
+      hasToken,
+      accountKey,
+      webUsername: webSession?.username,
+      triggerNewlyArrivedReplies,
+      showFeedback,
+    };
+  }, [
+    accountKey,
+    hasToken,
+    isLatestSort,
+    isScreenFocused,
+    repliesData,
+    showFeedback,
+    topicId,
+    triggerNewlyArrivedReplies,
+    webSession?.username,
+  ]);
+
+  useEffect(() => {
+    if (!__DEV__) return;
+    return subscribeDevMockTopicRepliesUpdate((count) => {
+      const ctx = devMockRepliesContextRef.current;
+      if (!ctx.isScreenFocused || ctx.topicId <= 0 || !ctx.repliesData?.pages.length) {
+        return false;
+      }
+
+      const existingReplies = ctx.repliesData.pages.flatMap((page) => page.items);
+      const mockReplies = buildMockIncomingReplies(existingReplies, count);
+      if (mockReplies.length === 0) return false;
+
+      const queryKey = ctx.isLatestSort
+        ? latestReplyOptions(ctx.topicId, {
+            hasToken: ctx.hasToken,
+            accountKey: ctx.accountKey,
+            webUsername: ctx.webUsername,
+          }).queryKey
+        : replyOptions(ctx.topicId, {
+            hasToken: ctx.hasToken,
+            accountKey: ctx.accountKey,
+            webUsername: ctx.webUsername,
+          }).queryKey;
+
+      queryClient.setQueryData<InfiniteData<PaginatedResult<Reply>>>(queryKey, (prev) => {
+        if (!prev?.pages.length) return prev;
+        if (ctx.isLatestSort) {
+          const [head, ...rest] = prev.pages;
+          return {
+            ...prev,
+            pages: [{ ...head, items: [...sortRepliesDescending(mockReplies), ...head.items] }, ...rest],
+          };
+        }
+        const lastIndex = prev.pages.length - 1;
+        const lastPage = prev.pages[lastIndex];
+        return {
+          ...prev,
+          pages: [
+            ...prev.pages.slice(0, lastIndex),
+            { ...lastPage, items: [...lastPage.items, ...mockReplies] },
+          ],
+        };
+      });
+
+      ctx.triggerNewlyArrivedReplies(mockReplies.map((item) => item.id));
+      ctx.showFeedback({ message: `更新了 ${mockReplies.length} 条新回复`, tone: 'updated' });
+      return true;
+    });
+  }, [queryClient]);
 
   const handleListScrollBeginDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
