@@ -10,9 +10,14 @@ import {
   resolveEffectiveThreadStyle,
   sortRepliesAscending,
   sortRepliesDescending,
+  sortRepliesForLatest,
   V2_REPLIES_PAGE_SIZE,
   WEB_REPLIES_PAGE_SIZE,
 } from '../src/api/replySortUtils.ts';
+import { dedupeAndFilterReplies } from '../src/components/topicDetail/replyListUtils.ts';
+import { buildReplyLinesLayout } from '../src/utils/replyLinesLayout.ts';
+import { buildNestedGroupsLayout } from '../src/utils/replyThreadMeta.ts';
+import { buildReplyTreeRows, findAncestorsToUnfold } from '../src/utils/replyTreeLayout.ts';
 
 function makeReply(id, floor, created = 1700000000 + id) {
   return {
@@ -101,20 +106,156 @@ test('sortRepliesDescending and sortRepliesAscending order strictly by floor, th
   );
 });
 
-test('resolveEffectiveThreadStyle degrades structural layouts to off in latest mode and preserves others', () => {
+test('resolveEffectiveThreadStyle preserves all thread styles in both default and latest modes', () => {
   assert.equal(resolveEffectiveThreadStyle('tree', 'default'), 'tree');
   assert.equal(resolveEffectiveThreadStyle('nested', 'default'), 'nested');
   assert.equal(resolveEffectiveThreadStyle('lines', 'default'), 'lines');
 
-  assert.equal(resolveEffectiveThreadStyle('tree', 'latest'), 'off');
-  assert.equal(resolveEffectiveThreadStyle('nested', 'latest'), 'off');
-  assert.equal(resolveEffectiveThreadStyle('lines', 'latest'), 'off');
+  assert.equal(resolveEffectiveThreadStyle('tree', 'latest'), 'tree');
+  assert.equal(resolveEffectiveThreadStyle('nested', 'latest'), 'nested');
+  assert.equal(resolveEffectiveThreadStyle('lines', 'latest'), 'lines');
 
   assert.equal(resolveEffectiveThreadStyle('off', 'latest'), 'off');
   assert.equal(resolveEffectiveThreadStyle('strip', 'latest'), 'strip');
   assert.equal(resolveEffectiveThreadStyle('badge', 'latest'), 'badge');
   assert.equal(resolveEffectiveThreadStyle('quote', 'latest'), 'quote');
   assert.equal(resolveEffectiveThreadStyle(undefined, 'latest'), undefined);
+});
+
+test('sortRepliesForLatest preserves nested groups ordered by root/anchor reply descending', () => {
+  // Mirrors webpage structure: [157, 176], [175], [177] -> latest puts 177, 175, then [157, 176]
+  const nestedReplies = [
+    { ...makeReply(101, 1, 1001) },
+    { ...makeReply(105, 5, 1005), threadGroupRootId: 101, parentId: 101, threadDepth: 1 },
+    { ...makeReply(112, 12, 1012), threadGroupRootId: 101, parentId: 105, threadDepth: 1 },
+    { ...makeReply(102, 2, 1002) },
+    { ...makeReply(108, 8, 1008) },
+    { ...makeReply(109, 9, 1009), threadGroupRootId: 108, parentId: 108, threadDepth: 1 },
+    { ...makeReply(110, 10, 1010) },
+    {
+      ...makeReply(111, 11, 1011),
+      threadGroupRootId: -1,
+      threadGroupOrphan: true,
+      parentId: 50,
+      threadDepth: 1,
+    },
+  ];
+
+  const sorted = sortRepliesForLatest(nestedReplies, 'nested');
+  assert.deepEqual(
+    sorted.map((r) => r.floor),
+    [11, 10, 8, 9, 2, 1, 5, 12],
+  );
+
+  const layout = buildNestedGroupsLayout(sorted);
+  assert.equal(layout.rootsWithChildren.has(101), true);
+  assert.equal(layout.rootsWithChildren.has(108), true);
+  assert.equal(layout.groupByReplyId.get(105)?.position, 'first');
+  assert.equal(layout.groupByReplyId.get(112)?.position, 'last');
+  assert.equal(layout.groupByReplyId.get(111)?.position, 'single');
+  assert.equal(layout.groupByReplyId.get(111)?.isOrphan, true);
+  assert.equal(layout.groupByReplyId.get(109)?.position, 'single');
+});
+
+test('dedupeAndFilterReplies prevents cross-page orphan group ID collisions in nested mode', () => {
+  const page2 = {
+    items: [
+      {
+        ...makeReply(201, 101, 2001),
+        threadGroupRootId: -1,
+        threadGroupOrphan: true,
+        parentId: 10,
+      },
+    ],
+  };
+  const page1 = {
+    items: [
+      {
+        ...makeReply(101, 100, 1999),
+        threadGroupRootId: -1,
+        threadGroupOrphan: true,
+        parentId: 5,
+      },
+    ],
+  };
+
+  const merged = dedupeAndFilterReplies(
+    [page2, page1],
+    () => false,
+    () => false,
+  );
+  assert.notEqual(merged[0].threadGroupRootId, merged[1].threadGroupRootId);
+
+  const sorted = sortRepliesForLatest(merged, 'nested');
+  const layout = buildNestedGroupsLayout(sorted);
+  assert.equal(layout.groupByReplyId.get(201)?.position, 'single');
+  assert.equal(layout.groupByReplyId.get(101)?.position, 'single');
+});
+
+test('sortRepliesForLatest preserves DFS trees and rebases detached orphan subtrees', () => {
+  const treeReplies = [
+    // Tree A (max floor 12)
+    { ...makeReply(1, 1, 1001), threadDepth: 0 },
+    { ...makeReply(5, 5, 1005), threadDepth: 1, parentId: 1 },
+    { ...makeReply(12, 12, 1012), threadDepth: 2, parentId: 5 },
+    { ...makeReply(8, 8, 1008), threadDepth: 1, parentId: 1 },
+    // Detached orphan subtree from another page or blocked parent (max floor 15)
+    { ...makeReply(14, 14, 1014), threadDepth: 1, parentId: 999 },
+    { ...makeReply(15, 15, 1015), threadDepth: 2, parentId: 14 },
+    // Tree B (max floor 20)
+    { ...makeReply(3, 3, 1003), threadDepth: 0 },
+    { ...makeReply(20, 20, 1020), threadDepth: 1, parentId: 3 },
+    // Standalone root (max floor 2)
+    { ...makeReply(2, 2, 1002), threadDepth: 0 },
+  ];
+
+  const sorted = sortRepliesForLatest(treeReplies, 'tree');
+  assert.deepEqual(
+    sorted.map((r) => r.floor),
+    [14, 15, 3, 20, 2, 1, 5, 12, 8],
+  );
+  // Detached orphan subtree was rebased to depth 0 -> 1 so it won't attach to an unrelated tree
+  assert.equal(sorted[0].threadDepth, 0);
+  assert.equal(sorted[1].threadDepth, 1);
+
+  const rows = buildReplyTreeRows(sorted, new Set([1]), 5);
+  assert.deepEqual(
+    rows.map((r) => r.reply.floor),
+    [14, 15, 3, 20, 2, 1],
+  );
+  assert.equal(rows[2].hasTopDivider, true);
+  assert.equal(rows[5].isFolded, true);
+  assert.equal(rows[5].descendantCount, 3);
+  assert.deepEqual(findAncestorsToUnfold(sorted, 12, new Set([1])), [1]);
+});
+
+test('buildReplyLinesLayout connects parent-below-child conversations in latest mode', () => {
+  // Descending order: #5 -> #3 -> #1 (same conv), #4 standalone, #2 -> #1 (same conv)
+  const descendingLines = [
+    { ...makeReply(5, 5, 1005), parentId: 3 },
+    { ...makeReply(4, 4, 1004) },
+    { ...makeReply(3, 3, 1003), parentId: 1 },
+    { ...makeReply(2, 2, 1002), parentId: 1 },
+    { ...makeReply(1, 1, 1001) },
+    { ...makeReply(6, 0, 1000), parentId: 999 }, // unlined (parent not loaded)
+  ];
+
+  const layout = buildReplyLinesLayout(descendingLines, 5);
+  assert.equal(layout.totalLanes, 1);
+  // #5 (idx 0), #3 (idx 2), #2 (idx 3), #1 (idx 4) share convId 0 on lane 0
+  assert.equal(layout.rows[0].convId, 0);
+  assert.equal(layout.rows[2].convId, 0);
+  assert.equal(layout.rows[3].convId, 0);
+  assert.equal(layout.rows[4].convId, 0);
+  assert.equal(layout.rows[0].parentRowIndex, 2);
+  assert.equal(layout.rows[0].showJumpBadge, false); // next station down is direct parent #3 (idx 2)
+  assert.equal(layout.rows[2].parentRowIndex, 4);
+  assert.equal(layout.rows[2].showJumpBadge, true); // #2 (idx 3) sits between #3 (idx 2) and parent #1 (idx 4)
+  assert.equal(layout.rows[3].parentRowIndex, 4);
+  assert.equal(layout.rows[3].showJumpBadge, false); // next station down is direct parent #1 (idx 4)
+  assert.equal(layout.rows[1].convId, undefined);
+  assert.equal(layout.rows[1].passThroughLanes.length, 1);
+  assert.equal(layout.rows[5].isUnlined, true);
 });
 
 test('prevReadPageForLatest steps backward until page 1 and stops for v1', () => {

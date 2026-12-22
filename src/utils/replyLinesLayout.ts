@@ -77,21 +77,38 @@ export function buildReplyLinesLayout(replies: readonly Reply[], maxLanes = 5): 
   }
 
   const parent: number[] = new Array(n);
-  const root: number[] = new Array(n);
-  const stationsOf = new Map<number, number[]>();
-
   for (let i = 0; i < n; i += 1) {
     const pid = replies[i].parentId;
     const pIdx = pid !== undefined ? rowByReplyId.get(pid) : undefined;
-    const resolvedParent = pIdx !== undefined && pIdx < i ? pIdx : -1;
-    parent[i] = resolvedParent;
-    root[i] = resolvedParent < 0 ? i : root[resolvedParent];
+    parent[i] = pIdx !== undefined && pIdx !== i ? pIdx : -1;
+  }
 
-    const list = stationsOf.get(root[i]);
+  const root: number[] = new Array(n).fill(-1);
+  const findRoot = (idx: number): number => {
+    if (root[idx] >= 0) return root[idx];
+    const path: number[] = [];
+    const seen = new Set<number>();
+    let cur = idx;
+    while (cur >= 0 && root[cur] < 0 && !seen.has(cur)) {
+      seen.add(cur);
+      path.push(cur);
+      cur = parent[cur];
+    }
+    const resolved = cur >= 0 && root[cur] >= 0 ? root[cur] : path[path.length - 1];
+    for (const node of path) {
+      root[node] = resolved;
+    }
+    return resolved;
+  };
+
+  const stationsOf = new Map<number, number[]>();
+  for (let i = 0; i < n; i += 1) {
+    const r = findRoot(i);
+    const list = stationsOf.get(r);
     if (list) {
       list.push(i);
     } else {
-      stationsOf.set(root[i], [i]);
+      stationsOf.set(r, [i]);
     }
   }
 
@@ -179,6 +196,7 @@ export function buildReplyLinesLayout(replies: readonly Reply[], maxLanes = 5): 
 
   let totalLanes = 0;
   const before = new Map<number, number>();
+  const after = new Map<number, number>();
   const stationSegmentByRow = new Map<number, { segment: SegmentInfo; posInSegment: number }>();
 
   for (const s of segments) {
@@ -188,6 +206,9 @@ export function buildReplyLinesLayout(replies: readonly Reply[], maxLanes = 5): 
       stationSegmentByRow.set(rowIdx, { segment: s, posInSegment: k });
       if (k > 0) {
         before.set(rowIdx, s.rows[k - 1]);
+      }
+      if (k + 1 < s.rows.length) {
+        after.set(rowIdx, s.rows[k + 1]);
       }
     }
   }
@@ -217,7 +238,8 @@ export function buildReplyLinesLayout(replies: readonly Reply[], maxLanes = 5): 
     const conv = convOf.get(i);
     const parentIdx = parent[i];
     const isUnlined = Boolean(replies[i].parentId) && parentIdx < 0;
-    const showJumpBadge = parentIdx >= 0 && before.get(i) !== parentIdx;
+    const adjacentParent = parentIdx < i ? before.get(i) : after.get(i);
+    const showJumpBadge = parentIdx >= 0 && adjacentParent !== parentIdx;
     const passThroughLanes = passThroughByRow[i];
 
     if (!entry || !conv) {

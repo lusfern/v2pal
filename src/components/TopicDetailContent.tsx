@@ -48,6 +48,7 @@ import {
   resolveEffectiveThreadStyle,
   sortRepliesAscending,
   sortRepliesDescending,
+  sortRepliesForLatest,
   type ReplySortOrder,
 } from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
@@ -574,9 +575,9 @@ export function TopicDetailContent({
   const replies = useMemo<Reply[]>(
     () =>
       displaySortOrder === 'latest'
-        ? sortRepliesDescending(rawFilteredReplies)
+        ? sortRepliesForLatest(rawFilteredReplies, pageThreadStyle)
         : rawFilteredReplies,
-    [displaySortOrder, rawFilteredReplies],
+    [displaySortOrder, pageThreadStyle, rawFilteredReplies],
   );
 
   const loadedReplyIdSet = useMemo(() => {

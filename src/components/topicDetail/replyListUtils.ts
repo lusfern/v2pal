@@ -10,19 +10,41 @@ export function resolveTopicSupplements<T>(
 }
 
 export function dedupeAndFilterReplies<
-  T extends { id: number; floor?: number; member: { id?: number; username: string } },
+  T extends {
+    id: number;
+    floor?: number;
+    threadGroupRootId?: number;
+    member: { id?: number; username: string };
+  },
 >(
   pages: readonly { items: readonly T[] }[] | undefined,
   isReplyHidden: (id: number) => boolean,
   isUserBlocked: (username?: string, memberId?: number) => boolean,
 ): T[] {
-  const raw = pages?.flatMap((p) => p.items) ?? [];
+  if (!pages || pages.length === 0) return [];
   const seen = new Set<number>();
   const deduped: T[] = [];
-  for (const item of raw) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    deduped.push(item.floor !== undefined ? item : { ...item, floor: deduped.length + 1 });
+  for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
+    const items = pages[pageIdx].items;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const needsFloor = item.floor === undefined;
+      const needsOrphanRebase =
+        pageIdx > 0 && item.threadGroupRootId !== undefined && item.threadGroupRootId < 0;
+      if (!needsFloor && !needsOrphanRebase) {
+        deduped.push(item);
+      } else {
+        deduped.push({
+          ...item,
+          ...(needsFloor ? { floor: deduped.length + 1 } : null),
+          ...(needsOrphanRebase
+            ? { threadGroupRootId: -(pageIdx * 1_000_000 + Math.abs(item.threadGroupRootId!)) }
+            : null),
+        });
+      }
+    }
   }
   return deduped.filter(
     (item) => !isReplyHidden(item.id) && !isUserBlocked(item.member.username, item.member.id),
