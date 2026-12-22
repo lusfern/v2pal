@@ -26,8 +26,7 @@ export function ReplyStyleMenuButton({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const currentMeta = getReplyThreadStyleMeta(currentStyle);
-  const isActiveStyle = currentStyle !== 'off';
-  const tintColor = isActiveStyle ? colors.brand : colors.textSecondary;
+  const tintColor = colors.textSecondary;
 
   const handleSelect = useCallback(
     async (nextStyle: ReplyThreadStyle) => {
@@ -56,7 +55,7 @@ export function ReplyStyleMenuButton({
         style={({ pressed }) => [
           styles.button,
           {
-            backgroundColor: isActiveStyle ? `${colors.brand}14` : colors.surface2,
+            backgroundColor: colors.surface2,
             opacity: pressed ? 0.65 : 1,
           },
         ]}

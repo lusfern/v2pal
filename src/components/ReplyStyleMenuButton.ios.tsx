@@ -49,9 +49,8 @@ export function ReplyStyleMenuButton({
 }: ReplyStyleMenuButtonProps) {
   const { colors } = useAppTheme();
   const currentMeta = getReplyThreadStyleMeta(currentStyle);
-  const isActiveStyle = currentStyle !== 'off';
-  const tintColor = isActiveStyle ? colors.brand : colors.textSecondary;
-  const pillBg = isActiveStyle ? `${colors.brand}14` : colors.surface2;
+  const tintColor = colors.textSecondary;
+  const pillBg = colors.surface2;
 
   const handleSelect = useCallback(
     (nextStyle: ReplyThreadStyle) => {

@@ -307,7 +307,7 @@ export function TopicDetailHeader({
                 style={({ pressed }) => [
                   styles.replyModeBtn,
                   {
-                    backgroundColor: replyQuoteMode ? `${colors.brand}14` : colors.surface2,
+                    backgroundColor: colors.surface2,
                     opacity: pressed ? 0.65 : 1,
                   },
                 ]}
@@ -315,13 +315,10 @@ export function TopicDetailHeader({
                 <Ionicons
                   name={replyQuoteMode ? 'return-down-forward-outline' : 'list-outline'}
                   size={14}
-                  color={replyQuoteMode ? colors.brand : colors.textSecondary}
+                  color={colors.textSecondary}
                 />
                 <Text
-                  style={[
-                    styles.replyModeBtnText,
-                    { color: replyQuoteMode ? colors.brand : colors.textSecondary },
-                  ]}
+                  style={[styles.replyModeBtnText, { color: colors.textSecondary }]}
                   allowFontScaling={false}
                 >
                   {replyQuoteMode ? '引用' : '平铺'}
@@ -340,17 +337,13 @@ export function TopicDetailHeader({
               style={({ pressed }) => [
                 styles.replyModeBtn,
                 {
-                  backgroundColor:
-                    replySortOrder === 'latest' ? `${colors.brand}14` : colors.surface2,
+                  backgroundColor: colors.surface2,
                   opacity: pressed ? 0.65 : 1,
                 },
               ]}
             >
               <Text
-                style={[
-                  styles.replyModeBtnText,
-                  { color: replySortOrder === 'latest' ? colors.brand : colors.textSecondary },
-                ]}
+                style={[styles.replyModeBtnText, { color: colors.textSecondary }]}
                 allowFontScaling={false}
               >
                 {replySortOrder === 'latest' ? '最新' : '默认'}
@@ -358,15 +351,11 @@ export function TopicDetailHeader({
               {isSwitchingSort ? (
                 <ActivityIndicator
                   size="small"
-                  color={replySortOrder === 'latest' ? colors.brand : colors.textSecondary}
+                  color={colors.textSecondary}
                   style={styles.sortSpinner}
                 />
               ) : (
-                <Ionicons
-                  name={replySortOrder === 'latest' ? 'swap-vertical' : 'swap-vertical-outline'}
-                  size={13}
-                  color={replySortOrder === 'latest' ? colors.brand : colors.textSecondary}
-                />
+                <Ionicons name="swap-vertical-outline" size={13} color={colors.textSecondary} />
               )}
             </Pressable>
           </View>
