@@ -65,6 +65,8 @@ interface TopicDetailHeaderProps {
   isTopicPreview: boolean;
   isTopicPaused: boolean;
   isSelfAuthor: boolean;
+  canBoostTopic?: boolean;
+  isBoostingTopic?: boolean;
   hasWebSession: boolean;
   activeWebThreadStyle: ReplyThreadStyle;
   isSavingThreadStyle: boolean;
@@ -83,6 +85,7 @@ interface TopicDetailHeaderProps {
   onOpenMember: (username?: string) => void;
   onJumpToReply: (targetReplyId?: number, targetPage?: number, targetFloor?: number) => void;
   onOpenAppendTopic: () => void;
+  onBoostTopic?: () => void;
   onSelectWebThreadStyle: (nextStyle: ReplyThreadStyle) => Promise<boolean>;
   onToggleQuoteMode: () => void;
   onToggleReplySort: () => void;
@@ -101,6 +104,8 @@ export function TopicDetailHeader({
   isTopicPreview,
   isTopicPaused,
   isSelfAuthor,
+  canBoostTopic = false,
+  isBoostingTopic = false,
   hasWebSession,
   activeWebThreadStyle,
   isSavingThreadStyle,
@@ -119,6 +124,7 @@ export function TopicDetailHeader({
   onOpenMember,
   onJumpToReply,
   onOpenAppendTopic,
+  onBoostTopic,
   onSelectWebThreadStyle,
   onToggleQuoteMode,
   onToggleReplySort,
@@ -393,6 +399,38 @@ export function TopicDetailHeader({
                 添加附言
               </Text>
             </Pressable>
+            {canBoostTopic && onBoostTopic ? (
+              <Pressable
+                hitSlop={8}
+                disabled={isBoostingTopic}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onBoostTopic();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="放到首页"
+                style={({ pressed }) => [
+                  styles.appendEntryBtn,
+                  {
+                    backgroundColor: `${colors.brand}12`,
+                    borderColor: `${colors.brand}30`,
+                    opacity: isBoostingTopic ? 0.55 : pressed ? 0.68 : 1,
+                  },
+                ]}
+              >
+                {isBoostingTopic ? (
+                  <ActivityIndicator size="small" color={colors.brand} style={styles.sortSpinner} />
+                ) : (
+                  <Ionicons name="rocket-outline" size={15} color={colors.brand} />
+                )}
+                <Text
+                  style={[styles.appendEntryText, { color: colors.brand }]}
+                  allowFontScaling={false}
+                >
+                  {isBoostingTopic ? '处理中…' : '放到首页'}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -664,6 +702,8 @@ const styles = StyleSheet.create({
   appendEntryRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
   appendEntryBtn: {
     flexDirection: 'row',

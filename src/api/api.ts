@@ -37,6 +37,7 @@ import {
   web,
   type AppendTopicParams,
   type AppendTopicResult,
+  type BoostTopicResult,
   type CreateTopicParams,
   type CreateTopicResult,
   type MemberActionState,
@@ -538,6 +539,14 @@ export const topics = {
       return web.topics.append(topicId, params);
     }
     throw new V2exApiError('添加附言需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
+  },
+
+  /** PRO 会员将自己的主题放到首页（仅支持 Web 会话，官方 API 暂未开放） */
+  boost(topicId: number, onceOverride?: string): Promise<BoostTopicResult> {
+    if (hasWebSession()) {
+      return web.topics.boost(topicId, onceOverride);
+    }
+    throw new V2exApiError('放到首页需要使用 V2EX 网页登录，请先完成网页登录', 401, 'UNAUTHORIZED');
   },
 
   /** 获取主题的收藏/感谢及回复感谢状态（仅 Web 会话） */

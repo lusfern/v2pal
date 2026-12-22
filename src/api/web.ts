@@ -20,6 +20,7 @@ import { webTopics } from '@/api/web/topics';
 export type {
   AppendTopicParams,
   AppendTopicResult,
+  BoostTopicResult,
   CreateTopicParams,
   CreateTopicResult,
   MemberActionState,

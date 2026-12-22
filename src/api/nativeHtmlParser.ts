@@ -1,5 +1,6 @@
 import {
   parseCanAppendFromTopicHtml,
+  parseCanBoostFromTopicHtml,
   parseOnceFromHtml,
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
@@ -16,7 +17,13 @@ import {
   type NativeTopicPagePayload,
 } from '../../modules/v2pal-html-parser';
 
-export type ParsedTopicPageBundle = NativeTopicPagePayload;
+export type ParsedTopicActionState = NativeTopicActionStatePayload & {
+  canBoost?: boolean;
+};
+
+export type ParsedTopicPageBundle = Omit<NativeTopicPagePayload, 'actionState'> & {
+  actionState: ParsedTopicActionState;
+};
 
 interface TopicPageBundleCacheEntry {
   html: string;
@@ -59,7 +66,7 @@ function buildActionStateFromJs(
   topicId: number,
   parsedReplies: PaginatedResult<Reply>,
   supplements: TopicSupplement[],
-): NativeTopicActionStatePayload {
+): ParsedTopicActionState {
   const once = parseOnceFromHtml(html);
   const isCollected = /\/unfavorite\/topic\/\d+/i.test(html);
   const topicThankBlock =
@@ -87,6 +94,7 @@ function buildActionStateFromJs(
     replyThanksMap,
     supplements,
     canAppend: parseCanAppendFromTopicHtml(html, topicId),
+    canBoost: parseCanBoostFromTopicHtml(html, topicId),
   };
 }
 
@@ -183,16 +191,23 @@ export async function parseTopicPageAsync(
   const task = (async (): Promise<ParsedTopicPageBundle> => {
     const nativeResult = await parseTopicPageNative(html, topicId, page);
     if (nativeResult) {
-      if (!nativeResult.detail?.member?.proTier) {
-        const { replies } = nativeResult;
+      const enrichedBundle: ParsedTopicPageBundle = {
+        ...nativeResult,
+        actionState: {
+          ...nativeResult.actionState,
+          canBoost: parseCanBoostFromTopicHtml(html, topicId),
+        },
+      };
+      if (!enrichedBundle.detail?.member?.proTier) {
+        const { replies } = enrichedBundle;
         restoreLegacyProTiers(
           html,
           replies.items,
           () => parseTopicRepliesHtml(html, replies.page).items,
         );
       }
-      scheduleShadowVerifyTopicPage(html, topicId, page, nativeResult);
-      return nativeResult;
+      scheduleShadowVerifyTopicPage(html, topicId, page, enrichedBundle);
+      return enrichedBundle;
     }
     return parseTopicPageJs(html, topicId, page);
   })();

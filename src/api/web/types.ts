@@ -72,6 +72,7 @@ export interface SolanaSigninParams {
 export interface TopicActionState {
   supplements?: TopicSupplement[];
   canAppend?: boolean;
+  canBoost?: boolean;
   once?: string;
   isCollected: boolean;
   isThanked: boolean;
@@ -118,6 +119,11 @@ export interface AppendTopicParams {
 export interface AppendTopicResult {
   supplements: TopicSupplement[];
   canAppend: boolean;
+}
+
+export interface BoostTopicResult {
+  canBoost: boolean;
+  message?: string;
 }
 
 export type SearchSortMode = 'sumup' | 'created';

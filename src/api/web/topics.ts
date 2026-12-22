@@ -8,7 +8,10 @@ import {
 import { parseTopicPageAsync, parseWebTopicsAsync } from '@/api/nativeHtmlParser';
 import {
   parseAppendTopicFormHtml,
+  parseBoostHrefFromTopicHtml,
   parseCanAppendFromTopicHtml,
+  parseCanBoostFromTopicHtml,
+  parseMessageFromHtml,
   parseNodeTitleFromHtml,
   parseNodeTopicPublishedTimes,
   parseOnceFromHtml,
@@ -54,6 +57,7 @@ import {
 import type {
   AppendTopicParams,
   AppendTopicResult,
+  BoostTopicResult,
   CreateTopicParams,
   CreateTopicResult,
   TopicActionState,
@@ -300,6 +304,124 @@ export const webTopics = {
         supplements: parseTopicSupplementsHtml(resHtml),
         canAppend: parseCanAppendFromTopicHtml(resHtml, topicId),
       };
+    });
+  },
+
+  /** GET /t/:topicId/boost?once=:once PRO 会员将自己的主题放到首页 */
+  async boost(topicId: number, onceOverride?: string): Promise<BoostTopicResult> {
+    return withWebMutationLock(async () => {
+      const sessionRef = getWebSession();
+
+      const getPathname = (url: string): string => {
+        try {
+          return new URL(url).pathname;
+        } catch {
+          return '';
+        }
+      };
+
+      const isTopicPageUrl = (url: string): boolean => getPathname(url) === `/t/${topicId}`;
+      const isBoostPathUrl = (url: string): boolean => getPathname(url) === `/t/${topicId}/boost`;
+      const isStaleOnceProblem = (problem: string): boolean =>
+        /(?:once|csrf|会话已过期|页面已过期|请求已过期|验证失效|凭证失效|expired)/i.test(problem);
+
+      const finalizeBoostResponse = (resHtml: string, finalUrl: string): BoostTopicResult => {
+        if (isTopicPageUrl(finalUrl)) {
+          setTopicPageCache(topicId, { html: resHtml, fetchedAt: Date.now(), sessionRef });
+        } else {
+          invalidateTopicPageCache(topicId);
+        }
+        const meta = captureWebPageMeta(resHtml);
+        if (!meta.once) {
+          invalidateSessionOnce();
+        }
+        return {
+          canBoost: false,
+          message: parseMessageFromHtml(resHtml),
+        };
+      };
+
+      const executeFromPageHtml = async (pageHtml: string): Promise<BoostTopicResult> => {
+        const boostHref = parseBoostHrefFromTopicHtml(pageHtml, topicId);
+        const freshOnce = parseOnceFromHtml(pageHtml);
+        if (!boostHref) {
+          assertActionOnce(pageHtml, freshOnce, '无法获取放到首页操作凭证，请刷新后重试');
+        }
+
+        const requestPath =
+          boostHref ?? `/t/${topicId}/boost?once=${encodeURIComponent(freshOnce!)}`;
+        const { html: resHtml, finalUrl } = await requestWebWithMeta(requestPath, {
+          method: 'GET',
+          refererPath: `/t/${topicId}`,
+        });
+
+        assertNotCloudflare(resHtml);
+        assertWebLoggedIn(resHtml);
+
+        const problem = parseProblemFromHtml(resHtml);
+        if (problem) {
+          invalidateTopicPageCache(topicId);
+          invalidateSessionOnce();
+          throw new V2exApiError(problem, 400, 'API_ERROR');
+        }
+
+        const message = parseMessageFromHtml(resHtml);
+        if (parseCanBoostFromTopicHtml(resHtml, topicId) || (isBoostPathUrl(finalUrl) && message)) {
+          invalidateTopicPageCache(topicId);
+          invalidateSessionOnce();
+          throw new V2exApiError(message || '放到首页未生效，请刷新后重试', 400, 'API_ERROR');
+        }
+
+        return finalizeBoostResponse(resHtml, finalUrl);
+      };
+
+      const candidateOnce = resolveSessionOnce(onceOverride);
+      if (candidateOnce) {
+        const { html: resHtml, finalUrl } = await requestWebWithMeta(
+          `/t/${topicId}/boost?once=${encodeURIComponent(candidateOnce)}`,
+          {
+            method: 'GET',
+            refererPath: `/t/${topicId}`,
+          },
+        );
+        assertNotCloudflare(resHtml);
+        if (!isRecoverableAuthGateHtml(resHtml)) {
+          assertWebLoggedIn(resHtml);
+
+          const problem = parseProblemFromHtml(resHtml);
+          if (problem) {
+            if (!isStaleOnceProblem(problem)) {
+              invalidateTopicPageCache(topicId);
+              invalidateSessionOnce();
+              throw new V2exApiError(problem, 400, 'API_ERROR');
+            }
+          } else if (parseCanBoostFromTopicHtml(resHtml, topicId)) {
+            return executeFromPageHtml(resHtml);
+          } else {
+            const message = parseMessageFromHtml(resHtml);
+            if (isBoostPathUrl(finalUrl) && message) {
+              invalidateTopicPageCache(topicId);
+              invalidateSessionOnce();
+              throw new V2exApiError(message, 400, 'API_ERROR');
+            }
+            return finalizeBoostResponse(resHtml, finalUrl);
+          }
+        } else {
+          invalidateSessionOnce();
+        }
+
+        const freshHtml = await requestSignedInWeb(`/t/${topicId}`);
+        assertNotCloudflare(freshHtml);
+        assertWebLoggedIn(freshHtml);
+        captureWebPageMeta(freshHtml);
+        return executeFromPageHtml(freshHtml);
+      }
+
+      const pageHtml = await requestSignedInWeb(`/t/${topicId}`);
+      assertNotCloudflare(pageHtml);
+      assertWebLoggedIn(pageHtml);
+      captureWebPageMeta(pageHtml);
+      return executeFromPageHtml(pageHtml);
     });
   },
 
