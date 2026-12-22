@@ -2,7 +2,12 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -21,7 +26,6 @@ import {
 } from '@/api';
 import { EmptyState } from '@/components/EmptyState';
 import { ToolbarActionButton } from '@/components/HeaderToolbar';
-import { ListFooter } from '@/components/ListFooter';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { type ReplyComposerIntent } from '@/components/ReplyComposer';
 import { ReplyItem } from '@/components/ReplyItem';
@@ -37,6 +41,7 @@ import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDet
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
 import { TopicMoreMenu } from '@/components/topicDetail/TopicMoreMenu';
+import { TopicRepliesFooter } from '@/components/topicDetail/TopicRepliesFooter';
 import { useTopicActions } from '@/components/topicDetail/useTopicActions';
 import {
   HEADER_BACKDROP_FEATHER_TAIL,
@@ -46,6 +51,7 @@ import {
 import { TopicHeaderBackdrop } from '@/components/TopicHeaderBackdrop';
 import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useTopicReplyRefresh } from '@/hooks/useTopicReplyRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -63,6 +69,11 @@ import {
   type ReplyTreeRow,
 } from '@/utils/replyTreeLayout';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import {
+  computeBottomOverscroll,
+  isScrollNearBottom,
+  TOPIC_PULL_UP_TRIGGER_OFFSET,
+} from '@/utils/topicReplyRefresh';
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -147,6 +158,7 @@ export function TopicDetailContent({
 
   const [committedThreadStyle, setCommittedThreadStyle] = useState<ReplyThreadStyle | null>(null);
   const [listStyleEpoch, setListStyleEpoch] = useState(0);
+  const [pullUpReady, setPullUpReady] = useState(false);
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
@@ -159,6 +171,7 @@ export function TopicDetailContent({
     setPreviewChipTarget(null);
     setCommittedThreadStyle(null);
     setListStyleEpoch(0);
+    setPullUpReady(false);
   }
 
   const bottomBarRef = useRef<TopicBottomBarHandle>(null);
@@ -172,9 +185,17 @@ export function TopicDetailContent({
   const initialScrollRafRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
+  const isNearBottomRef = useRef(false);
+  const isDraggingListRef = useRef(false);
+  const pullUpReadyRef = useRef(false);
+  const restScrollOffsetYRef = useRef<number | null>(null);
 
   useEffect(() => {
     pendingScrollReplyIdRef.current = null;
+    isNearBottomRef.current = false;
+    isDraggingListRef.current = false;
+    pullUpReadyRef.current = false;
+    restScrollOffsetYRef.current = null;
     if (initialScrollRafRef.current !== null) {
       cancelAnimationFrame(initialScrollRafRef.current);
       initialScrollRafRef.current = null;
@@ -221,6 +242,7 @@ export function TopicDetailContent({
 
   const {
     data: repliesData,
+    dataUpdatedAt: repliesDataUpdatedAt,
     isPending: isPendingReplies,
     isLoading: isLoadingReplies,
     isRefetching: isRefetchingReplies,
@@ -256,8 +278,11 @@ export function TopicDetailContent({
   const { data: webThreadStylePref } = useWebReplyThreadStyle(shouldFetchThreadStylePref);
   const updateWebThreadStyleMutation = useUpdateWebReplyThreadStyle();
 
+  const resetReplyRefreshRef = useRef<(() => void) | null>(null);
+
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: async () => {
+      resetReplyRefreshRef.current?.();
       const tasks: Promise<unknown>[] = [refetchTopic(), refetchReplies()];
       if (hasWebSession) {
         tasks.push(refetchActionState());
@@ -338,6 +363,11 @@ export function TopicDetailContent({
     () =>
       justPostedReplies.filter((item) => !loadedReplyIdSet.has(item.id) && !isReplyHidden(item.id)),
     [justPostedReplies, loadedReplyIdSet, isReplyHidden],
+  );
+
+  const excludedNewReplyIds = useMemo(
+    () => new Set(justPostedReplies.map((item) => item.id)),
+    [justPostedReplies],
   );
 
   const isWebThreaded = pageThreadStyle !== undefined;
@@ -481,6 +511,133 @@ export function TopicDetailContent({
       setHighlightedReplyId((curr) => (curr === replyId ? null : curr));
     }, durationMs);
   }, []);
+
+  const handleScrollToNewReply = useCallback(
+    (replyId: number) => {
+      pendingScrollReplyIdRef.current = replyId;
+      triggerReplyHighlight(replyId, 1800);
+    },
+    [triggerReplyHighlight],
+  );
+
+  const {
+    pendingReplyUpdate,
+    bottomRefreshState,
+    applyPendingReplyUpdate,
+    dismissPendingReplyUpdate,
+    notifyReachedBottom,
+    triggerManualBottomRefresh,
+    resetOnManualPullRefresh,
+  } = useTopicReplyRefresh({
+    topicId,
+    enabled: !isTopicModerated && topicId > 0,
+    repliesData,
+    repliesDataUpdatedAt,
+    hasNextPage: Boolean(hasNextPage),
+    isLoadingOrRefetching: isPendingReplies || isLoadingReplies || isRefetchingReplies,
+    isFetchingNextPage,
+    isSubmittingReply: createReplyMutation.isPending,
+    excludedReplyIds: excludedNewReplyIds,
+    isReplyHidden,
+    isUserBlocked,
+    isNearBottomRef,
+    onScrollToNewReply: handleScrollToNewReply,
+  });
+
+  useEffect(() => {
+    resetReplyRefreshRef.current = resetOnManualPullRefresh;
+  }, [resetOnManualPullRefresh]);
+
+  const handleListScrollBeginDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!embedded) {
+        handleTopicScrollBeginDrag(event);
+      }
+      isDraggingListRef.current = true;
+      pullUpReadyRef.current = false;
+      setPullUpReady(false);
+      const y = event.nativeEvent.contentOffset.y;
+      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
+      if (restScrollOffsetYRef.current === null && Math.abs(y - expectedRestY) <= 28) {
+        restScrollOffsetYRef.current = y;
+      }
+    },
+    [embedded, handleTopicScrollBeginDrag, insets.top, useFrostedIosHeader],
+  );
+
+  const handleListScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!embedded) {
+        handleTopicScroll(event);
+      }
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const expectedRestY = useFrostedIosHeader ? -(insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT) : 0;
+      const restOffsetY = restScrollOffsetYRef.current ?? expectedRestY;
+      const geometry = {
+        contentOffsetY: contentOffset.y,
+        layoutHeight: layoutMeasurement.height,
+        contentHeight: contentSize.height,
+        restOffsetY,
+      };
+
+      const nearBottom = isScrollNearBottom(geometry);
+      isNearBottomRef.current = nearBottom;
+
+      if (
+        nearBottom &&
+        !hasNextPage &&
+        !isFetchingNextPage &&
+        !isRefetchingReplies &&
+        !repliesError &&
+        contentSize.height > 0
+      ) {
+        notifyReachedBottom();
+      }
+
+      if (
+        Platform.OS === 'ios' &&
+        isDraggingListRef.current &&
+        !hasNextPage &&
+        !isFetchingNextPage &&
+        !isRefetchingReplies &&
+        !repliesError &&
+        replies.length > 0 &&
+        bottomRefreshState.kind !== 'checking'
+      ) {
+        const overscroll = computeBottomOverscroll(geometry);
+        const nextReady = overscroll >= TOPIC_PULL_UP_TRIGGER_OFFSET;
+        if (nextReady !== pullUpReadyRef.current) {
+          pullUpReadyRef.current = nextReady;
+          setPullUpReady(nextReady);
+          if (nextReady) {
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }
+        }
+      }
+    },
+    [
+      bottomRefreshState.kind,
+      embedded,
+      handleTopicScroll,
+      hasNextPage,
+      insets.top,
+      isFetchingNextPage,
+      isRefetchingReplies,
+      notifyReachedBottom,
+      replies.length,
+      repliesError,
+      useFrostedIosHeader,
+    ],
+  );
+
+  const handleListScrollEndDrag = useCallback(() => {
+    isDraggingListRef.current = false;
+    if (pullUpReadyRef.current) {
+      pullUpReadyRef.current = false;
+      setPullUpReady(false);
+      triggerManualBottomRefresh();
+    }
+  }, [triggerManualBottomRefresh]);
 
   const dismissJustPostedBanner = useCallback(() => {
     if (bannerTimerRef.current) {
@@ -908,10 +1065,11 @@ export function TopicDetailContent({
           contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
-          onScroll={embedded ? undefined : handleTopicScroll}
-          onScrollBeginDrag={embedded ? undefined : handleTopicScrollBeginDrag}
+          onScroll={handleListScroll}
+          onScrollBeginDrag={handleListScrollBeginDrag}
+          onScrollEndDrag={handleListScrollEndDrag}
           onScrollToTop={embedded ? undefined : handleTopicScrollToTop}
-          scrollEventThrottle={embedded ? undefined : 16}
+          scrollEventThrottle={16}
           ListHeaderComponent={headerComponent}
           contentContainerStyle={[
             styles.listContent,
@@ -960,6 +1118,13 @@ export function TopicDetailContent({
           onEndReached={() => {
             if (hasNextPage && !isFetchingNextPage && !isRefetchingReplies && !repliesError) {
               void fetchNextPage({ cancelRefetch: false });
+            } else if (
+              !hasNextPage &&
+              !isFetchingNextPage &&
+              !isRefetchingReplies &&
+              !repliesError
+            ) {
+              notifyReachedBottom();
             }
           }}
           onEndReachedThreshold={1}
@@ -979,16 +1144,15 @@ export function TopicDetailContent({
             )
           }
           ListFooterComponent={
-            <ListFooter
+            <TopicRepliesFooter
               isLoadingMore={isFetchingNextPage}
               hasMore={Boolean(hasNextPage) && !repliesError}
               hasItems={replies.length > 0}
-              loadingComponent={
-                <ReplyListSkeleton count={2} accessibilityLabel="正在加载更多回复" />
-              }
-              actionLabel={repliesError ? '加载失败，点击刷新' : undefined}
-              onAction={() => void refetchReplies()}
-              endLabel="已加载全部回复"
+              hasError={Boolean(repliesError)}
+              pullUpReady={pullUpReady}
+              bottomRefreshState={bottomRefreshState}
+              onRetryError={() => void refetchReplies()}
+              onManualRefresh={triggerManualBottomRefresh}
             />
           }
         />
@@ -1014,9 +1178,12 @@ export function TopicDetailContent({
           onLoadMoreReplies={handleLoadMoreMentionReplies}
           isSubmittingReply={createReplyMutation.isPending}
           justPostedBanner={justPostedBanner}
+          pendingRepliesCount={pendingReplyUpdate?.count ?? 0}
           bannerBottomOffset={bannerBottomOffset}
           onViewJustPostedReply={handleViewJustPostedReply}
           onDismissJustPostedBanner={dismissJustPostedBanner}
+          onApplyPendingReplies={applyPendingReplyUpdate}
+          onDismissPendingReplies={dismissPendingReplyUpdate}
           onRequestOpenComposer={handleOpenComposer}
           onSubmitReply={handleSubmitReply}
           onComposerOpenChange={hideIdleBottomBar ? setDuoComposerOpen : undefined}
