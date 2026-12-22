@@ -151,6 +151,10 @@ export function HomeFeedContent({
     tabsRef.current?.jumpToTab(LATEST_FEED_TAB.key, true);
   }, []);
 
+  const handleScrollToTop = useCallback(() => {
+    tabsRef.current?.scrollToTop(true);
+  }, []);
+
   const useCenteredHeaderTitle = !isSplitPrimary && !usesDuoRail && Platform.OS === 'ios';
   const memberAvatar = member?.avatar ?? localAvatar;
 
@@ -375,6 +379,7 @@ export function HomeFeedContent({
               selectedTopicId={isSplitPrimary ? selectedTopicId : null}
               onSelectTopic={isSplitPrimary ? onSelectTopic : undefined}
               onRegisterRefresh={registerFeedRefresh}
+              onScrollToTop={handleScrollToTop}
               onPressMoreLatest={showMoreLatest ? handleJumpToLatest : undefined}
             />
           </Tabs.Tab>

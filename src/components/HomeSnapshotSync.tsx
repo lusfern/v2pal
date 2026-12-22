@@ -199,7 +199,6 @@ export function HomeSnapshotSync() {
       if (
         event.type !== 'updated' ||
         event.action.type !== 'success' ||
-        event.action.manual ||
         event.query.state.dataUpdatedAt <= SNAPSHOT_STALE_UPDATED_AT
       ) {
         return;

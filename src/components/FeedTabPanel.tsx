@@ -10,9 +10,11 @@ import { AdjacentFeedPrefetch } from '@/components/AdjacentFeedPrefetch';
 import { EmptyState } from '@/components/EmptyState';
 import { renderFeedScrollView } from '@/components/FeedScrollView';
 import { ListFooter } from '@/components/ListFooter';
+import { PendingUpdatePill } from '@/components/PendingUpdatePill';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { useForegroundFeedCheck } from '@/hooks/useForegroundFeedCheck';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useModeration } from '@/store/ModerationProvider';
@@ -28,6 +30,7 @@ interface FeedTabPanelProps {
   selectedTopicId?: number | null;
   onSelectTopic?: (topic: TopicSummary) => void;
   onRegisterRefresh?: (feedKey: string, handler: (() => void) | null) => void;
+  onScrollToTop?: () => void;
   onPressMoreLatest?: () => void;
 }
 
@@ -36,6 +39,7 @@ export function FeedTabPanel({
   selectedTopicId = null,
   onSelectTopic,
   onRegisterRefresh,
+  onScrollToTop,
   onPressMoreLatest,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
@@ -57,30 +61,80 @@ export function FeedTabPanel({
 
   const ready = Boolean(data) && !error && !isFetching;
 
+  const isTopicVisible = useCallback(
+    (item: TopicSummary) =>
+      !isTopicHidden(item.id) && !isUserBlocked(item.member?.username, item.member?.id),
+    [isTopicHidden, isUserBlocked],
+  );
+
+  const topics = useMemo<TopicSummary[]>(() => {
+    const all = data?.pages.flatMap((p) => p.items) ?? [];
+    const seen = new Set<number>();
+    return all.filter((item) => {
+      if (seen.has(item.id)) return false;
+      if (!isTopicVisible(item)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }, [data, isTopicVisible]);
+
+  const refreshHotApiIfNeeded = useCallback((): Promise<unknown> | null => {
+    if (feedKey === 'hot' || feedKey === 'tab:hot') return null;
+
+    const hotKey = v2exKeys.hotApi();
+    const hotState = queryClient.getQueryState(hotKey);
+    const isHotFetching = hotState?.fetchStatus === 'fetching';
+    const isCoolingDown =
+      hotState?.status === 'success' &&
+      Date.now() - hotState.dataUpdatedAt < HOT_PULL_REFRESH_COOLDOWN_MS;
+
+    if (!isHotFetching && !isCoolingDown) {
+      return queryClient.refetchQueries({ queryKey: hotKey, type: 'active' });
+    }
+    return null;
+  }, [feedKey, queryClient]);
+
+  const triggerRefreshRef = useRef<() => void>(() => {});
+
+  const handleAppliedPendingUpdate = useCallback(() => {
+    void refreshHotApiIfNeeded();
+  }, [refreshHotApiIfNeeded]);
+
+  const handleStalePendingApply = useCallback(() => {
+    triggerRefreshRef.current();
+  }, []);
+
+  const { pendingUpdate, applyPendingUpdate, dismissPendingUpdate } = useForegroundFeedCheck({
+    feedKey,
+    currentTopics: topics,
+    isFetching,
+    isTopicVisible,
+    onScrollToTop,
+    onAppliedUpdate: handleAppliedPendingUpdate,
+    onStaleApply: handleStalePendingApply,
+  });
+
   const handleRefresh = useCallback(async () => {
+    dismissPendingUpdate();
     const tasks: Promise<unknown>[] = [refetch()];
 
-    if (feedKey !== 'hot' && feedKey !== 'tab:hot') {
-      const hotKey = v2exKeys.hotApi();
-      const hotState = queryClient.getQueryState(hotKey);
-      const isFetching = hotState?.fetchStatus === 'fetching';
-      const isCoolingDown =
-        hotState?.status === 'success' &&
-        Date.now() - hotState.dataUpdatedAt < HOT_PULL_REFRESH_COOLDOWN_MS;
-
-      if (!isFetching && !isCoolingDown) {
-        tasks.push(queryClient.refetchQueries({ queryKey: hotKey, type: 'active' }));
-      }
+    const hotTask = refreshHotApiIfNeeded();
+    if (hotTask) {
+      tasks.push(hotTask);
     }
 
     const [feedResult] = await Promise.allSettled(tasks);
     return feedResult;
-  }, [feedKey, queryClient, refetch]);
+  }, [dismissPendingUpdate, refetch, refreshHotApiIfNeeded]);
 
   const { refreshControl, triggerRefresh, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: handleRefresh,
     getItemIds: () => extractQueryDataIds(data),
   });
+
+  useEffect(() => {
+    triggerRefreshRef.current = triggerRefresh;
+  }, [triggerRefresh]);
 
   const latestRefreshRef = useRef(triggerRefresh);
   useEffect(() => {
@@ -97,18 +151,6 @@ export function FeedTabPanel({
       onRegisterRefresh(feedKey, null);
     };
   }, [feedKey, onRegisterRefresh]);
-
-  const topics = useMemo<TopicSummary[]>(() => {
-    const all = data?.pages.flatMap((p) => p.items) ?? [];
-    const seen = new Set<number>();
-    return all.filter((item) => {
-      if (seen.has(item.id)) return false;
-      if (isTopicHidden(item.id)) return false;
-      if (isUserBlocked(item.member?.username, item.member?.id)) return false;
-      seen.add(item.id);
-      return true;
-    });
-  }, [data, isTopicHidden, isUserBlocked]);
 
   const handleOpenTopic = useOpenTopic(onSelectTopic);
 
@@ -193,6 +235,12 @@ export function FeedTabPanel({
     <>
       {list}
       <RefreshFeedbackPill feedback={feedback} onHidden={clearFeedback} followCollapsibleHeader />
+      <PendingUpdatePill
+        count={pendingUpdate?.count ?? 0}
+        onPress={applyPendingUpdate}
+        onDismiss={dismissPendingUpdate}
+        followCollapsibleHeader
+      />
       {ready && <AdjacentFeedPrefetch feedKey={feedKey} />}
     </>
   );
