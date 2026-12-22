@@ -18,7 +18,10 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
 import { formatRelativeTime } from '@/utils/format';
-import type { WeeklyHotLayoutMode } from '@/utils/weeklyHotLayout';
+import {
+  DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
+  type WeeklyHotLayoutMode,
+} from '@/utils/weeklyHotLayout';
 
 const AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 const COVER_IMAGE_TRANSITION = {
@@ -79,7 +82,7 @@ interface WeeklyHotTopicCardProps {
 export function WeeklyHotTopicCard({
   topic,
   showThumbnail,
-  layoutMode = 'large',
+  layoutMode = DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
   inGrid = false,
   onPress,
   onPressNode,

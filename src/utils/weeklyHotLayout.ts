@@ -1,9 +1,9 @@
 export type WeeklyHotLayoutMode = 'large' | 'compact';
 
-export const DEFAULT_WEEKLY_HOT_LAYOUT_MODE: WeeklyHotLayoutMode = 'large';
+export const DEFAULT_WEEKLY_HOT_LAYOUT_MODE: WeeklyHotLayoutMode = 'compact';
 
 export function parseWeeklyHotLayoutMode(raw: string | null | undefined): WeeklyHotLayoutMode {
-  return raw === 'compact' ? 'compact' : 'large';
+  return raw === 'large' ? 'large' : 'compact';
 }
 
 export function toggleWeeklyHotLayoutMode(mode: WeeklyHotLayoutMode): WeeklyHotLayoutMode {
@@ -17,7 +17,7 @@ export function toggleWeeklyHotLayoutMode(mode: WeeklyHotLayoutMode): WeeklyHotL
  */
 export function resolveWeeklyHotGridColumns(
   availableWidth: number,
-  layoutMode: WeeklyHotLayoutMode = 'large',
+  layoutMode: WeeklyHotLayoutMode = DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
 ): number {
   if (layoutMode === 'compact') {
     if (availableWidth >= 1100) return 3;

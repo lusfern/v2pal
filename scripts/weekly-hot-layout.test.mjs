@@ -9,15 +9,15 @@ import {
   toggleWeeklyHotLayoutMode,
 } from '../src/utils/weeklyHotLayout.ts';
 
-test('defaults to large layout mode and parses persisted values strictly', () => {
-  assert.equal(DEFAULT_WEEKLY_HOT_LAYOUT_MODE, 'large');
+test('defaults to compact layout mode and parses persisted values strictly', () => {
+  assert.equal(DEFAULT_WEEKLY_HOT_LAYOUT_MODE, 'compact');
   assert.equal(parseWeeklyHotLayoutMode('compact'), 'compact');
   assert.equal(parseWeeklyHotLayoutMode('large'), 'large');
-  assert.equal(parseWeeklyHotLayoutMode('square'), 'large');
-  assert.equal(parseWeeklyHotLayoutMode(null), 'large');
-  assert.equal(parseWeeklyHotLayoutMode(undefined), 'large');
-  assert.equal(parseWeeklyHotLayoutMode('grid'), 'large');
-  assert.equal(parseWeeklyHotLayoutMode(''), 'large');
+  assert.equal(parseWeeklyHotLayoutMode('square'), 'compact');
+  assert.equal(parseWeeklyHotLayoutMode(null), 'compact');
+  assert.equal(parseWeeklyHotLayoutMode(undefined), 'compact');
+  assert.equal(parseWeeklyHotLayoutMode('grid'), 'compact');
+  assert.equal(parseWeeklyHotLayoutMode(''), 'compact');
 });
 
 test('toggles cleanly between large and compact modes', () => {
@@ -35,9 +35,10 @@ test('keeps existing large-mode column breakpoints and widens compact-mode break
   assert.equal(resolveWeeklyHotGridColumns(1199, 'large'), 3);
   assert.equal(resolveWeeklyHotGridColumns(1200, 'large'), 4);
 
-  // Default argument matches large mode
-  assert.equal(resolveWeeklyHotGridColumns(540), 2);
-  assert.equal(resolveWeeklyHotGridColumns(1200), 4);
+  // Default argument matches compact mode
+  assert.equal(resolveWeeklyHotGridColumns(540), 1);
+  assert.equal(resolveWeeklyHotGridColumns(700), 2);
+  assert.equal(resolveWeeklyHotGridColumns(1100), 3);
 
   // Compact mode stays single-column until cards have comfortable width for title + thumbnail
   assert.equal(resolveWeeklyHotGridColumns(390, 'compact'), 1);
