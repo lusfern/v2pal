@@ -192,7 +192,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   cardContainer: {
-    marginHorizontal: spacing.lg,
+    marginHorizontal: spacing.md,
     marginVertical: spacing.xs,
     padding: spacing.md,
     borderRadius: radius.card,
