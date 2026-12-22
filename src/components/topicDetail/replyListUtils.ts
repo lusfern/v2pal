@@ -51,6 +51,8 @@ export function dedupeAndFilterReplies<
   );
 }
 
+const RICH_MARKDOWN_BLOCK_HTML_REGEX = /<(?:h[1-6]|pre|blockquote|ul|ol|table)\b/i;
+
 export function computeReplyItemType(
   item: { content?: string; contentRendered?: string },
   pageThreadStyle: string | undefined,
@@ -66,6 +68,9 @@ export function computeReplyItemType(
     (item.content?.includes('http') && /\.(?:png|jpe?g|gif|webp|avif)/i.test(item.content)),
   );
   if (hasMedia) return `${stylePrefix}-media`;
+  if (item.contentRendered && RICH_MARKDOWN_BLOCK_HTML_REGEX.test(item.contentRendered)) {
+    return `${stylePrefix}-markdown`;
+  }
   if (hasQuotes) return `${stylePrefix}-quote`;
   return `${stylePrefix}-text`;
 }

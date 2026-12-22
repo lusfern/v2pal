@@ -1,4 +1,9 @@
 import { decodeHtmlEntities, stripHtml } from '@/api';
+import {
+  convertRichHtmlToMarkdown,
+  hasRichMarkdownHtml,
+  type HtmlToMarkdownHelpers,
+} from '@/components/rich-content/htmlToMarkdown';
 import { isImgurEmojiUri } from '@/utils/imgurPreview';
 
 const HTML_IMG_TAG_REGEX = /<img\b[^>]*>/gi;
@@ -19,7 +24,7 @@ const MD_DEST_PATTERN = '(?:<[^<>\\n]+>|(?:[^()\\n]|\\([^()\\n]*\\))+)';
 // bare http(s) URLs, /go/<node> paths, or /t/<id> topic paths
 const PREPROCESS_REGEX = new RegExp(
   [
-    '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
+    '(`{4,}[\\s\\S]*?`{4,}|```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|``[^\\n]+?``|`[^`\\n]+`)',
     '(<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*<\\/a>)',
     '(<img\\b[^>]*>)',
     '(<a\\b[^>]*>(?:(?!<img\\b)[\\s\\S])*?<\\/a>)',
@@ -52,7 +57,7 @@ const LINE_IMAGE_TOKEN_REGEX = new RegExp(
 
 const EXTRACT_IMAGE_REGEX = new RegExp(
   [
-    '(```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|`[^`\\n]+`)',
+    '(`{4,}[\\s\\S]*?`{4,}|```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|``[^\\n]+?``|`[^`\\n]+`)',
     `!\\[[^\\]]*\\]\\((${MD_DEST_PATTERN})\\)`,
   ].join('|'),
   'gi',
@@ -297,7 +302,21 @@ function convertHtmlAnchorTag(tag: string, innerHtml: string): string | null {
   return formatMarkdownLink(label, href);
 }
 
+const HTML_TO_MD_HELPERS: HtmlToMarkdownHelpers = {
+  extractHtmlAttr,
+  resolveUrl,
+  isValidAutolinkUrl,
+  isRedundantImageLink,
+  formatMarkdownImage,
+  formatMarkdownLink,
+  sanitizeAutolinkUrl,
+};
+
 function htmlToMarkdown(html: string): string {
+  if (hasRichMarkdownHtml(html)) {
+    return convertRichHtmlToMarkdown(html, HTML_TO_MD_HELPERS);
+  }
+
   const tokens: string[] = [];
   const stash = (md: string): string => {
     if (!md) return '';
@@ -643,12 +662,13 @@ export function prepareMarkdownSource(
   const hasRenderedAnchors = contentRendered
     ? HTML_ANCHOR_HREF_TEST_REGEX.test(contentRendered)
     : false;
+  const hasRenderedRichHtml = contentRendered ? hasRichMarkdownHtml(contentRendered) : false;
 
   let source = (content?.trim() ?? '').replace(/\r\n/g, '\n');
   if (contentRendered) {
     if (!source) {
       source = htmlToMarkdown(contentRendered);
-    } else if (renderedImages.length > 0 || hasRenderedAnchors) {
+    } else if (renderedImages.length > 0 || hasRenderedAnchors || hasRenderedRichHtml) {
       if (source === stripHtml(contentRendered)) {
         source = htmlToMarkdown(contentRendered);
       } else if (renderedImages.length > 0) {

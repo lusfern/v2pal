@@ -75,6 +75,28 @@ test('computeReplyItemType classifies style prefixes and media/quote/text bucket
   );
   assert.equal(computeReplyItemType({ content: '@alice thanks' }, 'strip', true), 'flat-quote');
   assert.equal(computeReplyItemType({ content: 'plain text' }, undefined, false), 'flat-text');
+  assert.equal(
+    computeReplyItemType(
+      {
+        content: 'Option Description',
+        contentRendered: '<div class="markdown_body"><table><tr><th>Option</th></tr></table></div>',
+      },
+      'tree',
+      false,
+    ),
+    'tree-markdown',
+  );
+  assert.equal(
+    computeReplyItemType(
+      {
+        content: 'just a simple reply',
+        contentRendered: '<div class="markdown_body"><p>just a simple reply</p></div>',
+      },
+      undefined,
+      false,
+    ),
+    'flat-text',
+  );
 });
 
 test('buildReplyMoreMenuConfig includes report and block for other users and omits block for self', () => {

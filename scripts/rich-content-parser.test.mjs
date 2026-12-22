@@ -29,7 +29,7 @@ const hooks = registerHooks({
         url: new URL('../src/utils/imgurPreview.ts', import.meta.url).href,
       };
     }
-    if (name.startsWith('@/api/')) {
+    if (name.startsWith('@/api/') || name.startsWith('@/components/rich-content/')) {
       return {
         shortCircuit: true,
         url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
@@ -451,4 +451,93 @@ test('whitelisted Imgur emojis stay inline with text and skip thumbnail rewritin
     extractMarkdownImageUris(prepareMarkdownSource('https://i.imgur.com/io2SM1h.png 狗头保命')),
     ['https://i.imgur.com/io2SM1h.png'],
   );
+});
+
+test('topic 1259361 web-scraped markdown_body reply restores headings, emphasis, blockquotes, lists, code blocks, and GFM tables', () => {
+  const html = [
+    '<div class="markdown_body"><h1>h1 Heading 8-)</h1>',
+    '<h2>h2 Heading</h2>',
+    '<hr/>',
+    '<p><strong>Bold</strong> and <em>Italic</em> and <del>Strike</del> and inline <code>`</code> and <code>&lt;pre&gt;</code></p>',
+    '<blockquote>',
+    '<p>Outer quote</p>',
+    '<blockquote>',
+    '<p>Nested quote</p>',
+    '</blockquote>',
+    '</blockquote>',
+    '<ul>',
+    '<li>First item<ul><li>Sub item</li></ul></li>',
+    '<li>Second item</li>',
+    '</ul>',
+    '<ol start="3">',
+    '<li>Third</li>',
+    '<li>Fourth</li>',
+    '</ol>',
+    '<pre><code class="language-js">const url = "https://example.com";\nconsole.log(&lt;div&gt;);\n</code></pre>',
+    '<table>',
+    '<thead>',
+    '<tr><th align="left">Option</th><th align="center">Type</th><th align="right">Description</th></tr>',
+    '</thead>',
+    '<tbody>',
+    '<tr><td align="left"><code>data</code></td><td align="center">a | b</td><td align="right">path to files</td></tr>',
+    '<tr><td align="left">ext</td><td align="center">string</td><td align="right">file extension</td></tr>',
+    '</tbody></table><p>After table</p>',
+    '<h3><a href="https://github.com/markdown-it/markdown-it-emoji" rel="nofollow">Emojies</a></h3>',
+    '</div>',
+  ].join('\n');
+
+  const content = stripHtml(html);
+  const result = prepareMarkdownSource(content, html);
+
+  assert.ok(result.includes('# h1 Heading 8-)'), `Missing h1:\n${result}`);
+  assert.ok(result.includes('## h2 Heading'), `Missing h2:\n${result}`);
+  assert.ok(result.includes('\n\n---\n\n'), `Missing hr:\n${result}`);
+  assert.ok(
+    result.includes('**Bold** and *Italic* and ~~Strike~~ and inline `` ` `` and `<pre>`'),
+    `Missing inline styles/code:\n${result}`,
+  );
+  assert.ok(result.includes('> Outer quote\n>\n> > Nested quote'), `Missing nested blockquote:\n${result}`);
+  assert.ok(result.includes('- First item\n  - Sub item\n- Second item'), `Missing nested ul:\n${result}`);
+  assert.ok(result.includes('3. Third\n4. Fourth'), `Missing ordered list with start:\n${result}`);
+  assert.ok(
+    result.includes('```js\nconst url = "https://example.com";\nconsole.log(<div>);\n```'),
+    `Missing fenced code block:\n${result}`,
+  );
+  assert.ok(
+    result.includes(
+      [
+        '| Option | Type | Description |',
+        '| :--- | :---: | ---: |',
+        '| `data` | a \\| b | path to files |',
+        '| ext | string | file extension |',
+      ].join('\n'),
+    ),
+    `Missing GFM table:\n${result}`,
+  );
+  assert.ok(result.includes('| ext | string | file extension |\n\nAfter table'), `Missing table/paragraph break:\n${result}`);
+  assert.ok(
+    result.includes('### [Emojies](<https://github.com/markdown-it/markdown-it-emoji>)'),
+    `Missing heading link:\n${result}`,
+  );
+
+  // Omitting content falls back to the exact same converted Markdown
+  assert.equal(prepareMarkdownSource(undefined, html), result);
+});
+
+test('rich HTML without links or images still converts when content equals stripHtml(contentRendered)', () => {
+  const html =
+    '<div class="markdown_body"><p>普通文字 <strong>加粗</strong> 和 <code>npm test</code></p><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>';
+  const result = prepareMarkdownSource(stripHtml(html), html);
+
+  assert.ok(result.includes('普通文字 **加粗** 和 `npm test`'), `Got:\n${result}`);
+  assert.ok(result.includes('| A | B |\n| --- | --- |\n| 1 | 2 |'), `Got:\n${result}`);
+});
+
+test('raw API Markdown content is preserved verbatim instead of overwritten by rendered HTML', () => {
+  const rawMarkdown = '# Original Title\n\n| Col1 | Col2 |\n| --- | --- |\n| a | b |';
+  const html =
+    '<div class="markdown_body"><h1>Original Title</h1><table><thead><tr><th>Col1</th><th>Col2</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table></div>';
+  const result = prepareMarkdownSource(rawMarkdown, html);
+
+  assert.equal(result, rawMarkdown);
 });

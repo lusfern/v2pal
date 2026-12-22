@@ -26,7 +26,7 @@ const hooks = registerHooks({
         url: new URL('../src/utils/imgurPreview.ts', import.meta.url).href,
       };
     }
-    if (name.startsWith('@/api/')) {
+    if (name.startsWith('@/api/') || name.startsWith('@/components/rich-content/')) {
       return {
         shortCircuit: true,
         url: new URL('../src/' + name.slice(2) + '.ts', import.meta.url).href,
