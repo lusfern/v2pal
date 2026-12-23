@@ -191,3 +191,19 @@ test('DevFloatingHost (iOS/Android) and DeveloperOptionsScreen wire useDevFloati
     assert.match(content, /useDevFloatingVisible/, `${rel} should use useDevFloatingVisible`);
   }
 });
+
+test('DevFloatingHost (iOS/Android) exposes clear cache option without clearing image cache', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  for (const rel of ['src/dev/DevFloatingHost.ios.tsx', 'src/dev/DevFloatingHost.android.tsx']) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.match(content, /useQueryClient/, `${rel} should read QueryClient`);
+    assert.match(content, /clearQueryCache/, `${rel} should call clearQueryCache`);
+    assert.match(content, /clearOtherCache/, `${rel} should call clearOtherCache`);
+    assert.doesNotMatch(
+      content,
+      /clearAllCaches|clearImageCache/,
+      `${rel} should not clear image cache`,
+    );
+    assert.match(content, /清空缓存/, `${rel} should render a clear cache menu option`);
+  }
+});

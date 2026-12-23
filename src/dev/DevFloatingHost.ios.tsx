@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Button as SwiftUIButton,
   Host as SwiftUIHost,
@@ -34,7 +35,8 @@ import {
   type FloatingEdge,
 } from '@/services/ech/floatingState';
 import { useAppTheme } from '@/theme/ThemeProvider';
-import { toastInfo } from '@/utils/toast';
+import { clearOtherCache, clearQueryCache } from '@/utils/storageCache';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 
 const PILL_DIAMETER = 42;
 const EDGE_MARGIN = 6;
@@ -59,12 +61,14 @@ function DevFloatingHostGate() {
 
 function DevFloatingOverlay() {
   const { colors } = useAppTheme();
+  const queryClient = useQueryClient();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const anchorRef = useRef<FloatingAnchor>(DEFAULT_ANCHOR);
   const initializedRef = useRef(false);
+  const clearingCacheRef = useRef(false);
 
   const bounds = useMemo(
     () =>
@@ -144,6 +148,23 @@ function DevFloatingOverlay() {
     }
   }, []);
 
+  const handleClearCache = useCallback(() => {
+    void Haptics.selectionAsync();
+    if (clearingCacheRef.current) return;
+    clearingCacheRef.current = true;
+    clearQueryCache(queryClient);
+    void clearOtherCache()
+      .then(() => {
+        toastSuccess('缓存已清空');
+      })
+      .catch(() => {
+        toastError('清空缓存失败');
+      })
+      .finally(() => {
+        clearingCacheRef.current = false;
+      });
+  }, [queryClient]);
+
   /* eslint-disable react-hooks/immutability, react-hooks/refs */
   const panGesture = useMemo(
     () =>
@@ -222,6 +243,14 @@ function DevFloatingOverlay() {
             label="帖子内容增加 2 条回复"
             systemImage="bubble.left.and.bubble.right"
             onPress={handleMockTopicReplies}
+          />
+        </SwiftUISection>
+        <SwiftUISection>
+          <SwiftUIButton
+            label="清空缓存"
+            systemImage="trash"
+            role="destructive"
+            onPress={handleClearCache}
           />
         </SwiftUISection>
       </SwiftUIMenu>

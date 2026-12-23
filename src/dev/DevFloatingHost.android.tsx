@@ -1,4 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, useWindowDimensions, View } from 'react-native';
@@ -20,7 +21,8 @@ import {
 } from '@/services/ech/floatingState';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { showActionMenu } from '@/utils/moderationActions';
-import { toastInfo } from '@/utils/toast';
+import { clearOtherCache, clearQueryCache } from '@/utils/storageCache';
+import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 
 const PILL_DIAMETER = 42;
 const EDGE_MARGIN = 6;
@@ -40,12 +42,14 @@ function DevFloatingHostGate() {
 
 function DevFloatingOverlay() {
   const { colors } = useAppTheme();
+  const queryClient = useQueryClient();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const anchorRef = useRef<FloatingAnchor>(DEFAULT_ANCHOR);
   const initializedRef = useRef(false);
+  const clearingCacheRef = useRef(false);
 
   const bounds = useMemo(
     () =>
@@ -109,6 +113,22 @@ function DevFloatingOverlay() {
     anchorRef.current = { edge, yRatio };
   }, []);
 
+  const handleClearCache = useCallback(() => {
+    if (clearingCacheRef.current) return;
+    clearingCacheRef.current = true;
+    clearQueryCache(queryClient);
+    void clearOtherCache()
+      .then(() => {
+        toastSuccess('缓存已清空');
+      })
+      .catch(() => {
+        toastError('清空缓存失败');
+      })
+      .finally(() => {
+        clearingCacheRef.current = false;
+      });
+  }, [queryClient]);
+
   const handleOpenMenu = useCallback(() => {
     void Haptics.selectionAsync();
     showActionMenu('开发调试', undefined, [
@@ -130,8 +150,13 @@ function DevFloatingOverlay() {
           }
         },
       },
+      {
+        label: '清空缓存',
+        destructive: true,
+        onPress: handleClearCache,
+      },
     ]);
-  }, []);
+  }, [handleClearCache]);
 
   /* eslint-disable react-hooks/immutability, react-hooks/refs */
   const gesture = useMemo(() => {
