@@ -10,6 +10,10 @@ import {
   SettingsSection,
 } from '@/components/settings/SettingsSectionUi';
 import {
+  GOOGLE_PLAY_BETA_ENTRY_LABEL,
+  GOOGLE_PLAY_BETA_TOPIC_ROUTE,
+} from '@/constants/googlePlayBeta';
+import {
   checkAndFetchOtaUpdate,
   getCurrentUpdateLabel,
   reloadToApplyUpdate,
@@ -127,6 +131,16 @@ export function SettingsAboutSection() {
 
         {Platform.OS === 'android' ? (
           <>
+            <SettingsDivider />
+            <SettingsNavRow
+              icon="logo-google-playstore"
+              title={GOOGLE_PLAY_BETA_ENTRY_LABEL}
+              value="加入内测"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                router.push(GOOGLE_PLAY_BETA_TOPIC_ROUTE);
+              }}
+            />
             <SettingsDivider />
             <SettingsNavRow
               icon="cloud-download-outline"

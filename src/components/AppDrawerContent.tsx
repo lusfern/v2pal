@@ -8,7 +8,7 @@ import {
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -23,6 +23,10 @@ import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
 import { BalanceBadge } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
+import {
+  GOOGLE_PLAY_BETA_ENTRY_LABEL,
+  GOOGLE_PLAY_BETA_TOPIC_ROUTE,
+} from '@/constants/googlePlayBeta';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
@@ -618,6 +622,14 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             closeAndRun(() => router.push({ pathname: '/node/[name]', params: { name: 'v2pal' } }))
           }
         />
+        {Platform.OS === 'android' ? (
+          <DrawerMenuRow
+            icon="logo-google-playstore"
+            label={GOOGLE_PLAY_BETA_ENTRY_LABEL}
+            style={styles.footerMenuRow}
+            onPress={() => closeAndRun(() => router.push(GOOGLE_PLAY_BETA_TOPIC_ROUTE))}
+          />
+        ) : null}
         <DrawerMenuRow
           icon="settings-outline"
           label="设置"
