@@ -21,6 +21,7 @@ import type { ComponentProps, JSX } from 'react';
 
 import {
   HOT_TOPIC_POSTER_WIDGET_NAME,
+  INITIAL_HOT_TOPIC_POSTER_WIDGET_PROPS,
   type HotTopicPosterWidgetHandle,
   type HotTopicPosterWidgetProps,
 } from './types';
@@ -147,7 +148,11 @@ function getWidgetInstance(): Widget<HotTopicPosterWidgetProps> | null {
     return widgetInstance;
   }
   try {
-    widgetInstance = createWidget(HOT_TOPIC_POSTER_WIDGET_NAME, HotTopicPosterWidgetLayout);
+    widgetInstance = createWidget(
+      HOT_TOPIC_POSTER_WIDGET_NAME,
+      HotTopicPosterWidgetLayout,
+      INITIAL_HOT_TOPIC_POSTER_WIDGET_PROPS,
+    );
     return widgetInstance;
   } catch (error) {
     if (__DEV__) {
@@ -157,6 +162,10 @@ function getWidgetInstance(): Widget<HotTopicPosterWidgetProps> | null {
     return null;
   }
 }
+
+// 启动时预先向 Android SharedPreferences 注册布局与默认 props（不触发 reload 或网络请求），
+// 避免用户在桌面新添加小组件时因尚未同步过快照而显示 "No layout found for HotTopicPosterWidget"。
+getWidgetInstance();
 
 export const HotTopicPosterWidget: HotTopicPosterWidgetHandle = {
   updateSnapshot(props) {
