@@ -74,6 +74,7 @@ export interface TopicActionState {
   canAppend?: boolean;
   canBoost?: boolean;
   canFade?: boolean;
+  canSticky?: boolean;
   once?: string;
   isCollected: boolean;
   isThanked: boolean;
@@ -129,6 +130,11 @@ export interface BoostTopicResult {
 
 export interface FadeTopicResult {
   canFade: boolean;
+  message?: string;
+}
+
+export interface StickyTopicResult {
+  canSticky: boolean;
   message?: string;
 }
 

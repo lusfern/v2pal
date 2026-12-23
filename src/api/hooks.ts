@@ -46,6 +46,7 @@ export {
   useBoostTopic,
   useCreateTopic,
   useFadeTopic,
+  useStickyTopic,
   useThankTopic,
   useToggleFavoriteTopic,
   useTopicActionState,

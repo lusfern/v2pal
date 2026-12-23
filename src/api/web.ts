@@ -32,6 +32,7 @@ export type {
   SigninResult,
   SolanaNonceResponse,
   SolanaSigninParams,
+  StickyTopicResult,
   ToggleBlockParams,
   TopicActionState,
   TwoStepSigninParams,

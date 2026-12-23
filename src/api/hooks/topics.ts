@@ -375,3 +375,36 @@ export function useFadeTopic(topicId: number) {
     },
   });
 }
+
+export function useStickyTopic(topicId: number) {
+  const queryClient = useQueryClient();
+  const { hasToken, webSession, accountKey } = useAuth();
+  const actionKey = v2exKeys.topicActionState(topicId, webSession?.username);
+
+  return useMutation({
+    mutationKey: ['stickyTopic', topicId],
+    mutationFn: (once?: string) => topics.sticky(topicId, once),
+    onSuccess: (result) => {
+      queryClient.setQueryData<TopicActionState>(actionKey, (prev) => ({
+        isCollected: prev?.isCollected ?? false,
+        isThanked: prev?.isThanked ?? false,
+        thankedReplyIds: prev?.thankedReplyIds ?? [],
+        replyThanksMap: prev?.replyThanksMap ?? {},
+        ...prev,
+        once: getCachedWebOnce() ?? prev?.once,
+        canSticky: result.canSticky,
+      }));
+      queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) =>
+        prev ? (deductBalanceBronze(prev, 1000) ?? prev) : prev,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: v2exKeys.feed('latest', hasToken, accountKey),
+      });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.sectionTabs() });
+      void queryClient.invalidateQueries({ queryKey: v2exKeys.balance() });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: actionKey });
+    },
+  });
+}

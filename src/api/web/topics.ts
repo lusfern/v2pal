@@ -12,12 +12,14 @@ import {
   parseCanAppendFromTopicHtml,
   parseCanBoostFromTopicHtml,
   parseCanFadeFromTopicHtml,
+  parseCanStickyFromTopicHtml,
   parseFadeHrefFromTopicHtml,
   parseMessageFromHtml,
   parseNodeTitleFromHtml,
   parseNodeTopicPublishedTimes,
   parseOnceFromHtml,
   parseProblemFromHtml,
+  parseStickyHrefFromTopicHtml,
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
   parseTopicSupplementsHtml,
@@ -63,6 +65,7 @@ import type {
   CreateTopicParams,
   CreateTopicResult,
   FadeTopicResult,
+  StickyTopicResult,
   TopicActionState,
 } from '@/api/web/types';
 
@@ -334,6 +337,19 @@ export const webTopics = {
       ineffectiveMessage: '下沉操作未生效，请刷新后重试',
     });
     return { canFade: canActAgain, message };
+  },
+
+  /** GET /sticky_1hr/topic/:topicId?once=:once PRO 会员将自己的主题置顶 1 小时 */
+  async sticky(topicId: number, onceOverride?: string): Promise<StickyTopicResult> {
+    const { canActAgain, message } = await runTopicOnceGetAction(topicId, {
+      actionPath: `/sticky_1hr/topic/${topicId}`,
+      onceOverride,
+      parseHref: parseStickyHrefFromTopicHtml,
+      parseCanAct: parseCanStickyFromTopicHtml,
+      missingOnceMessage: '无法获取置顶操作凭证，请刷新后重试',
+      ineffectiveMessage: '置顶操作未生效，请刷新后重试',
+    });
+    return { canSticky: canActAgain, message };
   },
 
   /** GET /t/:topicId?p=:page 网页 HTML 解析主题回复列表 */

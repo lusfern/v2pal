@@ -535,9 +535,13 @@ export function TopicDetailContent({
     topic.member.username.toLowerCase() === currentUsername.toLowerCase(),
   );
   const isCurrentUserPro = Boolean(
-    currentMember?.isPro || (isSelfAuthor && topic?.member?.isPro) || actionState?.canBoost,
+    currentMember?.isPro ||
+      (isSelfAuthor && topic?.member?.isPro) ||
+      actionState?.canBoost ||
+      actionState?.canSticky,
   );
   const canBoostTopic = isSelfAuthor && isCurrentUserPro;
+  const canStickyTopic = isSelfAuthor && isCurrentUserPro;
   const isCollected = Boolean(actionState?.isCollected);
   const isTopicThanked = Boolean(actionState?.isThanked);
   const thankedReplySet = useMemo(
@@ -563,6 +567,7 @@ export function TopicDetailContent({
     supplementsCount: supplements?.length ?? 0,
     isSelfAuthor,
     canBoostTopic,
+    canStickyTopic,
     isCollected,
     isTopicThanked,
     thankedReplySet,

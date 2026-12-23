@@ -2,6 +2,7 @@ import {
   parseCanAppendFromTopicHtml,
   parseCanBoostFromTopicHtml,
   parseCanFadeFromTopicHtml,
+  parseCanStickyFromTopicHtml,
   parseOnceFromHtml,
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
@@ -21,6 +22,7 @@ import {
 export type ParsedTopicActionState = NativeTopicActionStatePayload & {
   canBoost?: boolean;
   canFade?: boolean;
+  canSticky?: boolean;
 };
 
 export type ParsedTopicPageBundle = Omit<NativeTopicPagePayload, 'actionState'> & {
@@ -98,6 +100,7 @@ function buildActionStateFromJs(
     canAppend: parseCanAppendFromTopicHtml(html, topicId),
     canBoost: parseCanBoostFromTopicHtml(html, topicId),
     canFade: parseCanFadeFromTopicHtml(html, topicId),
+    canSticky: parseCanStickyFromTopicHtml(html, topicId),
   };
 }
 
@@ -227,6 +230,7 @@ export async function parseTopicPageAsync(
           ...nativeResult.actionState,
           canBoost: parseCanBoostFromTopicHtml(html, topicId),
           canFade: parseCanFadeFromTopicHtml(html, topicId),
+          canSticky: parseCanStickyFromTopicHtml(html, topicId),
         },
       };
       if (!enrichedBundle.detail?.member?.proTier) {

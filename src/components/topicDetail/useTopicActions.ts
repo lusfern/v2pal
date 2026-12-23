@@ -7,6 +7,7 @@ import { Alert, Platform, Share } from 'react-native';
 import {
   useBoostTopic,
   useFadeTopic,
+  useStickyTopic,
   useThankReply,
   useThankTopic,
   useToggleFavoriteTopic,
@@ -59,6 +60,7 @@ interface UseTopicActionsOptions {
   supplementsCount: number;
   isSelfAuthor: boolean;
   canBoostTopic: boolean;
+  canStickyTopic: boolean;
   isCollected: boolean;
   isTopicThanked: boolean;
   thankedReplySet: ReadonlySet<number>;
@@ -72,6 +74,7 @@ export function useTopicActions({
   supplementsCount,
   isSelfAuthor,
   canBoostTopic,
+  canStickyTopic,
   isCollected,
   isTopicThanked,
   thankedReplySet,
@@ -86,6 +89,7 @@ export function useTopicActions({
   const thankReplyMutation = useThankReply(topicId);
   const boostTopicMutation = useBoostTopic(topicId);
   const fadeTopicMutation = useFadeTopic(topicId);
+  const stickyTopicMutation = useStickyTopic(topicId);
 
   const promptWebLoginForAction = useCallback((actionLabel: string) => {
     Alert.alert('需要网页登录', `${actionLabel}需要使用 V2EX 网页登录，是否立即前往登录？`, [
@@ -193,6 +197,40 @@ export function useTopicActions({
     promptWebLoginForAction,
   ]);
 
+  const handleStickyTopic = useCallback(() => {
+    if (stickyTopicMutation.isPending) return;
+    if (!hasWebSession) {
+      promptWebLoginForAction('置顶主题');
+      return;
+    }
+    Alert.alert('置顶 1 小时', '是否要置顶 1 小时？消耗 1000 铜币。', [
+      { text: '取消', style: 'cancel' },
+      {
+        text: '确定置顶',
+        onPress: async () => {
+          const currentOnce = actionState?.once;
+          try {
+            const result = await stickyTopicMutation.mutateAsync(currentOnce);
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            toastSuccess('已置顶 1 小时', {
+              message: result.message,
+              iosIcon: 'pin.fill',
+              iosIconColor: colors.brand,
+            });
+          } catch (err) {
+            toastError('置顶失败', getErrorMessage(err));
+          }
+        },
+      },
+    ]);
+  }, [
+    actionState?.once,
+    colors.brand,
+    hasWebSession,
+    promptWebLoginForAction,
+    stickyTopicMutation,
+  ]);
+
   const topicMenu = useMemo<TopicMenu>(() => {
     const topicUrl = `https://www.v2ex.com/t/${topicId}`;
     const authorName = topic?.member?.username;
@@ -255,6 +293,13 @@ export function useTopicActions({
     const secondaryOptions: TopicMenu['options'] = [];
 
     if (isSelfAuthor) {
+      if (canStickyTopic) {
+        secondaryOptions.push({
+          label: '置顶 1 小时',
+          icon: 'pin',
+          onPress: handleStickyTopic,
+        });
+      }
       if (canBoostTopic) {
         secondaryOptions.push({
           label: '放到首页',
@@ -304,9 +349,11 @@ export function useTopicActions({
   }, [
     blockUser,
     canBoostTopic,
+    canStickyTopic,
     colors.brand,
     handleBoostTopic,
     handleFadeTopic,
+    handleStickyTopic,
     hideTopic,
     isSelfAuthor,
     onLeaveTopic,
@@ -462,10 +509,12 @@ export function useTopicActions({
     isThankingTopic: thankTopicMutation.isPending,
     isBoostingTopic: boostTopicMutation.isPending,
     isFadingTopic: fadeTopicMutation.isPending,
+    isStickingTopic: stickyTopicMutation.isPending,
     promptWebLoginForAction,
     handleOpenAppendTopic,
     handleBoostTopic,
     handleFadeTopic,
+    handleStickyTopic,
     handleReplyMoreAction,
     handleToggleFavorite,
     handleThankTopic,
