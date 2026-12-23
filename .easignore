@@ -45,5 +45,9 @@ AGENTS.md
 DESIGN*.md
 *.ipa
 *.apk
+*.aab
+google-play-service-account.json
 assets/app-store/
+assets/play-store/
+docs/
 scripts/app-store/

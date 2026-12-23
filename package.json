@@ -84,6 +84,8 @@
     "build:ios:local": "node ./scripts/check-cloudkit-schema.mjs && npx eas-cli@latest build --profile production --platform ios --local",
     "build:ios:preview:local": "npx eas-cli@latest build --profile preview --platform ios --local",
     "build:android:local": "npx eas-cli@latest build --profile production --platform android --local",
+    "build:android:apk:local": "npx eas-cli@latest build --profile production-apk --platform android --local",
+    "submit:android": "npx eas-cli@latest submit --platform android --profile production",
     "update:prod": "npx expo export --platform ios --platform android --output-dir dist --clear && npx eas-cli@latest update --channel production --environment production --skip-bundler --input-dir dist",
     "update:prod:android": "npx expo export --platform android --output-dir dist --clear && npx eas-cli@latest update --channel production --environment production --platform android --skip-bundler --input-dir dist",
     "update:preview": "npx expo export --platform ios --platform android --output-dir dist --clear && npx eas-cli@latest update --channel preview --environment preview --skip-bundler --input-dir dist"

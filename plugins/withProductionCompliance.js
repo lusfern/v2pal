@@ -227,7 +227,15 @@ const WIDGET_PRIVACY_MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8"?>
 function isProductionBuild() {
   return (
     process.env.EAS_BUILD_PROFILE === 'production' ||
+    process.env.EAS_BUILD_PROFILE === 'production-apk' ||
     process.env.EXPO_PRODUCTION_BUILD === '1'
+  );
+}
+
+function isAndroidApkBuild() {
+  return (
+    process.env.EAS_BUILD_PROFILE === 'production-apk' ||
+    process.env.EXPO_ANDROID_APK_BUILD === '1'
   );
 }
 
@@ -455,18 +463,101 @@ function setGradleProperty(properties, key, value) {
   }
 }
 
+function applyProductionAndroidGradleProperties(properties, { production, apkBuild }) {
+  if (!production) {
+    return properties;
+  }
+
+  if (apkBuild) {
+    // Shrink direct-download APK size by targeting arm64-v8a and compressing native libraries.
+    setGradleProperty(properties, 'reactNativeArchitectures', 'arm64-v8a');
+    setGradleProperty(properties, 'expo.useLegacyPackaging', 'true');
+  } else {
+    // Google Play AAB builds split ABIs automatically and require uncompressed 16 KB-aligned native libs.
+    setGradleProperty(properties, 'expo.useLegacyPackaging', 'false');
+  }
+
+  return properties;
+}
+
 /**
- * Shrink production Android APK size by targeting arm64-v8a and compressing native libraries.
+ * Configure Android native library packaging for production APK vs Google Play AAB builds.
  */
 function withProductionAndroidApkSize(config) {
   return withGradleProperties(config, (modConfig) => {
-    if (!isProductionBuild()) {
-      return modConfig;
-    }
-
-    setGradleProperty(modConfig.modResults, 'reactNativeArchitectures', 'arm64-v8a');
-    setGradleProperty(modConfig.modResults, 'expo.useLegacyPackaging', 'true');
+    applyProductionAndroidGradleProperties(modConfig.modResults, {
+      production: isProductionBuild(),
+      apkBuild: isAndroidApkBuild(),
+    });
     return modConfig;
+  });
+}
+
+function applyProductionAndroidManifestCleanup(androidManifest, { production }) {
+  if (!production || !androidManifest?.manifest) {
+    return androidManifest;
+  }
+
+  const manifest = androidManifest.manifest;
+  manifest.$ = manifest.$ || {};
+  if (!manifest.$['xmlns:tools']) {
+    manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
+  }
+
+  // Ensure dev-only SYSTEM_ALERT_WINDOW is removed even if a library merges it in.
+  const permissions = Array.isArray(manifest['uses-permission'])
+    ? manifest['uses-permission']
+    : [];
+  const existingAlertPermission = permissions.find(
+    (entry) => entry?.$?.['android:name'] === 'android.permission.SYSTEM_ALERT_WINDOW',
+  );
+  if (existingAlertPermission) {
+    existingAlertPermission.$['tools:node'] = 'remove';
+  } else {
+    permissions.push({
+      $: {
+        'android:name': 'android.permission.SYSTEM_ALERT_WINDOW',
+        'tools:node': 'remove',
+      },
+    });
+  }
+  manifest['uses-permission'] = permissions;
+
+  // Strip development-only exp+* URL schemes from activity intent-filters.
+  const applications = Array.isArray(manifest.application) ? manifest.application : [];
+  for (const app of applications) {
+    const activities = Array.isArray(app?.activity) ? app.activity : [];
+    for (const activity of activities) {
+      const filters = Array.isArray(activity?.['intent-filter']) ? activity['intent-filter'] : [];
+      for (const filter of filters) {
+        if (!Array.isArray(filter?.data)) {
+          continue;
+        }
+        filter.data = filter.data.filter((item) => {
+          const scheme = item?.$?.['android:scheme'];
+          return typeof scheme !== 'string' || !scheme.startsWith('exp+');
+        });
+      }
+    }
+  }
+
+  return androidManifest;
+}
+
+/**
+ * Clean up development-only AndroidManifest permissions and exp+* schemes in production builds.
+ */
+function withProductionAndroidManifestCleanup(config) {
+  return withPostMod(config, {
+    platform: 'android',
+    mod: 'manifest',
+    isIntrospective: true,
+    action: (modConfig) => {
+      applyProductionAndroidManifestCleanup(modConfig.modResults, {
+        production: isProductionBuild(),
+      });
+      return modConfig;
+    },
   });
 }
 
@@ -476,9 +567,14 @@ function withProductionCompliance(config) {
   config = withWidgetLiveFetch(config);
   config = withOpaqueAppIcons(config);
   config = withProductionAndroidApkSize(config);
+  config = withProductionAndroidManifestCleanup(config);
   return config;
 }
 
 withProductionCompliance.stripPngAlphaIfNeeded = stripPngAlphaIfNeeded;
+withProductionCompliance.applyProductionAndroidGradleProperties =
+  applyProductionAndroidGradleProperties;
+withProductionCompliance.applyProductionAndroidManifestCleanup =
+  applyProductionAndroidManifestCleanup;
 
 module.exports = withProductionCompliance;

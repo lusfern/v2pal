@@ -50,4 +50,6 @@ AGENTS.md
 DESIGN*.md
 *.ipa
 *.apk
+*.aab
 google-services.json
+google-play-service-account.json
