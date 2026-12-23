@@ -1,9 +1,10 @@
 import ExpoModulesCore
 import Foundation
 import Network
+import SDWebImage
 
 
-private final class EchTask: @unchecked Sendable {
+final class EchTask: @unchecked Sendable {
   let handle = v2ech_task()!
 
   func cancel() { v2ech_cancel(handle) }
@@ -26,7 +27,7 @@ private struct NetworkFingerprint: Equatable {
 }
 
 // Each queued operation retains its session and task until the Rust call has returned.
-private final class EchSession: @unchecked Sendable {
+final class EchSession: @unchecked Sendable {
   private let handle: OpaquePointer
   private let path = NWPathMonitor()
   private let lock = NSLock()
@@ -34,12 +35,15 @@ private final class EchSession: @unchecked Sendable {
   private var lastPath: NetworkFingerprint?
   private var tasks: [String: EchTask] = [:]
   private let queue = OperationQueue()
+  private let imageQueue = OperationQueue()
 
   init() throws {
     guard let handle = v2ech_open() else { throw EchError.unavailable }
     self.handle = handle
     queue.maxConcurrentOperationCount = 5
     queue.qualityOfService = .userInitiated
+    imageQueue.maxConcurrentOperationCount = 6
+    imageQueue.qualityOfService = .utility
     path.pathUpdateHandler = { [weak self] current in
       guard let self else { return }
       let fingerprint = NetworkFingerprint(current)
@@ -77,6 +81,36 @@ private final class EchSession: @unchecked Sendable {
     }
   }
 
+  func submitImage(
+    url: String,
+    headers: [String: String],
+    completion: @escaping @Sendable (Result<[String: Any], Error>) -> Void
+  ) -> () -> Void {
+    let id = "img-\(UUID().uuidString)"
+    let task = EchTask()
+    lock.withLock { tasks[id] = task }
+    imageQueue.addOperation { [self] in
+      defer { _ = lock.withLock { tasks.removeValue(forKey: id) } }
+      do {
+        let response = try request(
+          task,
+          url: url,
+          method: "GET",
+          headers: headers,
+          body: nil,
+          credentials: false,
+          binary: true
+        )
+        completion(.success(response))
+      } catch {
+        completion(.failure(error))
+      }
+    }
+    return { [weak self] in
+      self?.cancel(id)
+    }
+  }
+
   func run(_ task: EchTask, _ params: [String: Any]) throws -> [String: Any] {
     var input = params
     input["cachePath"] = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
@@ -103,6 +137,7 @@ private final class EchSession: @unchecked Sendable {
 public final class V2PalEchModule: Module {
   private let lock = NSLock()
   private var session: EchSession?
+  private var imageLoader: EchImageLoader?
   private let key = "v2pal.ech.enabled"
   private let feedUrlKey = "v2pal.ech.feedUrl"
 
@@ -111,18 +146,63 @@ public final class V2PalEchModule: Module {
     session = nil
   }
 
-  private func submit(_ id: String, _ promise: Promise,
-                      _ work: @escaping @Sendable (EchSession, EchTask) throws -> [String: Any]) throws {
+  private func activeSession() throws -> EchSession {
     try lock.withLock {
       guard UserDefaults.standard.bool(forKey: key) else { throw EchError.unavailable }
       let current = try session ?? EchSession()
       session = current
-      current.submit(id, promise) { task in try work(current, task) }
+      return current
     }
+  }
+
+  private func syncImageLoader(enabled: Bool) {
+    let loaderToRegister: EchImageLoader?
+    let loaderToRemove: EchImageLoader?
+    (loaderToRegister, loaderToRemove) = lock.withLock {
+      if enabled {
+        if imageLoader != nil {
+          return (nil, nil)
+        }
+        let loader = EchImageLoader(
+          isEnabled: { [weak self] in
+            guard let self else { return false }
+            return UserDefaults.standard.bool(forKey: self.key)
+          },
+          sessionProvider: { [weak self] in
+            guard let self else { throw EchError.unavailable }
+            return try self.activeSession()
+          }
+        )
+        imageLoader = loader
+        return (loader, nil)
+      } else {
+        let existing = imageLoader
+        imageLoader = nil
+        return (nil, existing)
+      }
+    }
+    if let loaderToRegister {
+      SDImageLoadersManager.shared.addLoader(loaderToRegister)
+    }
+    if let loaderToRemove {
+      SDImageLoadersManager.shared.removeLoader(loaderToRemove)
+    }
+  }
+
+  private func submit(_ id: String, _ promise: Promise,
+                      _ work: @escaping @Sendable (EchSession, EchTask) throws -> [String: Any]) throws {
+    let current = try activeSession()
+    current.submit(id, promise) { task in try work(current, task) }
   }
 
   public func definition() -> ModuleDefinition {
     Name("V2PalEch")
+
+    OnCreate {
+      if UserDefaults.standard.bool(forKey: self.key) {
+        self.syncImageLoader(enabled: true)
+      }
+    }
 
     Function("enabled") { UserDefaults.standard.bool(forKey: self.key) }
     Function("setEnabled") { (enabled: Bool) in
@@ -130,6 +210,7 @@ public final class V2PalEchModule: Module {
         UserDefaults.standard.set(enabled, forKey: self.key)
         if !enabled { self.stop() }
       }
+      self.syncImageLoader(enabled: enabled)
     }
     Function("getFeedUrl") { UserDefaults.standard.string(forKey: self.feedUrlKey) ?? "" }
     Function("setFeedUrl") { (raw: String) in
@@ -175,6 +256,9 @@ public final class V2PalEchModule: Module {
                             body: body, credentials: credentials, binary: binary)
       }
     }
-    OnDestroy { self.lock.withLock { self.stop() } }
+    OnDestroy {
+      self.syncImageLoader(enabled: false)
+      self.lock.withLock { self.stop() }
+    }
   }
 }

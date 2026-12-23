@@ -10,8 +10,9 @@ android {
   compileSdk 37
 }
 
-// Already shipped by React Native. Use its existing Android cookie handler.
+// Already shipped by React Native / expo-image.
 dependencies {
   implementation 'com.facebook.react:react-android'
   implementation 'com.squareup.okhttp3:okhttp-urlconnection:4.9.2'
+  compileOnly 'com.github.bumptech.glide:glide:5.0.5'
 }

@@ -8,6 +8,7 @@ Pod::Spec.new do |s|
   s.source = { :git => '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'ExpoImage'
   s.source_files = '*.swift', '*.h'
   s.frameworks = 'Security', 'CoreFoundation', 'Network'
   s.libraries = 'v2pal_ech_core'

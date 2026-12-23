@@ -50,7 +50,11 @@ class V2PalEchModule : Module() {
     if (value) check(marker.createNewFile() || marker.isFile)
     else check(marker.delete() || !marker.exists())
     enabled = value
-    if (!value) stop()
+    if (value) {
+      EchGlideImageRegistry.ensureRegistered(this, context, { isEnabled() }, { active().session })
+    } else {
+      stop()
+    }
   }
 
   @Synchronized
@@ -75,6 +79,11 @@ class V2PalEchModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("V2PalEch")
+    OnCreate {
+      if (isEnabled()) {
+        EchGlideImageRegistry.ensureRegistered(this, context, { isEnabled() }, { active().session })
+      }
+    }
     Function("enabled") { isEnabled() }
     Function("setEnabled") { value: Boolean -> setEnabled(value) }
     Function("getFeedUrl") { getFeedUrl() }
@@ -101,7 +110,10 @@ class V2PalEchModule : Module() {
           if (credentials) current.cookies else CookieJar.NO_COOKIES, binary) { current.cancelled(id) }
       }
     }
-    OnDestroy { stop() }
+    OnDestroy {
+      EchGlideImageRegistry.detach(this)
+      stop()
+    }
   }
 
   private class Worker(val session: EchSession) {

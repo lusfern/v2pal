@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { after, beforeEach, test } from 'node:test';
 
@@ -386,4 +387,62 @@ test('transport.native lazily hydrates enabled state before request/status calls
     native.enabled = prevEnabled;
     native.status = prevStatus;
   }
+});
+
+test('iOS ECH native module registers SDImageLoader for V2EX CDN avatars and unregisters when disabled', () => {
+  const podspec = readFileSync(
+    new URL('../modules/v2pal-ech/ios/V2PalEch.podspec', import.meta.url),
+    'utf8',
+  );
+  const moduleSwift = readFileSync(
+    new URL('../modules/v2pal-ech/ios/V2PalEchModule.swift', import.meta.url),
+    'utf8',
+  );
+  const httpSwift = readFileSync(
+    new URL('../modules/v2pal-ech/ios/EchHTTP.swift', import.meta.url),
+    'utf8',
+  );
+  const loaderSwift = readFileSync(
+    new URL('../modules/v2pal-ech/ios/EchImageLoader.swift', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(podspec, /s\.dependency\s+'ExpoImage'/);
+  assert.match(httpSwift, /"cdn\.v2ex\.com"/);
+  assert.match(httpSwift, /static func isAllowedURL\(_ url: URL\) -> Bool/);
+  assert.match(loaderSwift, /final class EchImageLoader:\s*NSObject,\s*SDImageLoader/);
+  assert.match(loaderSwift, /SDImageLoaderDecodeImageData\(/);
+  assert.match(loaderSwift, /EchHTTP\.isAllowedURL\(url\)/);
+  assert.match(loaderSwift, /private var inFlight:\s*\[String:\s*InFlightImageDownload\]/);
+  assert.match(moduleSwift, /SDImageLoadersManager\.shared\.addLoader/);
+  assert.match(moduleSwift, /SDImageLoadersManager\.shared\.removeLoader/);
+  assert.match(moduleSwift, /imageQueue\.maxConcurrentOperationCount/);
+});
+
+test('Android ECH native module registers Glide loaders for GlideUrl and GlideUrlWrapper', () => {
+  const gradle = readFileSync(
+    new URL('../modules/v2pal-ech/android/build.gradle', import.meta.url),
+    'utf8',
+  );
+  const moduleKt = readFileSync(
+    new URL('../modules/v2pal-ech/android/src/main/java/com/v2pal/ech/V2PalEchModule.kt', import.meta.url),
+    'utf8',
+  );
+  const sessionKt = readFileSync(
+    new URL('../modules/v2pal-ech/android/src/main/java/com/v2pal/ech/EchSession.kt', import.meta.url),
+    'utf8',
+  );
+  const loaderKt = readFileSync(
+    new URL('../modules/v2pal-ech/android/src/main/java/com/v2pal/ech/EchImageLoader.kt', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(gradle, /compileOnly\s+'com\.github\.bumptech\.glide:glide:/);
+  assert.match(sessionKt, /fun newImageCall\(/);
+  assert.match(sessionKt, /internal fun isAllowedEchUrl\(/);
+  assert.match(loaderKt, /expo\.modules\.image\.okhttp\.GlideUrlWrapper/);
+  assert.match(loaderKt, /registry\.prepend\(/);
+  assert.match(loaderKt, /fun detach\(owner: Any\)/);
+  assert.match(moduleKt, /EchGlideImageRegistry\.ensureRegistered\(/);
+  assert.match(moduleKt, /EchGlideImageRegistry\.detach\(this\)/);
 });

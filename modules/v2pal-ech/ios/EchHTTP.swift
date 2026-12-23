@@ -3,6 +3,26 @@ import Foundation
 enum EchError: Error { case unavailable, invalidResponse, redirect }
 
 enum EchHTTP {
+  static let allowedHosts: Set<String> = [
+    "www.v2ex.com",
+    "edge.v2ex.com",
+    "cdn.v2ex.com",
+    "i.v2ex.co",
+    "i.v2ex.com",
+  ]
+
+  static func isAllowedURL(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "https",
+          url.user == nil,
+          url.password == nil,
+          url.port == nil || url.port == 443,
+          let host = url.host?.lowercased()
+    else {
+      return false
+    }
+    return allowedHosts.contains(host)
+  }
+
   static func request(url: String, method: String, headers: [String: String],
                       body: String?, credentials: Bool, binary: Bool,
                       storage: HTTPCookieStorage = .shared,

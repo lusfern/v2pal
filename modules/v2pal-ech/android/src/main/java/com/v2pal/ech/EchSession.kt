@@ -10,6 +10,7 @@ import android.util.Base64
 import java.io.File
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +49,9 @@ private fun parseFeedUrl(raw: String): HttpUrl {
 
 private fun HttpUrl.allowed() =
   isHttps && port == 443 && host in hosts && username.isEmpty() && password.isEmpty()
+
+internal fun isAllowedEchUrl(rawUrl: String): Boolean =
+  rawUrl.toHttpUrlOrNull()?.allowed() == true
 
 // Only accept the Cloudflare ranges used by this feed. Never resolve a feed value as a name.
 private fun candidate(value: String): InetAddress? {
@@ -428,6 +432,29 @@ internal class EchSession(
         mapOf("ip" to it.first.hostAddress.orEmpty(), "latency" to it.second.toInt())
       }
     )
+  }
+
+  fun newImageCall(url: String, headers: Map<String, String>): Call {
+    val target = url.toHttpUrl()
+    require(target.allowed())
+    val req = Request.Builder().url(target)
+    headers.forEach { (key, value) ->
+      if (!key.equals("Host", true) && !key.equals("Cookie", true)) {
+        req.header(key, value)
+      }
+    }
+    if (headers.keys.none { it.equals("User-Agent", true) }) {
+      req.header("User-Agent", "V2Pal/Android")
+    }
+    if (headers.keys.none { it.equals("Accept", true) }) {
+      req.header("Accept", "image/*,*/*;q=0.8")
+    }
+    val selected = route()
+    return selected.client.newBuilder()
+      .cookieJar(CookieJar.NO_COOKIES)
+      .retryOnConnectionFailure(true)
+      .build()
+      .newCall(req.build())
   }
 
   fun request(id: String, url: String, method: String, headers: Map<String, String>, body: String?,
