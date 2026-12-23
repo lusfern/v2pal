@@ -8,8 +8,9 @@ Pod::Spec.new do |s|
   s.source = { :git => '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'ExpoImage'
   s.source_files = '*.swift'
-  s.frameworks = 'Foundation', 'Network', 'Security', 'CFNetwork'
+  s.frameworks = 'Foundation', 'Network', 'Security', 'CFNetwork', 'WebKit'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
   }

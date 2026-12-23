@@ -12,7 +12,8 @@ import {
 } from './request';
 
 export const PROXY_PROFILES_STORAGE_KEY = 'v2ex_proxy_profiles_v1';
-const PROXY_PROFILE_SECRET_PREFIX = 'v2ex_proxy_profile_pwd_v1::';
+// expo-secure-store only allows [a-zA-Z0-9._-] in keys (no ":").
+const PROXY_PROFILE_SECRET_PREFIX = 'v2ex_proxy_profile_pwd_v1_';
 
 export interface ProxyProfile {
   id: string;
@@ -45,7 +46,8 @@ export function getProxyProfileDisplayName(profile: Pick<ProxyProfile, 'name' | 
 }
 
 export function getProxyProfileSecretKey(id: string): string {
-  return `${PROXY_PROFILE_SECRET_PREFIX}${id}`;
+  const safeId = id.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${PROXY_PROFILE_SECRET_PREFIX}${safeId}`;
 }
 
 export function createProxyProfileId(): string {

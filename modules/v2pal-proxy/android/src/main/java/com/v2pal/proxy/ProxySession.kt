@@ -27,6 +27,22 @@ private val allowedProxyHosts = setOf(
   "i.v2ex.com"
 )
 
+internal fun isLoopbackHost(host: String): Boolean {
+  val clean = stripBrackets(host).trim().lowercase()
+  return clean.isEmpty() || clean == "localhost" || clean == "127.0.0.1" || clean == "::1" || clean == "0.0.0.0"
+}
+
+internal fun HttpUrl.isAllowedGlobalProxyUrl(): Boolean =
+  (scheme == "https" || scheme == "http") &&
+    username.isEmpty() &&
+    password.isEmpty() &&
+    !isLoopbackHost(host)
+
+internal fun isAllowedGlobalProxyUrl(rawUrl: String): Boolean {
+  val parsed = runCatching { rawUrl.toHttpUrl() }.getOrNull() ?: return false
+  return parsed.isAllowedGlobalProxyUrl()
+}
+
 private fun HttpUrl.isAllowedProxyUrl(): Boolean =
   isHttps && port == 443 && host.lowercase() in allowedProxyHosts &&
     username.isEmpty() && password.isEmpty()
@@ -106,6 +122,27 @@ internal class ProxySession(
     client.connectionPool.evictAll()
   }
 
+  private fun isUrlAllowed(url: HttpUrl): Boolean =
+    url.isAllowedGlobalProxyUrl()
+
+  fun newImageCall(rawUrl: String, headers: Map<String, String>): Call {
+    val parsed = runCatching { rawUrl.toHttpUrl() }.getOrNull()
+      ?: throw IOException("图片地址格式无效")
+    if (!isUrlAllowed(parsed)) {
+      throw IOException("图片地址不在代理允许范围内")
+    }
+    val reqBuilder = Request.Builder().url(parsed).get()
+    var hasUserAgent = false
+    for ((k, v) in headers) {
+      if (k.equals("user-agent", ignoreCase = true)) hasUserAgent = true
+      reqBuilder.header(k, v)
+    }
+    if (!hasUserAgent) {
+      reqBuilder.header("User-Agent", "V2Pal/1.0 (Android)")
+    }
+    return client.newCall(reqBuilder.build())
+  }
+
   fun request(
     id: String,
     rawUrl: String,
@@ -119,7 +156,7 @@ internal class ProxySession(
   ): Map<String, Any> {
     var currentUrl = runCatching { rawUrl.toHttpUrl() }.getOrNull()
       ?: throw IOException("请求地址格式无效")
-    if (!currentUrl.isAllowedProxyUrl()) {
+    if (!isUrlAllowed(currentUrl)) {
       throw IOException("请求地址不在代理白名单内")
     }
 
@@ -135,7 +172,7 @@ internal class ProxySession(
 
     for (hop in 0..8) {
       if (isCancelled()) throw IOException("请求已取消")
-      if (!currentUrl.isAllowedProxyUrl()) throw IOException("重定向目标不在允许范围内")
+      if (!isUrlAllowed(currentUrl)) throw IOException("重定向目标不在允许范围内")
 
       val reqBuilder = Request.Builder().url(currentUrl)
       for ((k, v) in headers) {
@@ -178,7 +215,7 @@ internal class ProxySession(
         if (res.code in setOf(301, 302, 303, 307, 308) && !location.isNullOrEmpty()) {
           val nextUrl = currentUrl.resolve(location)
             ?: throw IOException("重定向目标无效")
-          if (!nextUrl.isAllowedProxyUrl()) {
+          if (!isUrlAllowed(nextUrl)) {
             throw IOException("重定向目标不在允许范围内")
           }
           if (res.code == 303 || (method == "POST" && (res.code == 301 || res.code == 302))) {

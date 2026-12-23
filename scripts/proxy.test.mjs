@@ -4,6 +4,7 @@ import { after, beforeEach, test } from 'node:test';
 
 import {
   isProxyConfigReady,
+  isProxyGlobalUrl,
   isProxyHost,
   parseProxyUrlInput,
   proxyRequest,
@@ -99,7 +100,7 @@ const hooks = registerHooks({
       '@react-native-async-storage/async-storage':
         'export default { async getItem(k){ return globalThis.__asyncStore.get(k) ?? null; }, async setItem(k,v){ globalThis.__asyncStore.set(k,v); }, async removeItem(k){ globalThis.__asyncStore.delete(k); } };',
       '@/store/storage':
-        'export const STORAGE_KEYS={ECH_FLOATING_WIDGET_ENABLED:"v2ex_ech_floating_widget_enabled_v1",ECH_FLOATING_WIDGET_ANCHOR:"v2ex_ech_floating_widget_anchor_v1",ECH_FLOATING_WIDGET_SIZE:"v2ex_ech_floating_widget_size_v1",ECH_USE_CUSTOM_ROUTES:"v2ex_ech_use_custom_routes_v1",ECH_ROUTES_URL:"v2ex_ech_routes_url_v1"}; export async function getPrefItems(keys){return new Map(keys.map(k=>[k,null]));} export async function setPrefItem(){} export async function getSecureItem(k){ return globalThis.__secureStore.get(k) ?? null; } export async function setSecureItem(k,v){ globalThis.__secureStore.set(k,v); } export async function deleteSecureItem(k){ globalThis.__secureStore.delete(k); }',
+        'const validSecureKey = k => typeof k === "string" && /^[a-zA-Z0-9._-]+$/.test(k); export const STORAGE_KEYS={ECH_FLOATING_WIDGET_ENABLED:"v2ex_ech_floating_widget_enabled_v1",ECH_FLOATING_WIDGET_ANCHOR:"v2ex_ech_floating_widget_anchor_v1",ECH_FLOATING_WIDGET_SIZE:"v2ex_ech_floating_widget_size_v1",ECH_USE_CUSTOM_ROUTES:"v2ex_ech_use_custom_routes_v1",ECH_ROUTES_URL:"v2ex_ech_routes_url_v1"}; export async function getPrefItems(keys){return new Map(keys.map(k=>[k,null]));} export async function setPrefItem(){} export async function getSecureItem(k){ if(!validSecureKey(k)) return null; return globalThis.__secureStore.get(k) ?? null; } export async function setSecureItem(k,v){ if(!validSecureKey(k)) return; globalThis.__secureStore.set(k,v); } export async function deleteSecureItem(k){ if(!validSecureKey(k)) return; globalThis.__secureStore.delete(k); }',
     };
     if (Object.hasOwn(stubs, name)) {
       return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(stubs[name]) };
@@ -367,4 +368,70 @@ test('multi-proxy profiles support add, edit, isolated secrets, delete fallback,
   assert.equal(removed.state.profiles.length, 1);
   assert.equal(removed.state.selectedId, migratedState.profiles[0].id);
   assert.equal(secureStore.has(proxyProfiles.getProxyProfileSecretKey(added.saved.id)), false);
+});
+
+test('proxy profile secret keys satisfy expo-secure-store character rules and survive save + re-test', async () => {
+  const key = proxyProfiles.getProxyProfileSecretKey('proxy_abc123_xyz');
+  assert.match(key, /^[a-zA-Z0-9._-]+$/);
+  assert.match(proxyProfiles.getProxyProfileSecretKey('legacy:bad:id'), /^[a-zA-Z0-9._-]+$/);
+
+  const parsed = parseProxyUrlInput('https://proxyuser:my-pass-123@proxy.example.com:8443');
+  assert.equal(parsed.ok, true);
+
+  const { state, saved } = await proxyProfiles.upsertProxyProfile(
+    { profiles: [], selectedId: null },
+    {
+      scheme: parsed.parsed.scheme,
+      host: parsed.parsed.host,
+      port: parsed.parsed.port,
+      username: parsed.parsed.username,
+      password: parsed.parsed.password,
+      passwordMode: 'set',
+    },
+  );
+  assert.equal(saved.hasPassword, true);
+
+  const reloaded = await proxyProfiles.readProxyProfilesState();
+  assert.equal(reloaded.profiles.length, 1);
+  assert.equal(reloaded.selectedId, state.selectedId);
+
+  const draftForRetest = await proxyProfiles.resolveProfileDraftForNative(reloaded.profiles[0]);
+  assert.equal(draftForRetest.username, 'proxyuser');
+  assert.equal(draftForRetest.password, 'my-pass-123');
+  assert.equal(draftForRetest.passwordMode, 'set');
+});
+
+test('global proxy URLs allow external media/preview hosts while guarding against SSRF/loopback', async () => {
+  assert.equal(isProxyGlobalUrl('https://www.youtube.com/oembed?url=https%3A%2F%2Fyoutu.be%2Fabc'), true);
+  assert.equal(isProxyGlobalUrl('http://i.ytimg.com/vi/abc/hqdefault.jpg'), true);
+  for (const blocked of [
+    'http://127.0.0.1:18888/',
+    'https://localhost/api',
+    'http://[::1]:8080/',
+    'http://0.0.0.0/',
+    'https://user:pass@www.youtube.com/',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+  ]) {
+    assert.equal(isProxyGlobalUrl(blocked), false);
+    assert.equal(proxyRequest(nativeProxy, { url: blocked, headers: {}, allowAnyHost: true }), null);
+  }
+
+  const ytReq = proxyRequest(nativeProxy, {
+    url: 'https://www.youtube.com/oembed?format=json',
+    headers: { Accept: 'application/json' },
+    allowAnyHost: true,
+  });
+  assert.ok(ytReq);
+  const res = await ytReq;
+  assert.equal(res.status, 200);
+
+  // Without allowAnyHost, non-V2EX hosts are still rejected
+  assert.equal(
+    proxyRequest(nativeProxy, {
+      url: 'https://www.youtube.com/oembed?format=json',
+      headers: {},
+    }),
+    null,
+  );
 });

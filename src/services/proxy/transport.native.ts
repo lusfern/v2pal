@@ -17,6 +17,7 @@ import {
 export {
   DEFAULT_PROXY_CONFIG,
   isProxyConfigReady,
+  isProxyGlobalUrl,
   isProxyHost,
   parseProxyUrlInput,
   proxyHosts,

@@ -46,6 +46,7 @@ export interface ProxyRequest {
   responseType?: 'text' | 'blob';
   timeoutMs?: number;
   signal?: AbortSignal;
+  allowAnyHost?: boolean;
 }
 
 export interface ProxyResult {
@@ -113,6 +114,21 @@ export function isProxyHost(url: string): boolean {
       !parsed.password &&
       allowedHosts.has(parsed.hostname.toLowerCase())
     );
+  } catch {
+    return false;
+  }
+}
+
+export function isProxyGlobalUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0') {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -278,7 +294,10 @@ export function proxyRequest(
   native: ProxyModule | null,
   options: ProxyRequest,
 ): Promise<ProxyResult> | null {
-  if (!native || !isProxyHost(options.url)) return null;
+  const allowed = options.allowAnyHost
+    ? isProxyGlobalUrl(options.url)
+    : isProxyHost(options.url);
+  if (!native || !allowed) return null;
   const id = String(++sequence);
   const { signal, timeoutMs, method = 'GET', headers, body, withCredentials = true } = options;
   return new Promise((resolve, reject) => {

@@ -26,6 +26,7 @@ import {
 } from '@/components/settings/SettingsSectionUi';
 import {
   getProxyProfileDisplayName,
+  readProxyProfilePassword,
   readProxyProfilesState,
   removeProxyProfile,
   resolveProfileDraftForNative,
@@ -89,12 +90,13 @@ export default function ProxySettings() {
   const [draftUsername, setDraftUsername] = useState<string>('');
   const [draftPassword, setDraftPassword] = useState<string>('');
   const [passwordTouched, setPasswordTouched] = useState<boolean>(false);
-  const [clearSavedPassword, setClearSavedPassword] = useState<boolean>(false);
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [showValidationError, setShowValidationError] = useState<boolean>(false);
   const [editorTesting, setEditorTesting] = useState<boolean>(false);
   const [editorTestResult, setEditorTestResult] = useState<ProxyTestResult | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const editorSessionRef = useRef<number>(0);
+  const passwordEditedRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!proxyAvailable) return;
@@ -239,6 +241,8 @@ export default function ProxySettings() {
 
   function openAddEditor() {
     void Haptics.selectionAsync();
+    editorSessionRef.current += 1;
+    passwordEditedRef.current = false;
     setEditingProfile(null);
     setDraftName('');
     setDraftScheme('http');
@@ -246,8 +250,7 @@ export default function ProxySettings() {
     setDraftPort('');
     setDraftUsername('');
     setDraftPassword('');
-    setPasswordTouched(false);
-    setClearSavedPassword(false);
+    setPasswordTouched(true);
     setShowPassword(false);
     setShowValidationError(false);
     setEditorTestResult(null);
@@ -256,6 +259,8 @@ export default function ProxySettings() {
 
   function openEditEditor(profile: ProxyProfile) {
     void Haptics.selectionAsync();
+    const sessionId = ++editorSessionRef.current;
+    passwordEditedRef.current = false;
     setEditingProfile(profile);
     setDraftName(profile.name);
     setDraftScheme(profile.scheme);
@@ -263,27 +268,46 @@ export default function ProxySettings() {
     setDraftPort(String(profile.port));
     setDraftUsername(profile.username);
     setDraftPassword('');
-    setPasswordTouched(false);
-    setClearSavedPassword(false);
+    setPasswordTouched(!profile.hasPassword);
     setShowPassword(false);
     setShowValidationError(false);
     setEditorTestResult(null);
     setEditorOpen(true);
+
+    if (profile.hasPassword) {
+      void readProxyProfilePassword(profile.id).then((secret) => {
+        if (!mountedRef.current || editorSessionRef.current !== sessionId || passwordEditedRef.current) {
+          return;
+        }
+        if (secret) {
+          setDraftPassword(secret);
+          setPasswordTouched(true);
+        } else if (!profile.usesLegacyNativeSecret) {
+          setPasswordTouched(true);
+        }
+      });
+    }
   }
 
   function closeEditor() {
     if (saving) return;
+    editorSessionRef.current += 1;
     setEditorOpen(false);
   }
 
-  const buildEditorDraft = (): ProxyDraft => ({
-    scheme: draftScheme,
-    host: draftHost,
-    port: draftPort,
-    username: draftUsername,
-    password: passwordTouched ? draftPassword : undefined,
-    passwordMode: clearSavedPassword ? 'clear' : passwordTouched ? 'set' : 'keep',
-  });
+  const buildEditorDraft = (): ProxyDraft => {
+    const keepLegacy = Boolean(
+      editingProfile?.hasPassword && editingProfile.usesLegacyNativeSecret && !passwordTouched,
+    );
+    return {
+      scheme: draftScheme,
+      host: draftHost,
+      port: draftPort,
+      username: draftUsername,
+      password: keepLegacy ? undefined : draftPassword,
+      passwordMode: keepLegacy ? 'keep' : draftPassword ? 'set' : 'clear',
+    };
+  };
 
   const editorValidation = validateProxyConfig(buildEditorDraft());
   const httpsUnsupportedOnDevice = draftScheme === 'https' && !supportsHttpsProxy;
@@ -301,9 +325,9 @@ export default function ProxySettings() {
     setDraftPort(String(parsed.parsed.port));
     setDraftUsername(parsed.parsed.username);
     if (parsed.parsed.password !== undefined) {
+      passwordEditedRef.current = true;
       setDraftPassword(parsed.parsed.password);
       setPasswordTouched(true);
-      setClearSavedPassword(false);
     }
     setEditorTestResult(null);
     setShowValidationError(false);
@@ -623,7 +647,7 @@ export default function ProxySettings() {
 
         <View style={styles.footerNotes}>
           <Text style={[noteStyle, styles.noteLine]}>
-            仅代理 V2EX 核心请求（API、网页内容与登录），与 ECH 互斥。代理配置与密码仅保存在本机安全存储，不会同步至 iCloud 或系统备份。
+            开启后将代理 App 内全部请求（含 V2EX、内嵌视频如 YouTube、外链图片与链接预览；iOS 内嵌网页代理需 iOS 17 及以上版本），与 ECH 互斥。代理配置与密码仅保存在本机安全存储，不会同步至 iCloud 或系统备份。
           </Text>
         </View>
       </ScrollView>
@@ -819,13 +843,15 @@ export default function ProxySettings() {
                   <TextInput
                     value={draftPassword}
                     onChangeText={(v) => {
+                      passwordEditedRef.current = true;
                       setDraftPassword(v);
                       setPasswordTouched(true);
-                      setClearSavedPassword(false);
                       setEditorTestResult(null);
                     }}
                     placeholder={
-                      editingProfile?.hasPassword && !clearSavedPassword
+                      editingProfile?.hasPassword &&
+                      editingProfile.usesLegacyNativeSecret &&
+                      !passwordTouched
                         ? '密码已保存（留空保持不变）'
                         : '密码（无认证可留空）'
                     }
@@ -836,20 +862,6 @@ export default function ProxySettings() {
                     autoComplete="off"
                     style={[styles.passwordInput, { color: colors.textPrimary }]}
                   />
-                  {editingProfile?.hasPassword && !clearSavedPassword && !passwordTouched ? (
-                    <Pressable
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        setClearSavedPassword(true);
-                        setDraftPassword('');
-                        setEditorTestResult(null);
-                      }}
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.inlineAction, pressed && { opacity: 0.6 }]}
-                    >
-                      <Text style={[typography.metadata, { color: dangerColor }]}>清除</Text>
-                    </Pressable>
-                  ) : null}
                   <Pressable
                     onPress={() => setShowPassword((prev) => !prev)}
                     hitSlop={8}
@@ -1081,10 +1093,6 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     fontSize: 14,
-  },
-  inlineAction: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
   },
   iconBtn: {
     padding: 4,

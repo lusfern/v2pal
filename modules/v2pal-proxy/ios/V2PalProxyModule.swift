@@ -1,10 +1,21 @@
 import ExpoModulesCore
 import Foundation
+import UIKit
+import WebKit
+#if canImport(SDWebImage)
+import SDWebImage
+#endif
 
 public final class V2PalProxyModule: Module {
   private let lock = NSLock()
   private let store = ProxyConfigStore()
   private var session: ProxySession?
+  private var webViewProxyApplied = false
+  private var foregroundObserver: NSObjectProtocol?
+  #if canImport(SDWebImage)
+  private var imageLoader: ProxyImageLoader?
+  private var imageLoaderRegistered = false
+  #endif
 
   private func resetSessionLocked() {
     session?.invalidate()
@@ -16,13 +27,76 @@ public final class V2PalProxyModule: Module {
       throw ProxyError.unavailable
     }
     let config = store.loadConfig()
-    if let current = session, current.config == config {
+    if let current = session,
+       current.config == config,
+       current.isTunnelHealthy {
       return current
     }
     resetSessionLocked()
     let created = try ProxySession(config: config)
     session = created
     return created
+  }
+
+  private func syncGlobalIntegrationsLocked() {
+    let shouldEnableGlobal = store.isEnabled()
+    if shouldEnableGlobal {
+      #if canImport(SDWebImage)
+      if !imageLoaderRegistered {
+        let loader = imageLoader ?? ProxyImageLoader(
+          isGlobalEnabled: { [weak self] in
+            guard let self else { return false }
+            return self.lock.withLock { self.store.isEnabled() }
+          },
+          sessionProvider: { [weak self] in
+            guard let self else { throw ProxyError.unavailable }
+            return try self.lock.withLock { try self.activeSessionLocked() }
+          }
+        )
+        imageLoader = loader
+        imageLoaderRegistered = true
+        DispatchQueue.main.async {
+          SDImageLoadersManager.shared.addLoader(loader)
+        }
+      }
+      #endif
+
+      if #available(iOS 17.0, *) {
+        if let active = try? activeSessionLocked(),
+           let webProxy = try? active.makeWebViewProxyConfiguration() {
+          webViewProxyApplied = true
+          DispatchQueue.main.async {
+            WKWebsiteDataStore.default().proxyConfigurations = [webProxy]
+          }
+        }
+      }
+    } else {
+      #if canImport(SDWebImage)
+      if imageLoaderRegistered, let loader = imageLoader {
+        imageLoaderRegistered = false
+        DispatchQueue.main.async {
+          SDImageLoadersManager.shared.removeLoader(loader)
+        }
+      }
+      #endif
+
+      if #available(iOS 17.0, *), webViewProxyApplied {
+        webViewProxyApplied = false
+        DispatchQueue.main.async {
+          WKWebsiteDataStore.default().proxyConfigurations = []
+        }
+      }
+    }
+  }
+
+  private func handleWillEnterForeground() {
+    lock.withLock {
+      guard store.isEnabled() else { return }
+      if session?.isTunnelHealthy == false {
+        resetSessionLocked()
+      }
+      syncGlobalIntegrationsLocked()
+    }
   }
 
   public func definition() -> ModuleDefinition {
@@ -55,6 +129,7 @@ public final class V2PalProxyModule: Module {
         if !enabled {
           self.resetSessionLocked()
         }
+        self.syncGlobalIntegrationsLocked()
       }
     }
 
@@ -75,6 +150,7 @@ public final class V2PalProxyModule: Module {
         if !saved.isValid && self.store.isEnabled() {
           self.store.setEnabled(false)
         }
+        self.syncGlobalIntegrationsLocked()
         return saved.toPublicDictionary()
       }
     }
@@ -190,8 +266,46 @@ public final class V2PalProxyModule: Module {
       }
     }
 
+    OnCreate {
+      let observer = NotificationCenter.default.addObserver(
+        forName: UIApplication.willEnterForegroundNotification,
+        object: nil,
+        queue: nil
+      ) { [weak self] _ in
+        self?.handleWillEnterForeground()
+      }
+      self.lock.withLock {
+        self.foregroundObserver = observer
+        if self.store.isEnabled() {
+          self.syncGlobalIntegrationsLocked()
+        }
+      }
+    }
+
     OnDestroy {
-      self.lock.withLock { self.resetSessionLocked() }
+      let observer: NSObjectProtocol? = self.lock.withLock {
+        self.resetSessionLocked()
+        if #available(iOS 17.0, *), self.webViewProxyApplied {
+          self.webViewProxyApplied = false
+          DispatchQueue.main.async {
+            WKWebsiteDataStore.default().proxyConfigurations = []
+          }
+        }
+        #if canImport(SDWebImage)
+        if self.imageLoaderRegistered, let loader = self.imageLoader {
+          self.imageLoaderRegistered = false
+          DispatchQueue.main.async {
+            SDImageLoadersManager.shared.removeLoader(loader)
+          }
+        }
+        #endif
+        let obs = self.foregroundObserver
+        self.foregroundObserver = nil
+        return obs
+      }
+      if let observer {
+        NotificationCenter.default.removeObserver(observer)
+      }
     }
   }
 }

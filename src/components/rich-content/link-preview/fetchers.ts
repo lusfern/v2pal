@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import { stripHtml } from '@/api/parsers';
+import { activeProxy } from '@/api/proxy';
 import { v2exKeys } from '@/api/queryKeys';
 import type { NodeSummary, TopicSummary } from '@/api/types';
 import { v1 } from '@/api/v1';
@@ -215,6 +216,40 @@ async function fetchJsonWithTimeout<T>(
     controller.abort();
   }, timeoutMs);
   try {
+    const proxy = activeProxy();
+    if (proxy) {
+      const proxied = proxy.request({
+        url,
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...options?.headers,
+        },
+        withCredentials: false,
+        signal: controller.signal,
+        timeoutMs,
+        allowAnyHost: true,
+      });
+      if (proxied) {
+        const res = await proxied;
+        const resetHeader = res.headers['x-ratelimit-reset'];
+        const resetSec = resetHeader ? Number.parseInt(resetHeader, 10) : Number.NaN;
+        const rateLimitResetMs =
+          Number.isFinite(resetSec) && resetSec > 0 ? resetSec * 1000 : undefined;
+
+        if (res.status < 200 || res.status >= 300) {
+          return {
+            status: res.status,
+            data: null,
+            transientError: res.status >= 500 || res.status === 408 || res.status === 429,
+            rateLimitResetMs,
+          };
+        }
+        const data = JSON.parse(res.data) as T;
+        return { status: res.status, data, transientError: false, rateLimitResetMs };
+      }
+    }
+
     const res = await fetch(url, {
       method: 'GET',
       headers: {

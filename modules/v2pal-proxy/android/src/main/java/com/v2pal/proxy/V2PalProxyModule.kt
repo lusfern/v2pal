@@ -20,6 +20,7 @@ class V2PalProxyModule : Module() {
 
   @Volatile private var enabledCache: Boolean? = null
   @Volatile private var session: ProxySession? = null
+  @Volatile private var webViewRelay: LocalConnectRelay? = null
 
   @Synchronized
   private fun isEnabled(): Boolean =
@@ -29,6 +30,43 @@ class V2PalProxyModule : Module() {
   private fun resetSession() {
     session?.close()
     session = null
+  }
+
+  @Synchronized
+  private fun stopWebViewRelay() {
+    webViewRelay?.close()
+    webViewRelay = null
+    ProxyWebViewController.clear()
+  }
+
+  @Synchronized
+  private fun syncGlobalIntegrations() {
+    if (isEnabled()) {
+      val config = store.loadConfig()
+      if (!config.isValid) {
+        stopWebViewRelay()
+        return
+      }
+      ProxyGlideImageRegistry.ensureRegistered(
+        owner = this,
+        context = context,
+        isGlobalEnabled = { isEnabled() },
+        sessionProvider = { activeSession() }
+      )
+      val currentRelay = webViewRelay
+      if (currentRelay == null || currentRelay.config != config) {
+        currentRelay?.close()
+        val created = runCatching { LocalConnectRelay(config) }.getOrNull()
+        webViewRelay = created
+        if (created != null) {
+          ProxyWebViewController.apply(created.port)
+        } else {
+          ProxyWebViewController.clear()
+        }
+      }
+    } else {
+      stopWebViewRelay()
+    }
   }
 
   @Synchronized
@@ -53,6 +91,7 @@ class V2PalProxyModule : Module() {
     if (!value) {
       resetSession()
     }
+    syncGlobalIntegrations()
   }
 
   @Synchronized
@@ -77,6 +116,7 @@ class V2PalProxyModule : Module() {
       store.setEnabled(false)
       enabledCache = false
     }
+    syncGlobalIntegrations()
     return saved.toPublicMap()
   }
 
@@ -206,7 +246,15 @@ class V2PalProxyModule : Module() {
       }
     }
 
+    OnCreate {
+      if (isEnabled()) {
+        syncGlobalIntegrations()
+      }
+    }
+
     OnDestroy {
+      ProxyGlideImageRegistry.detach(this@V2PalProxyModule)
+      stopWebViewRelay()
       resetSession()
       executor.shutdownNow()
     }
