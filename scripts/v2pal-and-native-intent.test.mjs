@@ -439,7 +439,13 @@ test('非法主题链接返回首页，正常链接保留回复定位参数', ()
     readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'),
     { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } },
   );
-  const params = { replyId: '9', page: '2' };
+  const params = {
+    replyId: '9',
+    replyFloor: '42',
+    page: '2',
+    replyAuthor: 'alice',
+    replySnippet: 'hello',
+  };
   const imports = {
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
     'expo-router': { Redirect: 'redirect', useLocalSearchParams: () => params },
@@ -454,6 +460,13 @@ test('非法主题链接返回首页，正常链接保留回复定位参数', ()
   params.id = '42';
   assert.deepEqual(route.default(), {
     type: 'topic',
-    props: { topicId: 42, initialReplyId: 9, initialReplyPage: 2 },
+    props: {
+      topicId: 42,
+      initialReplyId: 9,
+      initialReplyFloor: 42,
+      initialReplyPage: 2,
+      initialReplyAuthor: 'alice',
+      initialReplySnippet: 'hello',
+    },
   });
 });

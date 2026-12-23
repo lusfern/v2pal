@@ -221,6 +221,9 @@ export interface NotificationItem {
   actorAvatar?: string;
   topicId?: number;
   topicTitle?: string;
+  replyId?: number;
+  replyFloor?: number;
+  replyPage?: number;
   summary: string;
   payload?: string;
   created: number;

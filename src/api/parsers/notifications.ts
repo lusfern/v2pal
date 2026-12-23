@@ -21,6 +21,44 @@ const DELETE_NOTIFICATION_HREF_REGEX =
 const MEMBER_OR_TOPIC_LINK_TEST_REGEX =
   /\bhref\s*=\s*["'](?:https?:\/\/[^"']*)?\/(?:member|t)\//i;
 
+const NOTIFICATION_TOPIC_LINK_REGEX =
+  /href=["']((?:https?:\/\/[^"']*)?\/t\/(\d+)[^"']*)["'][^>]*>([\s\S]*?)<\/a>/i;
+
+function parsePositiveInt(raw?: string): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : undefined;
+}
+
+export interface ParsedNotificationTopicLink {
+  topicId: number;
+  topicTitle?: string;
+  replyId?: number;
+  replyFloor?: number;
+  replyPage?: number;
+}
+
+export function parseNotificationTopicLink(html: string): ParsedNotificationTopicLink | undefined {
+  const match = html.match(NOTIFICATION_TOPIC_LINK_REGEX);
+  if (!match) return undefined;
+  const topicId = parsePositiveInt(match[2]);
+  if (topicId === undefined) return undefined;
+
+  const href = decodeHtmlEntities(match[1]);
+  const topicTitle = stripHtml(match[3]).replace(/\s+/g, ' ').trim() || undefined;
+  const replyId = parsePositiveInt(href.match(/#r_(\d+)/i)?.[1]);
+  const replyFloor = parsePositiveInt(href.match(/#reply(\d+)/i)?.[1]);
+  const replyPage = parsePositiveInt(href.match(/[?&]p=(\d+)/i)?.[1]);
+
+  return {
+    topicId,
+    ...(topicTitle ? { topicTitle } : {}),
+    ...(replyId !== undefined ? { replyId } : {}),
+    ...(replyFloor !== undefined ? { replyFloor } : {}),
+    ...(replyPage !== undefined ? { replyPage } : {}),
+  };
+}
+
 export function extractWebNotificationHeaderHtml(blockHtml: string): string {
   const fadeSpan = findBalancedElementByClass(blockHtml, 'span', 'fade');
   let candidate = blockHtml;
@@ -85,13 +123,9 @@ export function parseNotification(raw: RawNotification): NotificationItem {
   const memberMatch = html.match(/href=["'](?:https?:\/\/[^"']*)?\/member\/([^"'#?]+)["']/i);
   const actorUsername = raw.member?.username || memberMatch?.[1] || 'V2EX 用户';
 
-  const topicMatch = html.match(
-    /href=["'](?:https?:\/\/[^"']*)?\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i,
-  );
-  const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
-  const topicTitle = topicMatch
-    ? stripHtml(topicMatch[2]).replace(/\s+/g, ' ').trim() || undefined
-    : undefined;
+  const topicLink = parseNotificationTopicLink(html);
+  const topicId = topicLink?.topicId;
+  const topicTitle = topicLink?.topicTitle;
 
   const payload = raw.payload
     ? decodeHtmlEntities(raw.payload).trim()
@@ -110,6 +144,9 @@ export function parseNotification(raw: RawNotification): NotificationItem {
     actorAvatar: normalizeAvatarUrl(raw.member?.avatar),
     topicId,
     topicTitle,
+    ...(topicLink?.replyId !== undefined ? { replyId: topicLink.replyId } : {}),
+    ...(topicLink?.replyFloor !== undefined ? { replyFloor: topicLink.replyFloor } : {}),
+    ...(topicLink?.replyPage !== undefined ? { replyPage: topicLink.replyPage } : {}),
     summary: plainText,
     payload: payload || undefined,
     created: raw.created,
@@ -173,13 +210,9 @@ export function parseWebNotificationsHtml(
       );
     const actorAvatar = normalizeAvatarUrl(avatarMatch?.[1]);
 
-    const topicMatch = headerHtml.match(
-      /href=["'](?:https?:\/\/[^"']*)?\/t\/(\d+)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i,
-    );
-    const topicId = topicMatch ? Number(topicMatch[1]) : undefined;
-    const topicTitle = topicMatch
-      ? stripHtml(topicMatch[2]).replace(/\s+/g, ' ').trim() || undefined
-      : undefined;
+    const topicLink = parseNotificationTopicLink(headerHtml);
+    const topicId = topicLink?.topicId;
+    const topicTitle = topicLink?.topicTitle;
 
     const onceMatch = blockHtml.match(/deleteNotification\(\d+,\s*['"]?(\d+)['"]?\)/i);
     const targetKind = detectNotificationTargetKind(actionText, kind, Boolean(payload));
@@ -192,6 +225,9 @@ export function parseWebNotificationsHtml(
       actorAvatar,
       topicId,
       topicTitle,
+      ...(topicLink?.replyId !== undefined ? { replyId: topicLink.replyId } : {}),
+      ...(topicLink?.replyFloor !== undefined ? { replyFloor: topicLink.replyFloor } : {}),
+      ...(topicLink?.replyPage !== undefined ? { replyPage: topicLink.replyPage } : {}),
       summary: summary || '收到一条新提醒',
       payload: payload || undefined,
       created: 0,

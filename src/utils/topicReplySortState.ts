@@ -102,16 +102,19 @@ export function updateTopicReplySortMap(
 
 /**
  * Resolves the initial sort order when opening a topic.
- * - Deep-links targeting a specific reply (`initialReplyId`) temporarily open in `'default'`
+ * - Deep-links or notification jumps targeting a specific reply temporarily open in `'default'`
  *   order so page-based auto-scroll works reliably without overwriting the saved preference.
  * - Normal opens restore the topic's persisted preference (or `'default'` if none).
  */
 export function resolveInitialTopicReplySort(
   map: ReadonlyMap<number, Exclude<ReplySortOrder, 'default'>>,
   topicId: number,
-  initialReplyId?: number,
+  initialReplyTarget?: number | boolean,
 ): ReplySortOrder {
-  if (initialReplyId && initialReplyId > 0) {
+  if (
+    (typeof initialReplyTarget === 'boolean' && initialReplyTarget) ||
+    (typeof initialReplyTarget === 'number' && initialReplyTarget > 0)
+  ) {
     return 'default';
   }
   if (!isValidTopicId(topicId)) {

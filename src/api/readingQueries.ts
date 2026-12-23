@@ -67,7 +67,10 @@ export function replyOptions(
       if (pageParam === 1 && result.source === 'web' && result.replyThreadStyle && webUsername) {
         client.setQueryData(v2exKeys.replyThreadStyle(webUsername), result.replyThreadStyle);
       }
-      return result;
+      return {
+        ...result,
+        items: normalizePageRepliesFloors(result),
+      };
     },
     initialPageParam: 1 as ReadPage,
     getNextPageParam: (lastPage) => nextReadPage(lastPage, hasToken),
@@ -218,6 +221,7 @@ export function prefetchTopic(
   topic: TopicSummary | number,
   scope: ReadScope,
   sortOrder: ReplySortOrder = 'default',
+  options?: { skipReplies?: boolean },
 ) {
   const id = typeof topic === 'number' ? topic : topic.id;
   if (!Number.isSafeInteger(id) || id <= 0) return;
@@ -228,6 +232,7 @@ export function prefetchTopic(
   }
   if (!onlineManager.isOnline()) return;
   void client.query(detail).catch(noop);
+  if (options?.skipReplies) return;
 
   // 已有多页时交给详情页处理刷新，避免预取重拉所有页或截断已有回复。
   if (sortOrder === 'latest') {

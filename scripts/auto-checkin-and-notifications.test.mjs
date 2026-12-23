@@ -810,7 +810,10 @@ test('checkAndNotifyNewMessages covers web, disabled, missing creds, token, and 
   assert.equal(await checkAndNotifyNewMessages(), true);
   assert.equal(notifyState.scheduled.length, 1);
   assert.equal(notifyState.scheduled[0].content.title, 'alice 回复了你');
-  assert.equal(notifyState.scheduled[0].content.data.route, '/topic/9');
+  assert.equal(
+    notifyState.scheduled[0].content.data.route,
+    '/topic/9?replyAuthor=alice&replySnippet=ok',
+  );
 
   // Web-session-only path uses web.members.balance + handleWebUnreadCount
   secureStore.clear();
