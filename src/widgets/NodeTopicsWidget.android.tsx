@@ -21,6 +21,7 @@ import { createWidget, type Widget, type WidgetEnvironment } from 'expo-widgets'
 import type { ComponentProps, JSX } from 'react';
 
 import {
+  INITIAL_NODE_TOPICS_WIDGET_PROPS,
   NODE_TOPICS_WIDGET_NAME,
   type NodeTopicsWidgetConfiguration,
   type NodeTopicsWidgetHandle,
@@ -157,6 +158,7 @@ function getWidgetInstance(): Widget<NodeTopicsWidgetProps, NodeTopicsWidgetConf
     widgetInstance = createWidget<NodeTopicsWidgetProps, NodeTopicsWidgetConfiguration>(
       NODE_TOPICS_WIDGET_NAME,
       NodeTopicsWidgetLayout,
+      INITIAL_NODE_TOPICS_WIDGET_PROPS,
     );
     return widgetInstance;
   } catch (error) {
@@ -167,6 +169,10 @@ function getWidgetInstance(): Widget<NodeTopicsWidgetProps, NodeTopicsWidgetConf
     return null;
   }
 }
+
+// 启动时预先向 Android SharedPreferences 注册布局与默认 props（不触发 reload 或网络请求），
+// 避免用户在桌面新添加小组件时因尚未同步过快照而显示 "No layout found for NodeTopicsWidget"。
+getWidgetInstance();
 
 export const NodeTopicsWidget: NodeTopicsWidgetHandle = {
   updateSnapshot(props) {

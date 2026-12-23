@@ -22,6 +22,7 @@ import type { ComponentProps, JSX } from 'react';
 
 import {
   DAILY_CHECKIN_WIDGET_NAME,
+  INITIAL_DAILY_CHECKIN_WIDGET_PROPS,
   type DailyCheckinWidgetHandle,
   type DailyCheckinWidgetProps,
 } from './types';
@@ -267,7 +268,11 @@ function getWidgetInstance(): Widget<DailyCheckinWidgetProps> | null {
     return widgetInstance;
   }
   try {
-    widgetInstance = createWidget(DAILY_CHECKIN_WIDGET_NAME, DailyCheckinWidgetLayout);
+    widgetInstance = createWidget(
+      DAILY_CHECKIN_WIDGET_NAME,
+      DailyCheckinWidgetLayout,
+      INITIAL_DAILY_CHECKIN_WIDGET_PROPS,
+    );
     return widgetInstance;
   } catch (error) {
     if (__DEV__) {
@@ -277,6 +282,10 @@ function getWidgetInstance(): Widget<DailyCheckinWidgetProps> | null {
     return null;
   }
 }
+
+// 启动时预先向 Android SharedPreferences 注册布局与默认 props（不触发 reload 或网络请求），
+// 避免用户在桌面新添加小组件时因尚未同步过快照而显示 "No layout found for DailyCheckinWidget"。
+getWidgetInstance();
 
 export const DailyCheckinWidget: DailyCheckinWidgetHandle = {
   updateSnapshot(props) {
