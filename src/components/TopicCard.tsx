@@ -87,19 +87,6 @@ export const TopicCard = React.memo(function TopicCard({
         },
       ]}
     >
-      {topic.isPinned ? (
-        <View style={styles.pinnedRow} accessible accessibilityLabel="置顶主题">
-          <Ionicons name="pin" size={11} color={colors.textSecondary} allowFontScaling={false} />
-          <Text
-            style={[typography.metadata, styles.pinnedLabel, { color: colors.textSecondary }]}
-            numberOfLines={1}
-            allowFontScaling={false}
-          >
-            置顶
-          </Text>
-        </View>
-      ) : null}
-
       {/* Header: Avatar + Author + Node Pill + Timestamp */}
       <View style={styles.header}>
         <Pressable
@@ -164,6 +151,16 @@ export const TopicCard = React.memo(function TopicCard({
         </Text>
 
         <View style={styles.spacer} />
+
+        {topic.isPinned ? (
+          <Ionicons
+            name="pin"
+            size={13}
+            color={colors.brand}
+            accessibilityLabel="置顶主题"
+            allowFontScaling={false}
+          />
+        ) : null}
 
         {topic.node ? (
           <Pressable
@@ -255,16 +252,6 @@ const styles = StyleSheet.create({
   classicSelected: {
     borderLeftWidth: 3,
     paddingLeft: spacing.lg - 3,
-  },
-  pinnedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  pinnedLabel: {
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '500',
   },
   header: {
     flexDirection: 'row',
