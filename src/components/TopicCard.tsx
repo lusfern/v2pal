@@ -7,6 +7,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { stripHtml, type TopicSummary } from '@/api';
 import { NewlyArrivedHighlightOverlay } from '@/components/NewlyArrivedHighlightOverlay';
 import { ProBadge } from '@/components/ProBadge';
+import { useIsTopicViewed } from '@/store/BrowsingHistoryProvider';
 import { useAppTheme, type ViewMode } from '@/theme/ThemeProvider';
 import { radius, spacing, type AppTypography } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
@@ -24,6 +25,7 @@ interface TopicCardProps {
   timestampLabel?: string;
   selected?: boolean;
   isNewlyArrived?: boolean;
+  dimWhenViewed?: boolean;
   typographyOverride?: AppTypography;
   viewModeOverride?: ViewMode;
   showTopicPreviewOverride?: boolean;
@@ -39,6 +41,7 @@ export const TopicCard = React.memo(function TopicCard({
   timestampLabel,
   selected = false,
   isNewlyArrived = false,
+  dimWhenViewed = true,
   typographyOverride,
   viewModeOverride,
   showTopicPreviewOverride,
@@ -49,6 +52,8 @@ export const TopicCard = React.memo(function TopicCard({
   const typography = typographyOverride ?? theme.typography;
   const showTopicPreview = showTopicPreviewOverride ?? theme.showTopicPreview;
   const isCard = viewMode === 'card';
+  const isViewed = useIsTopicViewed(topic.id, dimWhenViewed);
+  const isDimmed = isViewed && !selected;
   const previewText = useMemo(
     () =>
       showTopicPreview && showPreview
@@ -176,7 +181,13 @@ export const TopicCard = React.memo(function TopicCard({
       </View>
 
       {/* Title */}
-      <Text style={[typography.postTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+      <Text
+        style={[
+          typography.postTitle,
+          { color: isDimmed ? colors.textVisited : colors.textPrimary },
+        ]}
+        numberOfLines={2}
+      >
         {topic.title}
       </Text>
 
