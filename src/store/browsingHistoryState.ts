@@ -140,3 +140,84 @@ export function createBrowsingHistoryCoordinator<T extends HistoryEntryBase>({
     hasPendingTimer: () => persistTimer !== null,
   };
 }
+
+export interface ViewedTopicIdsStore {
+  isViewed: (topicId: number) => boolean;
+  subscribe: (topicId: number, listener: () => void) => () => void;
+  syncFromItems: (items: readonly HistoryEntryBase[]) => void;
+}
+
+/**
+ * 按 topicId 粒度维护已读集合与订阅者。
+ * 只有状态真正发生切换（未读 <-> 已读）的 topicId 对应的订阅者会被通知，
+ * 避免点开一篇帖子导致整个帖子列表重新渲染。
+ */
+export function createViewedTopicIdsStore(
+  initialItems: readonly HistoryEntryBase[] = [],
+): ViewedTopicIdsStore {
+  let viewedIds = new Set<number>();
+  for (const item of initialItems) {
+    if (item.id > 0) {
+      viewedIds.add(item.id);
+    }
+  }
+  const listenersById = new Map<number, Set<() => void>>();
+
+  const notifyId = (topicId: number) => {
+    const listeners = listenersById.get(topicId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of Array.from(listeners)) {
+      listener();
+    }
+  };
+
+  return {
+    isViewed(topicId: number) {
+      return topicId > 0 && viewedIds.has(topicId);
+    },
+    subscribe(topicId: number, listener: () => void) {
+      if (topicId <= 0) {
+        return () => {};
+      }
+      let listeners = listenersById.get(topicId);
+      if (!listeners) {
+        listeners = new Set();
+        listenersById.set(topicId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        const current = listenersById.get(topicId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          listenersById.delete(topicId);
+        }
+      };
+    },
+    syncFromItems(items: readonly HistoryEntryBase[]) {
+      const nextIds = new Set<number>();
+      for (const item of items) {
+        if (item.id > 0) {
+          nextIds.add(item.id);
+        }
+      }
+
+      const changedIds: number[] = [];
+      for (const id of nextIds) {
+        if (!viewedIds.has(id)) {
+          changedIds.push(id);
+        }
+      }
+      for (const id of viewedIds) {
+        if (!nextIds.has(id)) {
+          changedIds.push(id);
+        }
+      }
+
+      viewedIds = nextIds;
+      for (const id of changedIds) {
+        notifyId(id);
+      }
+    },
+  };
+}

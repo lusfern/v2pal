@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import type { WeeklyHotTopic } from '@/api';
+import { useIsTopicViewed } from '@/store/BrowsingHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
@@ -74,6 +75,7 @@ interface WeeklyHotTopicCardProps {
   showThumbnail: boolean;
   layoutMode?: WeeklyHotLayoutMode;
   inGrid?: boolean;
+  dimWhenViewed?: boolean;
   onPress: (topic: WeeklyHotTopic) => void;
   onPressNode?: (nodeName: string) => void;
   onPressMember?: (username: string) => void;
@@ -84,11 +86,13 @@ export function WeeklyHotTopicCard({
   showThumbnail,
   layoutMode = DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
   inGrid = false,
+  dimWhenViewed = true,
   onPress,
   onPressNode,
   onPressMember,
 }: WeeklyHotTopicCardProps) {
   const { colors, typography, showTopicPreview } = useAppTheme();
+  const isViewed = useIsTopicViewed(topic.id, dimWhenViewed);
   const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
   const [loadedImageUri, setLoadedImageUri] = useState<string | null>(null);
 
@@ -272,7 +276,13 @@ export function WeeklyHotTopicCard({
                 },
             ]}
           >
-            <Text style={[compactTitleStyle, { color: colors.textPrimary }]} numberOfLines={2}>
+            <Text
+              style={[
+                compactTitleStyle,
+                { color: isViewed ? colors.textVisited : colors.textPrimary },
+              ]}
+              numberOfLines={2}
+            >
               {topic.title}
             </Text>
             {previewText.length > 0 ? (
@@ -309,7 +319,13 @@ export function WeeklyHotTopicCard({
       ]}
     >
       <View style={styles.textBody}>
-        <Text style={[compactTitleStyle, { color: colors.textPrimary }]} numberOfLines={2}>
+        <Text
+          style={[
+            compactTitleStyle,
+            { color: isViewed ? colors.textVisited : colors.textPrimary },
+          ]}
+          numberOfLines={2}
+        >
           {topic.title}
         </Text>
         {previewText.length > 0 ? (

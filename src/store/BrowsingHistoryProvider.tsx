@@ -7,14 +7,17 @@ import React, {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import type { TopicSummary } from '@/api';
 import {
   createBrowsingHistoryCoordinator,
+  createViewedTopicIdsStore,
   MAX_HISTORY_ITEMS,
   mergeHistoryLists,
+  type ViewedTopicIdsStore,
 } from '@/store/browsingHistoryState';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -64,6 +67,16 @@ const BrowsingHistoryActionsContext = createContext<BrowsingHistoryActionsContex
   removeHistoryItem: () => {},
   clearHistory: async () => {},
 });
+
+const EMPTY_VIEWED_STORE: ViewedTopicIdsStore = {
+  isViewed: () => false,
+  subscribe: () => () => {},
+  syncFromItems: () => {},
+};
+
+const BrowsingHistoryViewedContext = createContext<ViewedTopicIdsStore>(EMPTY_VIEWED_STORE);
+
+const noopUnsubscribe = () => {};
 
 function toHistoryItem(topic: TopicSummary, viewedAt: number): BrowsingHistoryItem {
   return {
@@ -228,6 +241,7 @@ async function loadBrowsingHistorySnapshot(
 export function BrowsingHistoryProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<BrowsingHistoryItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [viewedStore] = useState(() => createViewedTopicIdsStore());
   const [coordinator] = useState(() =>
     createBrowsingHistoryCoordinator<BrowsingHistoryItem>({
       persist: (nextItems, removedTopicId) =>
@@ -255,6 +269,7 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
         .then(({ items: loadedItems, replaceDirect }) => {
           if (!active) return;
           const applied = coordinator.applyLoadedSnapshot(loadedItems, replaceDirect);
+          viewedStore.syncFromItems(applied.items);
           setItems(applied.items);
         })
         .catch(() => {
@@ -281,7 +296,7 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
       active = false;
       clearTimeout(timer);
     };
-  }, [cloudRevision, coordinator]);
+  }, [cloudRevision, coordinator, viewedStore]);
 
   const recordTopicView = useCallback(
     (topic: TopicSummary) => {
@@ -289,23 +304,27 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
       const nextItem = toHistoryItem(topic, Date.now());
       const next = coordinator.recordView(nextItem);
       startTransition(() => {
+        viewedStore.syncFromItems(next);
         setItems(next);
       });
     },
-    [coordinator],
+    [coordinator, viewedStore],
   );
 
   const removeHistoryItem = useCallback(
     (topicId: number) => {
-      setItems(coordinator.removeItem(topicId));
+      const next = coordinator.removeItem(topicId);
+      viewedStore.syncFromItems(next);
+      setItems(next);
     },
-    [coordinator],
+    [coordinator, viewedStore],
   );
 
   const clearHistory = useCallback(async () => {
+    viewedStore.syncFromItems([]);
     setItems([]);
     await coordinator.clearAll();
-  }, [coordinator]);
+  }, [coordinator, viewedStore]);
 
   const actionsValue = useMemo<BrowsingHistoryActionsContextValue>(
     () => ({
@@ -328,9 +347,11 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   );
 
   return (
-    <BrowsingHistoryActionsContext.Provider value={actionsValue}>
-      <BrowsingHistoryContext.Provider value={value}>{children}</BrowsingHistoryContext.Provider>
-    </BrowsingHistoryActionsContext.Provider>
+    <BrowsingHistoryViewedContext.Provider value={viewedStore}>
+      <BrowsingHistoryActionsContext.Provider value={actionsValue}>
+        <BrowsingHistoryContext.Provider value={value}>{children}</BrowsingHistoryContext.Provider>
+      </BrowsingHistoryActionsContext.Provider>
+    </BrowsingHistoryViewedContext.Provider>
   );
 }
 
@@ -340,4 +361,22 @@ export function useBrowsingHistory() {
 
 export function useBrowsingHistoryActions() {
   return useContext(BrowsingHistoryActionsContext);
+}
+
+export function useIsTopicViewed(topicId: number, enabled = true): boolean {
+  const viewedStore = useContext(BrowsingHistoryViewedContext);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!enabled || topicId <= 0) {
+        return noopUnsubscribe;
+      }
+      return viewedStore.subscribe(topicId, onStoreChange);
+    },
+    [enabled, topicId, viewedStore],
+  );
+  const getSnapshot = useCallback(
+    () => (enabled && topicId > 0 ? viewedStore.isViewed(topicId) : false),
+    [enabled, topicId, viewedStore],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

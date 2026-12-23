@@ -72,6 +72,7 @@ export function ReadingPreview({
             topic={sampleTopic}
             timestampLabel="5 分钟前"
             onPress={() => {}}
+            dimWhenViewed={false}
             typographyOverride={typography}
             viewModeOverride={viewMode}
             showTopicPreviewOverride={showTopicPreview}

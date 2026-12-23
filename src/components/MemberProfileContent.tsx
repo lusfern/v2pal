@@ -795,6 +795,7 @@ function BrowsingHistoryTab({
           onPressNode={onOpenNode}
           onPressMember={onOpenMember}
           showPreview={false}
+          dimWhenViewed={false}
           timestampLabel={formatViewedTime(item.viewedAt)}
         />
       )}

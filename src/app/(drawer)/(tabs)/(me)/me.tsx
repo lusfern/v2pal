@@ -236,6 +236,7 @@ export default function MeScreen() {
               onPressNode={handleOpenNode}
               onPressMember={handleOpenMember}
               showPreview={false}
+              dimWhenViewed={false}
               timestampLabel={formatViewedTime(item.viewedAt)}
             />
           )}
