@@ -49,6 +49,10 @@ import {
 import { isInQuietHours } from '@/services/quietHours';
 import { loadModerationSnapshot } from '@/store/moderationSnapshot';
 import { deletePrefItem, getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
+import {
+  buildNotificationReplyTarget,
+  buildTopicRouteWithReplyTarget,
+} from '@/utils/notificationReplyTarget';
 import { syncHotTopicsFromBackground } from '@/widgets/syncHotTopicsWidget';
 
 export interface CheckV2NotificationsOptions {
@@ -86,7 +90,10 @@ function formatMessageNotification(items: NotificationItem[]): {
 } {
   const first = items[0];
   if (items.length === 1) {
-    const route = first.topicId ? `/topic/${first.topicId}` : '/notifications';
+    const replyTarget = buildNotificationReplyTarget(first);
+    const route = first.topicId
+      ? buildTopicRouteWithReplyTarget(first.topicId, replyTarget)
+      : '/notifications';
     if (first.kind === 'collect') {
       return {
         title: `${first.actorUsername} 收藏了你的主题`,

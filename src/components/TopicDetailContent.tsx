@@ -50,6 +50,7 @@ import {
   sortRepliesDescending,
   sortRepliesForLatest,
   type ReplySortOrder,
+  type ReplySource,
 } from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
@@ -75,6 +76,15 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { getErrorMessage } from '@/utils/errors';
 import { promptEulaConsent } from '@/utils/moderationActions';
+import {
+  chooseInitialReplyTargetSort,
+  findMatchingReply,
+  hasInitialReplyTarget,
+  isTargetBeyondFirstPage,
+  resolveTargetPageForSource,
+  shouldAutoFetchMoreForTarget,
+  type InitialReplyTarget,
+} from '@/utils/notificationReplyTarget';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
@@ -109,7 +119,10 @@ import {
 export interface TopicDetailContentProps {
   topicId: number;
   initialReplyId?: number;
+  initialReplyFloor?: number;
   initialReplyPage?: number;
+  initialReplyAuthor?: string;
+  initialReplySnippet?: string;
   /** Render inside a split pane (no Stack.Screen / outer SafeScreen). */
   embedded?: boolean;
   /** Optional back handler when drilled down inside an embedded split pane (e.g. Nodes -> Node -> Topic). */
@@ -139,7 +152,10 @@ function safeScrollToIndex(
 export function TopicDetailContent({
   topicId,
   initialReplyId,
+  initialReplyFloor,
   initialReplyPage,
+  initialReplyAuthor,
+  initialReplySnippet,
   embedded = false,
   onEmbeddedBack,
   embeddedBackLabel,
@@ -208,10 +224,29 @@ export function TopicDetailContent({
     floor?: number;
   } | null>(null);
 
+  const initialReplyTarget = useMemo<InitialReplyTarget | null>(() => {
+    const candidate: InitialReplyTarget = {
+      ...(initialReplyId !== undefined ? { replyId: initialReplyId } : {}),
+      ...(initialReplyFloor !== undefined ? { floor: initialReplyFloor } : {}),
+      ...(initialReplyPage !== undefined ? { page: initialReplyPage } : {}),
+      ...(initialReplyAuthor ? { author: initialReplyAuthor } : {}),
+      ...(initialReplySnippet ? { snippet: initialReplySnippet } : {}),
+    };
+    return hasInitialReplyTarget(candidate) ? candidate : null;
+  }, [
+    initialReplyId,
+    initialReplyFloor,
+    initialReplyPage,
+    initialReplyAuthor,
+    initialReplySnippet,
+  ]);
+  const hasInitialTarget = Boolean(initialReplyTarget);
+
   const [pullUpReady, setPullUpReady] = useState(false);
   const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
-    getCachedTopicReplySort(topicId, initialReplyId),
+    getCachedTopicReplySort(topicId, hasInitialTarget),
   );
+  const [hasManualSortOverride, setHasManualSortOverride] = useState(false);
   const [bodyReadOnEntry, setBodyReadOnEntry] = useState(() => isTopicBodyRead(topicId));
   const [isBodyExpanded, setIsBodyExpanded] = useState(false);
 
@@ -225,7 +260,8 @@ export function TopicDetailContent({
     setPinnedLine(null);
     setPreviewChipTarget(null);
     setPullUpReady(false);
-    setReplySortOrder(getCachedTopicReplySort(topicId, initialReplyId));
+    setReplySortOrder(getCachedTopicReplySort(topicId, hasInitialTarget));
+    setHasManualSortOverride(false);
     setBodyReadOnEntry(isTopicBodyRead(topicId));
     setIsBodyExpanded(false);
   }
@@ -235,10 +271,11 @@ export function TopicDetailContent({
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingScrollReplyIdRef = useRef<number | null>(null);
-  const pendingInitialReplyRef = useRef<{ replyId: number; page?: number } | null>(
-    initialReplyId ? { replyId: initialReplyId, page: initialReplyPage } : null,
-  );
+  const pendingInitialReplyRef = useRef<InitialReplyTarget | null>(initialReplyTarget);
+  const targetRequestedAtRef = useRef<number>(0);
+  const hasRefetchedForTargetRef = useRef(false);
   const initialScrollRafRef = useRef<number | null>(null);
+  const initialScrollInnerRafRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
   const isNearBottomRef = useRef(false);
@@ -281,6 +318,10 @@ export function TopicDetailContent({
       cancelAnimationFrame(initialScrollRafRef.current);
       initialScrollRafRef.current = null;
     }
+    if (initialScrollInnerRafRef.current !== null) {
+      cancelAnimationFrame(initialScrollInnerRafRef.current);
+      initialScrollInnerRafRef.current = null;
+    }
     if (highlightTimerRef.current) {
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -297,13 +338,13 @@ export function TopicDetailContent({
     let cancelled = false;
     void hydrateTopicReplySortStore().then(() => {
       if (cancelled || userToggledSortRef.current) return;
-      const persisted = getCachedTopicReplySort(topicId, initialReplyId);
+      const persisted = getCachedTopicReplySort(topicId, hasInitialTarget);
       setReplySortOrder((curr) => (curr === persisted ? curr : persisted));
     });
     return () => {
       cancelled = true;
     };
-  }, [topicId, initialReplyId]);
+  }, [topicId, hasInitialTarget]);
 
   useEffect(() => {
     if (isTopicBodyReadStoreHydrated()) return;
@@ -312,15 +353,18 @@ export function TopicDetailContent({
   }, []);
 
   useEffect(() => {
-    pendingInitialReplyRef.current = initialReplyId
-      ? { replyId: initialReplyId, page: initialReplyPage }
-      : null;
-  }, [topicId, initialReplyId, initialReplyPage]);
+    pendingInitialReplyRef.current = initialReplyTarget;
+    targetRequestedAtRef.current = Date.now();
+    hasRefetchedForTargetRef.current = false;
+  }, [topicId, initialReplyTarget]);
 
   useEffect(() => {
     return () => {
       if (initialScrollRafRef.current !== null) {
         cancelAnimationFrame(initialScrollRafRef.current);
+      }
+      if (initialScrollInnerRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollInnerRafRef.current);
       }
       if (preserveScrollRafRef.current !== null) {
         cancelAnimationFrame(preserveScrollRafRef.current);
@@ -343,6 +387,42 @@ export function TopicDetailContent({
     refetch: refetchTopic,
   } = useTopicDetail(topicId);
 
+  const expectedReplySource: ReplySource = hasWebSession ? 'web' : hasToken ? 'v2' : 'v1';
+  const topicDetailSettled =
+    Boolean(topic && topic.id === topicId && !isTopicPreview) ||
+    Boolean(topicError) ||
+    (!isLoadingTopic && !isTopicPreview);
+
+  const autoTargetSort = useMemo<ReplySortOrder | null>(() => {
+    if (!initialReplyTarget || hasManualSortOverride || !topicDetailSettled) return null;
+    if (topic && topic.id === topicId && !isTopicPreview) {
+      return (
+        chooseInitialReplyTargetSort({
+          target: initialReplyTarget,
+          totalReplies: topic.replies,
+          source: expectedReplySource,
+        }) ?? 'default'
+      );
+    }
+    return 'default';
+  }, [
+    expectedReplySource,
+    hasManualSortOverride,
+    initialReplyTarget,
+    isTopicPreview,
+    topic,
+    topicDetailSettled,
+    topicId,
+  ]);
+
+  const effectiveReplySortOrder: ReplySortOrder = autoTargetSort ?? replySortOrder;
+  const deferDefaultRepliesForDirection = Boolean(
+    initialReplyTarget &&
+      !hasManualSortOverride &&
+      !topicDetailSettled &&
+      isTargetBeyondFirstPage(initialReplyTarget, expectedReplySource),
+  );
+
   const {
     data: defaultRepliesData,
     dataUpdatedAt: defaultRepliesDataUpdatedAt,
@@ -354,7 +434,9 @@ export function TopicDetailContent({
     error: defaultRepliesError,
     refetch: refetchDefaultReplies,
     fetchNextPage: fetchDefaultNextPage,
-  } = useTopicReplies(topicId, { enabled: replySortOrder === 'default' });
+  } = useTopicReplies(topicId, {
+    enabled: effectiveReplySortOrder === 'default' && !deferDefaultRepliesForDirection,
+  });
 
   const {
     data: latestRepliesData,
@@ -367,13 +449,13 @@ export function TopicDetailContent({
     error: latestRepliesError,
     fetchNextPage: fetchLatestNextPage,
   } = useTopicRepliesLatest(topicId, {
-    enabled: replySortOrder === 'latest',
+    enabled: effectiveReplySortOrder === 'latest',
     defaultData: defaultRepliesData,
     defaultDataUpdatedAt: defaultRepliesDataUpdatedAt,
     defaultHasNextPage: hasDefaultNextPage,
   });
 
-  const isLatestSort = replySortOrder === 'latest';
+  const isLatestSort = effectiveReplySortOrder === 'latest';
   const repliesData = isLatestSort ? latestRepliesData : defaultRepliesData;
   const repliesDataUpdatedAt = isLatestSort
     ? latestRepliesDataUpdatedAt
@@ -414,7 +496,7 @@ export function TopicDetailContent({
     ? isLatestSort
       ? 'default'
       : 'latest'
-    : replySortOrder;
+    : effectiveReplySortOrder;
 
   const showRepliesSkeleton =
     !isSwitchingSort &&
@@ -776,7 +858,7 @@ export function TopicDetailContent({
   } = useTopicReplyRefresh({
     topicId,
     enabled: !isTopicModerated && topicId > 0,
-    sortOrder: replySortOrder,
+    sortOrder: effectiveReplySortOrder,
     repliesData,
     repliesDataUpdatedAt,
     hasNextPage: Boolean(hasNextPage),
@@ -901,6 +983,7 @@ export function TopicDetailContent({
       }
       isDraggingListRef.current = true;
       hasUserScrolledBodyRef.current = true;
+      pendingInitialReplyRef.current = null;
       pullUpReadyRef.current = false;
       setPullUpReady(false);
       const y = event.nativeEvent.contentOffset.y;
@@ -1092,18 +1175,18 @@ export function TopicDetailContent({
   const handleToggleReplySort = useCallback(() => {
     void Haptics.selectionAsync();
     userToggledSortRef.current = true;
+    pendingInitialReplyRef.current = null;
+    setHasManualSortOverride(true);
     pullUpReadyRef.current = false;
     setPullUpReady(false);
     setPinnedLine(null);
     if (currentScrollOffsetYRef.current !== null) {
       pendingPreserveScrollYRef.current = currentScrollOffsetYRef.current;
     }
-    setReplySortOrder((prev) => {
-      const next: ReplySortOrder = prev === 'default' ? 'latest' : 'default';
-      setTopicReplySort(topicId, next);
-      return next;
-    });
-  }, [topicId]);
+    const next: ReplySortOrder = effectiveReplySortOrder === 'default' ? 'latest' : 'default';
+    setTopicReplySort(topicId, next);
+    setReplySortOrder(next);
+  }, [effectiveReplySortOrder, topicId]);
 
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
     headerHeightRef.current = event.nativeEvent.layout.height;
@@ -1277,76 +1360,150 @@ export function TopicDetailContent({
     ],
   );
 
+  const scheduleInitialScrollToReply = useCallback(
+    (replyId: number, idx: number, fallbackMode: 'top' | 'end') => {
+      triggerReplyHighlight(replyId, 2400);
+      if (initialScrollRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollRafRef.current);
+      }
+      if (initialScrollInnerRafRef.current !== null) {
+        cancelAnimationFrame(initialScrollInnerRafRef.current);
+      }
+      initialScrollRafRef.current = requestAnimationFrame(() => {
+        initialScrollRafRef.current = null;
+        initialScrollInnerRafRef.current = requestAnimationFrame(() => {
+          initialScrollInnerRafRef.current = null;
+          safeScrollToIndex(
+            listRef,
+            {
+              index: idx,
+              animated: true,
+              viewPosition: 0.25,
+            },
+            fallbackMode,
+          );
+        });
+      });
+    },
+    [triggerReplyHighlight],
+  );
+
   useEffect(() => {
     const pending = pendingInitialReplyRef.current;
     if (!pending) return;
-    if (isPendingReplies || isLoadingReplies) return;
+    if (userToggledSortRef.current || hasUserScrolledBodyRef.current) {
+      pendingInitialReplyRef.current = null;
+      return;
+    }
+
+    if (
+      deferDefaultRepliesForDirection ||
+      isSwitchingSort ||
+      isPendingReplies ||
+      isLoadingReplies ||
+      isRefetchingReplies
+    ) {
+      return;
+    }
     if (repliesError) {
       pendingInitialReplyRef.current = null;
       return;
     }
-    if (!repliesData) return;
+    if (!repliesData || repliesData.pages.length === 0) return;
 
-    if (pageThreadStyle === 'tree') {
-      const toUnfold = findAncestorsToUnfold(replies, pending.replyId, collapsedTreeIds);
-      if (toUnfold.length > 0) {
-        setCollapsedTreeIds((prev) => {
-          const next = new Set(prev);
-          for (const id of toUnfold) next.delete(id);
-          return next;
-        });
+    const jumpToMatched = (matched: Reply): boolean => {
+      if (pageThreadStyle === 'tree') {
+        const toUnfold = findAncestorsToUnfold(replies, matched.id, collapsedTreeIds);
+        if (toUnfold.length > 0) {
+          setCollapsedTreeIds((prev) => {
+            const next = new Set(prev);
+            for (const id of toUnfold) next.delete(id);
+            return next;
+          });
+          return true;
+        }
+      }
+
+      const idx = displayReplies.findIndex((item) => item.id === matched.id);
+      if (idx === -1) return false;
+      pendingInitialReplyRef.current = null;
+      scheduleInitialScrollToReply(matched.id, idx, isLatestSort ? 'top' : 'end');
+      return true;
+    };
+
+    const matched = findMatchingReply(replies, pending, { allowFloorFallback: false });
+    if (matched && jumpToMatched(matched)) {
+      return;
+    }
+
+    const activeSource = repliesData.pages[0].source;
+    const estimatedTargetPage = resolveTargetPageForSource(pending, activeSource);
+
+    const shouldFetchMore = shouldAutoFetchMoreForTarget({
+      target: pending,
+      sortOrder: effectiveReplySortOrder,
+      loadedPages: repliesData.pages,
+      hasNextPage: Boolean(hasNextPage),
+    });
+
+    if (shouldFetchMore) {
+      if (!isFetchingNextPage) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
+
+    if (!isFetchingNextPage) {
+      if (
+        !hasRefetchedForTargetRef.current &&
+        repliesDataUpdatedAt > 0 &&
+        repliesDataUpdatedAt < targetRequestedAtRef.current
+      ) {
+        hasRefetchedForTargetRef.current = true;
+        if (pending.floor && topic && pending.floor > topic.replies) {
+          void refetchTopic();
+        }
+        void refetchReplies();
         return;
       }
-    }
 
-    const idx = displayReplies.findIndex((item) => item.id === pending.replyId);
-    if (idx !== -1) {
-      pendingInitialReplyRef.current = null;
-      triggerReplyHighlight(pending.replyId, 1800);
-      if (initialScrollRafRef.current !== null) {
-        cancelAnimationFrame(initialScrollRafRef.current);
+      const fallbackMatched = findMatchingReply(replies, pending, { allowFloorFallback: true });
+      if (fallbackMatched && jumpToMatched(fallbackMatched)) {
+        return;
       }
-      initialScrollRafRef.current = requestAnimationFrame(() => {
-        initialScrollRafRef.current = null;
-        safeScrollToIndex(listRef, {
-          index: idx,
-          animated: true,
-          viewPosition: 0.25,
-        });
-      });
-      return;
-    }
-
-    const loadedPagesCount = repliesData.pages.length;
-    const maxAutoPages = pending.page ? Math.min(pending.page, 5) : 3;
-    if (loadedPagesCount < maxAutoPages && hasNextPage && !isFetchingNextPage) {
-      void fetchNextPage({ cancelRefetch: false });
-      return;
-    }
-
-    if (!isFetchingNextPage && (!hasNextPage || loadedPagesCount >= maxAutoPages)) {
       pendingInitialReplyRef.current = null;
+      const floorHint = pending.floor ? ` #${pending.floor}` : '';
       toastInfo(
-        pending.page ? `目标回复位于第 ${pending.page} 页` : '目标回复暂未找到',
-        hasNextPage ? '请向下翻页加载更多回复后查看' : undefined,
+        estimatedTargetPage
+          ? `目标回复${floorHint} 位于第 ${estimatedTargetPage} 页`
+          : `未找到目标回复${floorHint}`,
+        hasNextPage ? '请继续翻页加载更多回复后查看' : undefined,
       );
     }
   }, [
     collapsedTreeIds,
+    deferDefaultRepliesForDirection,
     displayReplies,
+    effectiveReplySortOrder,
     fetchNextPage,
     hasNextPage,
-    initialReplyId,
-    initialReplyPage,
+    initialReplyTarget,
     isFetchingNextPage,
+    isLatestSort,
     isLoadingReplies,
     isPendingReplies,
+    isRefetchingReplies,
+    isSwitchingSort,
     pageThreadStyle,
+    refetchReplies,
+    refetchTopic,
     replies,
     repliesData,
+    repliesDataUpdatedAt,
     repliesError,
+    scheduleInitialScrollToReply,
+    topic,
     topicId,
-    triggerReplyHighlight,
   ]);
 
   const handlePressPreviewChip = useCallback((chip: ReplyChipRef) => {
@@ -1393,7 +1550,7 @@ export function TopicDetailContent({
       .mutateAsync({
         content: trimmed,
         parentReplyId,
-        sortOrder: replySortOrder,
+        sortOrder: effectiveReplySortOrder,
       })
       .then(({ reply, insertedIntoList }) => {
         // Drop any pre-reply buffered snapshot so edge auto-refresh or banner tap cannot
@@ -1469,7 +1626,7 @@ export function TopicDetailContent({
       activeWebThreadStyle={activeWebThreadStyle}
       isSavingThreadStyle={updateWebThreadStyleMutation.isPending}
       replyQuoteMode={replyQuoteMode}
-      replySortOrder={replySortOrder}
+      replySortOrder={effectiveReplySortOrder}
       isSwitchingSort={isSwitchingSort}
       isRefreshingLatestHead={isRefreshingLatestHead}
       visibleJustPostedReplies={visibleJustPostedReplies}
@@ -1638,7 +1795,7 @@ export function TopicDetailContent({
               hasError={Boolean(repliesError)}
               pullUpReady={isLatestSort ? false : pullUpReady}
               bottomRefreshState={bottomRefreshState}
-              sortOrder={replySortOrder}
+              sortOrder={effectiveReplySortOrder}
               onRetryError={() => void refetchReplies()}
               onManualRefresh={triggerManualBottomRefresh}
             />

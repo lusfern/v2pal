@@ -28,8 +28,11 @@ export function isTopicReplySortStoreHydrated(): boolean {
   return hydrated;
 }
 
-export function getCachedTopicReplySort(topicId: number, initialReplyId?: number): ReplySortOrder {
-  return resolveFromMap(sortMap, topicId, initialReplyId);
+export function getCachedTopicReplySort(
+  topicId: number,
+  initialReplyTarget?: number | boolean,
+): ReplySortOrder {
+  return resolveFromMap(sortMap, topicId, initialReplyTarget);
 }
 
 /**

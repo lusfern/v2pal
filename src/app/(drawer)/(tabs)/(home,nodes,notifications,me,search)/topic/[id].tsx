@@ -9,11 +9,20 @@ function parsePositiveParam(value?: string): number | undefined {
   return Number.isSafeInteger(num) && num > 0 ? num : undefined;
 }
 
+function parseNonEmptyParam(value?: string): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export default function TopicDetailScreen() {
-  const { id, replyId, page } = useLocalSearchParams<{
+  const { id, replyId, replyFloor, page, replyAuthor, replySnippet } = useLocalSearchParams<{
     id: string;
     replyId?: string;
+    replyFloor?: string;
     page?: string;
+    replyAuthor?: string;
+    replySnippet?: string;
   }>();
   const topicId = parsePositiveParam(id);
   if (topicId === undefined) return <Redirect href="/" />;
@@ -22,7 +31,10 @@ export default function TopicDetailScreen() {
     <TopicDetailContent
       topicId={topicId}
       initialReplyId={parsePositiveParam(replyId)}
+      initialReplyFloor={parsePositiveParam(replyFloor)}
       initialReplyPage={parsePositiveParam(page)}
+      initialReplyAuthor={parseNonEmptyParam(replyAuthor)}
+      initialReplySnippet={parseNonEmptyParam(replySnippet)}
     />
   );
 }

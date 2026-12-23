@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   notificationsOptions,
   refreshFirstPage,
+  useCurrentMember,
   useDeleteNotification,
   useNotifications,
   v2exKeys,
@@ -39,6 +40,7 @@ import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { isDrawerGestureBlockingTap } from '@/utils/drawerGestureGuard';
+import { buildNotificationReplyTarget } from '@/utils/notificationReplyTarget';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { hydrateUserListsSnapshotIfNeeded } from '@/utils/userListsSnapshotCache';
@@ -60,7 +62,10 @@ function matchesTab(kind: NotificationKind, tab: NotificationTabKey): boolean {
 
 export default function NotificationsScreen() {
   const { colors, viewMode } = useAppTheme();
-  const { isHydrated, isAuthenticated, hasWebSession, hasToken, accountKey } = useAuth();
+  const { isHydrated, isAuthenticated, hasWebSession, hasToken, accountKey, webSession } =
+    useAuth();
+  const { data: currentMember } = useCurrentMember({ enabled: !webSession?.username });
+  const currentUsername = webSession?.username || currentMember?.username;
   const { isUserBlocked, isTopicHidden } = useModeration();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
@@ -190,9 +195,11 @@ export default function NotificationsScreen() {
   const handlePressItem = useCallback(
     (item: NotificationItem) => {
       if (isDrawerGestureBlockingTap()) return;
-      if (item.topicId) openTopic(item.topicId);
+      if (!item.topicId) return;
+      const replyTarget = buildNotificationReplyTarget(item, currentUsername);
+      openTopic(item.topicId, replyTarget ? { replyTarget } : undefined);
     },
-    [openTopic],
+    [currentUsername, openTopic],
   );
 
   const handlePressMember = useCallback((username: string) => {
