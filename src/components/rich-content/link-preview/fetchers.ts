@@ -12,6 +12,7 @@ import type {
   TwitterPreviewTarget,
   YouTubePreviewTarget,
 } from '@/components/rich-content/link-preview/parser';
+import { parseBilibiliPlaybackParams } from '@/components/rich-content/link-preview/videoEmbed';
 import { normalizeAvatarUrl } from '@/utils/format';
 
 export interface YouTubePreviewData {
@@ -89,6 +90,7 @@ export type GitHubPreviewData =
 export interface BilibiliPreviewData {
   bvid?: string;
   aid?: number;
+  cid?: number;
   title: string;
   coverUrl: string;
   authorName: string;
@@ -627,6 +629,11 @@ interface BilibiliViewResponse {
   data?: {
     bvid?: string;
     aid?: number;
+    cid?: number;
+    pages?: {
+      page?: number;
+      cid?: number;
+    }[];
     title?: string;
     pic?: string;
     duration?: number;
@@ -668,9 +675,21 @@ async function fetchBilibiliPreview(
   const d = res.data?.code === 0 ? res.data.data : undefined;
   if (!d?.title || !d.pic) return null;
 
+  const { page } = parseBilibiliPlaybackParams(target.url);
+  let resolvedCid: number | undefined;
+  if (page > 1 && Array.isArray(d.pages)) {
+    const matched = d.pages.find((entry) => entry?.page === page);
+    if (typeof matched?.cid === 'number' && matched.cid > 0) {
+      resolvedCid = matched.cid;
+    }
+  } else if (typeof d.cid === 'number' && d.cid > 0) {
+    resolvedCid = d.cid;
+  }
+
   return {
     bvid: d.bvid || target.bvid,
     aid: typeof d.aid === 'number' ? d.aid : target.aid ? Number(target.aid) : undefined,
+    cid: resolvedCid,
     title: d.title.trim(),
     coverUrl: normalizeHttpsUrl(d.pic) ?? d.pic,
     authorName: d.owner?.name?.trim() || 'UP 主',

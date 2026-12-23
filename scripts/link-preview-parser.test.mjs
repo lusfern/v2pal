@@ -79,6 +79,13 @@ const { isVideoMeasuredOffscreen } = await import(
 const { fetchLinkPreviewData, resetGitHubPreviewRateLimitForTest } = await import(
   '../src/components/rich-content/link-preview/fetchers.ts'
 );
+const {
+  BILIBILI_EMBED_ORIGIN,
+  buildBilibiliEmbedHtml,
+  buildBilibiliEmbedUrl,
+  parseBilibiliPlaybackParams,
+  shouldAllowBilibiliWebViewRequest,
+} = await import('../src/components/rich-content/link-preview/videoEmbed.ts');
 
 after(() => {
   hooks.deregister();
@@ -556,8 +563,110 @@ test('fetchLinkPreviewData throws on abort/transient errors instead of caching n
     await assert.rejects(() => fetchLinkPreviewData(ghTarget, dummyQueryClient), /HTTP 429/);
     await assert.rejects(() => fetchLinkPreviewData(ghTarget, dummyQueryClient), /rate limited/);
     assert.equal(ghCalls, 1);
+
+    // 5. Bilibili preview resolves matching cid for multi-part (?p=2) and default (?p=1) URLs
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        code: 0,
+        data: {
+          bvid: 'BV1xx411c7mD',
+          aid: 170001,
+          cid: 11111,
+          pages: [
+            { page: 1, cid: 11111 },
+            { page: 2, cid: 22222 },
+          ],
+          title: 'Multi-part Bilibili Video',
+          pic: 'http://i0.hdslb.com/bfs/archive/cover.jpg',
+          duration: 125,
+          owner: { name: 'UP主' },
+          stat: { view: 9876 },
+        },
+      }),
+    });
+
+    const p2Data = await fetchLinkPreviewData(
+      {
+        kind: 'bilibili',
+        key: 'bilibili:BV1xx411c7mD',
+        url: 'https://www.bilibili.com/video/BV1xx411c7mD/?p=2&t=45',
+        bvid: 'BV1xx411c7mD',
+      },
+      dummyQueryClient,
+    );
+    assert.equal(p2Data?.cid, 22222);
+    assert.equal(p2Data?.coverUrl, 'https://i0.hdslb.com/bfs/archive/cover.jpg');
+
+    const p1Data = await fetchLinkPreviewData(
+      {
+        kind: 'bilibili',
+        key: 'bilibili:BV1xx411c7mD',
+        url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+        bvid: 'BV1xx411c7mD',
+      },
+      dummyQueryClient,
+    );
+    assert.equal(p1Data?.cid, 11111);
   } finally {
     resetGitHubPreviewRateLimitForTest();
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Bilibili inline embed builder and WebView navigation guard', () => {
+  assert.deepEqual(parseBilibiliPlaybackParams('https://www.bilibili.com/video/BV1xx411c7mD/?p=3&t=92.8'), {
+    page: 3,
+    startSec: 92,
+  });
+  assert.deepEqual(parseBilibiliPlaybackParams('https://player.bilibili.com/player.html?aid=5483091&page=2'), {
+    page: 2,
+  });
+  assert.deepEqual(parseBilibiliPlaybackParams('not-a-url'), { page: 1 });
+
+  const embedUrl = buildBilibiliEmbedUrl({
+    bvid: 'BV1xx411c7mD',
+    cid: 22222,
+    page: 2,
+    startSec: 45,
+  });
+  assert.ok(embedUrl);
+  const parsed = new URL(embedUrl);
+  assert.equal(parsed.origin, 'https://player.bilibili.com');
+  assert.equal(parsed.pathname, '/player.html');
+  assert.equal(parsed.searchParams.get('bvid'), 'BV1xx411c7mD');
+  assert.equal(parsed.searchParams.get('cid'), '22222');
+  assert.equal(parsed.searchParams.get('p'), '2');
+  assert.equal(parsed.searchParams.get('t'), '45');
+  assert.equal(parsed.searchParams.get('autoplay'), '1');
+  assert.equal(parsed.searchParams.get('high_quality'), '1');
+  assert.equal(parsed.searchParams.get('danmaku'), '0');
+  assert.equal(parsed.searchParams.get('isOutside'), 'true');
+
+  const aidEmbedUrl = buildBilibiliEmbedUrl({ aid: 5483091 });
+  assert.ok(aidEmbedUrl?.includes('aid=5483091'));
+  assert.equal(buildBilibiliEmbedUrl({}), null);
+
+  const html = buildBilibiliEmbedHtml(embedUrl);
+  assert.ok(html.includes('sandbox="allow-scripts allow-same-origin allow-presentation"'));
+  assert.ok(html.includes('allowfullscreen'));
+  assert.ok(html.includes('fullscreenchange'));
+  assert.ok(html.includes('https://player.bilibili.com/player.html?'));
+
+  assert.equal(shouldAllowBilibiliWebViewRequest('about:blank'), true);
+  assert.equal(shouldAllowBilibiliWebViewRequest(BILIBILI_EMBED_ORIGIN), true);
+  assert.equal(shouldAllowBilibiliWebViewRequest(`${BILIBILI_EMBED_ORIGIN}/`), true);
+  assert.equal(shouldAllowBilibiliWebViewRequest(embedUrl), true);
+  assert.equal(
+    shouldAllowBilibiliWebViewRequest('https://www.bilibili.com/blackboard/html5mobileplayer.html?bvid=BV1xx411c7mD'),
+    true,
+  );
+  // Block app-jump schemes and redirects out of the inline player
+  assert.equal(shouldAllowBilibiliWebViewRequest('bilibili://video/170001'), false);
+  assert.equal(shouldAllowBilibiliWebViewRequest('https://m.bilibili.com/video/BV1xx411c7mD'), false);
+  assert.equal(shouldAllowBilibiliWebViewRequest('https://www.bilibili.com/video/BV1xx411c7mD'), false);
+  assert.equal(shouldAllowBilibiliWebViewRequest('https://dl.hdslb.com/mobile/latest'), false);
+  assert.equal(shouldAllowBilibiliWebViewRequest(''), false);
 });
