@@ -26,6 +26,7 @@ import {
   triggerDevMockHomeFeedUpdate,
   triggerDevMockTopicRepliesUpdate,
 } from '@/dev/mockUpdates';
+import { useDevFloatingVisible } from '@/dev/useDevFloatingVisible';
 import {
   computeFloatingSnapBounds,
   resolveFloatingPosition,
@@ -47,6 +48,12 @@ const ICON_MODIFIERS = [
 
 export function DevFloatingHost() {
   if (!__DEV__) return null;
+  return <DevFloatingHostGate />;
+}
+
+function DevFloatingHostGate() {
+  const { visible } = useDevFloatingVisible();
+  if (!visible) return null;
   return <DevFloatingOverlay />;
 }
 

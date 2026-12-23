@@ -4,6 +4,17 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  DEFAULT_DEV_FLOATING_VISIBLE,
+  DEV_FLOATING_VISIBLE_STORAGE_KEY,
+  getDevFloatingVisible,
+  hydrateDevFloatingVisible,
+  parseDevFloatingVisible,
+  resetDevFloatingVisibilityForTests,
+  serializeDevFloatingVisible,
+  setDevFloatingVisible,
+  subscribeDevFloatingVisible,
+} from '../src/dev/devFloatingVisibility.ts';
+import {
   buildMockIncomingReplies,
   buildMockIncomingTopics,
 } from '../src/dev/mockUpdatePayloads.ts';
@@ -94,4 +105,89 @@ test('production source files never statically import @/dev/* (blocked by metro.
     [],
     `Found static @/dev/* imports in production files (must use conditional require inside if (__DEV__)): ${offenders.join(', ')}`,
   );
+});
+
+test('parseDevFloatingVisible handles stored booleans and falls back to default true', () => {
+  assert.equal(DEFAULT_DEV_FLOATING_VISIBLE, true);
+  assert.equal(parseDevFloatingVisible('0'), false);
+  assert.equal(parseDevFloatingVisible('false'), false);
+  assert.equal(parseDevFloatingVisible('1'), true);
+  assert.equal(parseDevFloatingVisible('true'), true);
+  assert.equal(parseDevFloatingVisible(null), true);
+  assert.equal(parseDevFloatingVisible(undefined), true);
+  assert.equal(parseDevFloatingVisible('invalid'), true);
+  assert.equal(serializeDevFloatingVisible(true), '1');
+  assert.equal(serializeDevFloatingVisible(false), '0');
+});
+
+test('dev floating visibility hydrates from storage, notifies subscribers, and persists toggles', async () => {
+  const store = new Map([[DEV_FLOATING_VISIBLE_STORAGE_KEY, '0']]);
+  resetDevFloatingVisibilityForTests({
+    async getItem(key) {
+      return store.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      store.set(key, value);
+    },
+  });
+
+  const events = [];
+  const unsubscribe = subscribeDevFloatingVisible((visible) => events.push(visible));
+
+  assert.equal(getDevFloatingVisible(), true);
+  const hydrated = await hydrateDevFloatingVisible();
+  assert.equal(hydrated, false);
+  assert.equal(getDevFloatingVisible(), false);
+  assert.deepEqual(events, [false]);
+
+  await setDevFloatingVisible(false);
+  assert.deepEqual(events, [false]);
+
+  await setDevFloatingVisible(true);
+  assert.equal(getDevFloatingVisible(), true);
+  assert.equal(store.get(DEV_FLOATING_VISIBLE_STORAGE_KEY), '1');
+  assert.deepEqual(events, [false, true]);
+
+  unsubscribe();
+  await setDevFloatingVisible(false);
+  assert.deepEqual(events, [false, true]);
+  assert.equal(store.get(DEV_FLOATING_VISIBLE_STORAGE_KEY), '0');
+  resetDevFloatingVisibilityForTests();
+});
+
+test('explicit setDevFloatingVisible wins over an in-flight hydrate read', async () => {
+  let resolveRead;
+  const store = new Map();
+  resetDevFloatingVisibilityForTests({
+    getItem() {
+      return new Promise((resolve) => {
+        resolveRead = resolve;
+      });
+    },
+    async setItem(key, value) {
+      store.set(key, value);
+    },
+  });
+
+  const hydratePromise = hydrateDevFloatingVisible();
+  await setDevFloatingVisible(false);
+  resolveRead('1');
+  const hydrated = await hydratePromise;
+
+  assert.equal(hydrated, false);
+  assert.equal(getDevFloatingVisible(), false);
+  assert.equal(store.get(DEV_FLOATING_VISIBLE_STORAGE_KEY), '0');
+  resetDevFloatingVisibilityForTests();
+});
+
+test('DevFloatingHost (iOS/Android) and DeveloperOptionsScreen wire useDevFloatingVisible toggle', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  for (const rel of [
+    'src/dev/DevFloatingHost.ios.tsx',
+    'src/dev/DevFloatingHost.android.tsx',
+    'src/app/developer/index.tsx',
+  ]) {
+    const content = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.match(content, /useDevFloatingVisible/, `${rel} should use useDevFloatingVisible`);
+  }
 });

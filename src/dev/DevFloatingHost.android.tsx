@@ -11,6 +11,7 @@ import {
   triggerDevMockHomeFeedUpdate,
   triggerDevMockTopicRepliesUpdate,
 } from '@/dev/mockUpdates';
+import { useDevFloatingVisible } from '@/dev/useDevFloatingVisible';
 import {
   computeFloatingSnapBounds,
   resolveFloatingPosition,
@@ -28,6 +29,12 @@ const DEFAULT_ANCHOR: FloatingAnchor = { edge: 'right', yRatio: 0.36 };
 
 export function DevFloatingHost() {
   if (!__DEV__) return null;
+  return <DevFloatingHostGate />;
+}
+
+function DevFloatingHostGate() {
+  const { visible } = useDevFloatingVisible();
+  if (!visible) return null;
   return <DevFloatingOverlay />;
 }
 

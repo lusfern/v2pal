@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Alert, Platform, Switch } from 'react-native';
 
 import { clearNativeCookies, getWebSession } from '@/api/client';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
@@ -13,9 +13,11 @@ import {
 } from '@/components/settings/SettingsSectionUi';
 import { DeveloperScreen } from '@/dev/DeveloperScreen';
 import { triggerDevMockHomeFeedUpdate } from '@/dev/mockUpdates';
+import { useDevFloatingVisible } from '@/dev/useDevFloatingVisible';
 import { hydrateBackgroundSession } from '@/services/backgroundSession';
 import { useAuth } from '@/store/AuthProvider';
 import { setDevKeychainReadFailureKeys, STORAGE_KEYS } from '@/store/storage';
+import { useAppTheme } from '@/theme/ThemeProvider';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { collectWebSessionDiagnostics } from '@/utils/webSessionDiagnostics';
 import {
@@ -24,7 +26,10 @@ import {
 } from '../../../modules/v2pal-cookie-store';
 
 export default function DeveloperOptionsScreen() {
+  const { colors } = useAppTheme();
   const { webSession, webSessionExpired } = useAuth();
+  const { visible: devFloatingVisible, setVisible: setDevFloatingVisible } =
+    useDevFloatingVisible();
   const [busyAction, setBusyAction] = useState<'inspect' | 'clear' | 'corrupt' | 'keychain' | null>(
     null,
   );
@@ -155,7 +160,21 @@ export default function DeveloperOptionsScreen() {
 
         {__DEV__ && Platform.OS !== 'web' ? (
           <>
-            <SettingsSection title="列表更新调试">
+            <SettingsSection title="调试工具">
+              <SettingsNavRow
+                icon="bug-outline"
+                title="开发调试悬浮窗"
+                trailing={
+                  <Switch
+                    accessibilityLabel="开发调试悬浮窗"
+                    value={devFloatingVisible}
+                    onValueChange={setDevFloatingVisible}
+                    trackColor={{ false: colors.surface2, true: colors.brand }}
+                    ios_backgroundColor={colors.surface2}
+                  />
+                }
+              />
+              <SettingsDivider />
               <SettingsNavRow
                 icon="sparkles-outline"
                 title="模拟首页 3 条新主题更新"

@@ -54,6 +54,7 @@ function load(file, dev, stubs) {
     'react-native': {
       Alert: { alert() {} },
       Platform: { OS: 'ios' },
+      Switch: 'Switch',
       View: 'View',
       Pressable: 'Pressable',
       Text: 'Text',
@@ -63,6 +64,9 @@ function load(file, dev, stubs) {
     '@/theme/ThemeProvider': { useAppTheme: () => ({ colors: {}, typography: {} }) },
     '@/components/ProBadge': { ProBadge: 'ProBadge' },
     '@/dev/DeveloperScreen': { DeveloperScreen: 'DeveloperScreen' },
+    '@/dev/useDevFloatingVisible': {
+      useDevFloatingVisible: () => ({ visible: true, setVisible() {} }),
+    },
     ...stubs,
   };
   const result = {};
@@ -180,6 +184,7 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
   let clearCount = 0;
   const setCookieCalls = [];
   const keychainFaultCalls = [];
+  const floatingToggleCalls = [];
   let hydrateCount = 0;
 
   const screen = load('app/developer/index.tsx', true, {
@@ -194,10 +199,17 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
         alert: (title, message, buttons) => alerts.push({ title, message, buttons }),
       },
       Platform: { OS: 'ios' },
+      Switch: 'Switch',
       View: 'View',
       Pressable: 'Pressable',
       Text: 'Text',
       StyleSheet: { create: (s) => s },
+    },
+    '@/dev/useDevFloatingVisible': {
+      useDevFloatingVisible: () => ({
+        visible: true,
+        setVisible: (next) => floatingToggleCalls.push(next),
+      }),
     },
     'expo-router': { router: { push() {}, canGoBack: () => true, back() {}, replace() {} } },
     '@/components/HeaderToolbar': { HeaderToolbar: 'Toolbar' },
@@ -256,10 +268,17 @@ test('developer options exposes dev-only web session cookie debug actions', asyn
   }).default;
 
   const rows = elements(screen()).filter((item) => item.type === 'Row');
+  const floatingRow = rows.find((item) => item.props.title === '开发调试悬浮窗');
   const inspectRow = rows.find((item) => item.props.title === '查看 Cookie / 会话状态');
   const clearRow = rows.find((item) => item.props.title === '模拟后台丢失原生 Cookie');
   const corruptRow = rows.find((item) => item.props.title === '模拟原生残留失效 A2');
   const keychainRow = rows.find((item) => item.props.title === '模拟后台 Keychain 读取失败');
+  assert.ok(floatingRow);
+  assert.equal(floatingRow.props.trailing?.type, 'Switch');
+  assert.equal(floatingRow.props.trailing?.props?.value, true);
+  floatingRow.props.trailing.props.onValueChange(false);
+  floatingRow.props.trailing.props.onValueChange(true);
+  assert.deepEqual(floatingToggleCalls, [false, true]);
   assert.ok(inspectRow);
   assert.ok(clearRow);
   assert.ok(corruptRow);
