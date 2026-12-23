@@ -16,6 +16,15 @@ import type {
 } from '@/components/rich-content/link-preview/parser';
 import { useLinkPreviewQuery } from '@/components/rich-content/link-preview/useLinkPreviewQuery';
 import {
+  BILIBILI_EMBED_ORIGIN,
+  YOUTUBE_EMBED_ORIGIN,
+  buildBilibiliEmbedHtml,
+  buildBilibiliEmbedUrl,
+  buildYouTubeEmbedHtml,
+  parseBilibiliPlaybackParams,
+  shouldAllowBilibiliWebViewRequest,
+} from '@/components/rich-content/link-preview/videoEmbed';
+import {
   clearActiveVideoKeyIf,
   setActiveVideoKey,
   useAutoStopVideoWhenOffscreen,
@@ -29,42 +38,6 @@ import { formatCount } from '@/utils/format';
 
 const IMAGE_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 const BILIBILI_HEADERS = { Referer: 'https://www.bilibili.com/' } as const;
-const YOUTUBE_EMBED_ORIGIN = 'https://www.youtube-nocookie.com';
-
-function buildYouTubeEmbedHtml(videoId: string): string {
-  const safeId = encodeURIComponent(videoId);
-  const src = `https://www.youtube-nocookie.com/embed/${safeId}?autoplay=1&playsinline=1&rel=0&origin=${encodeURIComponent(YOUTUBE_EMBED_ORIGIN)}`;
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>
-html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
-iframe{position:fixed;inset:0;width:100%;height:100%;border:0;}
-</style>
-</head>
-<body>
-<iframe
-  src="${src}"
-  referrerpolicy="strict-origin-when-cross-origin"
-  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-  allowfullscreen
-></iframe>
-<script>
-(function(){
-  function report(){
-    try{
-      var active = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-      window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type:'fullscreen',active:active}));
-    }catch(e){}
-  }
-  document.addEventListener('fullscreenchange', report);
-  document.addEventListener('webkitfullscreenchange', report);
-})();
-</script>
-</body>
-</html>`;
-}
 
 export const YouTubePreviewCard = React.memo(function YouTubePreviewCard({
   target,
@@ -255,7 +228,49 @@ export const BilibiliPreviewCard = React.memo(function BilibiliPreviewCard({
   target: BilibiliPreviewTarget;
 }) {
   const { colors } = useAppTheme();
+  const uniqueId = useId();
+  const instanceKey = `${target.key}::${uniqueId}`;
+  const isPlaying = useIsVideoActive(instanceKey);
+  const containerRef = useRef<VideoContainerRef | null>(null);
+  const isFullscreenRef = useRef(false);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      isFullscreenRef.current = false;
+    }
+  }, [isPlaying]);
+
+  useAutoStopVideoWhenOffscreen(containerRef, instanceKey, isPlaying, isFullscreenRef);
+
+  const handleWebViewMessage = useCallback((event: WebViewMessageEvent) => {
+    try {
+      const payload = JSON.parse(event.nativeEvent.data) as {
+        type?: string;
+        active?: boolean;
+      } | null;
+      if (payload?.type === 'fullscreen') {
+        isFullscreenRef.current = Boolean(payload.active);
+      }
+    } catch {
+      // Ignore unrelated messages
+    }
+  }, []);
+
+  const handleShouldStartLoad = useCallback((request: ShouldStartLoadRequest): boolean => {
+    return shouldAllowBilibiliWebViewRequest(request.url || '');
+  }, []);
+
   const { data, isPending, isFetched } = useLinkPreviewQuery(target);
+
+  const handlePlay = useCallback(() => {
+    void Haptics.selectionAsync();
+    setActiveVideoKey(instanceKey);
+  }, [instanceKey]);
+
+  const handleStop = useCallback(() => {
+    void Haptics.selectionAsync();
+    clearActiveVideoKeyIf(instanceKey);
+  }, [instanceKey]);
 
   const handleOpenExternal = useCallback(() => {
     void Haptics.selectionAsync();
@@ -293,6 +308,16 @@ export const BilibiliPreviewCard = React.memo(function BilibiliPreviewCard({
     );
   }
 
+  const { page, startSec } = parseBilibiliPlaybackParams(target.url);
+  const embedUrl = buildBilibiliEmbedUrl({
+    bvid: data.bvid || target.bvid,
+    aid: data.aid ?? target.aid,
+    cid: data.cid,
+    page,
+    startSec,
+  });
+  const embedHtml = embedUrl ? buildBilibiliEmbedHtml(embedUrl) : null;
+
   const durationLabel = formatVideoDuration(data.durationSec);
   const metaParts: string[] = [data.authorName];
   if (typeof data.views === 'number') {
@@ -300,49 +325,78 @@ export const BilibiliPreviewCard = React.memo(function BilibiliPreviewCard({
   }
 
   return (
-    <Pressable
-      onPress={handleOpenExternal}
-      accessibilityRole="link"
-      accessibilityLabel={`打开哔哩哔哩视频：${data.title}`}
-      style={({ pressed }) => [
+    <View
+      ref={containerRef}
+      collapsable={false}
+      style={[
         styles.card,
         {
           backgroundColor: colors.surface2,
           borderColor: colors.divider,
-          opacity: pressed ? 0.78 : 1,
         },
       ]}
     >
       <View style={styles.mediaBox}>
-        <Image
-          source={{ uri: data.coverUrl, headers: BILIBILI_HEADERS }}
-          style={styles.posterImage}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={IMAGE_TRANSITION}
-        />
-        <View style={styles.playOverlay}>
-          <View style={[styles.playCircle, { backgroundColor: '#FB7299' }]}>
-            <Ionicons name="play" size={22} color="#FFFFFF" style={styles.playIconOffset} />
-          </View>
-        </View>
-        <View style={styles.brandBadge}>
-          <Ionicons name="tv-outline" size={12} color="#FB7299" />
-          <Text style={styles.brandBadgeText} allowFontScaling={false}>
-            bilibili
-          </Text>
-        </View>
-        {durationLabel ? (
-          <View style={styles.durationBadge}>
-            <Text style={styles.durationText} allowFontScaling={false}>
-              {durationLabel}
-            </Text>
-          </View>
-        ) : null}
+        {isPlaying && embedHtml ? (
+          <WebView
+            source={{ html: embedHtml, baseUrl: BILIBILI_EMBED_ORIGIN }}
+            originWhitelist={['https://*', 'about:*']}
+            style={styles.webview}
+            allowsInlineMediaPlayback
+            allowsFullscreenVideo
+            mediaPlaybackRequiresUserAction={false}
+            sharedCookiesEnabled={false}
+            thirdPartyCookiesEnabled={false}
+            setSupportMultipleWindows={false}
+            javaScriptEnabled
+            domStorageEnabled
+            startInLoadingState
+            onMessage={handleWebViewMessage}
+            onShouldStartLoadWithRequest={handleShouldStartLoad}
+          />
+        ) : (
+          <Pressable
+            onPress={embedHtml ? handlePlay : handleOpenExternal}
+            accessibilityRole="button"
+            accessibilityLabel={`播放哔哩哔哩视频：${data.title}`}
+            style={styles.posterPressable}
+          >
+            <Image
+              source={{ uri: data.coverUrl, headers: BILIBILI_HEADERS }}
+              style={styles.posterImage}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={IMAGE_TRANSITION}
+            />
+            <View style={styles.playOverlay}>
+              <View style={[styles.playCircle, { backgroundColor: '#FB7299' }]}>
+                <Ionicons name="play" size={22} color="#FFFFFF" style={styles.playIconOffset} />
+              </View>
+            </View>
+            <View style={styles.brandBadge}>
+              <Ionicons name="tv-outline" size={12} color="#FB7299" />
+              <Text style={styles.brandBadgeText} allowFontScaling={false}>
+                bilibili
+              </Text>
+            </View>
+            {durationLabel ? (
+              <View style={styles.durationBadge}>
+                <Text style={styles.durationText} allowFontScaling={false}>
+                  {durationLabel}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.footer}>
-        <View style={styles.footerMain}>
+        <Pressable
+          onPress={handleOpenExternal}
+          style={({ pressed }) => [styles.footerMain, { opacity: pressed ? 0.7 : 1 }]}
+          accessibilityRole="link"
+          accessibilityLabel={`在外部打开哔哩哔哩视频：${data.title}`}
+        >
           <Text
             numberOfLines={1}
             ellipsizeMode="tail"
@@ -357,13 +411,37 @@ export const BilibiliPreviewCard = React.memo(function BilibiliPreviewCard({
           >
             {metaParts.join(' · ')}
           </Text>
-        </View>
+        </Pressable>
 
-        <View style={[styles.actionBtn, { backgroundColor: colors.card }]}>
-          <Ionicons name="open-outline" size={14} color={colors.textSecondary} />
-        </View>
+        {isPlaying ? (
+          <Pressable
+            hitSlop={6}
+            onPress={handleStop}
+            accessibilityRole="button"
+            accessibilityLabel="收起播放器"
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { backgroundColor: colors.card, opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="close" size={15} color={colors.textSecondary} />
+          </Pressable>
+        ) : (
+          <Pressable
+            hitSlop={6}
+            onPress={handleOpenExternal}
+            accessibilityRole="button"
+            accessibilityLabel="在外部打开"
+            style={({ pressed }) => [
+              styles.actionBtn,
+              { backgroundColor: colors.card, opacity: pressed ? 0.65 : 1 },
+            ]}
+          >
+            <Ionicons name="open-outline" size={14} color={colors.textSecondary} />
+          </Pressable>
+        )}
       </View>
-    </Pressable>
+    </View>
   );
 });
 
