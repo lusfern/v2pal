@@ -85,7 +85,7 @@
     "build:ios:preview:local": "npx eas-cli@latest build --profile preview --platform ios --local",
     "build:android:local": "npx eas-cli@latest build --profile production --platform android --local",
     "build:android:apk:local": "npx eas-cli@latest build --profile production-apk --platform android --local",
-    "submit:ios": "npx eas-cli@latest submit --platform ios --profile production",
+    "submit:ios": "node ./scripts/submit-ios-local.mjs",
     "submit:android": "npx eas-cli@latest submit --platform android --profile production",
     "release": "node ./scripts/release.mjs",
     "release:dry": "node ./scripts/release.mjs --dry-run",

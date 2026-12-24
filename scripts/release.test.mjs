@@ -12,6 +12,11 @@ import {
   parseCommitSubject,
   resolveNextVersion,
 } from './release.mjs';
+import {
+  buildAltoolUploadCommand,
+  parseEnvFile,
+  resolveIosLocalUploadConfig,
+} from './submit-ios-local.mjs';
 
 const samplePackageJson = {
   name: 'v2pal',
@@ -203,6 +208,7 @@ test('buildExecutionPlan resolves artifact paths and channel upload readiness', 
     options,
     easJson: { submit: { production: { android: { track: 'internal' } } } },
     hasPlayKeyFile: false,
+    iosUploadConfig: { ready: true, mode: 'apiKey', label: '本地 altool (API Key)' },
   });
 
   assert.equal(execPlan.artifacts.releaseDir, path.join('/repo', 'releases', 'v1.12.0'));
@@ -212,6 +218,104 @@ test('buildExecutionPlan resolves artifact paths and channel upload readiness', 
   assert.equal(execPlan.checks.runCloudkit, true);
   assert.equal(execPlan.uploads.github, true);
   assert.equal(execPlan.uploads.ios, true);
+  assert.equal(execPlan.uploads.iosSubmitReady, true);
+  assert.equal(execPlan.uploads.iosSubmitLabel, '本地 altool (API Key)');
   assert.equal(execPlan.uploads.android, true);
   assert.equal(execPlan.uploads.playSubmitReady, false);
+});
+
+test('parseEnvFile parses quotes, exports, and inline comments safely', () => {
+  const parsed = parseEnvFile(`
+    # comment
+    export ASC_API_KEY_ID="ABC1234567"
+    ASC_API_ISSUER_ID='11111111-2222-3333-4444-555555555555'
+    APPLE_ID=dev@example.com # inline comment
+  `);
+
+  assert.equal(parsed.ASC_API_KEY_ID, 'ABC1234567');
+  assert.equal(parsed.ASC_API_ISSUER_ID, '11111111-2222-3333-4444-555555555555');
+  assert.equal(parsed.APPLE_ID, 'dev@example.com');
+});
+
+test('resolveIosLocalUploadConfig and buildAltoolUploadCommand support API Key, Apple ID, and missing credentials', () => {
+  const apiKeyCfg = resolveIosLocalUploadConfig({
+    env: {},
+    envLocalText: [
+      'ASC_API_KEY_ID=KEY1234567',
+      'ASC_API_ISSUER_ID=00000000-0000-0000-0000-000000000000',
+      'ASC_API_KEY_PATH=~/keys/AuthKey_KEY1234567.p8',
+    ].join('\n'),
+    homeDir: '/Users/tester',
+    fileExists: (p) => p === '/Users/tester/keys/AuthKey_KEY1234567.p8',
+  });
+  assert.equal(apiKeyCfg.ready, true);
+  assert.equal(apiKeyCfg.mode, 'apiKey');
+  assert.equal(apiKeyCfg.extraEnv.API_PRIVATE_KEYS_DIR, '/Users/tester/keys');
+
+  const apiKeyCmd = buildAltoolUploadCommand({
+    ipaPath: '/repo/releases/v1.12.0/build-v1.12.0-ios.ipa',
+    config: apiKeyCfg,
+  });
+  assert.equal(apiKeyCmd.cmd, 'xcrun');
+  assert.deepEqual(apiKeyCmd.args, [
+    'altool',
+    '--upload-app',
+    '--type',
+    'ios',
+    '--file',
+    '/repo/releases/v1.12.0/build-v1.12.0-ios.ipa',
+    '--apiKey',
+    'KEY1234567',
+    '--apiIssuer',
+    '00000000-0000-0000-0000-000000000000',
+  ]);
+  assert.equal(apiKeyCmd.env.API_PRIVATE_KEYS_DIR, '/Users/tester/keys');
+  assert.doesNotMatch(apiKeyCmd.display, /KEY1234567/);
+
+  const appleIdCfg = resolveIosLocalUploadConfig({
+    env: {},
+    envLocalText: [
+      'APPLE_ID=dev@example.com',
+      'APPLE_APP_SPECIFIC_PASSWORD=@keychain:AC_PASSWORD',
+    ].join('\n'),
+  });
+  assert.equal(appleIdCfg.ready, true);
+  assert.equal(appleIdCfg.mode, 'appleId');
+  const appleIdCmd = buildAltoolUploadCommand({
+    ipaPath: '/repo/build.ipa',
+    config: appleIdCfg,
+  });
+  assert.deepEqual(appleIdCmd.args, [
+    'altool',
+    '--upload-app',
+    '--type',
+    'ios',
+    '--file',
+    '/repo/build.ipa',
+    '-u',
+    'dev@example.com',
+    '-p',
+    '@keychain:AC_PASSWORD',
+  ]);
+  assert.doesNotMatch(appleIdCmd.display, /dev@example\.com/);
+
+  const missingCfg = resolveIosLocalUploadConfig({ env: {}, envLocalText: '' });
+  assert.equal(missingCfg.ready, false);
+  assert.equal(missingCfg.mode, 'missing');
+  assert.throws(
+    () => buildAltoolUploadCommand({ ipaPath: '/repo/build.ipa', config: missingCfg }),
+    /未检测到本地 iOS 上传凭据/,
+  );
+
+  const missingKeyFileCfg = resolveIosLocalUploadConfig({
+    env: {},
+    envLocalText: [
+      'ASC_API_KEY_ID=KEY1234567',
+      'ASC_API_ISSUER_ID=00000000-0000-0000-0000-000000000000',
+      'ASC_API_KEY_PATH=/nonexistent/AuthKey_KEY1234567.p8',
+    ].join('\n'),
+    fileExists: () => false,
+  });
+  assert.equal(missingKeyFileCfg.ready, false);
+  assert.equal(missingKeyFileCfg.mode, 'invalid');
 });

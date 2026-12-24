@@ -468,12 +468,14 @@ function applyProductionAndroidGradleProperties(properties, { production, apkBui
     return properties;
   }
 
+  // Target 64-bit ARM devices for both Play AAB and direct APK to drop unused x86/x86_64/32-bit ABIs.
+  setGradleProperty(properties, 'reactNativeArchitectures', 'arm64-v8a');
+
   if (apkBuild) {
-    // Shrink direct-download APK size by targeting arm64-v8a and compressing native libraries.
-    setGradleProperty(properties, 'reactNativeArchitectures', 'arm64-v8a');
+    // Shrink direct-download APK size by compressing native libraries.
     setGradleProperty(properties, 'expo.useLegacyPackaging', 'true');
   } else {
-    // Google Play AAB builds split ABIs automatically and require uncompressed 16 KB-aligned native libs.
+    // Google Play AAB requires uncompressed 16 KB-aligned native libs.
     setGradleProperty(properties, 'expo.useLegacyPackaging', 'false');
   }
 

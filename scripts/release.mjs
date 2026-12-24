@@ -4,6 +4,12 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
+import {
+  formatIosLocalUploadSetupHelp,
+  resolveIosLocalUploadConfig,
+  uploadIosIpaLocally,
+} from './submit-ios-local.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -358,7 +364,14 @@ export function generateReleaseNotes({ version, previousTag, commits, repoUrl })
   return `${lines.join('\n').trim()}\n`;
 }
 
-export function buildExecutionPlan({ rootDir, plan, options, easJson, hasPlayKeyFile }) {
+export function buildExecutionPlan({
+  rootDir,
+  plan,
+  options,
+  easJson,
+  hasPlayKeyFile,
+  iosUploadConfig = null,
+}) {
   const releaseDir = path.join(rootDir, 'releases', plan.tagName);
   const artifacts = {
     releaseDir,
@@ -376,6 +389,8 @@ export function buildExecutionPlan({ rootDir, plan, options, easJson, hasPlayKey
 
   const uploadGithub = !options.noUpload && !options.skipGithub && !options.bumpBuildOnly;
   const uploadIos = !options.noUpload && !options.skipIos && !options.skipSubmitIos;
+  const iosSubmitReady = Boolean(iosUploadConfig?.ready);
+  const iosSubmitLabel = iosUploadConfig?.label || '本地 altool';
 
   const configuredKeyPath = easJson?.submit?.production?.android?.serviceAccountKeyPath;
   const playSubmitReady = Boolean(configuredKeyPath || hasPlayKeyFile);
@@ -401,6 +416,8 @@ export function buildExecutionPlan({ rootDir, plan, options, easJson, hasPlayKey
     uploads: {
       github: uploadGithub,
       ios: uploadIos,
+      iosSubmitReady,
+      iosSubmitLabel,
       android: uploadAndroid,
       playSubmitReady,
     },
@@ -512,8 +529,13 @@ function printSummary({ plan, execPlan, previousTag, branch, options }) {
   console.log(
     `Git 操作:       commit=${execPlan.git.commit ? '是' : '跳过'}, tag=${execPlan.git.tag ? '是' : '跳过'}, push=${execPlan.git.push ? '是' : '跳过'}`,
   );
+  const iosUploadStatus = !execPlan.uploads.ios
+    ? '跳过'
+    : execPlan.uploads.iosSubmitReady
+      ? `是 (${execPlan.uploads.iosSubmitLabel})`
+      : '待配置本地凭据';
   console.log(
-    `自动上传:       GitHub Release=${execPlan.uploads.github ? '是' : '跳过'}, iOS Submit=${execPlan.uploads.ios ? '是' : '跳过'}, Google Play=${execPlan.uploads.android ? (execPlan.uploads.playSubmitReady ? '是' : '待配置密钥') : '跳过'}`,
+    `自动上传:       GitHub Release=${execPlan.uploads.github ? '是' : '跳过'}, iOS 本地上传=${iosUploadStatus}, Google Play=${execPlan.uploads.android ? (execPlan.uploads.playSubmitReady ? '是' : '待配置密钥') : '跳过'}`,
   );
   console.log('==============================================\n');
 }
@@ -579,10 +601,13 @@ export async function main(argv = process.argv.slice(2)) {
   const appJsonPath = path.join(ROOT_DIR, 'app.json');
   const easJsonPath = path.join(ROOT_DIR, 'eas.json');
   const playKeyPath = path.join(ROOT_DIR, 'google-play-service-account.json');
+  const envLocalPath = path.join(ROOT_DIR, '.env.local');
 
   const packageJsonText = fs.readFileSync(packageJsonPath, 'utf8');
   const appJsonText = fs.readFileSync(appJsonPath, 'utf8');
   const easJson = JSON.parse(fs.readFileSync(easJsonPath, 'utf8'));
+  const envLocalText = fs.existsSync(envLocalPath) ? fs.readFileSync(envLocalPath, 'utf8') : '';
+  const iosUploadConfig = resolveIosLocalUploadConfig({ env: process.env, envLocalText });
 
   const plan = computeVersionPlan({
     packageJson: JSON.parse(packageJsonText),
@@ -596,6 +621,7 @@ export async function main(argv = process.argv.slice(2)) {
     options,
     easJson,
     hasPlayKeyFile: fs.existsSync(playKeyPath),
+    iosUploadConfig,
   });
 
   const branch = getCurrentBranch();
@@ -760,24 +786,18 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   if (execPlan.uploads.ios) {
-    console.log('\n[5/6] 上传 iOS IPA 到 App Store Connect / TestFlight...');
-    if (!fs.existsSync(execPlan.artifacts.iosIpa)) {
-      uploadFailures.push(`iOS Submit: 未找到产物 ${execPlan.artifacts.iosIpa}`);
+    console.log('\n[5/6] 通过本地 altool 上传 iOS IPA 到 App Store Connect / TestFlight...');
+    if (!execPlan.uploads.iosSubmitReady) {
+      console.warn(
+        `⚠️  跳过 iOS 本地自动上传：${iosUploadConfig.reason}\n${formatIosLocalUploadSetupHelp()}\n配置完成后可运行：pnpm run submit:ios -- ${path.relative(ROOT_DIR, execPlan.artifacts.iosIpa)}`,
+      );
+    } else if (!fs.existsSync(execPlan.artifacts.iosIpa)) {
+      uploadFailures.push(`iOS 本地上传: 未找到产物 ${execPlan.artifacts.iosIpa}`);
     } else {
       try {
-        runInherited('npx', [
-          'eas-cli@latest',
-          'submit',
-          '--platform',
-          'ios',
-          '--profile',
-          'production',
-          '--path',
-          execPlan.artifacts.iosIpa,
-          '--non-interactive',
-        ]);
+        uploadIosIpaLocally({ ipaPath: execPlan.artifacts.iosIpa, rootDir: ROOT_DIR });
       } catch (error) {
-        uploadFailures.push(`iOS Submit: ${error.message}`);
+        uploadFailures.push(`iOS 本地上传: ${error.message}`);
       }
     }
   }

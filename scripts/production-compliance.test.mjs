@@ -12,7 +12,7 @@ const {
   applyProductionAndroidManifestCleanup,
 } = withProductionCompliance;
 
-test('production AAB build disables legacy packaging for 16 KB page alignment and keeps ABIs', () => {
+test('production AAB build disables legacy packaging for 16 KB page alignment and targets arm64-v8a', () => {
   const properties = [
     { type: 'property', key: 'expo.useLegacyPackaging', value: 'true' },
     { type: 'property', key: 'android.minSdkVersion', value: '26' },
@@ -26,7 +26,7 @@ test('production AAB build disables legacy packaging for 16 KB page alignment an
   const legacyProp = properties.find((p) => p.key === 'expo.useLegacyPackaging');
   const archProp = properties.find((p) => p.key === 'reactNativeArchitectures');
   assert.equal(legacyProp?.value, 'false');
-  assert.equal(archProp, undefined);
+  assert.equal(archProp?.value, 'arm64-v8a');
 });
 
 test('production APK build keeps arm64-v8a and legacy packaging for compact direct APK', () => {
