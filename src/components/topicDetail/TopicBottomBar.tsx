@@ -11,6 +11,16 @@ import {
   type ReplyComposerHandle,
   type ReplyComposerIntent,
 } from '@/components/ReplyComposer';
+import {
+  ReplyPageJumpPopover,
+  type ReplyQuickPaginationState,
+} from '@/components/topicDetail/ReplyPageJumpPopover';
+import {
+  ReplyProgressScrubber,
+  ReplyScrubPreviewBubble,
+  triggerScrubStartHaptic,
+  triggerScrubTickHaptic,
+} from '@/components/topicDetail/ReplyProgressScrubber';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
@@ -19,6 +29,8 @@ import { formatPendingRepliesMessage } from '@/utils/topicReplyRefresh';
 export interface TopicBottomBarHandle {
   open: (intent: ReplyComposerIntent | null) => void;
   close: () => void;
+  openPagePicker: () => void;
+  closePagePicker: () => void;
 }
 
 interface TopicBottomBarProps {
@@ -50,6 +62,8 @@ interface TopicBottomBarProps {
   onComposerOpenChange?: (open: boolean) => void;
   onToggleFavorite: () => void;
   onThankTopic: () => void;
+  pagination?: ReplyQuickPaginationState | null;
+  onScrubberTouchChange?: (active: boolean) => void;
 }
 
 export function TopicBottomBar({
@@ -81,17 +95,23 @@ export function TopicBottomBar({
   onComposerOpenChange,
   onToggleFavorite,
   onThankTopic,
+  pagination,
+  onScrubberTouchChange,
 }: TopicBottomBarProps) {
   const { colors } = useAppTheme();
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
+  const [pagePickerOpen, setPagePickerOpen] = useState(false);
+  const [scrubPreviewFloor, setScrubPreviewFloor] = useState<number | null>(null);
   const composerRef = useRef<ReplyComposerHandle>(null);
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
     setComposerOpen(false);
     setComposerSeed(null);
+    setPagePickerOpen(false);
+    setScrubPreviewFloor(null);
   }
 
   const handleCloseComposer = useCallback(() => {
@@ -105,6 +125,7 @@ export function TopicBottomBar({
     ref,
     () => ({
       open: (intent) => {
+        setPagePickerOpen(false);
         const composer = composerRef.current;
         if (composer) {
           if (intent) {
@@ -119,8 +140,16 @@ export function TopicBottomBar({
         onComposerOpenChange?.(true);
       },
       close: handleCloseComposer,
+      openPagePicker: () => {
+        if (!composerOpen) {
+          setPagePickerOpen((prev) => !prev);
+        }
+      },
+      closePagePicker: () => {
+        setPagePickerOpen(false);
+      },
     }),
-    [handleCloseComposer, onComposerOpenChange],
+    [composerOpen, handleCloseComposer, onComposerOpenChange],
   );
 
   const keyboard = useAnimatedKeyboard();
@@ -141,6 +170,56 @@ export function TopicBottomBar({
   });
 
   const showBottomBar = !hideIdleBar || composerOpen;
+  const showQuickPagination = Boolean(pagination && pagination.totalFloors > 1);
+  const isPagePickerVisible = pagePickerOpen && showQuickPagination && !composerOpen;
+
+  const handleScrubberTap = useCallback(() => {
+    if (!pagination) return;
+    void Haptics.selectionAsync();
+    if (pagination.jumpingTargetFloor !== null) {
+      pagination.onCancelJump();
+      return;
+    }
+    setPagePickerOpen((prev) => !prev);
+  }, [pagination]);
+
+  const handleScrubStart = useCallback((floor: number) => {
+    setPagePickerOpen(false);
+    setScrubPreviewFloor(floor);
+    triggerScrubStartHaptic();
+  }, []);
+
+  const handleScrubProgress = useCallback(
+    (progress: number) => {
+      pagination?.onLiveScrubProgress(progress);
+    },
+    [pagination],
+  );
+
+  const handleScrubFloorChange = useCallback(
+    (floor: number) => {
+      setScrubPreviewFloor(floor);
+      if (pagination) {
+        triggerScrubTickHaptic(floor, pagination.totalFloors);
+      }
+    },
+    [pagination],
+  );
+
+  const handleScrubEnd = useCallback(
+    (targetFloor: number, shouldCommit: boolean) => {
+      setScrubPreviewFloor(null);
+      if (shouldCommit && pagination) {
+        if (pagination.isFloorLoaded(targetFloor)) {
+          pagination.onCommitScrubFloor(targetFloor);
+        } else {
+          pagination.onJumpToFloor(targetFloor);
+        }
+      }
+    },
+    [pagination],
+  );
+
   const expandedComposerContent = composerOpen ? (
     <ReplyComposer
       ref={composerRef}
@@ -200,6 +279,21 @@ export function TopicBottomBar({
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
                 </GlassView>
+
+                {showQuickPagination && pagination ? (
+                  <ReplyProgressScrubber
+                    pagination={pagination}
+                    useLiquidGlass
+                    glassColorScheme={glassColorScheme}
+                    scrubPreviewFloor={scrubPreviewFloor}
+                    onTap={handleScrubberTap}
+                    onTouchActiveChange={onScrubberTouchChange}
+                    onScrubStart={handleScrubStart}
+                    onScrubProgress={handleScrubProgress}
+                    onScrubFloorChange={handleScrubFloorChange}
+                    onScrubEnd={handleScrubEnd}
+                  />
+                ) : null}
 
                 <GlassView
                   glassEffectStyle="regular"
@@ -284,6 +378,20 @@ export function TopicBottomBar({
                   >
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
+                  {showQuickPagination && pagination ? (
+                    <ReplyProgressScrubber
+                      pagination={pagination}
+                      useLiquidGlass={false}
+                      glassColorScheme={glassColorScheme}
+                      scrubPreviewFloor={scrubPreviewFloor}
+                      onTap={handleScrubberTap}
+                      onTouchActiveChange={onScrubberTouchChange}
+                      onScrubStart={handleScrubStart}
+                      onScrubProgress={handleScrubProgress}
+                      onScrubFloorChange={handleScrubFloorChange}
+                      onScrubEnd={handleScrubEnd}
+                    />
+                  ) : null}
                   <View style={styles.solidIdleRight}>
                     <Pressable
                       hitSlop={6}
@@ -330,7 +438,23 @@ export function TopicBottomBar({
         )
       ) : null}
 
-      {justPostedBanner && !composerOpen ? (
+      {pagination && scrubPreviewFloor !== null && !composerOpen ? (
+        <ReplyScrubPreviewBubble
+          previewFloor={scrubPreviewFloor}
+          totalFloors={pagination.totalFloors}
+          isLoaded={pagination.isFloorLoaded(scrubPreviewFloor)}
+          bottomOffset={bannerBottomOffset}
+        />
+      ) : pagination && isPagePickerVisible ? (
+        <ReplyPageJumpPopover
+          visible={isPagePickerVisible}
+          bottomOffset={bannerBottomOffset}
+          useLiquidGlass={useLiquidGlass}
+          glassColorScheme={glassColorScheme}
+          pagination={pagination}
+          onClose={() => setPagePickerOpen(false)}
+        />
+      ) : justPostedBanner && !composerOpen ? (
         <JustPostedReplyBanner
           banner={justPostedBanner}
           bottomOffset={bannerBottomOffset}

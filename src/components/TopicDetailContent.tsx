@@ -57,6 +57,7 @@ import {
   type ReplySource,
 } from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
+import type { ReplyQuickPaginationState } from '@/components/topicDetail/ReplyPageJumpPopover';
 import {
   ReplyLotteryModal,
   type ReplyLotterySubmitPayload,
@@ -105,6 +106,14 @@ import {
   shouldShowTopicLotteryEntry,
 } from '@/utils/replyLottery';
 import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
+import {
+  computeReplyFloorScrubMeta,
+  computeScrubScrollOffset,
+  findTargetIndexForFloor,
+  isFloorLoaded,
+  resolveReplyFloorNumber,
+  shouldFetchMoreForTargetFloor,
+} from '@/utils/replyPagination';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 import { buildNestedGroupsLayout, getReplyThreadStyleMeta } from '@/utils/replyThreadMeta';
 import {
@@ -133,6 +142,8 @@ import {
   isTopicBodyReadStoreHydrated,
   markTopicBodyRead,
 } from '@/utils/topicBodyReadStore';
+
+const REPLY_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 15 } as const;
 
 export interface TopicDetailContentProps {
   topicId: number;
@@ -180,8 +191,14 @@ export function TopicDetailContent({
   showEmbeddedBack = true,
   embeddedSinglePane = false,
 }: TopicDetailContentProps) {
-  const { colors, replyQuoteMode, setReplyQuoteMode, replyDefaultSort, replySortScope } =
-    useAppTheme();
+  const {
+    colors,
+    replyQuoteMode,
+    setReplyQuoteMode,
+    replyQuickScrubber,
+    replyDefaultSort,
+    replySortScope,
+  } = useAppTheme();
   const { hasToken, accountKey, hasWebSession, webSession } = useAuth();
   const queryClient = useQueryClient();
   const { recordTopicView } = useBrowsingHistoryActions();
@@ -221,6 +238,12 @@ export function TopicDetailContent({
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [duoComposerOpen, setDuoComposerOpen] = useState(false);
+  const [isScrubberTouched, setIsScrubberTouched] = useState(false);
+  const isScrubberTouchedRef = useRef(false);
+  const handleScrubberTouchChange = useCallback((active: boolean) => {
+    isScrubberTouchedRef.current = active;
+    setIsScrubberTouched(active);
+  }, []);
   const [lotteryModalOpen, setLotteryModalOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
   const {
@@ -306,6 +329,8 @@ export function TopicDetailContent({
   const restScrollOffsetYRef = useRef<number | null>(null);
   const currentScrollOffsetYRef = useRef<number | null>(null);
   const headerHeightRef = useRef(0);
+  const listContentHeightRef = useRef(0);
+  const listLayoutHeightRef = useRef(0);
   const pendingPreserveScrollYRef = useRef<number | null>(null);
   const preserveScrollRafRef = useRef<number | null>(null);
   const userToggledSortRef = useRef(false);
@@ -326,6 +351,7 @@ export function TopicDetailContent({
     restScrollOffsetYRef.current = null;
     currentScrollOffsetYRef.current = null;
     headerHeightRef.current = 0;
+    listContentHeightRef.current = 0;
     pendingPreserveScrollYRef.current = null;
     userToggledSortRef.current = false;
     hasUserScrolledBodyRef.current = false;
@@ -814,6 +840,331 @@ export function TopicDetailContent({
     [treeRows, replies],
   );
 
+  const floorScrubMeta = useMemo(
+    () =>
+      computeReplyFloorScrubMeta({
+        pages: displayRepliesData?.pages,
+        totalReplies: topic?.replies,
+        hasNextPage: Boolean(hasNextPage),
+        sortOrder: displaySortOrder,
+      }),
+    [displayRepliesData?.pages, displaySortOrder, hasNextPage, topic?.replies],
+  );
+
+  const defaultVisibleFloor = displaySortOrder === 'latest' ? floorScrubMeta.totalFloors : 1;
+  const visibleFloorScopeKey = `${topicId}:${displaySortOrder}`;
+  const [visibleFloorTracker, setVisibleFloorTracker] = useState<{
+    scopeKey: string;
+    floor: number;
+  }>(() => ({
+    scopeKey: visibleFloorScopeKey,
+    floor: defaultVisibleFloor,
+  }));
+  const currentVisibleFloor = Math.min(
+    floorScrubMeta.totalFloors,
+    Math.max(
+      1,
+      visibleFloorTracker.scopeKey === visibleFloorScopeKey
+        ? visibleFloorTracker.floor
+        : defaultVisibleFloor,
+    ),
+  );
+
+  const [jumpingFloorTracker, setJumpingFloorTracker] = useState<{
+    scopeKey: string;
+    targetFloor: number | null;
+  }>({
+    scopeKey: visibleFloorScopeKey,
+    targetFloor: null,
+  });
+  const jumpingTargetFloor =
+    jumpingFloorTracker.scopeKey === visibleFloorScopeKey ? jumpingFloorTracker.targetFloor : null;
+
+  const lastReportedFloorRef = useRef(currentVisibleFloor);
+  const floorScrubMetaRef = useRef({
+    scopeKey: visibleFloorScopeKey,
+    totalFloors: floorScrubMeta.totalFloors,
+    sortOrder: displaySortOrder,
+  });
+  useEffect(() => {
+    lastReportedFloorRef.current = currentVisibleFloor;
+  }, [currentVisibleFloor]);
+  useEffect(() => {
+    floorScrubMetaRef.current = {
+      scopeKey: visibleFloorScopeKey,
+      totalFloors: floorScrubMeta.totalFloors,
+      sortOrder: displaySortOrder,
+    };
+  }, [displaySortOrder, floorScrubMeta.totalFloors, visibleFloorScopeKey]);
+
+  const handleViewableItemsChanged = useCallback(
+    ({
+      viewableItems,
+    }: {
+      viewableItems: { item: Reply; index: number | null; isViewable: boolean }[];
+    }) => {
+      if (isScrubberTouchedRef.current) return;
+      let firstToken: { item: Reply; index: number } | null = null;
+      for (const token of viewableItems) {
+        if (!token.isViewable || typeof token.index !== 'number') continue;
+        if (!firstToken || token.index < firstToken.index) {
+          firstToken = { item: token.item, index: token.index };
+        }
+      }
+      if (!firstToken) return;
+
+      const meta = floorScrubMetaRef.current;
+      const nextFloor = resolveReplyFloorNumber({
+        floor: firstToken.item.floor,
+        index: firstToken.index,
+        sortOrder: meta.sortOrder,
+        totalFloors: meta.totalFloors,
+      });
+      if (nextFloor !== lastReportedFloorRef.current) {
+        lastReportedFloorRef.current = nextFloor;
+        setVisibleFloorTracker({ scopeKey: meta.scopeKey, floor: nextFloor });
+      }
+    },
+    [],
+  );
+
+  const scrollToFloorNow = useCallback(
+    (targetFloor: number, fallbackMode: 'top' | 'end' = 'top', animated = true) => {
+      const idx = findTargetIndexForFloor({
+        displayReplies,
+        targetFloor,
+        sortOrder: displaySortOrder,
+        totalFloors: floorScrubMeta.totalFloors,
+      });
+      if (idx < 0) return;
+      safeScrollToIndex(listRef, { index: idx, animated, viewPosition: 0 }, fallbackMode);
+      lastReportedFloorRef.current = targetFloor;
+      setVisibleFloorTracker({ scopeKey: visibleFloorScopeKey, floor: targetFloor });
+    },
+    [displayReplies, displaySortOrder, floorScrubMeta.totalFloors, visibleFloorScopeKey],
+  );
+
+  const checkFloorLoaded = useCallback(
+    (floor: number) =>
+      isFloorLoaded({
+        targetFloor: floor,
+        minLoadedFloor: floorScrubMeta.minLoadedFloor,
+        maxLoadedFloor: floorScrubMeta.maxLoadedFloor,
+        sortOrder: displaySortOrder,
+        displayRepliesCount: displayReplies.length,
+      }),
+    [
+      displayReplies.length,
+      displaySortOrder,
+      floorScrubMeta.maxLoadedFloor,
+      floorScrubMeta.minLoadedFloor,
+    ],
+  );
+
+  const pendingLiveScrubProgressRef = useRef<number | null>(null);
+  const liveScrubRafRef = useRef<number | null>(null);
+  const scrubGeometryRef = useRef({
+    totalFloors: floorScrubMeta.totalFloors,
+    minLoadedFloor: floorScrubMeta.minLoadedFloor,
+    maxLoadedFloor: floorScrubMeta.maxLoadedFloor,
+    sortOrder: displaySortOrder,
+    displayRepliesCount: displayReplies.length,
+  });
+  useEffect(() => {
+    scrubGeometryRef.current = {
+      totalFloors: floorScrubMeta.totalFloors,
+      minLoadedFloor: floorScrubMeta.minLoadedFloor,
+      maxLoadedFloor: floorScrubMeta.maxLoadedFloor,
+      sortOrder: displaySortOrder,
+      displayRepliesCount: displayReplies.length,
+    };
+  }, [
+    displayReplies.length,
+    displaySortOrder,
+    floorScrubMeta.maxLoadedFloor,
+    floorScrubMeta.minLoadedFloor,
+    floorScrubMeta.totalFloors,
+  ]);
+
+  const clearPendingLiveScrub = useCallback(() => {
+    pendingLiveScrubProgressRef.current = null;
+    if (liveScrubRafRef.current !== null) {
+      cancelAnimationFrame(liveScrubRafRef.current);
+      liveScrubRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPendingLiveScrub, [clearPendingLiveScrub, topicId, displaySortOrder]);
+
+  const handleLiveScrubProgress = useCallback((progress: number) => {
+    pendingLiveScrubProgressRef.current = progress;
+    if (liveScrubRafRef.current !== null) return;
+    liveScrubRafRef.current = requestAnimationFrame(() => {
+      liveScrubRafRef.current = null;
+      const latestProgress = pendingLiveScrubProgressRef.current;
+      pendingLiveScrubProgressRef.current = null;
+      if (latestProgress === null) return;
+
+      const geom = scrubGeometryRef.current;
+      const fallbackContentHeight = headerHeightRef.current + geom.displayRepliesCount * 96;
+      const contentHeight =
+        listContentHeightRef.current > headerHeightRef.current
+          ? listContentHeightRef.current
+          : fallbackContentHeight;
+      const offset = computeScrubScrollOffset({
+        progress: latestProgress,
+        totalFloors: geom.totalFloors,
+        minLoadedFloor: geom.minLoadedFloor,
+        maxLoadedFloor: geom.maxLoadedFloor,
+        sortOrder: geom.sortOrder,
+        displayRepliesCount: geom.displayRepliesCount,
+        headerHeight: headerHeightRef.current,
+        contentHeight,
+        layoutHeight: listLayoutHeightRef.current,
+      });
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    });
+  }, []);
+
+  const handleCommitScrubFloor = useCallback(
+    (rawFloor: number) => {
+      clearPendingLiveScrub();
+      const clamped = Math.min(Math.max(1, Math.floor(rawFloor)), floorScrubMeta.totalFloors);
+      lastReportedFloorRef.current = clamped;
+      setVisibleFloorTracker({ scopeKey: visibleFloorScopeKey, floor: clamped });
+    },
+    [clearPendingLiveScrub, floorScrubMeta.totalFloors, visibleFloorScopeKey],
+  );
+
+  const handleCancelFloorJump = useCallback(() => {
+    clearPendingLiveScrub();
+    setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+  }, [clearPendingLiveScrub, visibleFloorScopeKey]);
+
+  const handleJumpToTopicTop = useCallback(() => {
+    clearPendingLiveScrub();
+    setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    lastReportedFloorRef.current = defaultVisibleFloor;
+    setVisibleFloorTracker({ scopeKey: visibleFloorScopeKey, floor: defaultVisibleFloor });
+  }, [clearPendingLiveScrub, defaultVisibleFloor, visibleFloorScopeKey]);
+
+  const handleJumpToFloor = useCallback(
+    (rawFloor: number) => {
+      clearPendingLiveScrub();
+      const targetFloor = Math.min(Math.max(1, Math.floor(rawFloor)), floorScrubMeta.totalFloors);
+      const needsFetch = shouldFetchMoreForTargetFloor({
+        targetFloor,
+        totalFloors: floorScrubMeta.totalFloors,
+        minLoadedFloor: floorScrubMeta.minLoadedFloor,
+        maxLoadedFloor: floorScrubMeta.maxLoadedFloor,
+        hasNextPage: Boolean(hasNextPage),
+        sortOrder: displaySortOrder,
+        displayRepliesCount: displayReplies.length,
+      });
+
+      if (!needsFetch) {
+        setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+        scrollToFloorNow(targetFloor, 'top', true);
+        return;
+      }
+
+      setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor });
+      if (!isFetchingNextPage && !repliesError) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+    },
+    [
+      clearPendingLiveScrub,
+      displayReplies.length,
+      displaySortOrder,
+      fetchNextPage,
+      floorScrubMeta.maxLoadedFloor,
+      floorScrubMeta.minLoadedFloor,
+      floorScrubMeta.totalFloors,
+      hasNextPage,
+      isFetchingNextPage,
+      repliesError,
+      scrollToFloorNow,
+      visibleFloorScopeKey,
+    ],
+  );
+
+  useEffect(() => {
+    if (jumpingTargetFloor === null) return;
+    if (repliesError) {
+      const rafId = requestAnimationFrame(() => {
+        setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+        toastError('定位失败', getErrorMessage(repliesError));
+      });
+      return () => cancelAnimationFrame(rafId);
+    }
+
+    const needsFetch = shouldFetchMoreForTargetFloor({
+      targetFloor: jumpingTargetFloor,
+      totalFloors: floorScrubMeta.totalFloors,
+      minLoadedFloor: floorScrubMeta.minLoadedFloor,
+      maxLoadedFloor: floorScrubMeta.maxLoadedFloor,
+      hasNextPage: Boolean(hasNextPage),
+      sortOrder: displaySortOrder,
+      displayRepliesCount: displayReplies.length,
+    });
+
+    if (needsFetch) {
+      if (!isFetchingNextPage) {
+        void fetchNextPage({ cancelRefetch: false });
+      }
+      return;
+    }
+
+    const targetFloor = jumpingTargetFloor;
+    const rafId = requestAnimationFrame(() => {
+      setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+      scrollToFloorNow(targetFloor, 'end', true);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    displayReplies.length,
+    displaySortOrder,
+    fetchNextPage,
+    floorScrubMeta.maxLoadedFloor,
+    floorScrubMeta.minLoadedFloor,
+    floorScrubMeta.totalFloors,
+    hasNextPage,
+    isFetchingNextPage,
+    jumpingTargetFloor,
+    repliesError,
+    scrollToFloorNow,
+    visibleFloorScopeKey,
+  ]);
+
+  const quickPagination = useMemo<ReplyQuickPaginationState | null>(() => {
+    if (!replyQuickScrubber || !floorScrubMeta.showScrubber) return null;
+    return {
+      currentFloor: currentVisibleFloor,
+      totalFloors: floorScrubMeta.totalFloors,
+      isFloorLoaded: checkFloorLoaded,
+      jumpingTargetFloor,
+      onJumpToFloor: handleJumpToFloor,
+      onLiveScrubProgress: handleLiveScrubProgress,
+      onCommitScrubFloor: handleCommitScrubFloor,
+      onJumpToTopicTop: handleJumpToTopicTop,
+      onCancelJump: handleCancelFloorJump,
+    };
+  }, [
+    checkFloorLoaded,
+    currentVisibleFloor,
+    floorScrubMeta.showScrubber,
+    floorScrubMeta.totalFloors,
+    handleCancelFloorJump,
+    handleCommitScrubFloor,
+    handleJumpToFloor,
+    handleJumpToTopicTop,
+    handleLiveScrubProgress,
+    jumpingTargetFloor,
+    replyQuickScrubber,
+  ]);
+
   const linesLayout = useMemo(
     () => (pageThreadStyle === 'lines' ? buildReplyLinesLayout(displayReplies, 5) : null),
     [pageThreadStyle, displayReplies],
@@ -1043,6 +1394,9 @@ export function TopicDetailContent({
       isDraggingListRef.current = true;
       hasUserScrolledBodyRef.current = true;
       pendingInitialReplyRef.current = null;
+      setJumpingFloorTracker((prev) =>
+        prev.targetFloor !== null ? { ...prev, targetFloor: null } : prev,
+      );
       pullUpReadyRef.current = false;
       setPullUpReady(false);
       const y = event.nativeEvent.contentOffset.y;
@@ -1060,6 +1414,12 @@ export function TopicDetailContent({
         handleTopicScroll(event);
       }
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      if (contentSize.height > 0) {
+        listContentHeightRef.current = contentSize.height;
+      }
+      if (layoutMeasurement.height > 0) {
+        listLayoutHeightRef.current = layoutMeasurement.height;
+      }
       const prevScrollY = currentScrollOffsetYRef.current;
       currentScrollOffsetYRef.current = contentOffset.y;
       const isScrollingUp = prevScrollY !== null && contentOffset.y < prevScrollY - 1;
@@ -1915,12 +2275,21 @@ export function TopicDetailContent({
           extraData={listExtraData}
           keyExtractor={(item) => String(item.id)}
           getItemType={getReplyItemType}
+          viewabilityConfig={REPLY_VIEWABILITY_CONFIG}
+          onViewableItemsChanged={handleViewableItemsChanged}
           estimatedItemSize={96}
           recycleItems
           contentInsetAdjustmentBehavior={embedded ? 'never' : 'automatic'}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
           onScroll={handleListScroll}
+          onContentSizeChange={(_w, h) => {
+            if (h > 0) listContentHeightRef.current = h;
+          }}
+          onLayout={(event) => {
+            const h = event.nativeEvent.layout.height;
+            if (h > 0) listLayoutHeightRef.current = h;
+          }}
           onScrollBeginDrag={handleListScrollBeginDrag}
           onScrollEndDrag={handleListScrollEndDrag}
           onScrollToTop={embedded ? undefined : handleTopicScrollToTop}
@@ -2048,6 +2417,8 @@ export function TopicDetailContent({
           onComposerOpenChange={hideIdleBottomBar ? setDuoComposerOpen : undefined}
           onToggleFavorite={() => void handleToggleFavorite()}
           onThankTopic={handleThankTopic}
+          pagination={quickPagination}
+          onScrubberTouchChange={handleScrubberTouchChange}
         />
       ) : null}
 
@@ -2088,6 +2459,14 @@ export function TopicDetailContent({
     </>
   );
 
+  const effectiveStackScreenOptions = useMemo(
+    () => ({
+      ...stackScreenOptions,
+      gestureEnabled: !isScrubberTouched,
+    }),
+    [isScrubberTouched, stackScreenOptions],
+  );
+
   const moreMenu = !isTopicModerated ? (
     <TopicMoreMenu menu={topicMenu} embedded={embedded} />
   ) : null;
@@ -2110,7 +2489,7 @@ export function TopicDetailContent({
 
   return (
     <SafeScreen>
-      <Stack.Screen options={stackScreenOptions} />
+      <Stack.Screen options={effectiveStackScreenOptions} />
       {moreMenu}
       {!isTopicModerated && isDuo && !duoComposerOpen ? (
         <Stack.Toolbar
@@ -2128,6 +2507,21 @@ export function TopicDetailContent({
               handleOpenComposer();
             }}
           />
+          {replyQuickScrubber && floorScrubMeta.showScrubber ? (
+            <>
+              <Stack.Toolbar.Spacer />
+              <ToolbarActionButton
+                label={`#${jumpingTargetFloor ?? currentVisibleFloor}`}
+                sfIcon="list.number"
+                androidIcon="list-outline"
+                accessibilityLabel={`当前 #${currentVisibleFloor} 楼，共 ${floorScrubMeta.totalFloors} 楼，点击快速定位`}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  bottomBarRef.current?.openPagePicker();
+                }}
+              />
+            </>
+          ) : null}
           <Stack.Toolbar.Spacer />
           <ToolbarActionButton
             label={isCollected ? '已收藏' : '收藏'}
