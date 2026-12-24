@@ -137,8 +137,18 @@ export const webTopics = {
 
   /** GET /member/:username/topics?p=:page */
   async byUsername(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
-    const html = await requestWeb(`/member/${encodeURIComponent(username)}/topics?p=${page}`);
-    captureWebPageMeta(html);
+    const path = `/member/${encodeURIComponent(username)}/topics?p=${page}`;
+    const signedIn = hasWebSession();
+    const html = signedIn ? await requestSignedInWeb(path) : await requestWeb(path);
+    assertNotCloudflare(html);
+    if (signedIn) {
+      assertWebLoggedIn(html);
+    } else if (isTwoFactorPage(html)) {
+      throw new V2exApiError('查看该用户主题列表需要完成两步验证', 401, 'UNAUTHORIZED');
+    } else if (isSigninPageHtml(html)) {
+      throw new V2exApiError('查看该用户主题列表需要先登录 V2EX', 401, 'UNAUTHORIZED');
+    }
+    captureWebPageMeta(html, { detectPassiveExpiry: !signedIn });
     return parseWebTopicsAsync(html, page);
   },
 

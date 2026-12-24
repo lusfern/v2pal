@@ -137,6 +137,7 @@ interface MemberProfileContentProps {
 
 interface MemberTopicsTabProps {
   username?: string;
+  memberAvatar?: string;
   enabled: boolean;
   isSelf: boolean;
   isOwnProfile: boolean;
@@ -151,6 +152,7 @@ interface MemberTopicsTabProps {
 
 function MemberTopicsTab({
   username,
+  memberAvatar,
   enabled,
   isSelf,
   isOwnProfile,
@@ -182,14 +184,27 @@ function MemberTopicsTab({
     if (!isOwnProfile && isBlocked) return [];
     const all = topicsData?.pages.flatMap((p) => p.items) ?? [];
     const seen = new Set<number>();
-    return all.filter((item) => {
-      if (seen.has(item.id)) return false;
-      if (isTopicHidden(item.id)) return false;
-      if (!isOwnProfile && isUserBlocked(item.member?.username, item.member?.id)) return false;
+    const result: TopicSummary[] = [];
+    for (const item of all) {
+      if (seen.has(item.id)) continue;
+      if (isTopicHidden(item.id)) continue;
+      if (!isOwnProfile && isUserBlocked(item.member?.username, item.member?.id)) continue;
       seen.add(item.id);
-      return true;
-    });
-  }, [topicsData, isOwnProfile, isBlocked, isTopicHidden, isUserBlocked]);
+      if (memberAvatar && !item.member?.avatar) {
+        result.push({
+          ...item,
+          member: item.member
+            ? { ...item.member, avatar: memberAvatar }
+            : targetUsername
+              ? { username: targetUsername, avatar: memberAvatar }
+              : undefined,
+        });
+      } else {
+        result.push(item);
+      }
+    }
+    return result;
+  }, [topicsData, isOwnProfile, isBlocked, isTopicHidden, isUserBlocked, memberAvatar, targetUsername]);
 
   const topicsPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([onRefreshMember(), refetchTopics()]),
@@ -197,8 +212,12 @@ function MemberTopicsTab({
   });
 
   const topicsPageCount = topicsData?.pages.length ?? 0;
+  const firstTopicsSource = topicsData?.pages[0]?.source;
   const showTopicsV1FooterAction =
-    topicsPageCount === 1 && topics.length >= 10 && Boolean(hasMoreTopics);
+    topicsPageCount === 1 &&
+    firstTopicsSource === 'v1' &&
+    topics.length >= 10 &&
+    Boolean(hasMoreTopics);
   const showInitialLoading =
     !enabled ||
     (!topicsData &&
@@ -221,7 +240,13 @@ function MemberTopicsTab({
           <TopicCard topic={item} onPress={onOpenTopic} onPressNode={onOpenNode} />
         )}
         onEndReached={() => {
-          if (topicsPageCount > 1 && hasWebSession && hasMoreTopics && !isFetchingMoreTopics) {
+          if (
+            !showTopicsV1FooterAction &&
+            hasWebSession &&
+            hasMoreTopics &&
+            !isFetchingMoreTopics &&
+            !topicsError
+          ) {
             void fetchMoreTopics();
           }
         }}
@@ -1198,6 +1223,7 @@ export function MemberProfileContent({
       <Tabs.Tab name="topics" label={topicsLabel}>
         <MemberTopicsTab
           username={targetUsername || undefined}
+          memberAvatar={displayAvatar}
           enabled={enabled}
           isSelf={isSelf}
           isOwnProfile={isOwnProfile}

@@ -13,6 +13,7 @@ const mockState = {
   v1Member: { id: 10, username: 'alice', avatar: 'av.png' },
   v1MemberError: null,
   v1ByUsername: [{ id: 3, title: 'U1', replies: 2, created: 300 }],
+  webByUsernamePages: null,
   webByUsernameError: null,
   webReplyError: null,
   seenHotCalls: [],
@@ -217,6 +218,9 @@ const hooks = registerHooks({
                 async byUsername(u, p) {
                   rec('web.topics.byUsername', u, p);
                   if (globalThis.__AF_STATE__.webByUsernameError) throw globalThis.__AF_STATE__.webByUsernameError;
+                  if (globalThis.__AF_STATE__.webByUsernamePages?.[p]) {
+                    return globalThis.__AF_STATE__.webByUsernamePages[p];
+                  }
                   return { items: [{ id: 31 }], page: p, hasMore: false, source: 'web' };
                 },
                 async get(id) { rec('web.topics.get', id); return { id, title: 'W', content: '', replies: 0, created: 1, url: '' }; },
@@ -273,8 +277,18 @@ const hooks = registerHooks({
 
 const { configureApiClient, V2exApiError } = await import('../src/api/client.ts');
 const { resetAllNodesCacheForTests } = await import('../src/utils/allNodesCache.ts');
-const { auth, nodes, topics, members, notifications, search, settings, mergeHotTopics, v2exApi } =
-  await import('../src/api/api.ts');
+const {
+  auth,
+  nodes,
+  topics,
+  members,
+  notifications,
+  search,
+  settings,
+  mergeHotTopics,
+  nextReadPage,
+  v2exApi,
+} = await import('../src/api/api.ts');
 hooks.deregister();
 
 beforeEach(() => {
@@ -289,6 +303,7 @@ beforeEach(() => {
   mockState.v1Member = { id: 10, username: 'alice', avatar: 'av.png' };
   mockState.v1MemberError = null;
   mockState.v1ByUsername = [{ id: 3, title: 'U1', replies: 2, created: 300 }];
+  mockState.webByUsernamePages = null;
   mockState.webByUsernameError = null;
   mockState.webReplyError = null;
   mockState.seenHotCalls.length = 0;
@@ -405,7 +420,7 @@ test('nodes, topics, members, notifications, search, and settings facades cover 
   await members.getById(10);
   await members.topics('alice', 1);
   mockState.webByUsernameError = new Error('private');
-  assert.deepEqual((await members.topics('alice', 2)).items, []);
+  await assert.rejects(() => members.topics('alice', 2), /private/);
   mockState.webByUsernameError = null;
   await members.topics('alice', 2);
   await members.replies('alice', 1);
@@ -508,4 +523,82 @@ test('topics.hot prefers v2pal.hot.daily and falls back to v1.topics.hot on erro
   const fallbackOnEmpty = await topics.hot();
   assert.equal(fallbackOnEmpty.items[0].id, 1);
   assert.ok(mockState.calls.some(([m]) => m === 'v1.topics.hot'));
+});
+
+test('members.topics uses web pagination when signed in and resumes from web p=1 without dropping items after v1 fallback', async () => {
+  const makeTopic = (id) => ({ id, title: `T${id}`, replies: 0, created: id });
+
+  // 1. Signed-in web session: page 1 and page 2 both use web pagination directly (20/page boundary stays aligned)
+  configureApiClient({ webSession: { username: 'alice' } });
+  mockState.webByUsernamePages = {
+    1: {
+      items: Array.from({ length: 20 }, (_, i) => makeTopic(100 - i)),
+      page: 1,
+      hasMore: true,
+      source: 'web',
+    },
+    2: {
+      items: Array.from({ length: 5 }, (_, i) => makeTopic(80 - i)),
+      page: 2,
+      hasMore: false,
+      source: 'web',
+    },
+  };
+
+  const webPage1 = await members.topics('alice', 1);
+  assert.equal(webPage1.source, 'web');
+  assert.equal(webPage1.items.length, 20);
+  assert.ok(!mockState.calls.some(([m]) => m === 'v1.topics.byUsername'));
+
+  const nextAfterWeb1 = nextReadPage(webPage1, true);
+  assert.deepEqual(nextAfterWeb1, { page: 2, source: 'web' });
+  const webPage2 = await members.topics('alice', nextAfterWeb1);
+  assert.equal(webPage2.items.length, 5);
+  assert.equal(webPage2.items[0].id, 80);
+
+  // 2. Temporary web failure on page 1 falls back to v1 (10 items), then nextReadPage resumes at web p=1 and dedupes
+  //    so items 11..20 are recovered instead of being skipped by jumping straight to web p=2.
+  mockState.calls.length = 0;
+  mockState.v1ByUsername = Array.from({ length: 10 }, (_, i) => makeTopic(100 - i));
+  mockState.webByUsernameError = new V2exApiError('Cloudflare', 403, 'API_ERROR');
+
+  const v1FallbackPage1 = await members.topics('alice', 1);
+  assert.equal(v1FallbackPage1.source, 'v1');
+  assert.equal(v1FallbackPage1.items.length, 10);
+  assert.equal(v1FallbackPage1.hasMore, true);
+
+  mockState.webByUsernameError = null;
+  const resumeCursor = nextReadPage(v1FallbackPage1, true);
+  assert.equal(resumeCursor.source, 'web');
+  assert.equal(resumeCursor.page, 1);
+
+  const resumedPage = await members.topics('alice', resumeCursor);
+  assert.equal(resumedPage.source, 'web');
+  assert.equal(resumedPage.page, 1);
+  assert.deepEqual(
+    resumedPage.items.map((item) => item.id),
+    Array.from({ length: 10 }, (_, i) => 90 - i),
+  );
+
+  // 3. When web p=1 items were all already seen in v1 page 1 and hasMore is true, automatically advance to web p=2
+  mockState.webByUsernamePages = {
+    1: {
+      items: Array.from({ length: 10 }, (_, i) => makeTopic(100 - i)),
+      page: 1,
+      hasMore: true,
+      source: 'web',
+    },
+    2: {
+      items: [makeTopic(80), makeTopic(79)],
+      page: 2,
+      hasMore: false,
+      source: 'web',
+    },
+  };
+  const advancedPage = await members.topics('alice', resumeCursor);
+  assert.equal(advancedPage.page, 2);
+  assert.deepEqual(
+    advancedPage.items.map((item) => item.id),
+    [80, 79],
+  );
 });
