@@ -83,6 +83,7 @@ export function ReplyProgressScrubber({
   const activeStepSV = useSharedValue<1 | 5 | 10>(1);
   const slowSinceMsSV = useSharedValue(0);
   const isScrubbingSV = useSharedValue(0);
+  const scrubOwnerSV = useSharedValue<0 | 1 | 2>(0);
   const didMoveSV = useSharedValue(0);
   const scrubActiveAnimSV = useSharedValue(0);
 
@@ -193,10 +194,11 @@ export function ReplyProgressScrubber({
       return Math.min(total, Math.max(1, Math.round(rawFloor / step) * step));
     };
 
-    const startScrub = () => {
+    const startScrub = (owner: 1 | 2) => {
       'worklet';
       if (isScrubbingSV.value === 1) return;
       isScrubbingSV.value = 1;
+      scrubOwnerSV.value = owner;
       didMoveSV.value = 0;
       emaVelocitySV.value = 0;
       activeStepSV.value = 1;
@@ -232,13 +234,18 @@ export function ReplyProgressScrubber({
       }
     };
 
-    const finishScrub = (success: boolean) => {
+    const finishScrub = (owner: 1 | 2, success: boolean) => {
       'worklet';
+      // Ignore the losing sibling finalized by Gesture.Race while the winning pan is actively scrubbing.
+      if (isScrubbingSV.value === 1 && scrubOwnerSV.value !== owner) {
+        return;
+      }
       scheduleOnRN(notifyTouchActive, false);
       if (isScrubbingSV.value !== 1) return;
       const finalFloor = lastFloorSV.value;
       const shouldCommit = success && didMoveSV.value === 1;
       isScrubbingSV.value = 0;
+      scrubOwnerSV.value = 0;
       emaVelocitySV.value = 0;
       activeStepSV.value = 1;
       slowSinceMsSV.value = 0;
@@ -254,13 +261,13 @@ export function ReplyProgressScrubber({
         scheduleOnRN(notifyTouchActive, true);
       })
       .onStart(() => {
-        startScrub();
+        startScrub(1);
       })
       .onUpdate((e) => {
         updateScrub(e.translationX, e.velocityX);
       })
       .onFinalize((_e, success) => {
-        finishScrub(success);
+        finishScrub(1, success);
       });
 
     const longPressPan = Gesture.Pan()
@@ -272,13 +279,13 @@ export function ReplyProgressScrubber({
         scheduleOnRN(notifyTouchActive, true);
       })
       .onStart(() => {
-        startScrub();
+        startScrub(2);
       })
       .onUpdate((e) => {
         updateScrub(e.translationX, e.velocityX);
       })
       .onFinalize((_e, success) => {
-        finishScrub(success);
+        finishScrub(2, success);
       });
 
     const tap = Gesture.Tap()
@@ -289,7 +296,9 @@ export function ReplyProgressScrubber({
         }
       })
       .onFinalize(() => {
-        scheduleOnRN(notifyTouchActive, false);
+        if (isScrubbingSV.value === 0) {
+          scheduleOnRN(notifyTouchActive, false);
+        }
       });
 
     return Gesture.Exclusive(Gesture.Race(directPan, longPressPan), tap);
@@ -310,6 +319,7 @@ export function ReplyProgressScrubber({
     onTap,
     progressSV,
     scrubActiveAnimSV,
+    scrubOwnerSV,
     slowSinceMsSV,
     startProgressSV,
     totalFloorsSV,
