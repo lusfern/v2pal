@@ -330,6 +330,24 @@ test('shouldRunTopicForegroundCheck supports latest sortOrder even when older pa
     }),
     true,
   );
+
+  // Hot sort paginates forward like default: skip foreground probe until the tail page is loaded.
+  assert.equal(
+    shouldRunTopicForegroundCheck({
+      ...baseLatest,
+      sortOrder: 'hot',
+      hasNextPage: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRunTopicForegroundCheck({
+      ...baseLatest,
+      sortOrder: 'hot',
+      hasNextPage: false,
+    }),
+    true,
+  );
 });
 
 test('isScrollNearTop respects top resting inset', () => {

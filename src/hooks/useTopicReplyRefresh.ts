@@ -417,7 +417,7 @@ export function useTopicReplyRefresh({
             result.diff.count,
             newReplyIds,
           );
-          if (snap.sortOrder === 'default') {
+          if (snap.sortOrder !== 'latest') {
             setTransientBottomState(
               { scopeSignature: targetScope, kind: 'updated', count: result.diff.count },
               BOTTOM_STATUS_RESET_MS,

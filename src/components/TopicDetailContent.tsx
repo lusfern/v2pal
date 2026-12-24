@@ -47,6 +47,7 @@ import {
 import {
   resolveEffectiveThreadStyle,
   sortRepliesAscending,
+  sortRepliesByHot,
   sortRepliesDescending,
   sortRepliesForLatest,
   type ReplySortOrder,
@@ -435,7 +436,7 @@ export function TopicDetailContent({
     refetch: refetchDefaultReplies,
     fetchNextPage: fetchDefaultNextPage,
   } = useTopicReplies(topicId, {
-    enabled: effectiveReplySortOrder === 'default' && !deferDefaultRepliesForDirection,
+    enabled: effectiveReplySortOrder !== 'latest' && !deferDefaultRepliesForDirection,
   });
 
   const {
@@ -661,13 +662,15 @@ export function TopicDetailContent({
     [displayRepliesData, isReplyHidden, isUserBlocked],
   );
 
-  const replies = useMemo<Reply[]>(
-    () =>
-      displaySortOrder === 'latest'
-        ? sortRepliesForLatest(rawFilteredReplies, pageThreadStyle)
-        : rawFilteredReplies,
-    [displaySortOrder, pageThreadStyle, rawFilteredReplies],
-  );
+  const replies = useMemo<Reply[]>(() => {
+    if (displaySortOrder === 'latest') {
+      return sortRepliesForLatest(rawFilteredReplies, pageThreadStyle);
+    }
+    if (displaySortOrder === 'hot') {
+      return sortRepliesByHot(rawFilteredReplies, actionState?.replyThanksMap);
+    }
+    return rawFilteredReplies;
+  }, [actionState?.replyThanksMap, displaySortOrder, pageThreadStyle, rawFilteredReplies]);
 
   const loadedReplyIdSet = useMemo(() => {
     const ids = new Set<number>();
@@ -773,7 +776,7 @@ export function TopicDetailContent({
   const quotedRepliesMap = useMemo(() => {
     if (isWebThreaded || !replyQuoteMode) return null;
     const chronologicalReplies =
-      displaySortOrder === 'latest' ? sortRepliesAscending(replies) : replies;
+      displaySortOrder === 'default' ? replies : sortRepliesAscending(replies);
     return buildReplyQuotesMap(chronologicalReplies, topic?.member?.username);
   }, [displaySortOrder, isWebThreaded, replyQuoteMode, replies, topic?.member?.username]);
 
@@ -1177,21 +1180,24 @@ export function TopicDetailContent({
     setReplyQuoteMode(!replyQuoteMode);
   }, [replyQuoteMode, setReplyQuoteMode]);
 
-  const handleToggleReplySort = useCallback(() => {
-    void Haptics.selectionAsync();
-    userToggledSortRef.current = true;
-    pendingInitialReplyRef.current = null;
-    setHasManualSortOverride(true);
-    pullUpReadyRef.current = false;
-    setPullUpReady(false);
-    setPinnedLine(null);
-    if (currentScrollOffsetYRef.current !== null) {
-      pendingPreserveScrollYRef.current = currentScrollOffsetYRef.current;
-    }
-    const next: ReplySortOrder = effectiveReplySortOrder === 'default' ? 'latest' : 'default';
-    setTopicReplySort(topicId, next);
-    setReplySortOrder(next);
-  }, [effectiveReplySortOrder, topicId]);
+  const handleSelectReplySort = useCallback(
+    (next: ReplySortOrder) => {
+      if (next === effectiveReplySortOrder) return;
+      void Haptics.selectionAsync();
+      userToggledSortRef.current = true;
+      pendingInitialReplyRef.current = null;
+      setHasManualSortOverride(true);
+      pullUpReadyRef.current = false;
+      setPullUpReady(false);
+      setPinnedLine(null);
+      if (currentScrollOffsetYRef.current !== null) {
+        pendingPreserveScrollYRef.current = currentScrollOffsetYRef.current;
+      }
+      setTopicReplySort(topicId, next);
+      setReplySortOrder(next);
+    },
+    [effectiveReplySortOrder, topicId],
+  );
 
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
     headerHeightRef.current = event.nativeEvent.layout.height;
@@ -1647,7 +1653,7 @@ export function TopicDetailContent({
       onOpenAppendTopic={handleOpenAppendTopic}
       onSelectWebThreadStyle={handleSelectWebThreadStyle}
       onToggleQuoteMode={handleToggleQuoteMode}
-      onToggleReplySort={handleToggleReplySort}
+      onSelectReplySort={handleSelectReplySort}
       onRefreshLatestHead={handleManualLatestHeadRefresh}
       onCollapseJustPosted={() => setJustPostedReplies([])}
       onReplyToUser={handleReplyToUser}
