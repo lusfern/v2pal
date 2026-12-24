@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const withProductionCompliance = require('../plugins/withProductionCompliance.js');
 
 const {
+  applyAndroidDistributionChannelMetadata,
   applyProductionAndroidGradleProperties,
   applyProductionAndroidManifestCleanup,
 } = withProductionCompliance;
@@ -163,4 +164,50 @@ test('eas.json configures Google Play AAB on production and keeps APK on product
   assert.equal(eas.build.production.env.EXPO_PRODUCTION_BUILD, '1');
   assert.equal(eas.build['production-apk'].android.buildType, 'apk');
   assert.equal(eas.build['production-apk'].env.EXPO_ANDROID_APK_BUILD, '1');
+});
+
+test('production Android manifest stamps distribution channel metadata for play and apk builds', () => {
+  const playManifest = {
+    manifest: {
+      $: { 'xmlns:android': 'http://schemas.android.com/apk/res/android' },
+      application: [{}],
+    },
+  };
+  applyAndroidDistributionChannelMetadata(playManifest, {
+    production: true,
+    apkBuild: false,
+  });
+  assert.deepEqual(playManifest.manifest.application[0]['meta-data'], [
+    {
+      $: {
+        'android:name': 'com.v2pal.distribution_channel',
+        'android:value': 'play',
+      },
+    },
+  ]);
+
+  applyAndroidDistributionChannelMetadata(playManifest, {
+    production: true,
+    apkBuild: true,
+  });
+  assert.deepEqual(playManifest.manifest.application[0]['meta-data'], [
+    {
+      $: {
+        'android:name': 'com.v2pal.distribution_channel',
+        'android:value': 'apk',
+      },
+    },
+  ]);
+
+  const devManifest = {
+    manifest: {
+      $: { 'xmlns:android': 'http://schemas.android.com/apk/res/android' },
+      application: [{}],
+    },
+  };
+  applyAndroidDistributionChannelMetadata(devManifest, {
+    production: false,
+    apkBuild: true,
+  });
+  assert.equal(devManifest.manifest.application[0]['meta-data'], undefined);
 });

@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.v2pal.androidupdate.V2PalAndroidUpdateModule"]
+  }
+}

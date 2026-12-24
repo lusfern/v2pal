@@ -546,8 +546,42 @@ function applyProductionAndroidManifestCleanup(androidManifest, { production }) 
   return androidManifest;
 }
 
+function applyAndroidDistributionChannelMetadata(androidManifest, { production, apkBuild }) {
+  if (!production || !androidManifest?.manifest) {
+    return androidManifest;
+  }
+
+  const applications = Array.isArray(androidManifest.manifest.application)
+    ? androidManifest.manifest.application
+    : [];
+  const mainApp = applications[0];
+  if (!mainApp) {
+    return androidManifest;
+  }
+
+  const channelValue = apkBuild ? 'apk' : 'play';
+  const metaDataList = Array.isArray(mainApp['meta-data']) ? mainApp['meta-data'] : [];
+  const existing = metaDataList.find(
+    (entry) => entry?.$?.['android:name'] === 'com.v2pal.distribution_channel',
+  );
+  if (existing) {
+    existing.$['android:value'] = channelValue;
+  } else {
+    metaDataList.push({
+      $: {
+        'android:name': 'com.v2pal.distribution_channel',
+        'android:value': channelValue,
+      },
+    });
+  }
+  mainApp['meta-data'] = metaDataList;
+
+  return androidManifest;
+}
+
 /**
- * Clean up development-only AndroidManifest permissions and exp+* schemes in production builds.
+ * Clean up development-only AndroidManifest permissions and exp+* schemes in production builds,
+ * and stamp the native distribution channel ("apk" vs "play") so OTA updates never overwrite it.
  */
 function withProductionAndroidManifestCleanup(config) {
   return withPostMod(config, {
@@ -555,8 +589,13 @@ function withProductionAndroidManifestCleanup(config) {
     mod: 'manifest',
     isIntrospective: true,
     action: (modConfig) => {
+      const production = isProductionBuild();
       applyProductionAndroidManifestCleanup(modConfig.modResults, {
-        production: isProductionBuild(),
+        production,
+      });
+      applyAndroidDistributionChannelMetadata(modConfig.modResults, {
+        production,
+        apkBuild: isAndroidApkBuild(),
       });
       return modConfig;
     },
@@ -578,5 +617,7 @@ withProductionCompliance.applyProductionAndroidGradleProperties =
   applyProductionAndroidGradleProperties;
 withProductionCompliance.applyProductionAndroidManifestCleanup =
   applyProductionAndroidManifestCleanup;
+withProductionCompliance.applyAndroidDistributionChannelMetadata =
+  applyAndroidDistributionChannelMetadata;
 
 module.exports = withProductionCompliance;

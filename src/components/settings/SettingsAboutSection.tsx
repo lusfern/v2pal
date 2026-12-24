@@ -14,10 +14,13 @@ import {
   GOOGLE_PLAY_BETA_TOPIC_ROUTE,
 } from '@/constants/googlePlayBeta';
 import {
-  checkAndFetchOtaUpdate,
-  getCurrentUpdateLabel,
-  reloadToApplyUpdate,
-} from '@/services/appUpdates';
+  checkAndroidAppUpdates,
+  formatGitHubReleaseNotes,
+  GOOGLE_PLAY_MARKET_URL,
+  GOOGLE_PLAY_WEB_URL,
+  startGooglePlayUpdate,
+} from '@/services/androidAppUpdates';
+import { getCurrentUpdateLabel, reloadToApplyUpdate } from '@/services/appUpdates';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
@@ -45,15 +48,70 @@ export function SettingsAboutSection() {
   const currentUpdateLabel = getCurrentUpdateLabel();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
+  const openGooglePlayListing = () => {
+    void Linking.openURL(GOOGLE_PLAY_MARKET_URL).catch(() => openExternalUrl(GOOGLE_PLAY_WEB_URL));
+  };
+
   const handleCheckUpdate = async () => {
     if (checkingUpdate) return;
     void Haptics.selectionAsync();
     setCheckingUpdate(true);
     try {
-      const outcome = await checkAndFetchOtaUpdate();
-      if (outcome.status === 'downloaded') {
+      const outcome = await checkAndroidAppUpdates(appVersion);
+      if (outcome.status === 'play_update_available') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        Alert.alert('发现新版本', '最新更新已下载完成，是否立即重启应用生效？', [
+        Alert.alert(
+          '发现新版本',
+          outcome.downloaded
+            ? 'Google Play 新版本已下载完成，是否立即安装？'
+            : 'Google Play 有新版本可用，是否立即更新？',
+          [
+            { text: '稍后再说', style: 'cancel' },
+            {
+              text: outcome.downloaded ? '立即安装' : '立即更新',
+              onPress: () => {
+                void startGooglePlayUpdate().then((result) => {
+                  if (result === 'failed' || result === 'unavailable') {
+                    openGooglePlayListing();
+                  }
+                });
+              },
+            },
+          ],
+        );
+      } else if (outcome.status === 'github_update_available') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        const hasDirectApk = outcome.downloadUrl !== outcome.releaseUrl;
+        Alert.alert(
+          `发现新版本 v${outcome.version}`,
+          formatGitHubReleaseNotes(outcome.notes),
+          hasDirectApk
+            ? [
+                { text: '稍后再说', style: 'cancel' },
+                {
+                  text: '查看发布页',
+                  onPress: () => void openExternalUrl(outcome.releaseUrl),
+                },
+                {
+                  text: '下载 APK',
+                  onPress: () => {
+                    void Linking.openURL(outcome.downloadUrl).catch(() =>
+                      openExternalUrl(outcome.releaseUrl),
+                    );
+                  },
+                },
+              ]
+            : [
+                { text: '稍后再说', style: 'cancel' },
+                {
+                  text: '前往下载',
+                  onPress: () => void openExternalUrl(outcome.releaseUrl),
+                },
+              ],
+        );
+      } else if (outcome.status === 'ota_downloaded') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        Alert.alert('发现新版本', '最新热更新已下载完成，是否立即重启应用生效？', [
           { text: '稍后重启', style: 'cancel' },
           {
             text: '立即重启',
@@ -62,8 +120,31 @@ export function SettingsAboutSection() {
         ]);
       } else if (outcome.status === 'up_to_date') {
         toastSuccess('当前已是最新版本');
-      } else {
+      } else if (outcome.status === 'native_check_failed') {
+        const isPlay = outcome.channel === 'play';
+        Alert.alert(
+          '暂无法检查安装包更新',
+          isPlay
+            ? '当前热更新已是最新，但无法连接 Google Play 检查新版本。'
+            : '当前热更新已是最新，但无法连接 GitHub 检查新版本。',
+          [
+            { text: '知道了', style: 'cancel' },
+            {
+              text: isPlay ? '打开 Google Play' : '打开 GitHub Releases',
+              onPress: () => {
+                if (isPlay) {
+                  openGooglePlayListing();
+                } else {
+                  void openExternalUrl(outcome.fallbackUrl);
+                }
+              },
+            },
+          ],
+        );
+      } else if (outcome.status === 'unsupported') {
         Alert.alert('暂无法检查更新', outcome.reason);
+      } else {
+        toastError(outcome.reason);
       }
     } catch (err) {
       toastError(err instanceof Error ? err.message : '检查更新失败，请稍后重试');
