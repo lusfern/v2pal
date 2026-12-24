@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 import { useColorScheme } from 'react-native';
 
+import type { ReplySortOrder } from '@/api/replySortUtils';
 import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { useAuth } from '@/store/AuthProvider';
@@ -32,11 +33,27 @@ import {
 } from '@/theme/tokens';
 
 import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/externalLink';
+import {
+  parseReplySortOrder,
+  parseReplySortScope,
+  type ReplySortScope,
+} from '@/utils/topicReplySortState';
+import {
+  subscribeGlobalReplySortChange,
+  syncTopicReplySortPrefs,
+} from '@/utils/topicReplySortStore';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ViewMode = 'card' | 'classic';
 export type LinkPreviewMode = 'off' | 'topic_only' | 'all';
-export type { AccentColorKey, AccentColorValue, ExternalLinkMode, FontSizeMode };
+export type {
+  AccentColorKey,
+  AccentColorValue,
+  ExternalLinkMode,
+  FontSizeMode,
+  ReplySortOrder,
+  ReplySortScope,
+};
 
 interface AppThemeContextValue {
   colors: AppColors;
@@ -61,6 +78,10 @@ interface AppThemeContextValue {
   setLinkPreviewMode: (mode: LinkPreviewMode) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
+  replyDefaultSort: ReplySortOrder;
+  setReplyDefaultSort: (sortOrder: ReplySortOrder) => void;
+  replySortScope: ReplySortScope;
+  setReplySortScope: (scope: ReplySortScope) => void;
   externalLinkMode: ExternalLinkMode;
   setExternalLinkMode: (mode: ExternalLinkMode) => void;
   resetTheme: () => void;
@@ -89,6 +110,10 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setLinkPreviewMode: () => {},
   replyQuoteMode: true,
   setReplyQuoteMode: () => {},
+  replyDefaultSort: 'default',
+  setReplyDefaultSort: () => {},
+  replySortScope: 'per_topic',
+  setReplySortScope: () => {},
   externalLinkMode: 'in_app',
   setExternalLinkMode: () => {},
   resetTheme: () => {},
@@ -112,6 +137,8 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
   STORAGE_KEYS.LINK_PREVIEW_MODE,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
+  STORAGE_KEYS.REPLY_DEFAULT_SORT,
+  STORAGE_KEYS.REPLY_SORT_SCOPE,
   STORAGE_KEYS.FONT_SIZE,
   STORAGE_KEYS.ACCENT_COLOR,
   STORAGE_KEYS.EXTERNAL_LINK_MODE,
@@ -204,6 +231,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [linkPreviewMode, setLinkPreviewModeState] = useState<LinkPreviewMode>('all');
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
+  const [replyDefaultSort, setReplyDefaultSortState] = useState<ReplySortOrder>('default');
+  const [replySortScope, setReplySortScopeState] = useState<ReplySortScope>('per_topic');
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
@@ -216,6 +245,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
     const savedLinkPreviewMode = prefs.get(STORAGE_KEYS.LINK_PREVIEW_MODE) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
+    const savedReplyDefaultSort = prefs.get(STORAGE_KEYS.REPLY_DEFAULT_SORT) ?? null;
+    const savedReplySortScope = prefs.get(STORAGE_KEYS.REPLY_SORT_SCOPE) ?? null;
     const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
     const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
     const savedExternalLink = prefs.get(STORAGE_KEYS.EXTERNAL_LINK_MODE) ?? null;
@@ -237,6 +268,14 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         : 'all',
     );
     setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
+    const resolvedReplyDefaultSort = parseReplySortOrder(savedReplyDefaultSort);
+    const resolvedReplySortScope = parseReplySortScope(savedReplySortScope);
+    setReplyDefaultSortState(resolvedReplyDefaultSort);
+    setReplySortScopeState(resolvedReplySortScope);
+    syncTopicReplySortPrefs({
+      defaultSortOrder: resolvedReplyDefaultSort,
+      scope: resolvedReplySortScope,
+    });
     setFontSizeModeState(
       savedFontSize === 'small' ||
         savedFontSize === 'standard' ||
@@ -336,9 +375,27 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.LINK_PREVIEW_MODE, mode);
   }, []);
 
+  useEffect(() => {
+    return subscribeGlobalReplySortChange((nextSort) => {
+      setReplyDefaultSortState(nextSort);
+    });
+  }, []);
+
   const setReplyQuoteMode = useCallback((enabled: boolean) => {
     setReplyQuoteModeState(enabled);
     void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
+  }, []);
+
+  const setReplyDefaultSort = useCallback((sortOrder: ReplySortOrder) => {
+    setReplyDefaultSortState(sortOrder);
+    syncTopicReplySortPrefs({ defaultSortOrder: sortOrder });
+    void setPrefItem(STORAGE_KEYS.REPLY_DEFAULT_SORT, sortOrder);
+  }, []);
+
+  const setReplySortScope = useCallback((scope: ReplySortScope) => {
+    setReplySortScopeState(scope);
+    syncTopicReplySortPrefs({ scope });
+    void setPrefItem(STORAGE_KEYS.REPLY_SORT_SCOPE, scope);
   }, []);
 
   const setFontSizeMode = useCallback((mode: FontSizeMode) => {
@@ -380,6 +437,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setLinkPreviewModeState('all');
     resetSplitMode();
     setReplyQuoteModeState(true);
+    setReplyDefaultSortState('default');
+    setReplySortScopeState('per_topic');
+    syncTopicReplySortPrefs({ defaultSortOrder: 'default', scope: 'per_topic' });
     setFontSizeModeState('standard');
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');
@@ -426,6 +486,10 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
+      replyDefaultSort,
+      setReplyDefaultSort,
+      replySortScope,
+      setReplySortScope,
       externalLinkMode,
       setExternalLinkMode,
       resetTheme,
@@ -453,6 +517,10 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
+      replyDefaultSort,
+      setReplyDefaultSort,
+      replySortScope,
+      setReplySortScope,
       externalLinkMode,
       setExternalLinkMode,
       resetTheme,

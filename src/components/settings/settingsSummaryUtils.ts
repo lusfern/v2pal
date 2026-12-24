@@ -63,3 +63,13 @@ export function formatImgurStatusLabel(params: {
   if (params.hasCustomClientId) return '已配置';
   return params.hasDefaultClientIds ? '默认图床' : '未配置';
 }
+
+export function formatReplySortSummaryLabel(
+  defaultSort: 'default' | 'latest' | 'hot',
+  scope: 'per_topic' | 'global',
+): string {
+  const sortLabel =
+    defaultSort === 'latest' ? '最新' : defaultSort === 'hot' ? '最热' : '默认';
+  const scopeLabel = scope === 'global' ? '全局' : '跟随帖子';
+  return `${sortLabel} · ${scopeLabel}`;
+}

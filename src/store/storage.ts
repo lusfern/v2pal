@@ -17,6 +17,8 @@ export const STORAGE_KEYS = {
   FULL_WIDTH_IMAGES: 'v2ex_full_width_images',
   LINK_PREVIEW_MODE: 'v2ex_link_preview_mode',
   REPLY_QUOTE_MODE: 'v2ex_reply_quote_mode',
+  REPLY_DEFAULT_SORT: 'v2ex_reply_default_sort_v1',
+  REPLY_SORT_SCOPE: 'v2ex_reply_sort_scope_v1',
   TOPIC_REPLY_SORT: 'v2ex_topic_reply_sort_v1',
   TOPIC_BODY_READ: 'v2ex_topic_body_read_v1',
   FONT_SIZE: 'v2ex_font_size',

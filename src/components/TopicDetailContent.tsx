@@ -163,7 +163,8 @@ export function TopicDetailContent({
   showEmbeddedBack = true,
   embeddedSinglePane = false,
 }: TopicDetailContentProps) {
-  const { colors, replyQuoteMode, setReplyQuoteMode } = useAppTheme();
+  const { colors, replyQuoteMode, setReplyQuoteMode, replyDefaultSort, replySortScope } =
+    useAppTheme();
   const { hasToken, accountKey, hasWebSession, webSession } = useAuth();
   const queryClient = useQueryClient();
   const { recordTopicView } = useBrowsingHistoryActions();
@@ -416,7 +417,11 @@ export function TopicDetailContent({
     topicId,
   ]);
 
-  const effectiveReplySortOrder: ReplySortOrder = autoTargetSort ?? replySortOrder;
+  const resolvedReplySortOrder: ReplySortOrder =
+    replySortScope === 'global' && (!hasInitialTarget || hasManualSortOverride)
+      ? replyDefaultSort
+      : replySortOrder;
+  const effectiveReplySortOrder: ReplySortOrder = autoTargetSort ?? resolvedReplySortOrder;
   const deferDefaultRepliesForDirection = Boolean(
     initialReplyTarget &&
       !hasManualSortOverride &&

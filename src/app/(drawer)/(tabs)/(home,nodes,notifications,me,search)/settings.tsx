@@ -23,12 +23,13 @@ import {
   SettingsNavRow,
   SettingsSection,
 } from '@/components/settings/SettingsSectionUi';
+import { formatReplySortSummaryLabel } from '@/components/settings/settingsSummaryUtils';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
 export default function SettingsScreen() {
-  const { colors } = useAppTheme();
+  const { colors, replyDefaultSort, replySortScope } = useAppTheme();
   const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
   const [proxyOn, setProxyOn] = useState(() => Boolean(activeProxy()));
   const [proxyScheme, setProxyScheme] = useState(() => getProxyConfigSummary().scheme);
@@ -89,7 +90,8 @@ export default function SettingsScreen() {
           <SettingsDivider />
           <SettingsNavRow
             icon="home-outline"
-            title="首页设置"
+            title="首页与评论"
+            value={formatReplySortSummaryLabel(replyDefaultSort, replySortScope)}
             onPress={() => {
               void Haptics.selectionAsync();
               router.push('/home-settings');

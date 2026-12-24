@@ -1,19 +1,56 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { Switch, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 
 import {
   PersonalizationScreen,
+  PreferenceOptions,
   personalizationStyles as shared,
 } from '@/components/PersonalizationScreen';
 import { SettingsDivider, SettingsNavRow } from '@/components/settings/SettingsSectionUi';
-import { useAppTheme } from '@/theme/ThemeProvider';
+import {
+  useAppTheme,
+  type ReplySortOrder,
+  type ReplySortScope,
+} from '@/theme/ThemeProvider';
+import { spacing, typography } from '@/theme/tokens';
+
+const DEFAULT_SORT_OPTIONS: [ReplySortOrder, string][] = [
+  ['default', '默认'],
+  ['latest', '最新'],
+  ['hot', '最热'],
+];
+
+const SORT_SCOPE_OPTIONS: [ReplySortScope, string][] = [
+  ['per_topic', '跟随帖子'],
+  ['global', '全局'],
+];
 
 export default function HomeSettingsScreen() {
-  const { colors, showHotTopics, setShowHotTopics } = useAppTheme();
+  const {
+    colors,
+    showHotTopics,
+    setShowHotTopics,
+    replyDefaultSort,
+    setReplyDefaultSort,
+    replySortScope,
+    setReplySortScope,
+  } = useAppTheme();
+
+  const divider = <View style={[shared.divider, { backgroundColor: colors.divider }]} />;
 
   return (
     <PersonalizationScreen colors={colors}>
+      <Text
+        style={[
+          typography.sectionHeader,
+          shared.sectionTitle,
+          styles.firstSectionTitle,
+          { color: colors.textSecondary },
+        ]}
+      >
+        首页
+      </Text>
       <View style={[shared.card, { backgroundColor: colors.card }]}>
         <SettingsNavRow
           icon="flame-outline"
@@ -38,6 +75,50 @@ export default function HomeSettingsScreen() {
           }}
         />
       </View>
+
+      <Text
+        style={[
+          typography.sectionHeader,
+          shared.sectionTitle,
+          { color: colors.textSecondary },
+        ]}
+      >
+        评论排序
+      </Text>
+      <View style={[shared.card, { backgroundColor: colors.card }]}>
+        <PreferenceOptions
+          title="默认排序规则"
+          colors={colors}
+          options={DEFAULT_SORT_OPTIONS}
+          value={replyDefaultSort}
+          onChange={setReplyDefaultSort}
+        />
+        {divider}
+        <PreferenceOptions
+          title="排序保存方式"
+          colors={colors}
+          options={SORT_SCOPE_OPTIONS}
+          value={replySortScope}
+          onChange={setReplySortScope}
+        />
+      </View>
+
+      <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
+        {replySortScope === 'global'
+          ? '所有帖子统一使用同一排序方式；在任意帖子内切换排序时，将同步更新为全局默认排序。'
+          : '新打开的帖子将按默认排序规则展示；在某个帖子内手动切换排序后，仅对该帖子生效并自动记住。'}
+      </Text>
     </PersonalizationScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  firstSectionTitle: {
+    marginTop: 0,
+  },
+  hint: {
+    marginTop: spacing.sm,
+    marginHorizontal: spacing.xs,
+    lineHeight: 18,
+  },
+});

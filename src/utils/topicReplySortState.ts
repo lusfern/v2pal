@@ -2,14 +2,34 @@ import type { ReplySortOrder } from '@/api/replySortUtils';
 
 export const MAX_TOPIC_REPLY_SORT_ENTRIES = 250;
 
-export type TopicReplySortEntry = readonly [topicId: number, sortOrder: Exclude<ReplySortOrder, 'default'>];
+export type ReplySortScope = 'per_topic' | 'global';
+
+export type TopicReplySortEntry = readonly [topicId: number, sortOrder: ReplySortOrder];
+
+export interface TopicReplySortPrefs {
+  defaultSortOrder: ReplySortOrder;
+  scope: ReplySortScope;
+}
+
+export const DEFAULT_TOPIC_REPLY_SORT_PREFS: TopicReplySortPrefs = {
+  defaultSortOrder: 'default',
+  scope: 'per_topic',
+};
 
 function isValidTopicId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function isPersistedSortOrder(value: unknown): value is Exclude<ReplySortOrder, 'default'> {
-  return value === 'latest' || value === 'hot';
+export function isReplySortOrder(value: unknown): value is ReplySortOrder {
+  return value === 'default' || value === 'latest' || value === 'hot';
+}
+
+export function parseReplySortOrder(raw: string | null | undefined): ReplySortOrder {
+  return isReplySortOrder(raw) ? raw : 'default';
+}
+
+export function parseReplySortScope(raw: string | null | undefined): ReplySortScope {
+  return raw === 'global' ? 'global' : 'per_topic';
 }
 
 /**
@@ -20,8 +40,8 @@ function isPersistedSortOrder(value: unknown): value is Exclude<ReplySortOrder, 
 export function parseTopicReplySortEntries(
   raw: string | null,
   maxEntries = MAX_TOPIC_REPLY_SORT_ENTRIES,
-): Map<number, Exclude<ReplySortOrder, 'default'>> {
-  const map = new Map<number, Exclude<ReplySortOrder, 'default'>>();
+): Map<number, ReplySortOrder> {
+  const map = new Map<number, ReplySortOrder>();
   if (!raw) return map;
 
   let parsed: unknown;
@@ -35,7 +55,7 @@ export function parseTopicReplySortEntries(
   for (const item of parsed) {
     if (!Array.isArray(item) || item.length < 2) continue;
     const [topicId, sortOrder] = item;
-    if (!isValidTopicId(topicId) || !isPersistedSortOrder(sortOrder)) continue;
+    if (!isValidTopicId(topicId) || !isReplySortOrder(sortOrder)) continue;
     if (map.has(topicId)) {
       map.delete(topicId);
     }
@@ -50,7 +70,7 @@ export function parseTopicReplySortEntries(
  * Serializes the LRU map to JSON (`[topicId, sortOrder][]`, oldest -> newest).
  */
 export function serializeTopicReplySortEntries(
-  map: ReadonlyMap<number, Exclude<ReplySortOrder, 'default'>>,
+  map: ReadonlyMap<number, ReplySortOrder>,
   maxEntries = MAX_TOPIC_REPLY_SORT_ENTRIES,
 ): string {
   const entries = Array.from(map.entries());
@@ -62,7 +82,7 @@ export function serializeTopicReplySortEntries(
  * Evicts the least recently used entries from the front of the Map when exceeding `maxEntries`.
  */
 export function trimTopicReplySortMap(
-  map: Map<number, Exclude<ReplySortOrder, 'default'>>,
+  map: Map<number, ReplySortOrder>,
   maxEntries = MAX_TOPIC_REPLY_SORT_ENTRIES,
 ): void {
   const safeMax = Math.max(0, Math.floor(maxEntries));
@@ -75,19 +95,20 @@ export function trimTopicReplySortMap(
 
 /**
  * Updates the in-memory LRU map for `topicId`.
- * - `'default'` removes the topic entry (only non-default preferences are persisted);
- * - non-default sort orders move `topicId` to the most-recent position and enforce `maxEntries`.
+ * - Matching `defaultSortOrder` removes the per-topic override entry;
+ * - Other sort orders move `topicId` to the most-recent position and enforce `maxEntries`.
  * Returns `true` when the map changed.
  */
 export function updateTopicReplySortMap(
-  map: Map<number, Exclude<ReplySortOrder, 'default'>>,
+  map: Map<number, ReplySortOrder>,
   topicId: number,
   sortOrder: ReplySortOrder,
   maxEntries = MAX_TOPIC_REPLY_SORT_ENTRIES,
+  defaultSortOrder: ReplySortOrder = 'default',
 ): boolean {
   if (!isValidTopicId(topicId)) return false;
 
-  if (sortOrder === 'default') {
+  if (sortOrder === defaultSortOrder) {
     return map.delete(topicId);
   }
 
@@ -104,12 +125,15 @@ export function updateTopicReplySortMap(
  * Resolves the initial sort order when opening a topic.
  * - Deep-links or notification jumps targeting a specific reply temporarily open in `'default'`
  *   order so page-based auto-scroll works reliably without overwriting the saved preference.
- * - Normal opens restore the topic's persisted preference (or `'default'` if none).
+ * - When `scope === 'global'`, always opens with `defaultSortOrder`.
+ * - When `scope === 'per_topic'`, restores the topic's persisted preference or falls back to
+ *   `defaultSortOrder`.
  */
 export function resolveInitialTopicReplySort(
-  map: ReadonlyMap<number, Exclude<ReplySortOrder, 'default'>>,
+  map: ReadonlyMap<number, ReplySortOrder>,
   topicId: number,
   initialReplyTarget?: number | boolean,
+  prefs: Partial<TopicReplySortPrefs> = DEFAULT_TOPIC_REPLY_SORT_PREFS,
 ): ReplySortOrder {
   if (
     (typeof initialReplyTarget === 'boolean' && initialReplyTarget) ||
@@ -117,8 +141,13 @@ export function resolveInitialTopicReplySort(
   ) {
     return 'default';
   }
-  if (!isValidTopicId(topicId)) {
-    return 'default';
+  const defaultSortOrder = prefs.defaultSortOrder ?? 'default';
+  const scope = prefs.scope ?? 'per_topic';
+  if (scope === 'global') {
+    return defaultSortOrder;
   }
-  return map.get(topicId) ?? 'default';
+  if (!isValidTopicId(topicId)) {
+    return defaultSortOrder;
+  }
+  return map.get(topicId) ?? defaultSortOrder;
 }
