@@ -133,6 +133,12 @@ export const IMGUR_EMOJI_IDS: ReadonlySet<string> = new Set([
   'iMXxNxh',
 ]);
 
+const IMGUR_PREVIEW_PARAMS: Record<ImgurThumbnailSize, { maxwidth: number; fidelity: string }> = {
+  s: { maxwidth: 160, fidelity: 'medium' },
+  l: { maxwidth: 640, fidelity: 'grand' },
+  h: { maxwidth: 1024, fidelity: 'grand' },
+};
+
 const IMGUR_IMAGE_REGEX =
   /^https?:\/\/i\.imgur\.com\/([a-z0-9]+)(_d)?(?:\.(png|jpe?g|webp|avif|bmp|heic|heif))?(?:[?#].*)?$/i;
 
@@ -141,14 +147,19 @@ const IMGUR_EMOJI_URL_REGEX =
 
 const EXISTING_THUMBNAIL_SUFFIX_REGEX = /^(?:[a-zA-Z0-9]{5}|[a-zA-Z0-9]{7})[sbtmlh]$/;
 
-const IMGUR_PREVIEW_URI_REGEX =
+const IMGUR_DYNAMIC_PREVIEW_URI_REGEX =
+  /^https:\/\/i\.imgur\.com\/[a-zA-Z0-9]+_d\.webp\?maxwidth=(?:160|640|1024)&fidelity=(?:medium|grand)$/;
+
+const IMGUR_LEGACY_PREVIEW_URI_REGEX =
   /^https:\/\/i\.imgur\.com\/(?:[a-zA-Z0-9]{5}|[a-zA-Z0-9]{7})[slh]\.(?:jpg|png)$/;
 
 export const MAX_FAILED_PREVIEW_ENTRIES = 500;
+export const MAX_DETECTED_EMOJI_ENTRIES = 500;
 export const IMGUR_PREVIEW_CIRCUIT_THRESHOLD = 3;
 export const IMGUR_PREVIEW_CIRCUIT_COOLDOWN_MS = 5 * 60 * 1000;
 
 const failedPreviewUris = new Set<string>();
+const detectedImgurEmojiIds = new Set<string>();
 const consecutivePreviewFailures = new Set<string>();
 let previewBypassUntil = 0;
 
@@ -178,7 +189,17 @@ function extractImgurBaseId(uri: string, regex: RegExp = IMGUR_IMAGE_REGEX): str
 
 export function isImgurEmojiUri(uri: string): boolean {
   const baseId = extractImgurBaseId(uri, IMGUR_EMOJI_URL_REGEX);
-  return baseId !== null && IMGUR_EMOJI_IDS.has(baseId);
+  return baseId !== null && (IMGUR_EMOJI_IDS.has(baseId) || detectedImgurEmojiIds.has(baseId));
+}
+
+export function recordDetectedImgurEmojiUri(uri: string): boolean {
+  const baseId = extractImgurBaseId(uri, IMGUR_EMOJI_URL_REGEX);
+  if (!baseId || IMGUR_EMOJI_IDS.has(baseId)) {
+    return false;
+  }
+  const isNew = !detectedImgurEmojiIds.has(baseId);
+  addToBoundedSet(detectedImgurEmojiIds, baseId, MAX_DETECTED_EMOJI_ENTRIES);
+  return isNew;
 }
 
 export function getImgurPreviewUri(uri: string, size: ImgurThumbnailSize = 'h'): string {
@@ -187,20 +208,18 @@ export function getImgurPreviewUri(uri: string, size: ImgurThumbnailSize = 'h'):
 
   const rawId = match[1];
   const hasDynamicSuffix = Boolean(match[2]);
-  const rawExt = match[3]?.toLowerCase();
 
   const baseId =
     !hasDynamicSuffix && EXISTING_THUMBNAIL_SUFFIX_REGEX.test(rawId) ? rawId.slice(0, -1) : rawId;
-  if (IMGUR_EMOJI_IDS.has(baseId)) {
+  if (IMGUR_EMOJI_IDS.has(baseId) || detectedImgurEmojiIds.has(baseId)) {
     return uri;
   }
-  const ext = rawExt === 'png' ? 'png' : 'jpg';
-
-  return `https://i.imgur.com/${baseId}${size}.${ext}`;
+  const params = IMGUR_PREVIEW_PARAMS[size];
+  return `https://i.imgur.com/${baseId}_d.webp?maxwidth=${params.maxwidth}&fidelity=${params.fidelity}`;
 }
 
 export function isImgurPreviewUri(uri: string): boolean {
-  return IMGUR_PREVIEW_URI_REGEX.test(uri);
+  return IMGUR_DYNAMIC_PREVIEW_URI_REGEX.test(uri) || IMGUR_LEGACY_PREVIEW_URI_REGEX.test(uri);
 }
 
 export function isPreviewUriKnownFailed(uri: string): boolean {
@@ -288,6 +307,7 @@ export function getImgurPreviewCandidates(
 
 export function clearImgurPreviewFallbackCache(): void {
   failedPreviewUris.clear();
+  detectedImgurEmojiIds.clear();
   consecutivePreviewFailures.clear();
   previewBypassUntil = 0;
 }

@@ -40,8 +40,10 @@ Image.prefetch = async (urls, options) => {
 const {
   MAX_IMAGE_CACHE_ENTRIES,
   clearImageLoadCaches,
+  computeBlockImageLayout,
   imageSizeCache,
   isImageKnownLoaded,
+  isSmallEmojiSize,
   markImageLoaded,
   prefetchImages,
   setCachedImageSize,
@@ -231,4 +233,91 @@ test('setCachedImageSize skips actively subscribed URIs during eviction and noti
   for (const unsub of unsubs) {
     unsub();
   }
+});
+
+test('computeBlockImageLayout caps small and @2x emojis and prevents fullWidthImages from stretching medium stickers', () => {
+  assert.equal(isSmallEmojiSize({ width: 48, height: 48 }), true);
+  assert.equal(isSmallEmojiSize({ width: 128, height: 128 }), true);
+  assert.equal(isSmallEmojiSize({ width: 160, height: 160 }), true);
+  assert.equal(isSmallEmojiSize({ width: 200, height: 200 }), false);
+
+  // Known emoji: capped at 40pt
+  assert.deepEqual(
+    computeBlockImageLayout({
+      isKnownEmoji: true,
+      resolvedSize: { width: 128, height: 128 },
+      maxWidth: 340,
+      fullWidthImages: true,
+    }),
+    {
+      frameSize: { width: 40, height: 40 },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: true,
+    },
+  );
+
+  // Non-whitelisted @2x emoji (128x128): treated as small and capped at 48pt even with fullWidthImages=true
+  assert.deepEqual(
+    computeBlockImageLayout({
+      isKnownEmoji: false,
+      resolvedSize: { width: 128, height: 128 },
+      maxWidth: 340,
+      fullWidthImages: true,
+    }),
+    {
+      frameSize: { width: 48, height: 48 },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: true,
+    },
+  );
+
+  // Wide badge (120x20): preserves aspect ratio without squishing width to 48
+  assert.deepEqual(
+    computeBlockImageLayout({
+      isKnownEmoji: false,
+      resolvedSize: { width: 120, height: 20 },
+      maxWidth: 340,
+      fullWidthImages: true,
+    }),
+    {
+      frameSize: { width: 120, height: 20 },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: true,
+    },
+  );
+
+  // Medium sticker (200x200): below FULL_WIDTH_IMAGE_MIN_PX (280), so fullWidthImages does not stretch it to 100%
+  assert.deepEqual(
+    computeBlockImageLayout({
+      isKnownEmoji: false,
+      resolvedSize: { width: 200, height: 200 },
+      maxWidth: 340,
+      fullWidthImages: true,
+    }),
+    {
+      frameSize: { width: '100%', height: 200 },
+      innerWidth: 200,
+      innerHeight: 200,
+      isSmall: false,
+    },
+  );
+
+  // Large screenshot (1200x800): fullWidthImages stretches to 100% with aspectRatio
+  assert.deepEqual(
+    computeBlockImageLayout({
+      isKnownEmoji: false,
+      resolvedSize: { width: 1200, height: 800 },
+      maxWidth: 340,
+      fullWidthImages: true,
+    }),
+    {
+      frameSize: { width: '100%', aspectRatio: 1.5 },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: false,
+    },
+  );
 });
