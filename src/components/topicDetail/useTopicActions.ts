@@ -65,6 +65,7 @@ interface UseTopicActionsOptions {
   isTopicThanked: boolean;
   thankedReplySet: ReadonlySet<number>;
   onLeaveTopic: () => void;
+  onOpenLottery?: () => void;
 }
 
 export function useTopicActions({
@@ -79,6 +80,7 @@ export function useTopicActions({
   isTopicThanked,
   thankedReplySet,
   onLeaveTopic,
+  onOpenLottery,
 }: UseTopicActionsOptions) {
   const { colors } = useAppTheme();
   const { hasWebSession } = useAuth();
@@ -293,6 +295,13 @@ export function useTopicActions({
     const secondaryOptions: TopicMenu['options'] = [];
 
     if (isSelfAuthor) {
+      if (onOpenLottery) {
+        secondaryOptions.push({
+          label: '开奖',
+          icon: 'gift',
+          onPress: onOpenLottery,
+        });
+      }
       if (canStickyTopic) {
         secondaryOptions.push({
           label: '置顶 1 小时',
@@ -357,6 +366,7 @@ export function useTopicActions({
     hideTopic,
     isSelfAuthor,
     onLeaveTopic,
+    onOpenLottery,
     topic?.member?.id,
     topic?.member?.username,
     topic?.title,

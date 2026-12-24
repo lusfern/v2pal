@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { router, Stack, useNavigation } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Platform,
   StyleSheet,
   type LayoutChangeEvent,
@@ -16,6 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   latestReplyOptions,
   refreshFirstPage,
+  topics,
+  useAppendTopic,
   useCreateReply,
   useCurrentMember,
   useTopicActionState,
@@ -54,6 +57,12 @@ import {
   type ReplySource,
 } from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
+import {
+  ReplyLotteryModal,
+  type ReplyLotterySubmitPayload,
+  type ReplyLotteryTestPayload,
+  type ReplyLotteryTestResult,
+} from '@/components/topicDetail/ReplyLotteryModal';
 import { TopicDetailHeader } from '@/components/topicDetail/TopicDetailHeader';
 import { TopicEmbeddedHeader } from '@/components/topicDetail/TopicEmbeddedHeader';
 import { TopicMoreMenu } from '@/components/topicDetail/TopicMoreMenu';
@@ -87,6 +96,14 @@ import {
   type InitialReplyTarget,
 } from '@/utils/notificationReplyTarget';
 import { extractQueryDataIds } from '@/utils/refreshResult';
+import {
+  buildLotteryCandidates,
+  collectAllTopicRepliesForLottery,
+  drawLotteryWinners,
+  formatLotteryPublishContent,
+  publishLotteryResult,
+  shouldShowTopicLotteryEntry,
+} from '@/utils/replyLottery';
 import { buildReplyLinesLayout } from '@/utils/replyLinesLayout';
 import { buildReplyQuotesMap, type QuotedReply } from '@/utils/replyQuotes';
 import { buildNestedGroupsLayout, getReplyThreadStyleMeta } from '@/utils/replyThreadMeta';
@@ -204,6 +221,7 @@ export function TopicDetailContent({
 
   const [prevTopicId, setPrevTopicId] = useState(topicId);
   const [duoComposerOpen, setDuoComposerOpen] = useState(false);
+  const [lotteryModalOpen, setLotteryModalOpen] = useState(false);
   const [highlightedReplyId, setHighlightedReplyId] = useState<number | null>(null);
   const {
     newlyArrivedIds: newlyArrivedReplyIds,
@@ -255,6 +273,7 @@ export function TopicDetailContent({
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
     setDuoComposerOpen(false);
+    setLotteryModalOpen(false);
     setHighlightedReplyId(null);
     setJustPostedReplies([]);
     setJustPostedBanner(null);
@@ -511,6 +530,7 @@ export function TopicDetailContent({
     topic?.replies && topic.replies > 0 ? Math.min(5, Math.max(2, topic.replies)) : 3;
 
   const createReplyMutation = useCreateReply(topicId);
+  const appendTopicMutation = useAppendTopic(topicId);
   const { data: currentMember } = useCurrentMember({ enabled: !webSession?.username });
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
 
@@ -637,6 +657,31 @@ export function TopicDetailContent({
     [actionState?.thankedReplyIds],
   );
 
+  const handleOpenLotteryRequest = useCallback(() => {
+    if (!hasWebSession) {
+      Alert.alert('需要网页登录', '开奖需要使用 V2EX 网页登录，是否立即前往登录？', [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '去登录',
+          onPress: () => router.push({ pathname: '/web-signin', params: { mode: 'web' } }),
+        },
+      ]);
+      return;
+    }
+    if (!eulaAccepted) {
+      promptEulaConsent(
+        () => {
+          void acceptEula().then(() => setLotteryModalOpen(true));
+        },
+        () => {
+          router.push({ pathname: '/legal', params: { tab: 'terms' } });
+        },
+      );
+      return;
+    }
+    setLotteryModalOpen(true);
+  }, [acceptEula, eulaAccepted, hasWebSession]);
+
   const {
     isTogglingFavorite,
     isThankingTopic,
@@ -660,6 +705,7 @@ export function TopicDetailContent({
     isTopicThanked,
     thankedReplySet,
     onLeaveTopic: handleLeaveTopic,
+    onOpenLottery: isSelfAuthor ? handleOpenLotteryRequest : undefined,
   });
 
   const rawFilteredReplies = useMemo<Reply[]>(
@@ -1628,6 +1674,156 @@ export function TopicDetailContent({
     void submitReplyNow(payload, parentReplyId);
   };
 
+  const runLotteryDraw = useCallback(
+    async ({
+      count,
+      template,
+      signal,
+      onProgress,
+    }: ReplyLotteryTestPayload): Promise<ReplyLotteryTestResult> => {
+      const cachedPages: PaginatedResult<Reply>[] = [];
+      for (const sourceData of [defaultRepliesData, latestRepliesData]) {
+        for (const page of sourceData?.pages ?? []) {
+          cachedPages.push(page);
+        }
+      }
+
+      const allReplies = await collectAllTopicRepliesForLottery({
+        cachedPages,
+        totalRepliesHint: topic?.replies,
+        defaultSource: hasWebSession || !hasToken ? 'web' : 'v2',
+        fetchPage: (pageNum, source) =>
+          topics.replies(topicId, { page: pageNum, source }, () => Boolean(topic?.replies)),
+        signal,
+        onProgress,
+      });
+
+      const candidates = buildLotteryCandidates(allReplies, topic?.member?.username);
+      const winners = drawLotteryWinners(candidates, count);
+      const content = formatLotteryPublishContent(winners, template);
+
+      return {
+        content,
+        totalRepliesCount: allReplies.length,
+        validCandidatesCount: candidates.length,
+        winnersCount: winners.length,
+      };
+    },
+    [
+      defaultRepliesData,
+      hasToken,
+      hasWebSession,
+      latestRepliesData,
+      topic?.member?.username,
+      topic?.replies,
+      topicId,
+    ],
+  );
+
+  const handleExecuteLottery = useCallback(
+    async ({
+      count,
+      publishMode,
+      template,
+      signal,
+      onProgress,
+      onPublishing,
+    }: ReplyLotterySubmitPayload) => {
+      if (!hasWebSession) {
+        setLotteryModalOpen(false);
+        promptWebLoginForAction('开奖');
+        return;
+      }
+
+      const { content } = await runLotteryDraw({ count, template, signal, onProgress });
+
+      onPublishing();
+
+      const publishOutcome = await publishLotteryResult({
+        publishMode,
+        content,
+        publishAppend: async (body) => {
+          await appendTopicMutation.mutateAsync({
+            content: body,
+            syntax: 'markdown',
+          });
+        },
+        publishReply: (body) =>
+          createReplyMutation.mutateAsync({
+            content: body,
+            sortOrder: effectiveReplySortOrder,
+          }),
+      });
+
+      if (publishOutcome.actualMode === 'append') {
+        setLotteryModalOpen(false);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        toastSuccess('开奖结果已添加附言', {
+          iosIcon: 'gift.fill',
+          iosIconColor: colors.brand,
+        });
+        return;
+      }
+
+      const { reply, insertedIntoList } = publishOutcome.replyResult!;
+      const successTitle = publishOutcome.fellBackFromAppend
+        ? '附言失败，已改为发表回复'
+        : '开奖结果已发表回复';
+      dismissPendingReplyUpdate();
+      setLotteryModalOpen(false);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+
+      if (insertedIntoList) {
+        dismissJustPostedBanner();
+        pendingScrollReplyIdRef.current = reply.id;
+        triggerReplyHighlight(reply.id, 1800);
+        toastSuccess(successTitle, {
+          iosIcon: 'gift.fill',
+          iosIconColor: colors.brand,
+        });
+      } else {
+        setJustPostedReplies((prev) =>
+          prev.some((item) => item.id === reply.id) ? prev : [...prev, reply],
+        );
+        triggerReplyHighlight(reply.id, 1800);
+        setJustPostedBanner({ replyId: reply.id, floor: reply.floor });
+        if (bannerTimerRef.current) {
+          clearTimeout(bannerTimerRef.current);
+        }
+        bannerTimerRef.current = setTimeout(() => {
+          setJustPostedBanner((curr) => (curr?.replyId === reply.id ? null : curr));
+        }, 5000);
+        toastSuccess(successTitle, {
+          iosIcon: 'gift.fill',
+          iosIconColor: colors.brand,
+        });
+      }
+    },
+    [
+      appendTopicMutation,
+      colors.brand,
+      createReplyMutation,
+      dismissJustPostedBanner,
+      dismissPendingReplyUpdate,
+      effectiveReplySortOrder,
+      hasWebSession,
+      promptWebLoginForAction,
+      runLotteryDraw,
+      triggerReplyHighlight,
+    ],
+  );
+
+  const showInlineLotteryEntry = useMemo(
+    () =>
+      isSelfAuthor &&
+      shouldShowTopicLotteryEntry({
+        topic,
+        supplements,
+        replies,
+      }),
+    [isSelfAuthor, replies, supplements, topic],
+  );
+
   const headerComponent = topic ? (
     <TopicDetailHeader
       topicId={topicId}
@@ -1656,6 +1852,7 @@ export function TopicDetailContent({
       onOpenMember={handleOpenMember}
       onJumpToReply={handleJumpToReply}
       onOpenAppendTopic={handleOpenAppendTopic}
+      onOpenLottery={showInlineLotteryEntry ? handleOpenLotteryRequest : undefined}
       onSelectWebThreadStyle={handleSelectWebThreadStyle}
       onToggleQuoteMode={handleToggleQuoteMode}
       onSelectReplySort={handleSelectReplySort}
@@ -1877,6 +2074,17 @@ export function TopicDetailContent({
         onClose={() => setPreviewChipTarget(null)}
         onJumpToReply={handleJumpToReply}
       />
+
+      {isSelfAuthor ? (
+        <ReplyLotteryModal
+          visible={lotteryModalOpen}
+          totalReplies={topic?.replies}
+          canAppend={actionState?.canAppend}
+          onClose={() => setLotteryModalOpen(false)}
+          onSubmit={handleExecuteLottery}
+          onTestDraw={__DEV__ ? runLotteryDraw : undefined}
+        />
+      ) : null}
     </>
   );
 
