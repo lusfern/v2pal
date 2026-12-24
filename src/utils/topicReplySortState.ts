@@ -9,7 +9,7 @@ function isValidTopicId(value: unknown): value is number {
 }
 
 function isPersistedSortOrder(value: unknown): value is Exclude<ReplySortOrder, 'default'> {
-  return value === 'latest';
+  return value === 'latest' || value === 'hot';
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   resolveClampedWebReplyPage,
   resolveEffectiveThreadStyle,
   sortRepliesAscending,
+  sortRepliesByHot,
   sortRepliesDescending,
   sortRepliesForLatest,
   V2_REPLIES_PAGE_SIZE,
@@ -123,6 +124,57 @@ test('resolveEffectiveThreadStyle preserves all thread styles in both default an
   assert.equal(resolveEffectiveThreadStyle('badge', 'latest'), 'badge');
   assert.equal(resolveEffectiveThreadStyle('quote', 'latest'), 'quote');
   assert.equal(resolveEffectiveThreadStyle(undefined, 'latest'), undefined);
+});
+
+test('resolveEffectiveThreadStyle flattens order-dependent styles in hot mode while keeping self-contained quote styles', () => {
+  assert.equal(resolveEffectiveThreadStyle('tree', 'hot'), 'off');
+  assert.equal(resolveEffectiveThreadStyle('nested', 'hot'), 'off');
+  assert.equal(resolveEffectiveThreadStyle('lines', 'hot'), 'off');
+
+  assert.equal(resolveEffectiveThreadStyle('off', 'hot'), 'off');
+  assert.equal(resolveEffectiveThreadStyle('strip', 'hot'), 'strip');
+  assert.equal(resolveEffectiveThreadStyle('badge', 'hot'), 'badge');
+  assert.equal(resolveEffectiveThreadStyle('quote', 'hot'), 'quote');
+  assert.equal(resolveEffectiveThreadStyle(undefined, 'hot'), undefined);
+});
+
+test('sortRepliesByHot sorts by thanks count descending with chronological tie-breaking and actionState map merge', () => {
+  assert.deepEqual(sortRepliesByHot([]), []);
+  const single = [makeReply(1, 1)];
+  assert.deepEqual(sortRepliesByHot(single), single);
+
+  const replies = [
+    { ...makeReply(1, 1, 1001), thanks: 0 },
+    { ...makeReply(2, 2, 1002), thanks: 5 },
+    { ...makeReply(3, 3, 1003), thanks: undefined },
+    { ...makeReply(4, 4, 1004), thanks: 12 },
+    { ...makeReply(5, 5, 1005), thanks: 5 },
+    { ...makeReply(6, 6, 1006), thanks: 2 },
+  ];
+
+  // Without replyThanksMap: 12 (#4), 5 (#2), 5 (#5), 2 (#6), 0 (#1), 0 (#3)
+  assert.deepEqual(
+    sortRepliesByHot(replies).map((r) => r.id),
+    [4, 2, 5, 6, 1, 3],
+  );
+
+  // With replyThanksMap (e.g. optimistic thank on #6 bumped to 15, #3 bumped to 5, lower map value ignored for #4)
+  const thanksMap = { 6: 15, 3: 5, 4: 1 };
+  assert.deepEqual(
+    sortRepliesByHot(replies, thanksMap).map((r) => r.id),
+    [6, 4, 2, 3, 5, 1],
+  );
+
+  // Handles negative / NaN values safely as 0
+  const malformed = [
+    { ...makeReply(10, 1, 1001), thanks: Number.NaN },
+    { ...makeReply(11, 2, 1002), thanks: -3 },
+    { ...makeReply(12, 3, 1003), thanks: 1 },
+  ];
+  assert.deepEqual(
+    sortRepliesByHot(malformed, { 11: Number.NaN }).map((r) => r.id),
+    [12, 10, 11],
+  );
 });
 
 test('sortRepliesForLatest preserves nested groups ordered by root/anchor reply descending', () => {
@@ -359,4 +411,14 @@ test('resolveClampedWebReplyPage corrects clamped web page numbers without alter
     detailSource,
     /\.then\(\(\{ reply, insertedIntoList \}\) => \{[\s\S]{0,200}dismissPendingReplyUpdate\(\);/,
   );
+
+  // Sibling menu buttons in TopicDetailHeader must use distinct keys to avoid duplicate-key errors
+  const headerSource = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'components', 'topicDetail', 'TopicDetailHeader.tsx'),
+    'utf8',
+  );
+  const styleKeyMatch = headerSource.match(/<ReplyStyleMenuButton[\s\S]*?key=\{([^}]+)\}/);
+  const sortKeyMatch = headerSource.match(/<ReplySortMenuButton[\s\S]*?key=\{([^}]+)\}/);
+  assert.ok(styleKeyMatch && sortKeyMatch);
+  assert.notEqual(styleKeyMatch[1].trim(), sortKeyMatch[1].trim());
 });
