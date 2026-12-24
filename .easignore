@@ -40,6 +40,7 @@ example
 /ios
 /android
 modules/*/android/build/
+.gradle/
 
 AGENTS.md
 DESIGN*.md
