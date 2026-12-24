@@ -31,8 +31,14 @@ export interface RichContentProps {
 }
 
 export const MAX_IMAGE_HEIGHT = 340;
-/** Images with both width & height <= this threshold stay small without a full-width frame */
-export const INLINE_EMOJI_MAX_PX = 80;
+/** Images with both width & height <= this threshold (covers @2x/@3x HD emojis) stay small without a full-width frame */
+export const INLINE_EMOJI_MAX_PX = 160;
+/** Display cap (logical pt/dp) for standalone known emojis */
+export const STANDALONE_EMOJI_MAX_PX = 40;
+/** Display cap (logical pt/dp) for standalone detected small images / stickers */
+export const STANDALONE_SMALL_IMAGE_MAX_PX = 48;
+/** Minimum intrinsic pixel width before fullWidthImages stretches an image to 100% width */
+export const FULL_WIDTH_IMAGE_MIN_PX = 280;
 export const MAX_IMAGE_CACHE_ENTRIES = 500;
 
 // Module-level cache of loaded image dimensions to avoid layout flicker on re-render/recycle
@@ -149,5 +155,84 @@ export function clearImageLoadCaches(): void {
 
 export function isSmallEmojiSize(size?: ImageSize): boolean {
   if (!size) return false;
-  return size.width <= INLINE_EMOJI_MAX_PX && size.height <= INLINE_EMOJI_MAX_PX;
+  return (
+    size.width > 0 &&
+    size.height > 0 &&
+    size.width <= INLINE_EMOJI_MAX_PX &&
+    size.height <= INLINE_EMOJI_MAX_PX
+  );
+}
+
+export interface BlockImageLayout {
+  frameSize: ViewStyle;
+  innerWidth: number | '100%';
+  innerHeight: number | '100%';
+  isSmall: boolean;
+}
+
+export function computeBlockImageLayout(params: {
+  isKnownEmoji: boolean;
+  resolvedSize?: ImageSize;
+  maxWidth: number;
+  fullWidthImages: boolean;
+}): BlockImageLayout {
+  const { isKnownEmoji, resolvedSize, maxWidth, fullWidthImages } = params;
+
+  if (!resolvedSize) {
+    return {
+      frameSize: isKnownEmoji ? { width: 32, height: 32 } : { width: '100%', height: 160 },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: isKnownEmoji,
+    };
+  }
+
+  const { width, height } = resolvedSize;
+  const isSmall = isKnownEmoji || isSmallEmojiSize(resolvedSize);
+  if (isSmall) {
+    const isWideBadge = width > height * 2 && height <= STANDALONE_EMOJI_MAX_PX;
+    if (isWideBadge) {
+      const scale = Math.min(1, maxWidth / width, STANDALONE_EMOJI_MAX_PX / height);
+      return {
+        frameSize: {
+          width: Math.max(16, Math.round(width * scale)),
+          height: Math.max(16, Math.round(height * scale)),
+        },
+        innerWidth: '100%',
+        innerHeight: '100%',
+        isSmall: true,
+      };
+    }
+
+    const cap = isKnownEmoji ? STANDALONE_EMOJI_MAX_PX : STANDALONE_SMALL_IMAGE_MAX_PX;
+    const scale = Math.min(1, cap / Math.max(width, height));
+    return {
+      frameSize: {
+        width: Math.max(16, Math.round(width * scale)),
+        height: Math.max(16, Math.round(height * scale)),
+      },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: true,
+    };
+  }
+
+  if (fullWidthImages && width >= FULL_WIDTH_IMAGE_MIN_PX) {
+    return {
+      frameSize: { width: '100%', aspectRatio: width / height },
+      innerWidth: '100%',
+      innerHeight: '100%',
+      isSmall: false,
+    };
+  }
+
+  const scale = Math.min(1, maxWidth / width, MAX_IMAGE_HEIGHT / height);
+  const scaledW = Math.max(16, Math.round(width * scale));
+  const scaledH = Math.max(16, Math.round(height * scale));
+  return {
+    frameSize: { width: '100%', height: scaledH },
+    innerWidth: scaledW,
+    innerHeight: scaledH,
+    isSmall: false,
+  };
 }

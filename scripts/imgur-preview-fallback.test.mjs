@@ -14,6 +14,7 @@ import {
   isImgurPreviewUri,
   isPreviewUriKnownFailed,
   MAX_FAILED_PREVIEW_ENTRIES,
+  recordDetectedImgurEmojiUri,
   recordPreviewFallbackSuccess,
   recordPreviewLoadSuccess,
   resolvePreviewImageCandidates,
@@ -55,26 +56,21 @@ test('resolvePreviewImageCandidates deduplicates, filters empty strings, and pre
 test('getImgurPreviewCandidates returns expected chains for topic (h) and gallery (l + local)', () => {
   clearImgurPreviewFallbackCache();
   const original = 'https://i.imgur.com/AbC1234.png?foo=1';
+  const expectedH = 'https://i.imgur.com/AbC1234_d.webp?maxwidth=1024&fidelity=grand';
+  const expectedL = 'https://i.imgur.com/AbC1234_d.webp?maxwidth=640&fidelity=grand';
+  const expectedS = 'https://i.imgur.com/AbC1234_d.webp?maxwidth=160&fidelity=medium';
 
-  assert.deepEqual(getImgurPreviewCandidates(original), [
-    'https://i.imgur.com/AbC1234h.png',
-    original,
-  ]);
+  assert.deepEqual(getImgurPreviewCandidates(original), [expectedH, original]);
+  assert.deepEqual(getImgurPreviewCandidates(original, 's'), [expectedS, original]);
 
   // Without local preview (or when localPreviewUri === originalUri), do not put original ahead of thumbnail
-  assert.deepEqual(getImgurPreviewCandidates(original, 'l'), [
-    'https://i.imgur.com/AbC1234l.png',
-    original,
-  ]);
-  assert.deepEqual(getImgurPreviewCandidates(original, 'l', original), [
-    'https://i.imgur.com/AbC1234l.png',
-    original,
-  ]);
+  assert.deepEqual(getImgurPreviewCandidates(original, 'l'), [expectedL, original]);
+  assert.deepEqual(getImgurPreviewCandidates(original, 'l', original), [expectedL, original]);
 
   // With distinct local file preview, chain is local -> l -> original
   assert.deepEqual(getImgurPreviewCandidates(original, 'l', 'file:///tmp/photo.jpg'), [
     'file:///tmp/photo.jpg',
-    'https://i.imgur.com/AbC1234l.png',
+    expectedL,
     original,
   ]);
 
@@ -128,7 +124,10 @@ test('duplicate failures of the same thumbnail URI do not triple-count toward ci
   assert.equal(isImgurPreviewBypassed(3010), false);
   assert.deepEqual(
     getImgurPreviewCandidates('https://i.imgur.com/other01.png', 'h', undefined, 3010),
-    ['https://i.imgur.com/other01h.png', 'https://i.imgur.com/other01.png'],
+    [
+      'https://i.imgur.com/other01_d.webp?maxwidth=1024&fidelity=grand',
+      'https://i.imgur.com/other01.png',
+    ],
   );
 });
 
@@ -138,7 +137,7 @@ test('3 distinct Imgur thumbnail failures trip circuit breaker, bypass other thu
 
   for (let i = 0; i < IMGUR_PREVIEW_CIRCUIT_THRESHOLD; i += 1) {
     recordPreviewFallbackSuccess(
-      `https://i.imgur.com/fail00${i}h.png`,
+      `https://i.imgur.com/fail00${i}_d.webp?maxwidth=1024&fidelity=grand`,
       `https://i.imgur.com/fail00${i}.png`,
       t0,
     );
@@ -165,13 +164,16 @@ test('3 distinct Imgur thumbnail failures trip circuit breaker, bypass other thu
   assert.equal(isImgurPreviewBypassed(afterCooldown), false);
   assert.deepEqual(
     getImgurPreviewCandidates('https://i.imgur.com/fresh01.png', 'h', undefined, afterCooldown),
-    ['https://i.imgur.com/fresh01h.png', 'https://i.imgur.com/fresh01.png'],
+    [
+      'https://i.imgur.com/fresh01_d.webp?maxwidth=1024&fidelity=grand',
+      'https://i.imgur.com/fresh01.png',
+    ],
   );
 
   // Trip again, then confirm loading a 7-char original ID ending in `l` does NOT reset circuit breaker
   for (let i = 0; i < IMGUR_PREVIEW_CIRCUIT_THRESHOLD; i += 1) {
     recordPreviewFallbackSuccess(
-      `https://i.imgur.com/trip00${i}l.png`,
+      `https://i.imgur.com/trip00${i}_d.webp?maxwidth=640&fidelity=grand`,
       `https://i.imgur.com/trip00${i}.png`,
       afterCooldown + 10,
     );
@@ -181,12 +183,25 @@ test('3 distinct Imgur thumbnail failures trip circuit breaker, bypass other thu
   assert.equal(isImgurPreviewBypassed(afterCooldown + 20), true);
 
   // Recover immediately on an actual Imgur thumbnail load success
-  recordPreviewLoadSuccess('https://i.imgur.com/trip000l.png');
+  const recoveredPreview = 'https://i.imgur.com/trip000_d.webp?maxwidth=640&fidelity=grand';
+  recordPreviewLoadSuccess(recoveredPreview);
   assert.equal(isImgurPreviewBypassed(afterCooldown + 20), false);
-  assert.equal(isPreviewUriKnownFailed('https://i.imgur.com/trip000l.png'), false);
+  assert.equal(isPreviewUriKnownFailed(recoveredPreview), false);
 });
 
-test('isImgurPreviewUri matches only official 5+1 or 7+1 lowercase l/h thumbnails', () => {
+test('isImgurPreviewUri matches dynamic _d.webp and legacy 5+1/7+1 thumbnails without matching originals', () => {
+  assert.equal(
+    isImgurPreviewUri('https://i.imgur.com/Tn5AT47_d.webp?maxwidth=1024&fidelity=grand'),
+    true,
+  );
+  assert.equal(
+    isImgurPreviewUri('https://i.imgur.com/Tn5AT47_d.webp?maxwidth=640&fidelity=grand'),
+    true,
+  );
+  assert.equal(
+    isImgurPreviewUri('https://i.imgur.com/Tn5AT47_d.webp?maxwidth=160&fidelity=medium'),
+    true,
+  );
   assert.equal(isImgurPreviewUri('https://i.imgur.com/AbC1234h.jpg'), true);
   assert.equal(isImgurPreviewUri('https://i.imgur.com/AbC1234l.png'), true);
   assert.equal(isImgurPreviewUri('https://i.imgur.com/aB12Zh.jpg'), true);
@@ -250,11 +265,33 @@ test('IMGUR_EMOJI_IDS whitelist skips thumbnail rewriting, respects case sensiti
   assert.equal(isImgurEmojiUri('https://i.imgur.com/nivxivj.png'), false);
   assert.equal(
     getImgurPreviewUri('https://i.imgur.com/nivxivj.png'),
-    'https://i.imgur.com/nivxivjh.png',
+    'https://i.imgur.com/nivxivj_d.webp?maxwidth=1024&fidelity=grand',
   );
   assert.equal(isImgurEmojiUri('https://i.imgur.com/AbC1234.png'), false);
 
   // GIF / bare imgur.com variants also match isImgurEmojiUri
   assert.equal(isImgurEmojiUri('https://i.imgur.com/io2SM1h.gif'), true);
   assert.equal(isImgurEmojiUri('https://imgur.com/io2SM1h.png'), true);
+});
+
+test('non-whitelisted Imgur emoji uses non-upscaling _d.webp preview and switches to direct original once learned', () => {
+  clearImgurPreviewFallbackCache();
+  const emojiUri = 'https://i.imgur.com/Tn5AT47.png';
+
+  assert.equal(isImgurEmojiUri(emojiUri), false);
+  assert.equal(
+    getImgurPreviewUri(emojiUri),
+    'https://i.imgur.com/Tn5AT47_d.webp?maxwidth=1024&fidelity=grand',
+  );
+
+  // Once BlockImage measures a small dimension and records it, future lookups skip preview rewriting
+  assert.equal(recordDetectedImgurEmojiUri(emojiUri), true);
+  assert.equal(recordDetectedImgurEmojiUri(emojiUri), false);
+  assert.equal(isImgurEmojiUri(emojiUri), true);
+  assert.equal(getImgurPreviewUri(emojiUri), emojiUri);
+  assert.deepEqual(getImgurPreviewCandidates(emojiUri), [emojiUri]);
+
+  // Clearing caches resets learned emojis
+  clearImgurPreviewFallbackCache();
+  assert.equal(isImgurEmojiUri(emojiUri), false);
 });
