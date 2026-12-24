@@ -46,6 +46,7 @@ DESIGN*.md
 *.ipa
 *.apk
 *.aab
+releases/
 google-play-service-account.json
 assets/app-store/
 assets/play-store/

@@ -51,5 +51,6 @@ DESIGN*.md
 *.ipa
 *.apk
 *.aab
+releases/
 google-services.json
 google-play-service-account.json
