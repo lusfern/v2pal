@@ -6,6 +6,7 @@ import {
   formatImageServiceStatusLabel,
   formatImgurStatusLabel,
   formatNotifySummaryLabel,
+  formatReplySortSummaryLabel,
 } from '../src/components/settings/settingsSummaryUtils.ts';
 
 test('computeModerationSummaryCount deduplicates synced and local blocks/topics case-insensitively', () => {
@@ -105,4 +106,11 @@ test('formatImageServiceStatusLabel and formatImgurStatusLabel cover all config 
     formatImgurStatusLabel({ hasCustomClientId: false, hasDefaultClientIds: false }),
     '未配置',
   );
+});
+
+test('formatReplySortSummaryLabel formats default sort rule and persistence scope', () => {
+  assert.equal(formatReplySortSummaryLabel('default', 'per_topic'), '默认 · 跟随帖子');
+  assert.equal(formatReplySortSummaryLabel('latest', 'per_topic'), '最新 · 跟随帖子');
+  assert.equal(formatReplySortSummaryLabel('hot', 'global'), '最热 · 全局');
+  assert.equal(formatReplySortSummaryLabel('default', 'global'), '默认 · 全局');
 });
