@@ -2,7 +2,7 @@ import type { InfiniteData } from '@tanstack/react-query';
 
 import type { PaginatedResult, Reply, ReplyThreadStyle } from '@/api/types';
 
-export type ReplySortOrder = 'default' | 'latest';
+export type ReplySortOrder = 'default' | 'latest' | 'hot';
 
 export type ReplySource = PaginatedResult<Reply>['source'];
 
@@ -220,13 +220,47 @@ export function sortRepliesForLatest<
 }
 
 /**
- * Returns the active thread style for the given sort order. All V2EX thread styles
- * (including `nested`, `tree`, and `lines`) are supported in both `default` and `latest` modes.
+ * Sorts replies by popularity (thanks count descending), breaking ties chronologically
+ * (floor ascending -> created ascending -> id ascending).
+ * Accepts an optional `replyThanksMap` (from `TopicActionState`) so optimistic/merged
+ * thanks counts match what the UI renders.
+ */
+export function sortRepliesByHot<
+  T extends { id: number; floor?: number; created?: number; thanks?: number },
+>(replies: readonly T[], replyThanksMap?: Readonly<Record<number, number>>): T[] {
+  if (replies.length <= 1) return [...replies];
+  const getThanks = (item: T): number => {
+    const itemThanks =
+      typeof item.thanks === 'number' && Number.isFinite(item.thanks) ? item.thanks : 0;
+    const mapThanks = replyThanksMap?.[item.id];
+    const safeMapThanks =
+      typeof mapThanks === 'number' && Number.isFinite(mapThanks) ? mapThanks : 0;
+    return Math.max(0, itemThanks, safeMapThanks);
+  };
+  return [...replies].sort((a, b) => {
+    const diff = getThanks(b) - getThanks(a);
+    if (diff !== 0) return diff;
+    return compareRepliesChronological(a, b);
+  });
+}
+
+/**
+ * Returns the active thread style for the given sort order.
+ * - `default` and `latest` preserve all V2EX thread styles (including `nested`, `tree`, and `lines`).
+ * - `hot` flattens adjacency/order-dependent thread layouts (`nested`, `tree`, `lines`) to `'off'`
+ *   so individual high-thanks replies can surface cleanly at the top while self-contained quote
+ *   styles (`strip`, `badge`, `quote`) remain intact.
  */
 export function resolveEffectiveThreadStyle(
   pageThreadStyle: ReplyThreadStyle | undefined,
-  _sortOrder: ReplySortOrder,
+  sortOrder: ReplySortOrder,
 ): ReplyThreadStyle | undefined {
+  if (
+    sortOrder === 'hot' &&
+    (pageThreadStyle === 'nested' || pageThreadStyle === 'tree' || pageThreadStyle === 'lines')
+  ) {
+    return 'off';
+  }
   return pageThreadStyle;
 }
 

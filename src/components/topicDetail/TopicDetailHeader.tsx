@@ -15,6 +15,7 @@ import {
 import type { Reply, ReplyThreadStyle, TopicDetail, TopicSupplement } from '@/api';
 import { ProBadge } from '@/components/ProBadge';
 import { ReplyItem } from '@/components/ReplyItem';
+import { ReplySortMenuButton } from '@/components/ReplySortMenuButton';
 import { ReplyStyleMenuButton } from '@/components/ReplyStyleMenuButton';
 import { RichContent } from '@/components/RichContent';
 import { LinkPreviewList } from '@/components/rich-content/link-preview/LinkPreviewList';
@@ -85,7 +86,7 @@ interface TopicDetailHeaderProps {
   onOpenAppendTopic: () => void;
   onSelectWebThreadStyle: (nextStyle: ReplyThreadStyle) => Promise<boolean>;
   onToggleQuoteMode: () => void;
-  onToggleReplySort: () => void;
+  onSelectReplySort: (sortOrder: ReplySortOrder) => void;
   onRefreshLatestHead?: () => void;
   onCollapseJustPosted: () => void;
   onReplyToUser: (username: string) => void;
@@ -121,7 +122,7 @@ export function TopicDetailHeader({
   onOpenAppendTopic,
   onSelectWebThreadStyle,
   onToggleQuoteMode,
-  onToggleReplySort,
+  onSelectReplySort,
   onRefreshLatestHead,
   onCollapseJustPosted,
   onReplyToUser,
@@ -129,7 +130,6 @@ export function TopicDetailHeader({
 }: TopicDetailHeaderProps) {
   const { colors, typography, linkPreviewMode } = useAppTheme();
   const isLatestSort = replySortOrder === 'latest';
-  const sortTintColor = isLatestSort ? colors.brand : colors.textSecondary;
   const hasBody = Boolean(topic.content?.trim() || topic.contentRendered?.trim());
   const topicLinkPreviews = useMemo(() => {
     if (linkPreviewMode === 'off') {
@@ -435,7 +435,7 @@ export function TopicDetailHeader({
           <View style={styles.repliesHeaderActions}>
             {hasWebSession ? (
               <ReplyStyleMenuButton
-                key={topicId}
+                key={`style-${topicId}`}
                 currentStyle={activeWebThreadStyle}
                 isSaving={isSavingThreadStyle}
                 onSelect={onSelectWebThreadStyle}
@@ -469,40 +469,12 @@ export function TopicDetailHeader({
                 </Text>
               </Pressable>
             )}
-            <Pressable
-              hitSlop={8}
-              onPress={onToggleReplySort}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isLatestSort }}
-              accessibilityLabel={
-                isLatestSort
-                  ? '当前按最新回复排序，点击切换为默认排序'
-                  : '当前默认排序，点击切换为按最新回复排序'
-              }
-              style={({ pressed }) => [
-                styles.replyModeBtn,
-                {
-                  backgroundColor: isLatestSort ? `${colors.brand}16` : colors.surface2,
-                  opacity: pressed ? 0.65 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={[styles.replyModeBtnText, { color: sortTintColor }]}
-                allowFontScaling={false}
-              >
-                {isLatestSort ? '最新' : '默认'}
-              </Text>
-              {isSwitchingSort ? (
-                <ActivityIndicator
-                  size="small"
-                  color={sortTintColor}
-                  style={styles.sortSpinner}
-                />
-              ) : (
-                <Ionicons name="swap-vertical-outline" size={13} color={sortTintColor} />
-              )}
-            </Pressable>
+            <ReplySortMenuButton
+              key={`sort-${topicId}`}
+              currentSort={replySortOrder}
+              isSwitching={isSwitchingSort}
+              onSelect={onSelectReplySort}
+            />
           </View>
         </View>
       </View>

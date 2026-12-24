@@ -1,6 +1,7 @@
 import type { InfiniteData } from '@tanstack/react-query';
 
 import type { ReadPage } from '@/api/api';
+import type { ReplySortOrder } from '@/api/replySortUtils';
 import type { PaginatedResult, Reply } from '@/api/types';
 
 /** Minimum interval between foreground silent probes when NOT at the bottom. */
@@ -44,7 +45,7 @@ export interface TopicForegroundCheckInput {
   isProbeInFlight: boolean;
   isNearBottom?: boolean;
   isNearTop?: boolean;
-  sortOrder?: 'default' | 'latest';
+  sortOrder?: ReplySortOrder;
   effectiveUpdatedAt: number;
   lastCheckedAt: number;
   now: number;
@@ -81,9 +82,9 @@ export function shouldRunTopicForegroundCheck(input: TopicForegroundCheckInput):
     (nearFreshEdge ? TOPIC_BOTTOM_AUTO_CHECK_STALE_MS : TOPIC_FOREGROUND_MIN_DATA_AGE_MS);
 
   if (!enabled || !isOnline || !hasPages) return false;
-  // In default (ascending) order, only probe when the user has already loaded the tail page.
+  // In default / hot order (paginated forward from page 1), only probe when the user has already loaded the tail page.
   // In latest (descending) order, the newest page is always at the top (pages[0]), even while older pages remain.
-  if (sortOrder === 'default' && hasNextPage) return false;
+  if (sortOrder !== 'latest' && hasNextPage) return false;
   if (isLoadingOrRefetching || isFetchingNextPage || isSubmittingReply || isProbeInFlight) {
     return false;
   }

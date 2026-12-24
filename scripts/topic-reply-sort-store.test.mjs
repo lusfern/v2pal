@@ -60,13 +60,34 @@ test('updateTopicReplySortMap maintains LRU order, removes default entries, and 
 });
 
 test('resolveInitialTopicReplySort restores saved preference and temporarily uses default for initialReplyId', () => {
-  const map = new Map([[888, 'latest']]);
+  const map = new Map([
+    [888, 'latest'],
+    [777, 'hot'],
+  ]);
 
   assert.equal(resolveInitialTopicReplySort(map, 888), 'latest');
+  assert.equal(resolveInitialTopicReplySort(map, 777), 'hot');
   assert.equal(resolveInitialTopicReplySort(map, 999), 'default');
   assert.equal(resolveInitialTopicReplySort(map, 0), 'default');
 
   // Deep-linking to a specific reply opens in default order without mutating the saved preference
   assert.equal(resolveInitialTopicReplySort(map, 888, 123456), 'default');
   assert.equal(map.get(888), 'latest');
+  assert.equal(resolveInitialTopicReplySort(map, 777, 123456), 'default');
+  assert.equal(map.get(777), 'hot');
+});
+
+test('persists and round-trips hot sortOrder alongside latest in LRU store', () => {
+  const map = new Map();
+  assert.equal(updateTopicReplySortMap(map, 100, 'hot', 3), true);
+  assert.equal(updateTopicReplySortMap(map, 200, 'latest', 3), true);
+  assert.equal(updateTopicReplySortMap(map, 100, 'latest', 3), true);
+  assert.equal(updateTopicReplySortMap(map, 300, 'hot', 3), true);
+
+  const serialized = serializeTopicReplySortEntries(map, 3);
+  assert.deepEqual(Array.from(parseTopicReplySortEntries(serialized, 3).entries()), [
+    [200, 'latest'],
+    [100, 'latest'],
+    [300, 'hot'],
+  ]);
 });
