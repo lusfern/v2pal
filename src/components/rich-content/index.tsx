@@ -19,7 +19,11 @@ import {
   type ParsedLinkPreview,
 } from '@/components/rich-content/link-preview/parser';
 import { openRichContentLink } from '@/components/rich-content/linkHandler';
-import { extractMarkdownImageUris, prepareMarkdownSource } from '@/components/rich-content/parser';
+import {
+  extractMarkdownImageUris,
+  isLikelyInlineEmoji,
+  prepareMarkdownSource,
+} from '@/components/rich-content/parser';
 import {
   imageSizeCache,
   MAX_IMAGE_HEIGHT,
@@ -255,13 +259,17 @@ function RichContentWithImages({
   const renderers = useMemo<MarkdownRenderers>(
     () => ({
       image: (block: MarkdownImageBlock) => {
-        const previewUri = preferImgurPreviews ? getImgurPreviewUri(block.url) : block.url;
+        const alt = block.altText || undefined;
+        const previewUri =
+          preferImgurPreviews && !isLikelyInlineEmoji(block.url, alt)
+            ? getImgurPreviewUri(block.url)
+            : block.url;
         return (
           <View key={block.id} style={styles.imageSlot}>
             <BlockImage
               uri={block.url}
               previewUri={previewUri}
-              alt={block.altText || undefined}
+              alt={alt}
               maxWidth={containerWidth}
               onPress={handleOpenPreview}
             />

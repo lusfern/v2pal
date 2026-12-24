@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-import { getImgurPreviewUri } from '../src/utils/imgurPreview.ts';
+import {
+  clearImgurPreviewFallbackCache,
+  getImgurPreviewUri,
+  recordDetectedImgurEmojiUri,
+} from '../src/utils/imgurPreview.ts';
 
 const stubs = {
   '@/utils/format': 'export const normalizeAvatarUrl = (x) => x;',
@@ -40,7 +44,7 @@ const hooks = registerHooks({
 });
 
 const { upgradeInsecureImageUrl } = await import('../src/components/rich-content/imageUrl.ts');
-const { extractMarkdownImageUris, prepareMarkdownSource } =
+const { extractMarkdownImageUris, isLikelyInlineEmoji, prepareMarkdownSource } =
   await import('../src/components/rich-content/parser.ts');
 const { parseV2exInternalLink } = await import('../src/components/rich-content/v2exLink.ts');
 const { stripHtml } = await import('../src/api/parsers.ts');
@@ -176,7 +180,7 @@ test('HTML-only content (supplements / web-parsed topics & replies) preserves cu
   assert.equal(fallbackResult, result);
 });
 
-test('Imgur previews use official h (1024x1024) thumbnails while the gallery keeps original URLs in order', () => {
+test('Imgur previews use dynamic _d.webp (maxwidth=1024) thumbnails while the gallery keeps original URLs in order', () => {
   const originals = [
     'https://i.imgur.com/OTMKXzH.png?source=topic#image',
     'https://example.com/other.png',
@@ -186,18 +190,23 @@ test('Imgur previews use official h (1024x1024) thumbnails while the gallery kee
   const gallery = extractMarkdownImageUris(markdown);
   assert.deepEqual(
     gallery.map((uri) => getImgurPreviewUri(uri)),
-    ['https://i.imgur.com/OTMKXzHh.png', originals[1], 'https://i.imgur.com/aB12Zh.jpg'],
+    [
+      'https://i.imgur.com/OTMKXzH_d.webp?maxwidth=1024&fidelity=grand',
+      originals[1],
+      'https://i.imgur.com/aB12Z_d.webp?maxwidth=1024&fidelity=grand',
+    ],
   );
   assert.deepEqual(gallery, originals);
 });
 
 test('Imgur previews normalize existing variants, respect case-sensitive IDs, and skip GIFs/non-direct paths', () => {
-  const preview = 'https://i.imgur.com/AbC1234h.jpg';
+  const preview = 'https://i.imgur.com/AbC1234_d.webp?maxwidth=1024&fidelity=grand';
   for (const uri of [
     'https://i.imgur.com/AbC1234',
     'http://I.IMGUR.COM/AbC1234.jpeg',
     'https://i.imgur.com/AbC1234_d.webp?maxwidth=640&shape=thumb',
     'https://i.imgur.com/AbC1234l.jpg',
+    'https://i.imgur.com/AbC1234h.png',
     preview,
   ]) {
     assert.equal(getImgurPreviewUri(uri), preview);
@@ -205,11 +214,11 @@ test('Imgur previews normalize existing variants, respect case-sensitive IDs, an
   // 7-char ID ending in lowercase `l` is not stripped; 6-char ID with `l` suffix replaces suffix
   assert.equal(
     getImgurPreviewUri('https://i.imgur.com/AbC123l.png'),
-    'https://i.imgur.com/AbC123lh.png',
+    'https://i.imgur.com/AbC123l_d.webp?maxwidth=1024&fidelity=grand',
   );
   assert.equal(
     getImgurPreviewUri('https://i.imgur.com/aB12Zl.png'),
-    'https://i.imgur.com/aB12Zh.png',
+    'https://i.imgur.com/aB12Z_d.webp?maxwidth=1024&fidelity=grand',
   );
 
   for (const uri of [
@@ -225,12 +234,15 @@ test('Imgur previews normalize existing variants, respect case-sensitive IDs, an
   }
 });
 
-test('uploaded gallery uses official l (640x640) thumbnails without changing local previews or post widths', () => {
+test('uploaded gallery uses dynamic _d.webp (maxwidth=640) thumbnails without changing local previews or post widths', () => {
   const original = 'https://i.imgur.com/AbC1234.png?foo=1';
-  const tile = 'https://i.imgur.com/AbC1234l.png';
+  const tile = 'https://i.imgur.com/AbC1234_d.webp?maxwidth=640&fidelity=grand';
   assert.equal(getImgurPreviewUri(original, 'l'), tile);
   assert.equal(getImgurPreviewUri(getImgurPreviewUri(original), 'l'), tile);
-  assert.equal(getImgurPreviewUri(original), 'https://i.imgur.com/AbC1234h.png');
+  assert.equal(
+    getImgurPreviewUri(original),
+    'https://i.imgur.com/AbC1234_d.webp?maxwidth=1024&fidelity=grand',
+  );
   for (const uri of ['file:///tmp/AbC1234.png', 'https://example.com/AbC1234.png']) {
     assert.equal(getImgurPreviewUri(uri, 'l'), uri);
   }
@@ -411,12 +423,12 @@ test('whitelisted Imgur emojis stay inline with text and skip thumbnail rewritin
     assert.equal(getImgurPreviewUri(uri, 'l'), uri);
   }
 
-  // Non-whitelisted Imgur image alongside text is still promoted to a standalone block and uses `h` thumbnail
+  // Non-whitelisted Imgur image alongside text is still promoted to a standalone block and uses `_d.webp` thumbnail
   const nonEmoji = prepareMarkdownSource('截图如下 https://i.imgur.com/OTMKXzH.png 请看');
   assert.equal(nonEmoji, '截图如下\n\n![](https://i.imgur.com/OTMKXzH.png)\n\n请看');
   assert.equal(
     getImgurPreviewUri('https://i.imgur.com/OTMKXzH.png'),
-    'https://i.imgur.com/OTMKXzHh.png',
+    'https://i.imgur.com/OTMKXzH_d.webp?maxwidth=1024&fidelity=grand',
   );
 
   // Leading inline emojis in lines, soft breaks, blockquotes, and list items get Word Joiner anchor
@@ -643,4 +655,32 @@ test('prepareMarkdownSource handles CRLF in web contentRendered and deeply neste
   const deeplyNested = '<div>'.repeat(1500) + '深层文本' + '</div>'.repeat(1500);
   const nestedResult = prepareMarkdownSource('', deeplyNested);
   assert.equal(nestedResult, '深层文本');
+});
+
+test('isLikelyInlineEmoji recognizes emoji alt patterns, Bilibili emotes, and dynamically learned Imgur emojis', () => {
+  clearImgurPreviewFallbackCache();
+
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', '[doge]'), true);
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', ':smile:'), true);
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', '表情'), true);
+  assert.equal(isLikelyInlineEmoji('https://i0.hdslb.com/bfs/emote/123456.png'), true);
+
+  // Non-emoji alts must not false-positive
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', '[1]'), false);
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', '[图1]'), false);
+  assert.equal(isLikelyInlineEmoji('https://i.imgur.com/Tn5AT47.png', 'macOS'), false);
+
+  // Emoji alt keeps non-whitelisted Imgur image inline alongside text
+  assert.equal(
+    prepareMarkdownSource('哈哈哈 ![[doge]](https://i.imgur.com/Tn5AT47.png) 笑死'),
+    '哈哈哈 ![[doge]](https://i.imgur.com/Tn5AT47.png) 笑死',
+  );
+
+  // Dynamically learned Imgur emoji keeps bare URL inline on subsequent parses
+  recordDetectedImgurEmojiUri('https://i.imgur.com/Tn5AT47.png');
+  assert.equal(
+    prepareMarkdownSource('确实如此 https://i.imgur.com/Tn5AT47.png'),
+    '确实如此 ![](https://i.imgur.com/Tn5AT47.png)',
+  );
+  clearImgurPreviewFallbackCache();
 });

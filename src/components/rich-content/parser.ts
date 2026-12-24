@@ -20,6 +20,8 @@ const TRAILING_PUNCT_REGEX = /[.,;:!?)}\]>，。；：、！？）】》」』�
 
 // Matches a Markdown link/image destination: either <...> or balanced single-level parentheses
 const MD_DEST_PATTERN = '(?:<[^<>\\n]+>|(?:[^()\\n]|\\([^()\\n]*\\))+)';
+// Matches Markdown image alt text, allowing balanced single-level brackets (e.g. `![[doge]](url)`)
+const MD_ALT_PATTERN = '(?:[^\\[\\]\\n]|\\[[^\\[\\]\\n]*\\])*';
 
 // Matches fenced code blocks, inline code, HTML <a><img></a>, raw HTML <img>,
 // HTML <a ...>...</a>, other raw HTML tags, linked markdown images [![alt](img)](link),
@@ -33,8 +35,8 @@ const PREPROCESS_REGEX = new RegExp(
     '(<a\\b[^>]*>(?:(?!<img\\b)[\\s\\S])*?<\\/a>)',
     '(<iframe\\b[^>]*>(?:[\\s\\S]*?<\\/iframe>)?)',
     '(<\\/?[a-zA-Z][a-zA-Z0-9-]*(?:\\s+[^<>\\n]*)?\\/?>)',
-    `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
-    `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(\\[!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\))`,
     `(\\[(?:\\\\.|[^\\]\\\\])+\\]\\(${MD_DEST_PATTERN}\\))`,
     '(<https?:\\/\\/[^\\s<>]+>)',
     '(https?:\\/\\/[^\\s<>"{}|\\\\^`[\\]，。；：、！？（）【】《》「」『』“”‘’]+)',
@@ -45,16 +47,16 @@ const PREPROCESS_REGEX = new RegExp(
 );
 
 const LINKED_MD_IMAGE_EXACT_REGEX = new RegExp(
-  `^\\[!\\[([^\\]]*)\\]\\((${MD_DEST_PATTERN})\\)\\]\\((${MD_DEST_PATTERN})\\)$`,
+  `^\\[!\\[(${MD_ALT_PATTERN})\\]\\((${MD_DEST_PATTERN})\\)\\]\\((${MD_DEST_PATTERN})\\)$`,
 );
 
-const MD_IMAGE_EXACT_REGEX = new RegExp(`^!\\[([^\\]]*)\\]\\((${MD_DEST_PATTERN})\\)$`);
+const MD_IMAGE_EXACT_REGEX = new RegExp(`^!\\[(${MD_ALT_PATTERN})\\]\\((${MD_DEST_PATTERN})\\)$`);
 
 const LINE_IMAGE_TOKEN_REGEX = new RegExp(
   [
     '(`[^`\\n]+`)',
-    `(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
-    `(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(\\[!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))`,
+    `(!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\))`,
   ].join('|'),
   'g',
 );
@@ -62,7 +64,7 @@ const LINE_IMAGE_TOKEN_REGEX = new RegExp(
 const EXTRACT_IMAGE_REGEX = new RegExp(
   [
     '(`{4,}[\\s\\S]*?`{4,}|```[\\s\\S]*?```|~~~[\\s\\S]*?~~~|``[^\\n]+?``|`[^`\\n]+`)',
-    `!\\[[^\\]]*\\]\\((${MD_DEST_PATTERN})\\)`,
+    `!\\[${MD_ALT_PATTERN}\\]\\((${MD_DEST_PATTERN})\\)`,
   ].join('|'),
   'gi',
 );
@@ -94,12 +96,17 @@ const IMAGE_HOST_VIEWER_DOMAINS = [
 ];
 
 const INLINE_EMOJI_PATH_REGEX =
-  /(?:^|\/)(?:twemoji|emoji|emojis|emoticon|emoticons|smiley|smilies|emotions)(?:\/|$)/i;
+  /(?:^|\/)(?:twemoji|emoji|emojis|emote|emotes|emoticon|emoticons|smiley|smilies|emotions|biaoqing|sticker|stickers)(?:\/|$)/i;
+
+const INLINE_EMOJI_ALT_BRACKET_REGEX = /^\[([^\]\s]{1,12})\]$/;
+const INLINE_EMOJI_ALT_BRACKET_NON_EMOJI_REGEX = /^(?:\d+|图\d*|img\d*|image\d*)$/i;
+const INLINE_EMOJI_ALT_COLON_REGEX = /^:[a-z0-9_+-]{1,32}:$/i;
+const INLINE_EMOJI_ALT_KEYWORD_REGEX = /^(?:emoji|emote|emoticon|smiley|表情)$/i;
 
 const SEPARATOR_ONLY_REGEX = /^[\s,，、;；。.|/·•]+$/;
 const INLINE_EMOJI_ANCHOR = '\u2060';
 const LEADING_IMAGE_TOKEN_REGEX = new RegExp(
-  `^(\\s*)(?:(\\[!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))|(!\\[[^\\]]*\\]\\(${MD_DEST_PATTERN}\\)))`,
+  `^(\\s*)(?:(\\[!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\)\\]\\(${MD_DEST_PATTERN}\\))|(!\\[${MD_ALT_PATTERN}\\]\\(${MD_DEST_PATTERN}\\)))`,
 );
 
 export function isImageUrl(url: string): boolean {
@@ -122,8 +129,21 @@ function hostMatchesDomain(host: string, domain: string): boolean {
   return host === domain || host.endsWith(`.${domain}`);
 }
 
-function isLikelyInlineEmoji(url: string): boolean {
-  if (isImgurEmojiUri(url)) {
+function isLikelyEmojiAlt(alt?: string): boolean {
+  const trimmed = alt?.trim();
+  if (!trimmed) return false;
+  if (INLINE_EMOJI_ALT_KEYWORD_REGEX.test(trimmed) || INLINE_EMOJI_ALT_COLON_REGEX.test(trimmed)) {
+    return true;
+  }
+  const bracketMatch = trimmed.match(INLINE_EMOJI_ALT_BRACKET_REGEX);
+  if (bracketMatch && !INLINE_EMOJI_ALT_BRACKET_NON_EMOJI_REGEX.test(bracketMatch[1])) {
+    return true;
+  }
+  return false;
+}
+
+export function isLikelyInlineEmoji(url: string, alt?: string): boolean {
+  if (isImgurEmojiUri(url) || isLikelyEmojiAlt(alt)) {
     return true;
   }
   try {
@@ -144,6 +164,12 @@ function isLikelyInlineEmoji(url: string): boolean {
       return true;
     }
     if (host === 'abs.twimg.com' && pathname.startsWith('/emoji/')) {
+      return true;
+    }
+    if (
+      hostMatchesDomain(host, 'hdslb.com') &&
+      (pathname.startsWith('/bfs/emote/') || pathname.startsWith('/bfs/garb/'))
+    ) {
       return true;
     }
     if (
@@ -228,10 +254,10 @@ function parseMarkdownDestination(rawDest: string): string {
 }
 
 function formatMarkdownImage(alt: string, url: string): string {
-  const safeAlt = alt
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/[[\]]/g, '')
-    .trim();
+  const trimmedAlt = alt.replace(/[\r\n]+/g, ' ').trim();
+  const safeAlt = INLINE_EMOJI_ALT_BRACKET_REGEX.test(trimmedAlt)
+    ? trimmedAlt
+    : trimmedAlt.replace(/[[\]]/g, '').trim();
   return `![${safeAlt}](${upgradeInsecureImageUrl(url)})`;
 }
 
@@ -396,11 +422,14 @@ function splitLineOnPromotableImages(text: string): LineSegment[] | null {
     if (inlineCode) continue;
 
     let imgUrl = '';
+    let imgAlt = '';
     if (linkedImg) {
       const inner = linkedImg.match(LINKED_MD_IMAGE_EXACT_REGEX);
+      imgAlt = inner?.[1] ?? '';
       imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
     } else if (mdImg) {
       const inner = mdImg.match(MD_IMAGE_EXACT_REGEX);
+      imgAlt = inner?.[1] ?? '';
       imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
     }
 
@@ -411,7 +440,7 @@ function splitLineOnPromotableImages(text: string): LineSegment[] | null {
     const sharesLineWithText = beforeText.length > 0 || afterText.length > 0;
 
     // Keep known small emoji / badge images inline when they sit mid-sentence.
-    if (sharesLineWithText && isLikelyInlineEmoji(imgUrl)) {
+    if (sharesLineWithText && isLikelyInlineEmoji(imgUrl, imgAlt)) {
       continue;
     }
 
@@ -465,15 +494,18 @@ function anchorLeadingInlineEmoji(text: string, options?: { force?: boolean }): 
   if (leadingWs.includes(INLINE_EMOJI_ANCHOR)) return text;
 
   let imgUrl = '';
+  let imgAlt = '';
   if (linkedImg) {
     const inner = linkedImg.match(LINKED_MD_IMAGE_EXACT_REGEX);
+    imgAlt = inner?.[1] ?? '';
     imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
   } else if (mdImg) {
     const inner = mdImg.match(MD_IMAGE_EXACT_REGEX);
+    imgAlt = inner?.[1] ?? '';
     imgUrl = inner ? parseMarkdownDestination(inner[2]) : '';
   }
 
-  if (!imgUrl || !isLikelyInlineEmoji(imgUrl)) {
+  if (!imgUrl || !isLikelyInlineEmoji(imgUrl, imgAlt)) {
     return text;
   }
 

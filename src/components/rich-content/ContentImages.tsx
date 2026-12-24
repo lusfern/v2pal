@@ -2,12 +2,13 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from 'expo-haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
 import React, { useCallback, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { isLikelyInlineEmoji } from '@/components/rich-content/parser';
 import {
+  computeBlockImageLayout,
   imageSizeCache,
   isSmallEmojiSize,
-  MAX_IMAGE_HEIGHT,
   setCachedImageSize,
   subscribeImageSize,
   type ImageSize,
@@ -16,10 +17,9 @@ import { usePreviewImageLoadState } from '@/components/rich-content/useImageLoad
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
-import { isImgurEmojiUri } from '@/utils/imgurPreview';
+import { recordDetectedImgurEmojiUri } from '@/utils/imgurPreview';
 
 const BLOCK_IMAGE_TRANSITION = { duration: 180, skipOnCacheHit: 'all' } as const;
-const STANDALONE_EMOJI_MAX_PX = 40;
 
 interface BlockImageProps {
   uri: string;
@@ -95,17 +95,21 @@ export const BlockImage = function BlockImage({
     (event: ImageLoadEventData) => {
       if (!markLoaded(event)) return;
       const { width, height } = event.source;
-      if (
-        width > 0 &&
-        height > 0 &&
-        (resolvedSize?.width !== width || resolvedSize?.height !== height)
-      ) {
+      if (width > 0 && height > 0) {
         const nextSize = { width, height };
-        setCachedImageSize(displayUri, nextSize);
-        onMeasure?.(displayUri, nextSize);
+        if (isSmallEmojiSize(nextSize)) {
+          recordDetectedImgurEmojiUri(uri);
+          if (displayUri !== uri) {
+            setCachedImageSize(uri, nextSize);
+          }
+        }
+        if (resolvedSize?.width !== width || resolvedSize?.height !== height) {
+          setCachedImageSize(displayUri, nextSize);
+          onMeasure?.(displayUri, nextSize);
+        }
       }
     },
-    [displayUri, markLoaded, onMeasure, resolvedSize],
+    [displayUri, markLoaded, onMeasure, resolvedSize, uri],
   );
 
   if (status === 'error') {
@@ -153,36 +157,13 @@ export const BlockImage = function BlockImage({
     );
   }
 
-  const isKnownEmoji = isImgurEmojiUri(uri);
-  let frameSize: ViewStyle = isKnownEmoji
-    ? { width: 32, height: 32 }
-    : { width: '100%', height: 160 };
-  let innerWidth: number | '100%' = '100%';
-  let innerHeight: number | '100%' = '100%';
-  let isSmall = isKnownEmoji;
-
-  if (resolvedSize) {
-    const { width, height } = resolvedSize;
-    isSmall = isKnownEmoji || isSmallEmojiSize(resolvedSize);
-    if (isKnownEmoji) {
-      const scale = Math.min(1, STANDALONE_EMOJI_MAX_PX / Math.max(width, height));
-      frameSize = {
-        width: Math.max(16, Math.round(width * scale)),
-        height: Math.max(16, Math.round(height * scale)),
-      };
-    } else if (isSmall) {
-      frameSize = { width: Math.max(16, width), height: Math.max(16, height) };
-    } else if (fullWidthImages) {
-      frameSize = { width: '100%', aspectRatio: width / height };
-    } else {
-      const scale = Math.min(1, maxWidth / width, MAX_IMAGE_HEIGHT / height);
-      const scaledW = Math.max(16, Math.round(width * scale));
-      const scaledH = Math.max(16, Math.round(height * scale));
-      frameSize = { width: '100%', height: scaledH };
-      innerWidth = scaledW;
-      innerHeight = scaledH;
-    }
-  }
+  const isKnownEmoji = isLikelyInlineEmoji(uri, alt);
+  const { frameSize, innerWidth, innerHeight, isSmall } = computeBlockImageLayout({
+    isKnownEmoji,
+    resolvedSize,
+    maxWidth,
+    fullWidthImages,
+  });
 
   return (
     <Pressable
