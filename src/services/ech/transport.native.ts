@@ -26,7 +26,7 @@ import {
 export { BUILT_IN_ECH_ROUTES_URL, isEchHost, resolveEchRoutesUrl, validateEchRoutesUrl } from './request';
 
 const bridge =
-  Platform.OS === 'ios' || (Platform.OS === 'android' && Number(Platform.Version) >= 37)
+  Platform.OS === 'ios' || Platform.OS === 'android'
     ? requireOptionalNativeModule<EchModule>('V2PalEch')
     : null;
 let enabled: boolean | undefined;

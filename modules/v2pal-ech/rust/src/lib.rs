@@ -6,6 +6,7 @@ use rustls::{
     crypto::aws_lc_rs,
     internal::msgs::codec::Codec,
 };
+#[cfg(not(target_os = "android"))]
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
 use std::{
@@ -199,10 +200,7 @@ impl Feed {
             STANDARD.decode(route["ech"].as_str().ok_or("ech")?)?.into(),
             aws_lc_rs::hpke::ALL_SUPPORTED_SUITES,
         )?;
-        let mut tls = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
-            .with_ech(EchMode::Enable(ech))?
-            .with_platform_verifier()?
-            .with_no_client_auth();
+        let mut tls = build_ech_tls(ech)?;
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let expires = fetched + ttl * 1000;
         let stale = data["max_stale"].as_u64().unwrap_or(0).min(86400);
@@ -426,15 +424,65 @@ impl Feed {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+fn build_ech_tls(ech: EchConfig) -> Result<ClientConfig> {
+    Ok(
+        ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+            .with_ech(EchMode::Enable(ech))?
+            .with_platform_verifier()?
+            .with_no_client_auth(),
+    )
+}
+
+#[cfg(target_os = "android")]
+fn android_root_store() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .cloned(),
+    );
+    roots
+}
+
+#[cfg(target_os = "android")]
+fn build_ech_tls(ech: EchConfig) -> Result<ClientConfig> {
+    Ok(
+        ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+            .with_ech(EchMode::Enable(ech))?
+            .with_root_certificates(android_root_store())
+            .with_no_client_auth(),
+    )
+}
+
+#[cfg(target_os = "android")]
+fn android_base_tls() -> ClientConfig {
+    let mut tls = ClientConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+        .with_safe_default_protocol_versions()
+        .expect("rustls default protocol versions")
+        .with_root_certificates(android_root_store())
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    tls
+}
+
 fn base() -> reqwest::ClientBuilder {
-    Client::builder()
+    let builder = Client::builder()
         .https_only(true)
         .no_proxy()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(12))
-        .pool_idle_timeout(Duration::from_secs(60))
+        .pool_idle_timeout(Duration::from_secs(60));
+    #[cfg(target_os = "android")]
+    {
+        builder.tls_backend_preconfigured(android_base_tls())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        builder
+    }
 }
 
 struct Route {
@@ -716,6 +764,22 @@ pub unsafe extern "C" fn v2ech_close(session: *mut Session) {
 pub unsafe extern "C" fn v2ech_free(data: *mut c_char) {
     unsafe { drop(CString::from_raw(data)) }
 }
+fn run_json_bytes(session: &Session, task: &Task, raw: &[u8]) -> Result<Vec<u8>> {
+    let input = serde_json::from_slice(raw)?;
+    let mut cancel = task.0.subscribe();
+    if *cancel.borrow() {
+        return Err("cancelled".into());
+    }
+    let output = session.runtime.block_on(async {
+        tokio::select! {
+            biased;
+            _=cancel.changed()=>Err("cancelled".into()),
+            result=session.run(input)=>result,
+        }
+    })?;
+    Ok(serde_json::to_vec(&output)?)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn v2ech_run(
     session: &Session,
@@ -723,23 +787,130 @@ pub unsafe extern "C" fn v2ech_run(
     data: *const c_char,
 ) -> *mut c_char {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<CString> {
-        let input = serde_json::from_slice(unsafe { CStr::from_ptr(data) }.to_bytes())?;
-        let mut cancel = task.0.subscribe();
-        if *cancel.borrow() {
-            return Err("cancelled".into());
-        }
-        let output = session.runtime.block_on(async {
-            tokio::select! {
-                biased;
-                _=cancel.changed()=>Err("cancelled".into()),
-                result=session.run(input)=>result,
-            }
-        })?;
-        Ok(CString::new(serde_json::to_vec(&output)?)?)
+        let bytes = unsafe { CStr::from_ptr(data) }.to_bytes();
+        let output = run_json_bytes(session, task, bytes)?;
+        Ok(CString::new(output)?)
     }));
     match result {
         Ok(Ok(s)) => s.into_raw(),
         _ => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android_jni {
+    use super::{
+        Session, Task, run_json_bytes, v2ech_cancel, v2ech_close, v2ech_open, v2ech_release,
+        v2ech_task,
+    };
+    use jni_sys::{JNIEnv, jbyte, jbyteArray, jclass, jlong, jsize};
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeOpen(
+        _env: *mut JNIEnv,
+        _class: jclass,
+    ) -> jlong {
+        v2ech_open() as usize as jlong
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeClose(
+        _env: *mut JNIEnv,
+        _class: jclass,
+        session: jlong,
+    ) {
+        if session != 0 {
+            unsafe { v2ech_close(session as usize as *mut Session) };
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeTask(
+        _env: *mut JNIEnv,
+        _class: jclass,
+    ) -> jlong {
+        v2ech_task() as usize as jlong
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeCancel(
+        _env: *mut JNIEnv,
+        _class: jclass,
+        task: jlong,
+    ) {
+        if task != 0 {
+            unsafe { v2ech_cancel(&*(task as usize as *const Task)) };
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeRelease(
+        _env: *mut JNIEnv,
+        _class: jclass,
+        task: jlong,
+    ) {
+        if task != 0 {
+            unsafe { v2ech_release(task as usize as *mut Task) };
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "system" fn Java_com_v2pal_ech_EchNative_nativeRun(
+        env: *mut JNIEnv,
+        _class: jclass,
+        session: jlong,
+        task: jlong,
+        input: jbyteArray,
+    ) -> jbyteArray {
+        if env.is_null() || session == 0 || task == 0 || input.is_null() {
+            return std::ptr::null_mut();
+        }
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let vtable = unsafe { &**env };
+            let v1_1 = unsafe { &vtable.v1_1 };
+            let get_len = v1_1.GetArrayLength;
+            let get_region = v1_1.GetByteArrayRegion;
+            let new_array = v1_1.NewByteArray;
+            let set_region = v1_1.SetByteArrayRegion;
+
+            let len = unsafe { get_len(env, input) };
+            if len < 0 {
+                return std::ptr::null_mut();
+            }
+            let mut raw = vec![0u8; len as usize];
+            if len > 0 {
+                unsafe { get_region(env, input, 0, len, raw.as_mut_ptr() as *mut jbyte) };
+            }
+            let session_ref = unsafe { &*(session as usize as *const Session) };
+            let task_ref = unsafe { &*(task as usize as *const Task) };
+            let output = match run_json_bytes(session_ref, task_ref, &raw) {
+                Ok(bytes) => bytes,
+                Err(err) => serde_json::to_vec(&serde_json::json!({
+                    "__v2ech_error": format!("{err:?}"),
+                }))
+                .unwrap_or_default(),
+            };
+            let Ok(out_len) = jsize::try_from(output.len()) else {
+                return std::ptr::null_mut();
+            };
+            let out_array = unsafe { new_array(env, out_len) };
+            if out_array.is_null() {
+                return std::ptr::null_mut();
+            }
+            if out_len > 0 {
+                unsafe {
+                    set_region(
+                        env,
+                        out_array,
+                        0,
+                        out_len,
+                        output.as_ptr() as *const jbyte,
+                    )
+                };
+            }
+            out_array
+        }));
+        result.unwrap_or(std::ptr::null_mut())
     }
 }
 

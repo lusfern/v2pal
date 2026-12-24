@@ -1131,8 +1131,13 @@ test('preferences helpers, hooks, and checkin core background task & utilities w
   );
   assert.equal(classifyCheckinError(new V2exApiError('cf', 403, 'API_ERROR')), 'cloudflare');
   assert.equal(classifyCheckinError(new Error('net')), 'transient');
+  platformState.OS = 'ios';
   assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: true }), true);
   assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: false }), false);
+  platformState.OS = 'android';
+  assert.equal(isNetworkOnline({ isConnected: true, isInternetReachable: false }), true);
+  assert.equal(isNetworkOnline({ isConnected: false, isInternetReachable: false }), false);
+  platformState.OS = 'ios';
   assert.equal(
     buildCheckinSuccessMessage({ checkedIn: true, alreadyCheckedIn: false, amount: 0 }),
     '今日登录奖励已领取',

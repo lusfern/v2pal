@@ -1349,12 +1349,14 @@ name = "v2pal-ech-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "jni-sys",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
  "serde_json",
  "tokio",
  "tokio-rustls",
+ "webpki-root-certs",
 ]
 
 [[package]]

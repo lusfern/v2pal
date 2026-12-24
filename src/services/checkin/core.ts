@@ -116,7 +116,11 @@ export function classifyCheckinError(err: unknown): CheckinErrorKind {
 }
 
 export function isNetworkOnline(state: Network.NetworkState): boolean {
-  return Boolean(state.isConnected) && state.isInternetReachable !== false;
+  if (!state.isConnected) return false;
+  // Android expo-network derives isInternetReachable from NET_CAPABILITY_VALIDATED
+  // (Google generate_204 probe), which is false on mainland China networks without a proxy.
+  if (Platform.OS === 'android') return true;
+  return state.isInternetReachable !== false;
 }
 
 function notifyEnabledListeners(enabled: boolean): void {

@@ -39,7 +39,7 @@ const hooks = registerHooks({
     const stubs = {
       expo: 'export const requireOptionalNativeModule = name => name === "V2PalEch" ? globalThis.__ech : null',
       'react-native':
-        'export const NativeModules={}, Platform={OS:"android",Version:37}, TurboModuleRegistry={};',
+        'export const NativeModules={}, Platform={OS:"android",Version:31}, TurboModuleRegistry={};',
       '@/store/storage':
         'export const STORAGE_KEYS={ECH_FLOATING_WIDGET_ENABLED:"v2ex_ech_floating_widget_enabled_v1",ECH_FLOATING_WIDGET_ANCHOR:"v2ex_ech_floating_widget_anchor_v1",ECH_USE_CUSTOM_ROUTES:"v2ex_ech_use_custom_routes_v1",ECH_ROUTES_URL:"v2ex_ech_routes_url_v1"}; export async function getPrefItems(keys){return new Map(keys.map(k=>[k,null]));} export async function setPrefItem(){}',
     };
@@ -419,9 +419,21 @@ test('iOS ECH native module registers SDImageLoader for V2EX CDN avatars and unr
   assert.match(moduleSwift, /imageQueue\.maxConcurrentOperationCount/);
 });
 
-test('Android ECH native module registers Glide loaders for GlideUrl and GlideUrlWrapper', () => {
+test('Android ECH native module uses Rust JNI core and registers Glide loaders without API 37 gate', () => {
   const gradle = readFileSync(
     new URL('../modules/v2pal-ech/android/build.gradle', import.meta.url),
+    'utf8',
+  );
+  const manifest = readFileSync(
+    new URL('../modules/v2pal-ech/android/src/main/AndroidManifest.xml', import.meta.url),
+    'utf8',
+  );
+  const buildCore = readFileSync(
+    new URL('../modules/v2pal-ech/android/build-core.sh', import.meta.url),
+    'utf8',
+  );
+  const nativeKt = readFileSync(
+    new URL('../modules/v2pal-ech/android/src/main/java/com/v2pal/ech/EchNative.kt', import.meta.url),
     'utf8',
   );
   const moduleKt = readFileSync(
@@ -436,13 +448,36 @@ test('Android ECH native module registers Glide loaders for GlideUrl and GlideUr
     new URL('../modules/v2pal-ech/android/src/main/java/com/v2pal/ech/EchImageLoader.kt', import.meta.url),
     'utf8',
   );
+  const rustLib = readFileSync(
+    new URL('../modules/v2pal-ech/rust/src/lib.rs', import.meta.url),
+    'utf8',
+  );
 
   assert.match(gradle, /compileOnly\s+'com\.github\.bumptech\.glide:glide:/);
-  assert.match(sessionKt, /fun newImageCall\(/);
+  assert.match(gradle, /buildRustEchCore/);
+  assert.doesNotMatch(gradle, /compileSdk\s+37/);
+  assert.doesNotMatch(manifest, /v2pal_ech_policy|networkSecurityConfig/);
+  assert.match(buildCore, /max-page-size=16384/);
+  assert.match(buildCore, /--crate-type=cdylib/);
+  assert.match(buildCore, /x86_64-unknown-linux-gnu/);
+  assert.match(nativeKt, /System\.loadLibrary\("v2pal_ech_core"\)/);
+  assert.match(sessionKt, /fun submitImage\(/);
   assert.match(sessionKt, /internal fun isAllowedEchUrl\(/);
+  assert.match(sessionKt, /Accept.*image\/\*,\*\/\*;q=0\.8/);
+  assert.match(sessionKt, /tasks\.values\.forEach \{ it\.cancel\(\) \}/);
   assert.match(loaderKt, /expo\.modules\.image\.okhttp\.GlideUrlWrapper/);
   assert.match(loaderKt, /registry\.prepend\(/);
   assert.match(loaderKt, /fun detach\(owner: Any\)/);
+  assert.doesNotMatch(loaderKt, /SDK_INT|TargetApi\(37\)/);
+  assert.doesNotMatch(moduleKt, /SDK_INT/);
   assert.match(moduleKt, /EchGlideImageRegistry\.ensureRegistered\(/);
   assert.match(moduleKt, /EchGlideImageRegistry\.detach\(this\)/);
+  assert.match(rustLib, /Java_com_v2pal_ech_EchNative_nativeRun/);
+  assert.match(rustLib, /webpki_root_certs/);
+
+  const networkRecoveryTs = readFileSync(
+    new URL('../src/hooks/useNetworkRecovery.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(networkRecoveryTs, /Platform\.OS === 'android'/);
 });

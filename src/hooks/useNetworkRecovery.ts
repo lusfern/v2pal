@@ -1,12 +1,17 @@
 import { focusManager, onlineManager, useQueryClient, type Query } from '@tanstack/react-query';
 import * as Network from 'expo-network';
 import { useEffect, useRef } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { V2exApiError } from '@/api';
 
-function isNetworkOnline(state: Network.NetworkState): boolean {
-  return Boolean(state.isConnected) && state.isInternetReachable !== false;
+export function isNetworkOnline(state: Network.NetworkState): boolean {
+  if (!state.isConnected) return false;
+  // Android expo-network derives isInternetReachable from NET_CAPABILITY_VALIDATED
+  // (Google generate_204 probe), which is false on mainland China networks without a proxy
+  // even when direct/ECH connections work normally.
+  if (Platform.OS === 'android') return true;
+  return state.isInternetReachable !== false;
 }
 
 let onlineListenerRegistered = false;

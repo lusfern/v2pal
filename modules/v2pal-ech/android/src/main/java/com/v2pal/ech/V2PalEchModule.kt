@@ -1,13 +1,11 @@
 package com.v2pal.ech
 
 import android.net.ConnectivityManager
-import android.os.Build
+import android.util.Log
 import com.facebook.react.modules.network.ForwardingCookieHandler
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import okhttp3.CookieJar
-import okhttp3.JavaNetCookieJar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -16,6 +14,7 @@ class V2PalEchModule : Module() {
   // The opt-in must not be restored by Android Auto Backup on a different device.
   private val marker get() = context.noBackupFilesDir.resolve("v2pal-ech-enabled")
   private val feedUrlFile get() = context.noBackupFilesDir.resolve("v2pal-ech-url")
+  private val cacheFile get() = context.noBackupFilesDir.resolve("v2pal-ech-v1.json")
   @Volatile private var enabled: Boolean? = null
   @Volatile private var feedUrl: String? = null
   @Volatile private var worker: Worker? = null
@@ -36,17 +35,16 @@ class V2PalEchModule : Module() {
     }
     feedUrl = normalized
     if (previous != normalized) {
-      worker?.session?.clearCache()
+      stop()
+      cacheFile.delete()
     }
   }
 
   @Synchronized
-  private fun isEnabled(): Boolean = enabled ?: (Build.VERSION.SDK_INT >= 37 && marker.isFile)
-    .also { enabled = it }
+  private fun isEnabled(): Boolean = enabled ?: marker.isFile.also { enabled = it }
 
   @Synchronized
   private fun setEnabled(value: Boolean) {
-    check(Build.VERSION.SDK_INT >= 37)
     if (value) check(marker.createNewFile() || marker.isFile)
     else check(marker.delete() || !marker.exists())
     enabled = value
@@ -64,17 +62,20 @@ class V2PalEchModule : Module() {
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
     return Worker(
       EchSession(
-        context.noBackupFilesDir.resolve("v2pal-ech-v1.json"),
+        cacheFile,
         { getFeedUrl() },
-        { connectivity.activeNetwork }
-      )
+        { connectivity?.activeNetwork },
+      ),
     ).also { worker = it }
   }
 
-  @Synchronized
   private fun stop() {
-    worker?.close()
-    worker = null
+    val current = synchronized(this) {
+      val existing = worker
+      worker = null
+      existing
+    } ?: return
+    Thread({ current.close() }, "v2pal-ech-close").start()
   }
 
   override fun definition() = ModuleDefinition {
@@ -106,8 +107,16 @@ class V2PalEchModule : Module() {
                                body: String?, credentials: Boolean, binary: Boolean, promise: Promise ->
       val current = active()
       current.submit(id, promise) {
-        current.session.request(id, url, method, headers, body,
-          if (credentials) current.cookies else CookieJar.NO_COOKIES, binary) { current.cancelled(id) }
+        current.session.request(
+          id = id,
+          url = url,
+          method = method,
+          headers = headers,
+          body = body,
+          cookieHandler = if (credentials) current.cookieHandler else null,
+          binary = binary,
+          isCancelled = { current.cancelled(id) },
+        )
       }
     }
     OnDestroy {
@@ -117,7 +126,7 @@ class V2PalEchModule : Module() {
   }
 
   private class Worker(val session: EchSession) {
-    val cookies by lazy { JavaNetCookieJar(ForwardingCookieHandler()) }
+    val cookieHandler by lazy { ForwardingCookieHandler() }
     private val executor = Executors.newFixedThreadPool(5)
     private val pending = ConcurrentHashMap.newKeySet<String>()
 
@@ -134,6 +143,7 @@ class V2PalEchModule : Module() {
           check(!executor.isShutdown && (id == null || !cancelled(id)))
           promise.resolve(task())
         } catch (error: Exception) {
+          Log.w("V2PalEch", "Task failed: ${error.message}", error)
           promise.reject("ERR_ECH", "ECH 请求失败，请检查网络或更新配置", error)
         } finally {
           if (id != null) pending.remove(id)

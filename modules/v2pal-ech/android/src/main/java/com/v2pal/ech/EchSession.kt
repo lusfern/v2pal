@@ -1,506 +1,397 @@
 package com.v2pal.ech
 
 import android.net.Network
-import android.net.InetAddresses
-import android.net.ssl.EchConfigList
-import android.net.ssl.EchConfigMismatchException
-import android.os.SystemClock.elapsedRealtime
-import android.util.AtomicFile
 import android.util.Base64
-import java.io.File
-import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.RequestBody.Companion.toRequestBody
+import android.util.Log
+import com.bumptech.glide.load.HttpException
+import com.facebook.react.modules.network.ForwardingCookieHandler
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Proxy
-import java.net.Socket
+import java.net.URI
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
-private val hosts = setOf("www.v2ex.com", "edge.v2ex.com", "cdn.v2ex.com", "i.v2ex.co", "i.v2ex.com")
-
-private val dohFallbackUrls = listOf(
-  "https://dns.alidns.com/resolve?name=cloudflare-ech.com&type=65",
-  "https://223.5.5.5/resolve?name=cloudflare-ech.com&type=65",
-  "https://dns.alidns.com/resolve?name=crypto.cloudflare.com&type=65"
+private val ALLOWED_ECH_HOSTS = setOf(
+  "www.v2ex.com",
+  "edge.v2ex.com",
+  "cdn.v2ex.com",
+  "i.v2ex.co",
+  "i.v2ex.com",
 )
 
-private val echParamRegex = Regex("""(?:^|\s)ech="([^"]+)"""")
-private val ipv4HintRegex = Regex("""(?:^|\s)ipv4hint="([^"]+)"""")
-private val ipv6HintRegex = Regex("""(?:^|\s)ipv6hint="([^"]+)"""")
+private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
+private val ALLOWED_METHODS = setOf("GET", "POST", "PUT", "DELETE", "PATCH")
 
-private fun parseFeedUrl(raw: String): HttpUrl {
-  val trimmed = raw.trim()
-  if (trimmed.isEmpty()) throw IOException("未配置 ECH 路由地址")
-  val parsed = runCatching { trimmed.toHttpUrl() }.getOrNull()
-    ?: throw IOException("ECH 路由地址格式无效")
-  if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) {
-    throw IOException("仅支持 HTTPS ECH 路由地址")
-  }
-  return parsed
+internal fun isAllowedEchUrl(raw: String): Boolean {
+  val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+  val scheme = uri.scheme?.lowercase() ?: return false
+  val host = uri.host?.lowercase() ?: return false
+  if (scheme != "https") return false
+  if (uri.rawUserInfo != null) return false
+  if (uri.port != -1 && uri.port != 443) return false
+  return ALLOWED_ECH_HOSTS.contains(host)
 }
 
-private fun HttpUrl.allowed() =
-  isHttps && port == 443 && host in hosts && username.isEmpty() && password.isEmpty()
+internal class EchTaskHandle {
+  private val lock = ReentrantReadWriteLock()
+  private var ptr: Long = EchNative.task().also {
+    if (it == 0L) throw IOException("无法创建 ECH 任务")
+  }
+  private var released = false
 
-internal fun isAllowedEchUrl(rawUrl: String): Boolean =
-  rawUrl.toHttpUrlOrNull()?.allowed() == true
+  fun pointer(): Long = lock.read {
+    if (released) 0L else ptr
+  }
 
-// Only accept the Cloudflare ranges used by this feed. Never resolve a feed value as a name.
-private fun candidate(value: String): InetAddress? {
-  if (!InetAddresses.isNumericAddress(value)) return null
-  val ip = InetAddresses.parseNumericAddress(value)
-  val bytes = ip.address.map { it.toInt() and 255 }
-  return ip.takeIf {
-    when (bytes.size) {
-      4 -> (bytes[0] == 172 && bytes[1] in 64..71) ||
-        (bytes[0] == 104 && bytes[1] in 16..27) ||
-        (bytes[0] == 162 && bytes[1] in 158..159)
-      16 -> bytes.take(4) in listOf(listOf(0x26, 6, 0x47, 0), listOf(0x2a, 6, 0x98, 0xc1))
-      else -> false
+  fun cancel() {
+    lock.read {
+      if (!released && ptr != 0L) {
+        EchNative.cancel(ptr)
+      }
+    }
+  }
+
+  fun release() {
+    val toRelease = lock.write {
+      if (released) 0L else {
+        released = true
+        val current = ptr
+        ptr = 0L
+        current
+      }
+    }
+    if (toRelease != 0L) {
+      EchNative.release(toRelease)
     }
   }
 }
 
-private fun buildSyntheticFeedJson(
-  echBase64: String,
-  ips: List<InetAddress>,
-  ttlSeconds: Long,
-  source: String
-): JSONObject {
-  val v4 = JSONArray()
-  val v6 = JSONArray()
-  ips.forEach { ip ->
-    val addr = ip.hostAddress ?: return@forEach
-    if (ip.address.size == 4) v4.put(addr) else v6.put(addr)
-  }
-  val route = JSONObject()
-    .put("name", "v2ex.com")
-    .put("wildcard", true)
-    .put("v4", v4)
-    .put("v6", v6)
-    .put("ech", echBase64)
-    .put("ttl", ttlSeconds)
-  return JSONObject()
-    .put("ttl", ttlSeconds)
-    .put("max_stale", 86400)
-    .put("source", source)
-    .put("routes", JSONArray().put(route))
-}
-
-private data class Feed(
-  val data: JSONObject, val fetched: Long, val expires: Long, val until: Long,
-  val ips: List<InetAddress>, val tls: EchTls, val local: Boolean,
-  val source: String = "feed", var saved: Boolean = local
-) {
-  fun hasIps() = ips.isNotEmpty()
-  fun usable(now: Long) = now >= fetched && now < until
-}
-
-private data class Route(
-  val network: Network?,
-  val nodes: List<Pair<InetAddress, Long>>,
-  val manual: Boolean,
-  val total: Int,
-  val client: OkHttpClient
-)
-
-@android.annotation.TargetApi(37)
 internal class EchSession(
-  file: File,
+  private val cacheFile: File,
   private val feedUrlProvider: () -> String,
-  private val activeNetwork: () -> Network?
+  private val networkProvider: () -> Network?,
 ) {
-  private val disk = AtomicFile(file)
-  private var loaded = false
-  private var retryAt = 0L
-  private var failed = false
-  private var forceRefresh = false
-  private val bootstrap = OkHttpClient.Builder().followRedirects(false).callTimeout(6, SECONDS).build()
-  private val probes = Executors.newFixedThreadPool(3)
-  private val sockets = ConcurrentHashMap.newKeySet<Socket>()
-  private val calls = ConcurrentHashMap<String, Call>()
-  private val lock = Any()
-  private var feed: Feed? = null
+  private val sessionLock = ReentrantReadWriteLock()
+  private var sessionPtr: Long = EchNative.open().also {
+    if (it == 0L) throw IOException("无法初始化 ECH 会话")
+  }
   @Volatile private var closed = false
-  @Volatile private var cached: Route? = null
+
+  private val networkLock = Any()
+  private var networkVersion = 0L
+  private var lastNetwork: Network? = null
+  private var hasSeenNetwork = false
+
+  private val tasks = ConcurrentHashMap<String, EchTaskHandle>()
+  private val imageExecutor = Executors.newFixedThreadPool(6)
+
+  private fun currentNetworkVersion(): Long {
+    val current = runCatching { networkProvider() }.getOrNull()
+    synchronized(networkLock) {
+      if (!hasSeenNetwork) {
+        hasSeenNetwork = true
+        lastNetwork = current
+      } else if (lastNetwork != current) {
+        networkVersion += 1
+        lastNetwork = current
+      }
+      return networkVersion
+    }
+  }
+
+  fun cancel(id: String) {
+    tasks[id]?.cancel()
+  }
 
   fun close() {
+    if (closed) return
     closed = true
-    bootstrap.dispatcher.cancelAll()
-    probes.shutdownNow().forEach { (it as? java.util.concurrent.Future<*>)?.cancel(true) }
-    sockets.forEach { runCatching { it.close() } }
-    calls.values.forEach { it.cancel() }
-    cached?.client?.connectionPool?.evictAll()
-    bootstrap.connectionPool.evictAll()
+    tasks.values.forEach { it.cancel() }
+    imageExecutor.shutdownNow()
+    val toClose = sessionLock.write {
+      val current = sessionPtr
+      sessionPtr = 0L
+      current
+    }
+    tasks.clear()
+    if (toClose != 0L) {
+      EchNative.close(toClose)
+    }
   }
 
-  fun cancel(id: String) { calls[id]?.cancel() }
-
-  private fun measure(
-    ip: InetAddress,
-    tls: EchTls,
-    retrySlot: AtomicReference<EchConfigList?>
-  ): Pair<InetAddress, Long>? {
-    val raw = Socket(Proxy.NO_PROXY)
-    sockets.add(raw)
+  private fun runRust(taskId: String?, params: JSONObject): JSONObject {
+    if (closed) throw IOException("ECH 会话已关闭")
+    val key = taskId ?: "op-${UUID.randomUUID()}"
+    val handle = EchTaskHandle()
+    tasks[key] = handle
     try {
-      if (closed) return null
-      val start = elapsedRealtime()
-      raw.connect(InetSocketAddress(ip, 443), 1800)
-      raw.soTimeout = 2000
-      tls.createSocket(raw, "www.v2ex.com", 443, true).use { socket ->
-        socket.startHandshake()
-        return ip to (elapsedRealtime() - start)
+      if (closed) {
+        handle.cancel()
+        throw IOException("ECH 会话已关闭")
       }
-    } catch (mismatch: EchConfigMismatchException) {
-      if (mismatch.hasRetryConfigList()) {
-        mismatch.retryConfigList?.let { retrySlot.compareAndSet(null, it) }
+      params.put("cachePath", cacheFile.absolutePath)
+      params.put("feedUrl", feedUrlProvider())
+      params.put("network", currentNetworkVersion())
+      val inputBytes = params.toString().toByteArray(Charsets.UTF_8)
+      val outputBytes = sessionLock.read {
+        if (closed || sessionPtr == 0L) throw IOException("ECH 会话已关闭")
+        val taskPtr = handle.pointer()
+        if (taskPtr == 0L) throw IOException("ECH 请求已取消")
+        EchNative.run(sessionPtr, taskPtr, inputBytes)
+      } ?: throw IOException("ECH 请求失败")
+      val json = JSONObject(String(outputBytes, Charsets.UTF_8))
+      if (json.has("__v2ech_error")) {
+        val reason = json.optString("__v2ech_error", "unknown")
+        Log.w("V2PalEch", "Rust core error (action=${params.optString("action")}): $reason")
+        throw IOException("ECH 请求失败: $reason")
       }
-      return null
-    } catch (_: IOException) {
-      return null
+      return json
     } finally {
-      sockets.remove(raw)
-      raw.close()
+      tasks.remove(key, handle)
+      handle.release()
     }
   }
 
-  private fun fetchFeed(): Feed {
-    val targetUrl = parseFeedUrl(feedUrlProvider())
-    val json = bootstrap.newCall(Request.Builder().url(targetUrl).build()).execute().use {
-      if (!it.isSuccessful) throw IOException("获取 ECH 配置失败")
-      val source = requireNotNull(it.body).source()
-      if (source.request(65537)) throw IOException("ECH 配置过大")
-      JSONObject(source.readUtf8())
+  fun clearCache(): Map<String, Any> =
+    jsonObjectToMap(runRust(null, JSONObject().put("action", "clear")))
+
+  fun status(refresh: Boolean, reselect: Boolean, ip: String? = null): Map<String, Any> {
+    val payload = JSONObject()
+    if (ip != null) {
+      payload.put("action", "select")
+      payload.put("ip", ip)
+    } else {
+      val action = when {
+        refresh -> "refresh"
+        reselect -> "reselect"
+        else -> "read"
+      }
+      payload.put("action", action)
     }
-    return parseFeed(json, System.currentTimeMillis(), false, "feed")
+    return jsonObjectToMap(runRust(null, payload))
   }
 
-  private fun fetchDohFallback(existingIps: List<InetAddress>): Feed {
-    var lastError: Exception? = null
-    for (dohUrl in dohFallbackUrls) {
-      if (closed) break
-      try {
-        val json = bootstrap.newCall(
-          Request.Builder().url(dohUrl).header("Accept", "application/dns-json").build()
-        ).execute().use { response ->
-          if (!response.isSuccessful) throw IOException("DoH 查询失败 (${response.code})")
-          val source = requireNotNull(response.body).source()
-          if (source.request(65537)) throw IOException("DoH 响应过大")
-          JSONObject(source.readUtf8())
+  fun request(
+    id: String,
+    url: String,
+    method: String,
+    headers: Map<String, String>,
+    body: String?,
+    cookieHandler: ForwardingCookieHandler?,
+    binary: Boolean,
+    isCancelled: () -> Boolean,
+  ): Map<String, Any> {
+    if (!isAllowedEchUrl(url)) throw IOException("不支持的 ECH 主机")
+    if (!ALLOWED_METHODS.contains(method)) throw IOException("不支持的 HTTP 方法")
+    var currentUri = runCatching { URI(url) }.getOrNull() ?: throw IOException("无效 URL")
+    var currentMethod = method
+    var currentBody = body
+    val currentHeaders = LinkedHashMap<String, String>(headers)
+    if (currentHeaders.keys.none { it.equals("user-agent", ignoreCase = true) }) {
+      currentHeaders["User-Agent"] = "V2Pal/Android"
+    }
+
+    for (hop in 0..8) {
+      if (isCancelled()) throw IOException("ECH 请求已取消")
+      val outgoing = LinkedHashMap<String, String>(currentHeaders)
+      if (cookieHandler != null) {
+        outgoing.keys.removeAll { it.equals("cookie", ignoreCase = true) }
+        val cookieHeader = loadCookieHeader(cookieHandler, currentUri)
+        if (!cookieHeader.isNullOrEmpty()) {
+          outgoing["Cookie"] = cookieHeader
         }
-        val parsed = parseDohJson(json, existingIps, System.currentTimeMillis())
-        if (parsed != null) return parsed
-      } catch (e: Exception) {
-        if (e is InterruptedException) throw e
-        lastError = e
       }
-    }
-    throw lastError ?: IOException("DoH 兜底获取 ECH 配置失败")
-  }
 
-  private fun parseDohJson(json: JSONObject, existingIps: List<InetAddress>, now: Long): Feed? {
-    if (json.optInt("Status", -1) != 0) return null
-    val answers = json.optJSONArray("Answer") ?: return null
-    for (i in 0 until answers.length()) {
-      val item = answers.optJSONObject(i) ?: continue
-      if (item.optInt("type", -1) != 65) continue
-      val data = item.optString("data")
-      val ech = echParamRegex.find(data)?.groupValues?.getOrNull(1)?.trim() ?: continue
-      val dohIps = buildList {
-        ipv4HintRegex.find(data)?.groupValues?.getOrNull(1)?.split(",")
-          ?.mapNotNull { candidate(it.trim()) }?.let { addAll(it) }
-        ipv6HintRegex.find(data)?.groupValues?.getOrNull(1)?.split(",")
-          ?.mapNotNull { candidate(it.trim()) }?.let { addAll(it) }
-      }
-      val mergedIps = (existingIps + dohIps).distinct().take(12)
-      if (mergedIps.isEmpty()) continue
-      val ttl = item.optLong("TTL", 600L).coerceIn(300L, 3600L)
-      val synthetic = buildSyntheticFeedJson(ech, mergedIps, ttl, "doh")
-      return parseFeed(synthetic, now, false, "doh")
-    }
-    return null
-  }
-
-  private fun parseFeed(
-    json: JSONObject,
-    now: Long,
-    local: Boolean,
-    sourceOverride: String? = null
-  ): Feed {
-    require(now in 1..System.currentTimeMillis())
-    val routes = json.getJSONArray("routes")
-    val entries = (0 until routes.length()).map { routes.getJSONObject(it) }
-    val entry = entries.firstOrNull { it.optString("name") in setOf("v2ex.com", "www.v2ex.com") }
-      ?: entries.firstOrNull { it.optString("name") == "linux.do" }
-      ?: entries.first { it.optString("ech").isNotEmpty() }
-    val ttl = minOf(3600L, json.getLong("ttl"), entry.getLong("ttl"))
-    require(ttl > 0)
-    val config = EchConfigList.fromBytes(Base64.decode(entry.getString("ech"), Base64.NO_WRAP))
-    val tls = EchTls(bootstrap.sslSocketFactory, config)
-    val ips = listOf("v4", "v6").flatMap { key ->
-      val list = entry.optJSONArray(key) ?: return@flatMap emptyList()
-      (0 until minOf(list.length(), 6)).mapNotNull { candidate(list.optString(it)) }
-    }.distinct()
-    require(ips.isNotEmpty())
-    val expires = now + ttl * 1000
-    val stale = json.optLong("max_stale", 0).coerceIn(0, 86400)
-    val source = sourceOverride ?: json.optString("source").ifEmpty { "feed" }
-    return Feed(json, now, expires, expires + stale * 1000, ips, tls, local, source)
-  }
-
-  private fun withRetryConfig(base: Feed, retryConfig: EchConfigList): Feed {
-    val now = System.currentTimeMillis()
-    val echBase64 = Base64.encodeToString(retryConfig.toBytes(), Base64.NO_WRAP)
-    val synthetic = buildSyntheticFeedJson(echBase64, base.ips, 3600L, "retry")
-    return parseFeed(synthetic, now, false, "retry")
-  }
-
-  private fun restore() {
-    if (loaded) return
-    loaded = true
-    feed = runCatching {
-      require(disk.baseFile.length() in 1..131072L)
-      val record = JSONObject(String(disk.readFully(), Charsets.UTF_8))
-      parseFeed(record.getJSONObject("data"), record.getLong("fetched"), true)
-    }.getOrNull()
-  }
-
-  private fun save(value: Feed) {
-    value.saved = runCatching {
-      val record = JSONObject().put("data", value.data).put("fetched", value.fetched)
-      val stream = disk.startWrite()
-      try {
-        stream.write(record.toString().toByteArray())
-        disk.finishWrite(stream)
-      } catch (e: Exception) {
-        disk.failWrite(stream)
-        throw e
-      }
-    }.isSuccess
-  }
-
-  fun clearCache(): Map<String, Any> = synchronized(lock) {
-    disk.delete()
-    check(!disk.baseFile.exists())
-    cached?.client?.connectionPool?.evictAll()
-    cached = null
-    feed = null
-    loaded = true
-    failed = false
-    forceRefresh = false
-    retryAt = 0
-    emptyMap()
-  }
-
-  private fun rankOnce(
-    value: Feed,
-    retrySlot: AtomicReference<EchConfigList?>
-  ): List<Pair<InetAddress, Long>> {
-    val tasks = value.ips.map { ip -> java.util.concurrent.Callable { measure(ip, value.tls, retrySlot) } }
-    return probes.invokeAll(tasks, 6, SECONDS)
-      .mapNotNull { if (it.isCancelled) null else it.get() }.sortedBy { it.second }
-  }
-
-  private fun rankWithSelfHeal(value: Feed): Pair<Feed, List<Pair<InetAddress, Long>>> {
-    val retrySlot = AtomicReference<EchConfigList?>(null)
-    val nodes = rankOnce(value, retrySlot)
-    if (!closed && nodes.isNotEmpty()) {
-      return value to nodes
-    }
-    val retryConfig = retrySlot.get()
-    if (!closed && retryConfig != null) {
-      val healed = withRetryConfig(value, retryConfig)
-      val healedNodes = rankOnce(healed, AtomicReference(null))
-      if (!closed && healedNodes.isNotEmpty()) {
-        return healed to healedNodes
-      }
-    }
-    throw IOException("无可用 ECH 节点")
-  }
-
-  private fun route(force: Boolean = false, reselect: Boolean = false, selection: String? = null): Route = synchronized(lock) {
-    check(!closed)
-    val network = activeNetwork()
-    restore()
-    val now = System.currentTimeMillis()
-    val previous = cached?.takeIf { it.network == network }
-    val cachedFeed = feed?.takeIf { it.hasIps() }
-    val valid = previous?.takeIf { cachedFeed != null && cachedFeed.usable(now) }
-    val refresh = force || forceRefresh || cachedFeed == null || (now >= cachedFeed.expires && now >= retryAt)
-    if (!refresh && !reselect && selection == null && valid != null) return valid
-    if (selection != null && valid == null) throw IOException("节点已过期，请重新测速")
-
-    var resolved: Pair<Feed, List<Pair<InetAddress, Long>>>? = null
-    var refreshedFromPrimary = false
-
-    if (selection == null && refresh) {
-      try {
-        val next = fetchFeed()
-        resolved = rankWithSelfHeal(next)
-        refreshedFromPrimary = true
-      } catch (e: Exception) {
-        failed = true
-        if (closed || e is InterruptedException) throw e
-      }
-    }
-
-    if (selection == null && resolved == null && cachedFeed != null) {
-      // Discard the previous connection before validating or self-healing the cached key.
-      cached?.client?.connectionPool?.evictAll()
-      cached = null
-      forceRefresh = true
-      resolved = runCatching { rankWithSelfHeal(cachedFeed) }.getOrNull()
-    }
-
-    if (selection == null && resolved == null) {
-      val dohFeed = fetchDohFallback(cachedFeed?.ips.orEmpty())
-      resolved = rankWithSelfHeal(dohFeed)
-    }
-
-    val nextFeed = resolved?.first ?: requireNotNull(cachedFeed)
-    val tls = nextFeed.tls
-    val nodes = if (selection != null) requireNotNull(valid).nodes else requireNotNull(resolved).second
-    check(!closed && activeNetwork() == network)
-    val preferred = selection ?: previous?.takeIf { it.manual }?.let { it.nodes.first().first.hostAddress }
-    val pinned = nodes.find { it.first.hostAddress == preferred }
-    require(selection.isNullOrEmpty() || pinned != null)
-    val ordered = if (pinned == null) nodes.sortedBy { it.second } else listOf(pinned) + nodes.filterNot { it == pinned }
-    val addresses = if (pinned != null) listOf(pinned.first) else ordered.take(3).map { it.first }
-    val client = OkHttpClient.Builder()
-      .proxy(Proxy.NO_PROXY)
-      .dns(object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> {
-          if (hostname !in hosts) throw java.net.UnknownHostException(hostname)
-          return addresses
+      val payload = JSONObject().apply {
+        put("action", "request")
+        put("url", currentUri.toString())
+        put("method", currentMethod)
+        put("headers", JSONObject(outgoing as Map<*, *>))
+        put("binary", binary)
+        if (currentBody != null) {
+          put("body", currentBody)
         }
-      })
-      .sslSocketFactory(tls, requireNotNull(bootstrap.x509TrustManager))
-      .connectionSpecs(listOf(ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS).tlsVersions(TlsVersion.TLS_1_3).build()))
-      .followSslRedirects(false)
-      .addNetworkInterceptor { chain ->
-        val request = chain.request()
-        if (!request.url.allowed()) throw IOException("禁止跳转到 ECH 范围之外")
-        if (request.header("Cookie") != null &&
-          (request.url.host == "i.v2ex.co") != (chain.call().request().url.host == "i.v2ex.co")) {
-          throw IOException("禁止跨站转发 Cookie")
+      }
+
+      val response = runRust(id, payload)
+      val status = response.optInt("status", -1)
+      if (status < 0) throw IOException("无效 ECH 响应")
+
+      val responseHeaders = LinkedHashMap<String, String>()
+      response.optJSONObject("headers")?.let { hdrObj ->
+        val keys = hdrObj.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          val value = hdrObj.optString(key, "")
+          responseHeaders[key] = value
         }
-        chain.proceed(request)
       }
-      .connectTimeout(3, SECONDS)
-      .build()
-    cached?.client?.connectionPool?.evictAll()
-    if (refreshedFromPrimary) {
-      save(nextFeed)
-      failed = false
-      retryAt = 0
-    } else if (selection == null) {
-      if (nextFeed !== cachedFeed) {
-        save(nextFeed)
-      }
-      if (refresh) {
-        retryAt = System.currentTimeMillis() + 60000
-      }
-    }
-    if (selection == null) forceRefresh = false
-    feed = nextFeed
-    Route(network, ordered, pinned != null, nextFeed.ips.size, client).also { cached = it }
-  }
 
-  fun status(refresh: Boolean, reselect: Boolean, selection: String? = null): Map<String, Any> = synchronized(lock) {
-    restore()
-    val current = if (refresh || reselect || selection != null) route(refresh, reselect, selection)
-      else cached?.takeIf { it.network == activeNetwork() && feed?.hasIps() == true }
-    val info = mutableMapOf<String, Any>()
-    feed?.let {
-      info["cache"] = mapOf("fetched" to it.fetched, "expires" to it.expires, "until" to it.until,
-        "local" to (it.local || failed), "saved" to it.saved, "failed" to failed, "source" to it.source)
-    }
-    val node = current?.nodes?.firstOrNull() ?: return info
-    info + mapOf(
-      "ip" to node.first.hostAddress.orEmpty(), "latency" to node.second.toInt(),
-      "manual" to current.manual, "total" to current.total,
-      "nodes" to current.nodes.sortedBy { it.second }.map {
-        mapOf("ip" to it.first.hostAddress.orEmpty(), "latency" to it.second.toInt())
+      val cookies = ArrayList<String>()
+      response.optJSONArray("cookies")?.let { arr ->
+        for (i in 0 until arr.length()) {
+          val line = arr.optString(i, "")
+          if (line.isNotEmpty()) cookies.add(line)
+        }
       }
-    )
-  }
 
-  fun newImageCall(url: String, headers: Map<String, String>): Call {
-    val target = url.toHttpUrl()
-    require(target.allowed())
-    val req = Request.Builder().url(target)
-    headers.forEach { (key, value) ->
-      if (!key.equals("Host", true) && !key.equals("Cookie", true)) {
-        req.header(key, value)
+      if (cookies.isNotEmpty()) {
+        responseHeaders["set-cookie"] = cookies.joinToString(", ")
+        if (cookieHandler != null) {
+          runCatching {
+            cookieHandler.put(currentUri, mapOf("Set-Cookie" to cookies))
+          }
+        }
       }
-    }
-    if (headers.keys.none { it.equals("User-Agent", true) }) {
-      req.header("User-Agent", "V2Pal/Android")
-    }
-    if (headers.keys.none { it.equals("Accept", true) }) {
-      req.header("Accept", "image/*,*/*;q=0.8")
-    }
-    val selected = route()
-    return selected.client.newBuilder()
-      .cookieJar(CookieJar.NO_COOKIES)
-      .retryOnConnectionFailure(true)
-      .build()
-      .newCall(req.build())
-  }
 
-  fun request(id: String, url: String, method: String, headers: Map<String, String>, body: String?,
-              jar: CookieJar, binary: Boolean, cancelled: () -> Boolean): Map<String, Any> {
-    val target = url.toHttpUrl()
-    require(target.allowed() && method in setOf("GET", "POST", "PUT", "DELETE", "PATCH"))
-    val req = Request.Builder().url(target)
-    headers.forEach { (key, value) -> if (!key.equals("Host", true)) req.header(key, value) }
-    if (headers.keys.none { it.equals("User-Agent", true) }) {
-      req.header("User-Agent", "V2Pal/Android")
-    }
-    req.method(method, if (method == "GET") null else (body ?: "").toRequestBody())
-    if (cancelled()) throw IOException("请求已取消")
-    val selected = route()
-    val call = selected.client.newBuilder().cookieJar(jar)
-      .retryOnConnectionFailure(method == "GET").build().newCall(req.build())
-    calls[id] = call
-    try {
-      if (closed || cancelled()) throw IOException("请求已取消")
-      return call.execute().use { response ->
-        val data = requireNotNull(response.body)
-        mapOf(
-          "status" to response.code,
-          "url" to response.request.url.toString(),
-          "headers" to response.headers.names().associateWith { name ->
-            if (name.equals("Set-Cookie", ignoreCase = true)) {
-              response.headers.values(name).joinToString(", ")
-            } else {
-              response.header(name).orEmpty()
-            }
-          },
-          "data" to if (binary) Base64.encodeToString(data.bytes(), Base64.NO_WRAP) else data.string()
+      val location = responseHeaders.entries
+        .firstOrNull { it.key.equals("location", ignoreCase = true) }
+        ?.value
+
+      if (!REDIRECT_STATUSES.contains(status) || location.isNullOrEmpty()) {
+        val data = response.optString("data", "")
+        return mapOf(
+          "url" to currentUri.toString(),
+          "status" to status,
+          "headers" to responseHeaders,
+          "data" to data,
         )
       }
-    } catch (error: IOException) {
-      // Never replay a submitted action. Refresh the config for the next independent request.
-      if (!call.isCanceled()) synchronized(lock) {
-        if (cached === selected) {
-          cached = null
-          forceRefresh = true
-          selected.client.connectionPool.evictAll()
+
+      val nextUri = runCatching { currentUri.resolve(location) }.getOrNull()
+        ?: throw IOException("无效重定向地址")
+      if (nextUri.scheme?.lowercase() != "https" ||
+          nextUri.rawUserInfo != null ||
+          (nextUri.port != -1 && nextUri.port != 443)
+      ) {
+        throw IOException("不安全的重定向地址")
+      }
+
+      if (status == 303 || (currentMethod == "POST" && (status == 301 || status == 302))) {
+        currentMethod = "GET"
+        currentBody = null
+        currentHeaders.keys.removeAll {
+          it.equals("content-type", ignoreCase = true) || it.equals("origin", ignoreCase = true)
         }
       }
-      throw error
-    } finally {
-      calls.remove(id)
+
+      if (!nextUri.host.equals(currentUri.host, ignoreCase = true)) {
+        if (currentMethod != "GET") {
+          throw IOException("禁止跨主机非 GET 重定向")
+        }
+        currentHeaders.keys.removeAll {
+          it.equals("authorization", ignoreCase = true) ||
+            it.equals("cookie", ignoreCase = true) ||
+            it.equals("referer", ignoreCase = true)
+        }
+      }
+
+      currentUri = nextUri
+    }
+
+    throw IOException("重定向次数过多")
+  }
+
+  fun submitImage(
+    url: String,
+    headers: Map<String, String>,
+    onSuccess: (ByteArray) -> Unit,
+    onFailure: (Exception) -> Unit,
+  ): () -> Unit {
+    if (!isAllowedEchUrl(url)) {
+      onFailure(IOException("不支持的 ECH 图片主机"))
+      return {}
+    }
+    val sanitizedHeaders = LinkedHashMap<String, String>()
+    headers.forEach { (key, value) ->
+      if (!key.equals("Host", ignoreCase = true) && !key.equals("Cookie", ignoreCase = true)) {
+        sanitizedHeaders[key] = value
+      }
+    }
+    if (sanitizedHeaders.keys.none { it.equals("Accept", ignoreCase = true) }) {
+      sanitizedHeaders["Accept"] = "image/*,*/*;q=0.8"
+    }
+    val id = "img-${UUID.randomUUID()}"
+    val cancelled = AtomicBoolean(false)
+    val future = imageExecutor.submit {
+      try {
+        if (cancelled.get()) throw IOException("图片请求已取消")
+        val response = request(
+          id = id,
+          url = url,
+          method = "GET",
+          headers = sanitizedHeaders,
+          body = null,
+          cookieHandler = null,
+          binary = true,
+          isCancelled = { cancelled.get() },
+        )
+        val status = (response["status"] as? Int) ?: 0
+        if (status !in 200..299) {
+          throw HttpException("HTTP $status", status)
+        }
+        val base64 = (response["data"] as? String) ?: ""
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        if (bytes.isEmpty()) {
+          throw IOException("空图片响应")
+        }
+        if (!cancelled.get()) {
+          onSuccess(bytes)
+        }
+      } catch (error: Exception) {
+        if (!cancelled.get()) {
+          onFailure(error)
+        }
+      }
+    }
+    return {
+      cancelled.set(true)
+      cancel(id)
+      future.cancel(false)
     }
   }
+
+  private fun loadCookieHeader(handler: ForwardingCookieHandler, uri: URI): String? {
+    val map = runCatching { handler.get(uri, emptyMap()) }.getOrNull() ?: return null
+    val values = map.entries
+      .filter { it.key.equals("cookie", ignoreCase = true) }
+      .flatMap { it.value }
+      .filter { it.isNotBlank() }
+    return if (values.isEmpty()) null else values.joinToString("; ")
+  }
+}
+
+private fun jsonObjectToMap(obj: JSONObject): Map<String, Any> {
+  val result = LinkedHashMap<String, Any>()
+  val keys = obj.keys()
+  while (keys.hasNext()) {
+    val key = keys.next()
+    val value = obj.opt(key)
+    if (value != null && value !== JSONObject.NULL) {
+      result[key] = convertJsonValue(value)
+    }
+  }
+  return result
+}
+
+private fun convertJsonValue(value: Any): Any = when (value) {
+  is JSONObject -> jsonObjectToMap(value)
+  is JSONArray -> {
+    val list = ArrayList<Any>(value.length())
+    for (i in 0 until value.length()) {
+      val item = value.opt(i)
+      if (item != null && item !== JSONObject.NULL) {
+        list.add(convertJsonValue(item))
+      }
+    }
+    list
+  }
+  else -> value
 }
