@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import com.google.android.gms.tasks.Task
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -14,15 +13,8 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import expo.modules.kotlin.Promise
-import expo.modules.kotlin.exception.Exceptions
-import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 private const val DISTRIBUTION_CHANNEL_META_KEY = "com.v2pal.distribution_channel"
 private const val PLAY_UPDATE_REQUEST_CODE = 58102
@@ -43,24 +35,40 @@ class V2PalAndroidUpdateModule : Module() {
       )
     }
 
-    AsyncFunction("checkPlayUpdate") Coroutine {
-      val context = appContext.reactContext ?: throw Exceptions.ReactContextLost()
-      val manager = AppUpdateManagerFactory.create(context)
-      val info = manager.appUpdateInfo.awaitTask()
-      val availability = info.updateAvailability()
-      val installStatus = info.installStatus()
-      val available =
-        availability == UpdateAvailability.UPDATE_AVAILABLE ||
-          availability == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
-      val downloaded = installStatus == InstallStatus.DOWNLOADED
+    AsyncFunction("checkPlayUpdate") { promise: Promise ->
+      val context = appContext.reactContext
+      if (context == null) {
+        promise.reject("E_CONTEXT_LOST", "React context is not available", null)
+        return@AsyncFunction
+      }
 
-      mapOf(
-        "available" to available,
-        "downloaded" to downloaded,
-        "availableVersionCode" to if (available) info.availableVersionCode() else null,
-        "immediateAllowed" to info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE),
-        "flexibleAllowed" to info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE),
-      )
+      val manager = AppUpdateManagerFactory.create(context)
+      manager.appUpdateInfo
+        .addOnSuccessListener { info ->
+          val availability = info.updateAvailability()
+          val installStatus = info.installStatus()
+          val available =
+            availability == UpdateAvailability.UPDATE_AVAILABLE ||
+              availability == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS
+          val downloaded = installStatus == InstallStatus.DOWNLOADED
+
+          promise.resolve(
+            mapOf(
+              "available" to available,
+              "downloaded" to downloaded,
+              "availableVersionCode" to if (available) info.availableVersionCode() else null,
+              "immediateAllowed" to info.isUpdateTypeAllowed(AppUpdateType.IMMEDIATE),
+              "flexibleAllowed" to info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE),
+            ),
+          )
+        }
+        .addOnFailureListener { exception ->
+          promise.reject(
+            "E_PLAY_UPDATE_CHECK_FAILED",
+            exception.message ?: "Failed to query Google Play update info",
+            exception,
+          )
+        }
     }
 
     AsyncFunction("startPlayUpdate") { promise: Promise ->
@@ -224,25 +232,5 @@ class V2PalAndroidUpdateModule : Module() {
       }
       appInfo.metaData?.getString(DISTRIBUTION_CHANNEL_META_KEY)?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
-  }
-}
-
-private suspend fun <T> Task<T>.awaitTask(): T = withContext(Dispatchers.Main.immediate) {
-  suspendCancellableCoroutine { continuation ->
-    addOnSuccessListener { result ->
-      if (continuation.isActive) {
-        continuation.resume(result)
-      }
-    }
-    addOnFailureListener { exception ->
-      if (continuation.isActive) {
-        continuation.resumeWithException(exception)
-      }
-    }
-    addOnCanceledListener {
-      if (continuation.isActive) {
-        continuation.cancel()
-      }
-    }
   }
 }
