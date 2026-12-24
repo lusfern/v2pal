@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { auth, members } from '@/api/api';
+import { auth, members, nextReadPage, type ReadPage } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
@@ -59,8 +59,8 @@ export function useMemberTopics(username?: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: v2exKeys.memberTopics(username ?? ''),
     queryFn: ({ pageParam }) => members.topics(username!, pageParam),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    initialPageParam: 1 as ReadPage,
+    getNextPageParam: (lastPage) => nextReadPage(lastPage, true),
     enabled: Boolean(username) && enabled,
     staleTime: QUERY_STALE_TIME.FEED,
   });

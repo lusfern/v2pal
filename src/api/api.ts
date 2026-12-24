@@ -621,23 +621,46 @@ export const members = {
     return v1.members.getById(id);
   },
 
-  /** 获取用户发布的主题（API v1 首页 / Web 翻页） */
-  async topics(username: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
-    if (page === 1) {
-      const items = await v1.topics.byUsername(username);
-      return {
-        items,
-        page: 1,
-        hasMore: items.length >= 10,
-        source: 'v1',
-      };
+  /** 获取用户发布的主题（网页登录优先统一走 Web 分页，未网页登录或临时降级走 API v1 并由 Web p=1 去重续接） */
+  async topics(username: string, page: ReadPage = 1): Promise<PaginatedResult<TopicSummary>> {
+    if (typeof page !== 'number') {
+      const result = await web.topics.byUsername(username, page.page);
+      if (page.seen) {
+        const seen = new Set(page.seen);
+        const items = result.items.filter((item) => !seen.has(item.id));
+        if (!items.length && result.hasMore) {
+          return web.topics.byUsername(username, page.page + 1);
+        }
+        return { ...result, items };
+      }
+      return result;
     }
 
-    try {
-      return await web.topics.byUsername(username, page);
-    } catch {
-      return { items: [], page, hasMore: false, source: 'web' };
+    if (page > 1) {
+      return web.topics.byUsername(username, page);
     }
+
+    if (hasWebSession()) {
+      try {
+        return await web.topics.byUsername(username, 1);
+      } catch (error) {
+        const canFallbackToV1 =
+          canFallbackRead(error) ||
+          error instanceof SyntaxError ||
+          (error instanceof V2exApiError && error.status === 403);
+        if (!canFallbackToV1) {
+          throw error;
+        }
+      }
+    }
+
+    const items = await v1.topics.byUsername(username);
+    return {
+      items,
+      page: 1,
+      hasMore: items.length >= 10,
+      source: 'v1',
+    };
   },
 
   /** 获取用户历史回复（Web HTML 解析） */
