@@ -194,6 +194,8 @@ function fields(scope: string): Spec[] {
       K.FULL_WIDTH_IMAGES,
       K.LINK_PREVIEW_MODE,
       K.REPLY_QUOTE_MODE,
+      K.REPLY_DEFAULT_SORT,
+      K.REPLY_SORT_SCOPE,
       K.EXTERNAL_LINK_MODE,
     ].map((key) => ({ group: 'appearance' as const, keys: [key] })),
     { group: 'font', keys: [K.FONT_SIZE] },
