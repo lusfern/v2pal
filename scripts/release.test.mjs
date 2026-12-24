@@ -11,6 +11,7 @@ import {
   parseArgs,
   parseCommitSubject,
   resolveNextVersion,
+  resolveOtaBranchName,
 } from './release.mjs';
 import {
   buildAltoolUploadCommand,
@@ -72,6 +73,13 @@ test('parseArgs parses flags, numeric overrides, and rejects unknown flags', () 
   assert.throws(() => parseArgs(['patch', 'minor']), /重复指定了版本参数/);
 });
 
+test('resolveOtaBranchName maps minor/major releases to ota/vX.Y and patch releases to ota/vX.Y.Z', () => {
+  assert.equal(resolveOtaBranchName('1.12.0'), 'ota/v1.12');
+  assert.equal(resolveOtaBranchName('v2.0.0'), 'ota/v2.0');
+  assert.equal(resolveOtaBranchName('1.12.1'), 'ota/v1.12.1');
+  assert.throws(() => resolveOtaBranchName('invalid'), /无法推导 OTA 分支名/);
+});
+
 test('computeVersionPlan bumps version and both platform build numbers by default', () => {
   const options = parseArgs(['minor']);
   const plan = computeVersionPlan({
@@ -83,6 +91,7 @@ test('computeVersionPlan bumps version and both platform build numbers by defaul
   assert.equal(plan.currentVersion, '1.11.0');
   assert.equal(plan.nextVersion, '1.12.0');
   assert.equal(plan.tagName, 'v1.12.0');
+  assert.equal(plan.otaBranch, 'ota/v1.12');
   assert.equal(plan.nextIosBuild, 31);
   assert.equal(plan.nextAndroidCode, 29);
   assert.equal(plan.hasManifestChanges, true);
@@ -216,12 +225,44 @@ test('buildExecutionPlan resolves artifact paths and channel upload readiness', 
   assert.equal(execPlan.artifacts.androidAab, path.join('/repo', 'releases', 'v1.12.0', 'build-v1.12.0-play.aab'));
   assert.equal(execPlan.artifacts.androidApk, path.join('/repo', 'releases', 'v1.12.0', 'build-v1.12.0-android.apk'));
   assert.equal(execPlan.checks.runCloudkit, true);
+  assert.equal(execPlan.git.otaBranch, true);
   assert.equal(execPlan.uploads.github, true);
   assert.equal(execPlan.uploads.ios, true);
   assert.equal(execPlan.uploads.iosSubmitReady, true);
   assert.equal(execPlan.uploads.iosSubmitLabel, '本地 altool (API Key)');
   assert.equal(execPlan.uploads.android, true);
   assert.equal(execPlan.uploads.playSubmitReady, false);
+
+  const bumpOnlyOptions = parseArgs(['--bump-build-only']);
+  const bumpOnlyPlan = computeVersionPlan({
+    packageJson: samplePackageJson,
+    appJson: sampleAppJson,
+    options: bumpOnlyOptions,
+  });
+  const bumpOnlyExecPlan = buildExecutionPlan({
+    rootDir: '/repo',
+    plan: bumpOnlyPlan,
+    options: bumpOnlyOptions,
+    easJson: {},
+    hasPlayKeyFile: false,
+  });
+  assert.equal(bumpOnlyExecPlan.git.otaBranch, false);
+
+  const skipGitOptions = parseArgs(['patch', '--skip-git']);
+  const skipGitPlan = computeVersionPlan({
+    packageJson: samplePackageJson,
+    appJson: sampleAppJson,
+    options: skipGitOptions,
+  });
+  assert.equal(skipGitPlan.otaBranch, 'ota/v1.11.1');
+  const skipGitExecPlan = buildExecutionPlan({
+    rootDir: '/repo',
+    plan: skipGitPlan,
+    options: skipGitOptions,
+    easJson: {},
+    hasPlayKeyFile: false,
+  });
+  assert.equal(skipGitExecPlan.git.otaBranch, false);
 });
 
 test('parseEnvFile parses quotes, exports, and inline comments safely', () => {

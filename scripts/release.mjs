@@ -43,8 +43,8 @@ V2Pal 本地一键发版脚本
   --skip-ios               跳过 iOS IPA 构建与上传
   --skip-android-aab       跳过 Google Play AAB 构建与上传
   --skip-android-apk       跳过 GitHub 直装 APK 构建
-  --skip-git               跳过 git commit / tag / push
-  --no-push                创建本地 commit 和 tag，但不 push 到远端
+  --skip-git               跳过 git commit / tag / ota 分支 / push
+  --no-push                创建本地 commit、tag 与 ota 分支，但不 push 到远端
   --no-upload              跳过全部渠道上传（GitHub Release / App Store / Google Play）
   --skip-github            跳过 GitHub Release 创建与上传
   --skip-submit-ios        跳过 App Store Connect / TestFlight 上传
@@ -201,6 +201,17 @@ export function resolveNextVersion(currentVersion, input) {
   return normalized;
 }
 
+export function resolveOtaBranchName(version) {
+  const match = String(version).trim().replace(/^v/, '').match(SEMVER_RE);
+  if (!match) {
+    throw new Error(`版本号格式无效，无法推导 OTA 分支名: ${version}`);
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  return patch === 0 ? `ota/v${major}.${minor}` : `ota/v${major}.${minor}.${patch}`;
+}
+
 export function computeVersionPlan({ packageJson, appJson, options }) {
   const currentPkgVersion = packageJson.version;
   const currentAppVersion = appJson?.expo?.version;
@@ -248,6 +259,7 @@ export function computeVersionPlan({ packageJson, appJson, options }) {
     currentVersion: currentPkgVersion,
     nextVersion,
     tagName: `v${nextVersion}`,
+    otaBranch: resolveOtaBranchName(nextVersion),
     currentIosBuild,
     nextIosBuild,
     currentAndroidCode,
@@ -411,6 +423,7 @@ export function buildExecutionPlan({
     git: {
       commit: !options.skipGit && plan.hasManifestChanges,
       tag: !options.skipGit && !options.bumpBuildOnly,
+      otaBranch: !options.skipGit && !options.bumpBuildOnly,
       push: !options.skipGit && !options.noPush,
     },
     uploads: {
@@ -469,6 +482,18 @@ function tagExists(tagName) {
   }
 }
 
+function branchExists(branchName) {
+  try {
+    const out = runCapture('git', ['branch', '--list', branchName]);
+    return out
+      .split('\n')
+      .map((line) => line.replace(/^\*?\s+/, '').trim())
+      .some((line) => line === branchName);
+  } catch {
+    return false;
+  }
+}
+
 function getCommitsSince(previousTag) {
   const range = previousTag ? `${previousTag}..HEAD` : 'HEAD';
   const raw = runCapture('git', ['log', range, '--pretty=format:%H%x1f%s']);
@@ -518,6 +543,7 @@ function printSummary({ plan, execPlan, previousTag, branch, options }) {
   console.log(`iOS build:      ${plan.currentIosBuild} -> ${plan.nextIosBuild}`);
   console.log(`Android code:   ${plan.currentAndroidCode} -> ${plan.nextAndroidCode}`);
   console.log(`Git Tag:        ${execPlan.git.tag ? plan.tagName : '(跳过)'}`);
+  console.log(`OTA 分支:       ${execPlan.git.otaBranch ? plan.otaBranch : '(跳过)'}`);
   console.log(`上一个 Tag:     ${previousTag || '(无)'}`);
   console.log(`产物目录:       ${path.relative(ROOT_DIR, execPlan.artifacts.releaseDir)}/`);
   console.log(
@@ -527,7 +553,7 @@ function printSummary({ plan, execPlan, previousTag, branch, options }) {
     `本地构建:       iOS IPA=${execPlan.builds.ios ? '是' : '跳过'}, Play AAB=${execPlan.builds.androidAab ? '是' : '跳过'}, APK=${execPlan.builds.androidApk ? '是' : '跳过'}`,
   );
   console.log(
-    `Git 操作:       commit=${execPlan.git.commit ? '是' : '跳过'}, tag=${execPlan.git.tag ? '是' : '跳过'}, push=${execPlan.git.push ? '是' : '跳过'}`,
+    `Git 操作:       commit=${execPlan.git.commit ? '是' : '跳过'}, tag=${execPlan.git.tag ? '是' : '跳过'}, otaBranch=${execPlan.git.otaBranch ? '是' : '跳过'}, push=${execPlan.git.push ? '是' : '跳过'}`,
   );
   const iosUploadStatus = !execPlan.uploads.ios
     ? '跳过'
@@ -632,6 +658,11 @@ export async function main(argv = process.argv.slice(2)) {
     if (execPlan.git.tag && tagExists(plan.tagName)) {
       throw new Error(
         `Git tag ${plan.tagName} 已存在。如需重打同版本构建，请使用 --bump-build-only 或 --skip-git。`,
+      );
+    }
+    if (execPlan.git.otaBranch && branchExists(plan.otaBranch)) {
+      throw new Error(
+        `Git OTA 分支 ${plan.otaBranch} 已存在。如需重打同版本构建，请使用 --bump-build-only 或 --skip-git。`,
       );
     }
   }
@@ -749,8 +780,8 @@ export async function main(argv = process.argv.slice(2)) {
     ]);
   }
 
-  // 4. Git commit + tag + push（仅暂存明确的 manifest 文件）
-  if (execPlan.git.commit || execPlan.git.tag || execPlan.git.push) {
+  // 4. Git commit + tag + OTA 分支 + push（仅暂存明确的 manifest 文件）
+  if (execPlan.git.commit || execPlan.git.tag || execPlan.git.otaBranch || execPlan.git.push) {
     console.log('\n[4/6] 提交版本变更并推送 Git...');
   }
 
@@ -766,10 +797,17 @@ export async function main(argv = process.argv.slice(2)) {
     runInherited('git', ['tag', '-a', plan.tagName, '-m', `Release ${plan.tagName}`]);
   }
 
+  if (execPlan.git.otaBranch) {
+    runInherited('git', ['branch', plan.otaBranch, 'HEAD']);
+  }
+
   if (execPlan.git.push) {
     runInherited('git', ['push', 'origin', branch]);
     if (execPlan.git.tag) {
       runInherited('git', ['push', 'origin', plan.tagName]);
+    }
+    if (execPlan.git.otaBranch) {
+      runInherited('git', ['push', '-u', 'origin', plan.otaBranch]);
     }
   }
 
