@@ -107,6 +107,26 @@ function makeBlock<T extends { id: number; floor?: number; created?: number }>(
   return { items, anchor: items[0], order };
 }
 
+interface ThreadSortableReply {
+  id: number;
+  floor?: number;
+  created?: number;
+  parentId?: number;
+  threadDepth?: number;
+  threadGroupRootId?: number;
+  threadGroupOrphan?: boolean;
+}
+
+function flattenBlocks<T>(blocks: readonly ReplyBlock<T>[]): T[] {
+  const out: T[] = [];
+  for (const block of blocks) {
+    for (const item of block.items) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 function sortBlocksDescending<T extends { id: number; floor?: number; created?: number }>(
   blocks: ReplyBlock<T>[],
 ): T[] {
@@ -116,13 +136,80 @@ function sortBlocksDescending<T extends { id: number; floor?: number; created?: 
   blocks.sort(
     (a, b) => compareRepliesChronological(b.anchor, a.anchor) || a.order - b.order,
   );
-  const out: T[] = [];
-  for (const block of blocks) {
-    for (const item of block.items) {
-      out.push(item);
+  return flattenBlocks(blocks);
+}
+
+function groupNestedReplyBlocks<T extends ThreadSortableReply>(
+  replies: readonly T[],
+): ReplyBlock<T>[] {
+  const blocks: ReplyBlock<T>[] = [];
+  let i = 0;
+  while (i < replies.length) {
+    const curr = replies[i];
+    const blockItems: T[] = [curr];
+    if (curr.threadGroupRootId === undefined) {
+      while (i + 1 < replies.length && replies[i + 1].threadGroupRootId === curr.id) {
+        i += 1;
+        blockItems.push(replies[i]);
+      }
+    } else {
+      const groupRootId = curr.threadGroupRootId;
+      const isOrphan = Boolean(curr.threadGroupOrphan);
+      while (
+        i + 1 < replies.length &&
+        replies[i + 1].threadGroupRootId === groupRootId &&
+        Boolean(replies[i + 1].threadGroupOrphan) === isOrphan
+      ) {
+        i += 1;
+        blockItems.push(replies[i]);
+      }
     }
+    blocks.push(makeBlock(blockItems, blocks.length));
+    i += 1;
   }
-  return out;
+  return blocks;
+}
+
+function groupTreeReplyBlocks<T extends ThreadSortableReply>(
+  replies: readonly T[],
+): ReplyBlock<T>[] {
+  const blocks: ReplyBlock<T>[] = [];
+  let currentItems: T[] = [];
+  let currentIds = new Set<number>();
+
+  const flushCurrent = () => {
+    if (currentItems.length === 0) return;
+    const baseDepth = Math.max(0, currentItems[0].threadDepth ?? 0);
+    const normalized =
+      baseDepth > 0
+        ? currentItems.map((item) => ({
+            ...item,
+            threadDepth: Math.max(0, (item.threadDepth ?? baseDepth) - baseDepth),
+          }))
+        : currentItems;
+    blocks.push(makeBlock(normalized, blocks.length));
+    currentItems = [];
+    currentIds = new Set<number>();
+  };
+
+  for (let i = 0; i < replies.length; i += 1) {
+    const curr = replies[i];
+    const depth = Math.max(0, curr.threadDepth ?? 0);
+    const isDetachedChild =
+      depth > 0 &&
+      currentItems.length > 0 &&
+      curr.parentId !== undefined &&
+      !currentIds.has(curr.parentId);
+
+    if (currentItems.length > 0 && (depth === 0 || isDetachedChild)) {
+      flushCurrent();
+    }
+    currentItems.push(curr);
+    currentIds.add(curr.id);
+  }
+  flushCurrent();
+
+  return blocks;
 }
 
 /**
@@ -134,86 +221,18 @@ function sortBlocksDescending<T extends { id: number; floor?: number; created?: 
  * - `lines` and flat styles: sorts replies strictly descending (metro lines connect across
  *   reversed row order via `parentId`).
  */
-export function sortRepliesForLatest<
-  T extends {
-    id: number;
-    floor?: number;
-    created?: number;
-    parentId?: number;
-    threadDepth?: number;
-    threadGroupRootId?: number;
-    threadGroupOrphan?: boolean;
-  },
->(replies: readonly T[], threadStyle: ReplyThreadStyle | undefined): T[] {
+export function sortRepliesForLatest<T extends ThreadSortableReply>(
+  replies: readonly T[],
+  threadStyle: ReplyThreadStyle | undefined,
+): T[] {
   if (replies.length <= 1) return [...replies];
 
   if (threadStyle === 'nested') {
-    const blocks: ReplyBlock<T>[] = [];
-    let i = 0;
-    while (i < replies.length) {
-      const curr = replies[i];
-      const blockItems: T[] = [curr];
-      if (curr.threadGroupRootId === undefined) {
-        while (i + 1 < replies.length && replies[i + 1].threadGroupRootId === curr.id) {
-          i += 1;
-          blockItems.push(replies[i]);
-        }
-      } else {
-        const groupRootId = curr.threadGroupRootId;
-        const isOrphan = Boolean(curr.threadGroupOrphan);
-        while (
-          i + 1 < replies.length &&
-          replies[i + 1].threadGroupRootId === groupRootId &&
-          Boolean(replies[i + 1].threadGroupOrphan) === isOrphan
-        ) {
-          i += 1;
-          blockItems.push(replies[i]);
-        }
-      }
-      blocks.push(makeBlock(blockItems, blocks.length));
-      i += 1;
-    }
-    return sortBlocksDescending(blocks);
+    return sortBlocksDescending(groupNestedReplyBlocks(replies));
   }
 
   if (threadStyle === 'tree') {
-    const blocks: ReplyBlock<T>[] = [];
-    let currentItems: T[] = [];
-    let currentIds = new Set<number>();
-
-    const flushCurrent = () => {
-      if (currentItems.length === 0) return;
-      const baseDepth = Math.max(0, currentItems[0].threadDepth ?? 0);
-      const normalized =
-        baseDepth > 0
-          ? currentItems.map((item) => ({
-              ...item,
-              threadDepth: Math.max(0, (item.threadDepth ?? baseDepth) - baseDepth),
-            }))
-          : currentItems;
-      blocks.push(makeBlock(normalized, blocks.length));
-      currentItems = [];
-      currentIds = new Set<number>();
-    };
-
-    for (let i = 0; i < replies.length; i += 1) {
-      const curr = replies[i];
-      const depth = Math.max(0, curr.threadDepth ?? 0);
-      const isDetachedChild =
-        depth > 0 &&
-        currentItems.length > 0 &&
-        curr.parentId !== undefined &&
-        !currentIds.has(curr.parentId);
-
-      if (currentItems.length > 0 && (depth === 0 || isDetachedChild)) {
-        flushCurrent();
-      }
-      currentItems.push(curr);
-      currentIds.add(curr.id);
-    }
-    flushCurrent();
-
-    return sortBlocksDescending(blocks);
+    return sortBlocksDescending(groupTreeReplyBlocks(replies));
   }
 
   return sortRepliesDescending(replies);
@@ -221,13 +240,19 @@ export function sortRepliesForLatest<
 
 /**
  * Sorts replies by popularity (thanks count descending), breaking ties chronologically
- * (floor ascending -> created ascending -> id ascending).
- * Accepts an optional `replyThanksMap` (from `TopicActionState`) so optimistic/merged
- * thanks counts match what the UI renders.
+ * (floor ascending -> created ascending -> id ascending), while preserving V2EX thread layouts:
+ * - `nested`: keeps each root + `.reply-group` intact and ranks groups by highest thanks in the
+ *   group (tie-breaking by anchor thanks descending, then chronological).
+ * - `tree`: keeps each DFS tree intact (rebasing detached orphan subtrees to depth 0) and ranks
+ *   trees by highest thanks in the tree.
+ * - `lines` and flat/quote styles: sorts replies strictly by thanks descending (`lines` connects
+ *   across reordered rows via `parentId`).
  */
-export function sortRepliesByHot<
-  T extends { id: number; floor?: number; created?: number; thanks?: number },
->(replies: readonly T[], replyThanksMap?: Readonly<Record<number, number>>): T[] {
+export function sortRepliesByHot<T extends ThreadSortableReply & { thanks?: number }>(
+  replies: readonly T[],
+  replyThanksMap?: Readonly<Record<number, number>>,
+  threadStyle?: ReplyThreadStyle,
+): T[] {
   if (replies.length <= 1) return [...replies];
   const getThanks = (item: T): number => {
     const itemThanks =
@@ -237,6 +262,32 @@ export function sortRepliesByHot<
       typeof mapThanks === 'number' && Number.isFinite(mapThanks) ? mapThanks : 0;
     return Math.max(0, itemThanks, safeMapThanks);
   };
+
+  if (threadStyle === 'nested' || threadStyle === 'tree') {
+    const blocks =
+      threadStyle === 'nested' ? groupNestedReplyBlocks(replies) : groupTreeReplyBlocks(replies);
+    if (blocks.length <= 1) {
+      return blocks.length === 1 ? blocks[0].items : [];
+    }
+    const maxThanksByOrder = new Map<number, number>();
+    for (const block of blocks) {
+      let maxThanks = 0;
+      for (const item of block.items) {
+        const thanks = getThanks(item);
+        if (thanks > maxThanks) maxThanks = thanks;
+      }
+      maxThanksByOrder.set(block.order, maxThanks);
+    }
+    blocks.sort((a, b) => {
+      const maxDiff = (maxThanksByOrder.get(b.order) ?? 0) - (maxThanksByOrder.get(a.order) ?? 0);
+      if (maxDiff !== 0) return maxDiff;
+      const anchorDiff = getThanks(b.anchor) - getThanks(a.anchor);
+      if (anchorDiff !== 0) return anchorDiff;
+      return compareRepliesChronological(a.anchor, b.anchor) || a.order - b.order;
+    });
+    return flattenBlocks(blocks);
+  }
+
   return [...replies].sort((a, b) => {
     const diff = getThanks(b) - getThanks(a);
     if (diff !== 0) return diff;
@@ -245,22 +296,13 @@ export function sortRepliesByHot<
 }
 
 /**
- * Returns the active thread style for the given sort order.
- * - `default` and `latest` preserve all V2EX thread styles (including `nested`, `tree`, and `lines`).
- * - `hot` flattens adjacency/order-dependent thread layouts (`nested`, `tree`, `lines`) to `'off'`
- *   so individual high-thanks replies can surface cleanly at the top while self-contained quote
- *   styles (`strip`, `badge`, `quote`) remain intact.
+ * Returns the active thread style for the given sort order. All V2EX thread styles
+ * (including `nested`, `tree`, and `lines`) are preserved in `default`, `latest`, and `hot` modes.
  */
 export function resolveEffectiveThreadStyle(
   pageThreadStyle: ReplyThreadStyle | undefined,
-  sortOrder: ReplySortOrder,
+  _sortOrder: ReplySortOrder,
 ): ReplyThreadStyle | undefined {
-  if (
-    sortOrder === 'hot' &&
-    (pageThreadStyle === 'nested' || pageThreadStyle === 'tree' || pageThreadStyle === 'lines')
-  ) {
-    return 'off';
-  }
   return pageThreadStyle;
 }
 
