@@ -718,7 +718,7 @@ export function TopicDetailContent({
       return sortRepliesForLatest(rawFilteredReplies, pageThreadStyle);
     }
     if (displaySortOrder === 'hot') {
-      return sortRepliesByHot(rawFilteredReplies, actionState?.replyThanksMap);
+      return sortRepliesByHot(rawFilteredReplies, actionState?.replyThanksMap, pageThreadStyle);
     }
     return rawFilteredReplies;
   }, [actionState?.replyThanksMap, displaySortOrder, pageThreadStyle, rawFilteredReplies]);
