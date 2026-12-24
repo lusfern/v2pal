@@ -31,6 +31,8 @@ export default function HomeSettingsScreen() {
     colors,
     showHotTopics,
     setShowHotTopics,
+    replyQuickScrubber,
+    setReplyQuickScrubber,
     replyDefaultSort,
     setReplyDefaultSort,
     replySortScope,
@@ -107,6 +109,34 @@ export default function HomeSettingsScreen() {
         {replySortScope === 'global'
           ? '所有帖子统一使用同一排序方式；在任意帖子内切换排序时，将同步更新为全局默认排序。'
           : '新打开的帖子将按默认排序规则展示；在某个帖子内手动切换排序后，仅对该帖子生效并自动记住。'}
+      </Text>
+
+      <Text
+        style={[
+          typography.sectionHeader,
+          shared.sectionTitle,
+          { color: colors.textSecondary },
+        ]}
+      >
+        评论浏览
+      </Text>
+      <View style={[shared.card, { backgroundColor: colors.card }]}>
+        <SettingsNavRow
+          icon="swap-horizontal-outline"
+          title="评论快速滑动条"
+          trailing={
+            <Switch
+              accessibilityLabel="评论快速滑动条"
+              value={replyQuickScrubber}
+              onValueChange={setReplyQuickScrubber}
+              trackColor={{ false: colors.surface2, true: colors.brand }}
+              ios_backgroundColor={colors.surface2}
+            />
+          }
+        />
+      </View>
+      <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
+        帖子回复超过 10 楼时，在底部显示快速滑动条，支持左右拖拽定位楼层或轻点快速跳楼。
       </Text>
     </PersonalizationScreen>
   );

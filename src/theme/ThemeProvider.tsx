@@ -78,6 +78,8 @@ interface AppThemeContextValue {
   setLinkPreviewMode: (mode: LinkPreviewMode) => void;
   replyQuoteMode: boolean;
   setReplyQuoteMode: (enabled: boolean) => void;
+  replyQuickScrubber: boolean;
+  setReplyQuickScrubber: (enabled: boolean) => void;
   replyDefaultSort: ReplySortOrder;
   setReplyDefaultSort: (sortOrder: ReplySortOrder) => void;
   replySortScope: ReplySortScope;
@@ -110,6 +112,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setLinkPreviewMode: () => {},
   replyQuoteMode: true,
   setReplyQuoteMode: () => {},
+  replyQuickScrubber: true,
+  setReplyQuickScrubber: () => {},
   replyDefaultSort: 'default',
   setReplyDefaultSort: () => {},
   replySortScope: 'per_topic',
@@ -137,6 +141,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
   STORAGE_KEYS.LINK_PREVIEW_MODE,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
+  STORAGE_KEYS.REPLY_QUICK_SCRUBBER,
   STORAGE_KEYS.REPLY_DEFAULT_SORT,
   STORAGE_KEYS.REPLY_SORT_SCOPE,
   STORAGE_KEYS.FONT_SIZE,
@@ -231,6 +236,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [linkPreviewMode, setLinkPreviewModeState] = useState<LinkPreviewMode>('all');
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
+  const [replyQuickScrubber, setReplyQuickScrubberState] = useState<boolean>(true);
   const [replyDefaultSort, setReplyDefaultSortState] = useState<ReplySortOrder>('default');
   const [replySortScope, setReplySortScopeState] = useState<ReplySortScope>('per_topic');
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
@@ -245,6 +251,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
     const savedLinkPreviewMode = prefs.get(STORAGE_KEYS.LINK_PREVIEW_MODE) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
+    const savedReplyQuickScrubber = prefs.get(STORAGE_KEYS.REPLY_QUICK_SCRUBBER) ?? null;
     const savedReplyDefaultSort = prefs.get(STORAGE_KEYS.REPLY_DEFAULT_SORT) ?? null;
     const savedReplySortScope = prefs.get(STORAGE_KEYS.REPLY_SORT_SCOPE) ?? null;
     const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
@@ -268,6 +275,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
         : 'all',
     );
     setReplyQuoteModeState(savedReplyQuoteMode !== 'flat' && savedReplyQuoteMode !== '0');
+    setReplyQuickScrubberState(savedReplyQuickScrubber !== '0');
     const resolvedReplyDefaultSort = parseReplySortOrder(savedReplyDefaultSort);
     const resolvedReplySortScope = parseReplySortScope(savedReplySortScope);
     setReplyDefaultSortState(resolvedReplyDefaultSort);
@@ -386,6 +394,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.REPLY_QUOTE_MODE, enabled ? 'quote' : 'flat');
   }, []);
 
+  const setReplyQuickScrubber = useCallback((enabled: boolean) => {
+    setReplyQuickScrubberState(enabled);
+    void setPrefItem(STORAGE_KEYS.REPLY_QUICK_SCRUBBER, enabled ? '1' : '0');
+  }, []);
+
   const setReplyDefaultSort = useCallback((sortOrder: ReplySortOrder) => {
     setReplyDefaultSortState(sortOrder);
     syncTopicReplySortPrefs({ defaultSortOrder: sortOrder });
@@ -437,6 +450,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setLinkPreviewModeState('all');
     resetSplitMode();
     setReplyQuoteModeState(true);
+    setReplyQuickScrubberState(true);
     setReplyDefaultSortState('default');
     setReplySortScopeState('per_topic');
     syncTopicReplySortPrefs({ defaultSortOrder: 'default', scope: 'per_topic' });
@@ -486,6 +500,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
+      replyQuickScrubber,
+      setReplyQuickScrubber,
       replyDefaultSort,
       setReplyDefaultSort,
       replySortScope,
@@ -517,6 +533,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setLinkPreviewMode,
       replyQuoteMode,
       setReplyQuoteMode,
+      replyQuickScrubber,
+      setReplyQuickScrubber,
       replyDefaultSort,
       setReplyDefaultSort,
       replySortScope,
