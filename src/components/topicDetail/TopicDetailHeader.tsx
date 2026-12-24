@@ -84,6 +84,7 @@ interface TopicDetailHeaderProps {
   onOpenMember: (username?: string) => void;
   onJumpToReply: (targetReplyId?: number, targetPage?: number, targetFloor?: number) => void;
   onOpenAppendTopic: () => void;
+  onOpenLottery?: () => void;
   onSelectWebThreadStyle: (nextStyle: ReplyThreadStyle) => Promise<boolean>;
   onToggleQuoteMode: () => void;
   onSelectReplySort: (sortOrder: ReplySortOrder) => void;
@@ -120,6 +121,7 @@ export function TopicDetailHeader({
   onOpenMember,
   onJumpToReply,
   onOpenAppendTopic,
+  onOpenLottery,
   onSelectWebThreadStyle,
   onToggleQuoteMode,
   onSelectReplySort,
@@ -393,6 +395,33 @@ export function TopicDetailHeader({
                 添加附言
               </Text>
             </Pressable>
+            {onOpenLottery ? (
+              <Pressable
+                hitSlop={8}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onOpenLottery();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="开奖"
+                style={({ pressed }) => [
+                  styles.appendEntryBtn,
+                  {
+                    backgroundColor: `${colors.brand}12`,
+                    borderColor: `${colors.brand}30`,
+                    opacity: pressed ? 0.68 : 1,
+                  },
+                ]}
+              >
+                <Ionicons name="gift-outline" size={15} color={colors.brand} />
+                <Text
+                  style={[styles.appendEntryText, { color: colors.brand }]}
+                  allowFontScaling={false}
+                >
+                  开奖
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
