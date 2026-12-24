@@ -126,16 +126,77 @@ test('resolveEffectiveThreadStyle preserves all thread styles in both default an
   assert.equal(resolveEffectiveThreadStyle(undefined, 'latest'), undefined);
 });
 
-test('resolveEffectiveThreadStyle flattens order-dependent styles in hot mode while keeping self-contained quote styles', () => {
-  assert.equal(resolveEffectiveThreadStyle('tree', 'hot'), 'off');
-  assert.equal(resolveEffectiveThreadStyle('nested', 'hot'), 'off');
-  assert.equal(resolveEffectiveThreadStyle('lines', 'hot'), 'off');
+test('resolveEffectiveThreadStyle preserves all thread styles in hot mode', () => {
+  assert.equal(resolveEffectiveThreadStyle('tree', 'hot'), 'tree');
+  assert.equal(resolveEffectiveThreadStyle('nested', 'hot'), 'nested');
+  assert.equal(resolveEffectiveThreadStyle('lines', 'hot'), 'lines');
 
   assert.equal(resolveEffectiveThreadStyle('off', 'hot'), 'off');
   assert.equal(resolveEffectiveThreadStyle('strip', 'hot'), 'strip');
   assert.equal(resolveEffectiveThreadStyle('badge', 'hot'), 'badge');
   assert.equal(resolveEffectiveThreadStyle('quote', 'hot'), 'quote');
   assert.equal(resolveEffectiveThreadStyle(undefined, 'hot'), undefined);
+});
+
+test('sortRepliesByHot preserves nested groups and ranks groups by highest thanks', () => {
+  const nestedReplies = [
+    // Group A: root #1 (0 thanks), child #5 (10 thanks) -> group max = 10, anchor = 0
+    { ...makeReply(101, 1, 1001), thanks: 0 },
+    { ...makeReply(105, 5, 1005), thanks: 10, threadGroupRootId: 101, parentId: 101, threadDepth: 1 },
+    // Standalone #2: 3 thanks -> group max = 3
+    { ...makeReply(102, 2, 1002), thanks: 3 },
+    // Group B: root #8 (10 thanks), child #9 (1 thank) -> group max = 10, anchor = 10 (beats Group A on tie)
+    { ...makeReply(108, 8, 1008), thanks: 10 },
+    { ...makeReply(109, 9, 1009), thanks: 1, threadGroupRootId: 108, parentId: 108, threadDepth: 1 },
+    // Orphan group #11: 20 thanks -> group max = 20 (ranks first)
+    {
+      ...makeReply(111, 11, 1011),
+      thanks: 20,
+      threadGroupRootId: -1,
+      threadGroupOrphan: true,
+      parentId: 50,
+      threadDepth: 1,
+    },
+  ];
+
+  const sorted = sortRepliesByHot(nestedReplies, undefined, 'nested');
+  assert.deepEqual(
+    sorted.map((r) => r.floor),
+    [11, 8, 9, 1, 5, 2],
+  );
+
+  const layout = buildNestedGroupsLayout(sorted);
+  assert.equal(layout.rootsWithChildren.has(108), true);
+  assert.equal(layout.rootsWithChildren.has(101), true);
+  assert.equal(layout.groupByReplyId.get(109)?.position, 'single');
+  assert.equal(layout.groupByReplyId.get(105)?.position, 'single');
+  assert.equal(layout.groupByReplyId.get(111)?.isOrphan, true);
+});
+
+test('sortRepliesByHot preserves DFS trees and rebases detached orphan subtrees', () => {
+  const treeReplies = [
+    // Tree A: max thanks = 8 (on descendant #12)
+    { ...makeReply(1, 1, 1001), threadDepth: 0, thanks: 1 },
+    { ...makeReply(5, 5, 1005), threadDepth: 1, parentId: 1, thanks: 2 },
+    { ...makeReply(12, 12, 1012), threadDepth: 2, parentId: 5, thanks: 8 },
+    // Detached orphan subtree: max thanks = 15 (should rebase to depth 0 -> 1 and rank first)
+    { ...makeReply(14, 14, 1014), threadDepth: 1, parentId: 999, thanks: 4 },
+    { ...makeReply(15, 15, 1015), threadDepth: 2, parentId: 14, thanks: 15 },
+    // Tree B: max thanks = 0
+    { ...makeReply(3, 3, 1003), threadDepth: 0, thanks: 0 },
+    { ...makeReply(20, 20, 1020), threadDepth: 1, parentId: 3, thanks: 0 },
+  ];
+
+  const sorted = sortRepliesByHot(treeReplies, undefined, 'tree');
+  assert.deepEqual(
+    sorted.map((r) => r.floor),
+    [14, 15, 1, 5, 12, 3, 20],
+  );
+  assert.equal(sorted[0].threadDepth, 0);
+  assert.equal(sorted[1].threadDepth, 1);
+
+  const rows = buildReplyTreeRows(sorted, new Set(), 5);
+  assert.equal(rows[2].descendantCount, 2);
 });
 
 test('sortRepliesByHot sorts by thanks count descending with chronological tie-breaking and actionState map merge', () => {
