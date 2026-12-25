@@ -5,11 +5,13 @@ import {
   buildFloorAnchorList,
   computeFloorProgress,
   computeReplyFloorScrubMeta,
+  computeScrollProgress,
   computeScrubScrollOffset,
   computeToolbarScrubberWidth,
   findTargetIndexForFloor,
   isFloorLoaded,
   resolveFloorFromProgress,
+  resolveFloorFromScrollProgress,
   resolveReplyFloorNumber,
   resolveScrubFloorStep,
   shouldFetchMoreForTargetFloor,
@@ -237,75 +239,143 @@ test('computeFloorProgress, snapFloorToStep, resolveFloorFromProgress, and build
   assert.deepEqual(buildFloorAnchorList(250), [1, 50, 100, 150, 200, 250]);
 });
 
-test('computeScrubScrollOffset maps continuous progress linearly across loaded scroll range', () => {
-  // Default sort: 100 loaded out of 200 total, header=400, content=5400, layout=800 -> scrollable replies 400..4600 (span 4200)
+test('computeScrubScrollOffset maps progress symmetrically from topic top (0) to bottom', () => {
+  // Leftmost top zone (progress <= 0.005) always scrolls to topic top (offset 0), never stopping at headerHeight.
   const atStart = computeScrubScrollOffset({
     progress: 0,
     totalFloors: 200,
-    minLoadedFloor: 1,
-    maxLoadedFloor: 100,
-    sortOrder: 'default',
     displayRepliesCount: 100,
+    hasNextPage: true,
     headerHeight: 400,
     contentHeight: 5400,
     layoutHeight: 800,
   });
-  assert.equal(atStart, 400);
+  assert.equal(atStart, 0);
 
-  // Progress 0.25 -> floor ~50.75 (halfway through loaded 1..100) -> ~2500
+  // Paginated (100 loaded of 200 total, hasNextPage=true):
+  // progress=0.25 -> localRatio=0.5 across 0..4600 -> 2300.
   const midLoaded = computeScrubScrollOffset({
     progress: 0.25,
     totalFloors: 200,
-    minLoadedFloor: 1,
-    maxLoadedFloor: 100,
-    sortOrder: 'default',
     displayRepliesCount: 100,
-    headerHeight: 400,
+    hasNextPage: true,
     contentHeight: 5400,
     layoutHeight: 800,
   });
-  assert.ok(midLoaded > 2400 && midLoaded < 2600);
+  assert.equal(midLoaded, 2300);
 
-  // Beyond loaded range clamps cleanly at maxScrollY (4600)
+  // Beyond loaded range clamps cleanly at maxScrollY (4600).
   const beyondLoaded = computeScrubScrollOffset({
     progress: 0.9,
     totalFloors: 200,
-    minLoadedFloor: 1,
-    maxLoadedFloor: 100,
-    sortOrder: 'default',
     displayRepliesCount: 100,
-    headerHeight: 400,
+    hasNextPage: true,
     contentHeight: 5400,
     layoutHeight: 800,
   });
   assert.equal(beyondLoaded, 4600);
 
-  // Latest sort: loaded 101..200. Progress 1 (floor 200) is at top (400), progress 0.5 (~100.5) is at bottom (4600).
-  const latestTop = computeScrubScrollOffset({
+  // Fully loaded (hasNextPage=false) with bottomInset=80: maxScrollY = 5400 + 80 - 800 = 4680.
+  const fullBottom = computeScrubScrollOffset({
     progress: 1,
-    totalFloors: 200,
-    minLoadedFloor: 101,
-    maxLoadedFloor: 200,
-    sortOrder: 'latest',
-    displayRepliesCount: 100,
-    headerHeight: 400,
+    totalFloors: 100,
+    displayRepliesCount: 95,
+    hasNextPage: false,
     contentHeight: 5400,
     layoutHeight: 800,
+    bottomInset: 80,
   });
-  assert.equal(latestTop, 400);
+  assert.equal(fullBottom, 4680);
+});
 
-  const latestBottom = computeScrubScrollOffset({
-    progress: 0.5,
-    totalFloors: 200,
-    minLoadedFloor: 101,
-    maxLoadedFloor: 200,
-    sortOrder: 'latest',
-    displayRepliesCount: 100,
-    headerHeight: 400,
-    contentHeight: 5400,
+test('computeScrollProgress is strictly monotonic and guarantees reaching 1 at scroll bottom', () => {
+  // At rest top (with negative iOS translucent nav bar restOffsetY) -> 0
+  assert.equal(
+    computeScrollProgress({
+      contentOffsetY: -96,
+      restOffsetY: -96,
+      contentHeight: 2000,
+      layoutHeight: 800,
+      bottomInset: 80,
+      totalFloors: 50,
+      loadedCount: 50,
+      hasNextPage: false,
+    }),
+    0,
+  );
+
+  // Mid scroll -> monotonic progression independent of threaded reply order
+  const p1 = computeScrollProgress({
+    contentOffsetY: 200,
+    restOffsetY: -96,
+    contentHeight: 2000,
     layoutHeight: 800,
+    bottomInset: 80,
+    totalFloors: 50,
+    loadedCount: 50,
+    hasNextPage: false,
   });
-  assert.equal(latestBottom, 4600);
+  const p2 = computeScrollProgress({
+    contentOffsetY: 700,
+    restOffsetY: -96,
+    contentHeight: 2000,
+    layoutHeight: 800,
+    bottomInset: 80,
+    totalFloors: 50,
+    loadedCount: 50,
+    hasNextPage: false,
+  });
+  assert.ok(p1 > 0 && p1 < p2 && p2 < 1);
+
+  // Reaching bottom (maxScrollY = 2000 + 80 - 800 = 1280) snaps to 1 even when loadedCount < totalFloors (!hasNextPage)
+  assert.equal(
+    computeScrollProgress({
+      contentOffsetY: 1270,
+      restOffsetY: -96,
+      contentHeight: 2000,
+      layoutHeight: 800,
+      bottomInset: 80,
+      totalFloors: 50,
+      loadedCount: 44,
+      hasNextPage: false,
+    }),
+    1,
+  );
+
+  // Paginated (hasNextPage=true): scales by loadedCount / totalFloors
+  assert.equal(
+    computeScrollProgress({
+      contentOffsetY: 4600,
+      restOffsetY: 0,
+      contentHeight: 5400,
+      layoutHeight: 800,
+      totalFloors: 200,
+      loadedCount: 100,
+      hasNextPage: true,
+    }),
+    0.5,
+  );
+
+  // If pagination errored out, reaching scroll bottom still reaches 1
+  assert.equal(
+    computeScrollProgress({
+      contentOffsetY: 4600,
+      restOffsetY: 0,
+      contentHeight: 5400,
+      layoutHeight: 800,
+      totalFloors: 200,
+      loadedCount: 100,
+      hasNextPage: true,
+      hasRepliesError: true,
+    }),
+    1,
+  );
+
+  // resolveFloorFromScrollProgress handles default and latest orders monotonically
+  assert.equal(resolveFloorFromScrollProgress(0, 100, 'default'), 1);
+  assert.equal(resolveFloorFromScrollProgress(1, 100, 'default'), 100);
+  assert.equal(resolveFloorFromScrollProgress(0, 100, 'latest'), 100);
+  assert.equal(resolveFloorFromScrollProgress(1, 100, 'latest'), 1);
 });
 
 test('updateVelocityScrubStep upgrades immediately on fast drags and waits 120ms before dropping to 1', () => {

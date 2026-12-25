@@ -239,6 +239,83 @@ export function computeFloorProgress(currentFloor: number, totalFloors: number):
   return (clamped - 1) / (totalFloors - 1);
 }
 
+/**
+ * Computes normalized 0..1 reading progress directly from list scroll geometry
+ * (top = 0, bottom = 1), independent of threaded reply reordering.
+ * Guarantees reaching `1` whenever the scroll view reaches the bottom once all replies
+ * are loaded (or no further pages can be loaded).
+ */
+export function computeScrollProgress(params: {
+  contentOffsetY: number;
+  restOffsetY?: number;
+  contentHeight: number;
+  layoutHeight: number;
+  bottomInset?: number;
+  totalFloors: number;
+  loadedCount: number;
+  hasNextPage: boolean;
+  hasRepliesError?: boolean;
+}): number {
+  const {
+    contentOffsetY,
+    restOffsetY = 0,
+    contentHeight,
+    layoutHeight,
+    bottomInset = 0,
+    totalFloors,
+    loadedCount,
+    hasNextPage,
+    hasRepliesError = false,
+  } = params;
+
+  const safeOffsetY = Number.isFinite(contentOffsetY) ? contentOffsetY : 0;
+  const safeRestY = Number.isFinite(restOffsetY) ? restOffsetY : 0;
+  const safeContent = Number.isFinite(contentHeight) ? contentHeight : 0;
+  const safeLayout = Number.isFinite(layoutHeight) ? layoutHeight : 0;
+  const safeBottomInset = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+
+  if (safeLayout <= 0 || safeContent <= 0) {
+    return 0;
+  }
+
+  const maxScrollY = Math.max(safeRestY, safeContent + safeBottomInset - safeLayout);
+  const scrollableSpan = maxScrollY - safeRestY;
+  if (scrollableSpan <= 1) {
+    return 0;
+  }
+
+  let loadedRatio: number;
+  if (safeOffsetY <= safeRestY + 2) {
+    loadedRatio = 0;
+  } else if (safeOffsetY >= maxScrollY - 16) {
+    loadedRatio = 1;
+  } else {
+    loadedRatio = Math.min(1, Math.max(0, (safeOffsetY - safeRestY) / scrollableSpan));
+  }
+
+  if (!hasNextPage || hasRepliesError || totalFloors <= 1 || loadedCount >= totalFloors) {
+    return loadedRatio;
+  }
+
+  const loadedFraction = Math.min(1, Math.max(0, loadedCount) / totalFloors);
+  return loadedRatio * loadedFraction;
+}
+
+/**
+ * Maps a monotonic 0..1 scroll progress (top = 0, bottom = 1) into an estimated 1-based floor.
+ */
+export function resolveFloorFromScrollProgress(
+  progress: number,
+  totalFloors: number,
+  sortOrder: ReplySortOrder = 'default',
+): number {
+  const safeTotal = Math.max(1, Math.floor(Number.isFinite(totalFloors) ? totalFloors : 1));
+  if (safeTotal <= 1) return 1;
+  const clamped = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+  const offset = Math.round(clamped * (safeTotal - 1));
+  return sortOrder === 'latest' ? safeTotal - offset : 1 + offset;
+}
+
 export const SCRUB_FAST_VELOCITY_THRESHOLD = 250;
 export const SCRUB_FAST_HYSTERESIS_THRESHOLD = 180;
 export const SCRUB_MEDIUM_VELOCITY_THRESHOLD = 80;
@@ -343,58 +420,60 @@ export function resolveFloorFromProgress(
   return snapFloorToStep(rawFloor, totalFloors, step);
 }
 
+export const SCRUB_TOP_PROGRESS_THRESHOLD = 0.005;
+
 /**
- * Maps a continuous 0..1 scrub progress into a smooth `scrollToOffset` Y coordinate
- * within the currently loaded waterfall range, avoiding discrete `scrollToIndex` jumps.
+ * Maps a continuous 0..1 scrub progress (left/0 = topic top, right/1 = bottom) into a
+ * smooth `scrollToOffset` Y coordinate within the currently loaded waterfall range.
+ * Symmetric with `computeScrollProgress` so releasing the scrubber stays exactly where
+ * the user dragged without any post-release jump.
  */
 export function computeScrubScrollOffset(params: {
   progress: number;
   totalFloors: number;
-  minLoadedFloor: number;
-  maxLoadedFloor: number;
-  sortOrder: ReplySortOrder;
+  minLoadedFloor?: number;
+  maxLoadedFloor?: number;
+  sortOrder?: ReplySortOrder;
   displayRepliesCount: number;
-  headerHeight: number;
+  hasNextPage?: boolean;
+  headerHeight?: number;
   contentHeight: number;
   layoutHeight: number;
+  bottomInset?: number;
 }): number {
   const {
     progress,
     totalFloors,
-    minLoadedFloor,
-    maxLoadedFloor,
-    sortOrder,
     displayRepliesCount,
-    headerHeight,
+    hasNextPage = false,
     contentHeight,
     layoutHeight,
+    bottomInset = 0,
   } = params;
 
-  const startY = Math.max(0, Number.isFinite(headerHeight) ? headerHeight : 0);
-  const safeContent = Number.isFinite(contentHeight) ? contentHeight : 0;
-  const safeLayout = Number.isFinite(layoutHeight) ? layoutHeight : 0;
-  const maxScrollY = Math.max(startY, safeContent - safeLayout);
-  if (maxScrollY <= startY || totalFloors <= 1) {
-    return startY;
+  const clampedProgress = Number.isFinite(progress) ? Math.min(Math.max(progress, 0), 1) : 0;
+  if (clampedProgress <= SCRUB_TOP_PROGRESS_THRESHOLD) {
+    return 0;
   }
 
-  const clampedProgress = Number.isFinite(progress) ? Math.min(Math.max(progress, 0), 1) : 0;
-  const continuousFloor = 1 + clampedProgress * (totalFloors - 1);
+  const safeContent = Number.isFinite(contentHeight) ? contentHeight : 0;
+  const safeLayout = Number.isFinite(layoutHeight) ? layoutHeight : 0;
+  const safeBottomInset = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
+  const maxScrollY = Math.max(0, safeContent + safeBottomInset - safeLayout);
+  if (maxScrollY <= 0 || totalFloors <= 1) {
+    return 0;
+  }
 
   let localRatio: number;
-  if (sortOrder === 'hot') {
-    const loadedEnd = Math.max(1, displayRepliesCount);
-    localRatio = loadedEnd <= 1 ? 0 : (continuousFloor - 1) / (loadedEnd - 1);
-  } else if (sortOrder === 'latest') {
-    const loadedSpan = Math.max(1, totalFloors - minLoadedFloor);
-    localRatio = (totalFloors - continuousFloor) / loadedSpan;
+  if (!hasNextPage || displayRepliesCount >= totalFloors || displayRepliesCount <= 0) {
+    localRatio = clampedProgress;
   } else {
-    const loadedEnd = Math.max(1, maxLoadedFloor);
-    localRatio = loadedEnd <= 1 ? 0 : (continuousFloor - 1) / (loadedEnd - 1);
+    const loadedFraction = Math.min(1, displayRepliesCount / totalFloors);
+    localRatio = Math.min(1, clampedProgress / loadedFraction);
   }
 
   const clampedRatio = Math.min(Math.max(localRatio, 0), 1);
-  return startY + clampedRatio * (maxScrollY - startY);
+  return clampedRatio * maxScrollY;
 }
 
 /**
