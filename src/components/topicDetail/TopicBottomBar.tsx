@@ -24,6 +24,7 @@ import {
 import { TopicActionsDial } from '@/components/topicDetail/TopicActionsDial';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { SCRUB_TOP_PROGRESS_THRESHOLD } from '@/utils/replyPagination';
 
 import { formatPendingRepliesMessage } from '@/utils/topicReplyRefresh';
 
@@ -34,9 +35,9 @@ export interface TopicBottomBarHandle {
   closePagePicker: () => void;
   closeActionsMenu: () => void;
   tapScrubber: () => void;
-  startScrub: (floor: number) => void;
-  updateScrubFloor: (floor: number) => void;
-  endScrub: (targetFloor: number, shouldCommit: boolean) => void;
+  startScrub: (percent: number) => void;
+  updateScrubPercent: (percent: number) => void;
+  endScrub: (finalProgress: number, shouldCommit: boolean) => void;
 }
 
 interface TopicBottomBarProps {
@@ -110,7 +111,7 @@ export function TopicBottomBar({
   const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
-  const [scrubPreviewFloor, setScrubPreviewFloor] = useState<number | null>(null);
+  const [scrubPreviewPercent, setScrubPreviewPercent] = useState<number | null>(null);
   const composerRef = useRef<ReplyComposerHandle>(null);
 
   if (!Object.is(prevTopicId, topicId)) {
@@ -119,7 +120,7 @@ export function TopicBottomBar({
     setComposerSeed(null);
     setPagePickerOpen(false);
     setActionsMenuOpen(false);
-    setScrubPreviewFloor(null);
+    setScrubPreviewPercent(null);
   }
 
   const handleCloseComposer = useCallback(() => {
@@ -179,10 +180,10 @@ export function TopicBottomBar({
     setPagePickerOpen((prev) => !prev);
   }, [pagination]);
 
-  const handleScrubStart = useCallback((floor: number) => {
+  const handleScrubStart = useCallback((percent: number) => {
     setPagePickerOpen(false);
     setActionsMenuOpen(false);
-    setScrubPreviewFloor(floor);
+    setScrubPreviewPercent(percent);
     triggerScrubStartHaptic();
   }, []);
 
@@ -193,24 +194,19 @@ export function TopicBottomBar({
     [pagination],
   );
 
-  const handleScrubFloorChange = useCallback(
-    (floor: number) => {
-      setScrubPreviewFloor(floor);
-      if (pagination) {
-        triggerScrubTickHaptic(floor, pagination.totalFloors);
-      }
-    },
-    [pagination],
-  );
+  const handleScrubPercentChange = useCallback((percent: number) => {
+    setScrubPreviewPercent(percent);
+    triggerScrubTickHaptic(percent);
+  }, []);
 
   const handleScrubEnd = useCallback(
-    (targetFloor: number, shouldCommit: boolean) => {
-      setScrubPreviewFloor(null);
+    (finalProgress: number, shouldCommit: boolean) => {
+      setScrubPreviewPercent(null);
       if (shouldCommit && pagination) {
-        if (pagination.isFloorLoaded(targetFloor)) {
-          pagination.onCommitScrubFloor(targetFloor);
+        if (finalProgress <= SCRUB_TOP_PROGRESS_THRESHOLD) {
+          pagination.onJumpToTopicTop();
         } else {
-          pagination.onJumpToFloor(targetFloor);
+          pagination.onCommitScrubProgress(finalProgress);
         }
       }
     },
@@ -254,25 +250,25 @@ export function TopicBottomBar({
           handleScrubberTap();
         }
       },
-      startScrub: (floor) => {
+      startScrub: (percent) => {
         if (!composerOpen) {
-          handleScrubStart(floor);
+          handleScrubStart(percent);
         }
       },
-      updateScrubFloor: (floor) => {
+      updateScrubPercent: (percent) => {
         if (!composerOpen) {
-          handleScrubFloorChange(floor);
+          handleScrubPercentChange(percent);
         }
       },
-      endScrub: (targetFloor, shouldCommit) => {
-        handleScrubEnd(targetFloor, shouldCommit);
+      endScrub: (finalProgress, shouldCommit) => {
+        handleScrubEnd(finalProgress, shouldCommit);
       },
     }),
     [
       composerOpen,
       handleCloseComposer,
       handleScrubEnd,
-      handleScrubFloorChange,
+      handleScrubPercentChange,
       handleScrubStart,
       handleScrubberTap,
       onComposerOpenChange,
@@ -345,12 +341,12 @@ export function TopicBottomBar({
                     pagination={pagination}
                     useLiquidGlass
                     glassColorScheme={glassColorScheme}
-                    scrubPreviewFloor={scrubPreviewFloor}
+                    scrubPreviewPercent={scrubPreviewPercent}
                     onTap={handleScrubberTap}
                     onTouchActiveChange={onScrubberTouchChange}
                     onScrubStart={handleScrubStart}
                     onScrubProgress={handleScrubProgress}
-                    onScrubFloorChange={handleScrubFloorChange}
+                    onScrubPercentChange={handleScrubPercentChange}
                     onScrubEnd={handleScrubEnd}
                   />
                 ) : null}
@@ -415,12 +411,12 @@ export function TopicBottomBar({
                       pagination={pagination}
                       useLiquidGlass={false}
                       glassColorScheme={glassColorScheme}
-                      scrubPreviewFloor={scrubPreviewFloor}
+                      scrubPreviewPercent={scrubPreviewPercent}
                       onTap={handleScrubberTap}
                       onTouchActiveChange={onScrubberTouchChange}
                       onScrubStart={handleScrubStart}
                       onScrubProgress={handleScrubProgress}
-                      onScrubFloorChange={handleScrubFloorChange}
+                      onScrubPercentChange={handleScrubPercentChange}
                       onScrubEnd={handleScrubEnd}
                     />
                   ) : null}
@@ -449,11 +445,14 @@ export function TopicBottomBar({
         )
       ) : null}
 
-      {pagination && scrubPreviewFloor !== null && !composerOpen ? (
+      {pagination && scrubPreviewPercent !== null && !composerOpen ? (
         <ReplyScrubPreviewBubble
-          previewFloor={scrubPreviewFloor}
-          totalFloors={pagination.totalFloors}
-          isLoaded={pagination.isFloorLoaded(scrubPreviewFloor)}
+          previewPercent={scrubPreviewPercent}
+          isLoaded={
+            scrubPreviewPercent <= 0
+              ? true
+              : scrubPreviewPercent / 100 <= pagination.loadedProgressFraction + 0.005
+          }
           bottomOffset={bannerBottomOffset}
         />
       ) : pagination && isPagePickerVisible ? (
