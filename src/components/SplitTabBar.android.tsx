@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { TabBadgeContext } from '@/store/TabBadgeContext';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
+import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
 
 const tabs = [
   { key: 'home', label: '首页', icon: 'home-outline', href: '/' },
@@ -37,6 +38,9 @@ export function SplitTabBar({ active }: { active: 'home' | 'nodes' }) {
             android_ripple={{ color: colors.divider }}
             style={styles.item}
             onPress={() => {
+              if (key === 'search') {
+                emitSearchFocusRequest();
+              }
               if (!selected) router.navigate(href);
               else if (key === 'home') emitHomeTabRefresh();
             }}
