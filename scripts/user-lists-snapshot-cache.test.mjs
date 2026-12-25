@@ -329,6 +329,7 @@ test('seedUserListsSnapshotToQueryClient seeds with stale updatedAt=1 and enforc
     keyBuilders,
   );
   assert.deepEqual(resWrong, {
+    seededMember: false,
     seededMemberTopics: false,
     seededMemberReplies: false,
     seededFavoriteTopics: false,
@@ -345,6 +346,7 @@ test('seedUserListsSnapshotToQueryClient seeds with stale updatedAt=1 and enforc
     keyBuilders,
   );
   assert.deepEqual(resTokenOnly, {
+    seededMember: false,
     seededMemberTopics: true,
     seededMemberReplies: true,
     seededFavoriteTopics: false,
@@ -371,6 +373,7 @@ test('seedUserListsSnapshotToQueryClient seeds with stale updatedAt=1 and enforc
     keyBuilders,
   );
   assert.deepEqual(resFull, {
+    seededMember: false,
     seededMemberTopics: true,
     seededMemberReplies: true,
     seededFavoriteTopics: true,
@@ -457,4 +460,122 @@ test('persistence lifecycle: preload deduplication, signature skip, and clearUse
   const afterClear = await inFlightPreload;
   assert.equal(afterClear, null);
   assert.equal(cache.getPreloadedUserListsSnapshot().snapshot, null);
+});
+
+test('member profile and balance snapshot persistence, seeding, and isolated balance store', async () => {
+  const now = Date.now();
+  const fullKeyBuilders = {
+    ...keyBuilders,
+    meKey: v2exKeys.me(),
+  };
+
+  // Rejects stub member with id=0 and invalid balance
+  assert.equal(cache.trimMemberForSnapshot({ id: 0, username: 'alice' }), null);
+  assert.equal(cache.trimBalanceForSnapshot({ gold: -1, silver: 0, bronze: 0 }), null);
+
+  // Strips unreadNotifications when persisting balance and caps long tagline/bio
+  const trimmedBalance = cache.trimBalanceForSnapshot({
+    gold: 1,
+    silver: 23,
+    bronze: 45,
+    unreadNotifications: 7,
+  });
+  assert.deepEqual(trimmedBalance, {
+    gold: 1,
+    silver: 23,
+    bronze: 45,
+    unreadNotifications: 0,
+  });
+
+  const snapshot = cache.buildUserListsSnapshot({
+    scope: { accountKey: 'user:alice', username: 'Alice', hasWebSession: true },
+    member: {
+      id: 12345,
+      username: 'Alice',
+      avatar: 'https://cdn.v2ex.com/avatar/alice_large.png',
+      tagline: 'T'.repeat(cache.MAX_MEMBER_TAGLINE_CHARS + 20),
+      bio: 'B'.repeat(cache.MAX_MEMBER_BIO_CHARS + 20),
+      isPro: true,
+      proTier: 4,
+    },
+    balance: {
+      gold: 2,
+      silver: 18,
+      bronze: 60,
+      unreadNotifications: 5,
+    },
+    now,
+  });
+  assert.ok(snapshot);
+  assert.equal(snapshot.member?.id, 12345);
+  assert.equal(snapshot.member?.isPro, true);
+  assert.equal(snapshot.member?.proTier, 4);
+  assert.equal(snapshot.member?.tagline?.length, cache.MAX_MEMBER_TAGLINE_CHARS);
+  assert.equal(snapshot.member?.bio?.length, cache.MAX_MEMBER_BIO_CHARS);
+  assert.deepEqual(snapshot.balance, {
+    gold: 2,
+    silver: 18,
+    bronze: 60,
+    unreadNotifications: 0,
+  });
+
+  // Round-trips through JSON parse and rejects cross-account tampered member
+  const parsed = cache.parseUserListsSnapshot(JSON.stringify(snapshot), now);
+  assert.equal(parsed?.member?.username, 'Alice');
+  assert.deepEqual(parsed?.balance, snapshot.balance);
+
+  const tampered = cache.parseUserListsSnapshot(
+    JSON.stringify({
+      ...snapshot,
+      accountKey: 'user:bob',
+      username: 'bob',
+    }),
+    now,
+  );
+  assert.equal(tampered?.member, undefined);
+
+  // Seeds v2exKeys.me() with stale updatedAt=1 without seeding v2exKeys.balance() into QueryClient
+  const qc = new QueryClient();
+  const outcome = cache.seedUserListsSnapshotToQueryClient(
+    qc,
+    snapshot,
+    { accountKey: 'user:alice', username: 'alice', hasWebSession: true },
+    fullKeyBuilders,
+  );
+  assert.equal(outcome.seededMember, true);
+  assert.equal(qc.getQueryData(v2exKeys.me())?.id, 12345);
+  assert.equal(
+    qc.getQueryState(v2exKeys.me())?.dataUpdatedAt,
+    cache.USER_LISTS_STALE_UPDATED_AT,
+  );
+  assert.equal(qc.getQueryData(v2exKeys.balance()), undefined);
+
+  // Exposes referentially stable cached balance via subscribeUserListsSnapshot / getCachedSnapshotBalance
+  let notifications = 0;
+  const unsub = cache.subscribeUserListsSnapshot(() => {
+    notifications += 1;
+  });
+  cache.scheduleUserListsSnapshotSave(snapshot, 5_000);
+  assert.equal(notifications, 1);
+
+  const b1 = cache.getCachedSnapshotBalance('user:alice', true);
+  const b2 = cache.getCachedSnapshotBalance('user:alice', true);
+  assert.equal(b1, b2);
+  assert.deepEqual(b1, { gold: 2, silver: 18, bronze: 60, unreadNotifications: 0 });
+  assert.equal(cache.getCachedSnapshotBalance('user:alice', false), null);
+  assert.equal(cache.getCachedSnapshotBalance('user:bob', true), null);
+
+  // Token-only snapshot update drops balance while preserving member for same username
+  const tokenOnlyNext = cache.buildUserListsSnapshot({
+    scope: { accountKey: 'user:alice', username: 'alice', hasWebSession: false },
+    previous: snapshot,
+    now: now + 1_000,
+  });
+  assert.equal(tokenOnlyNext?.member?.id, 12345);
+  assert.equal(tokenOnlyNext?.balance, undefined);
+
+  await cache.clearUserListsSnapshot();
+  assert.equal(notifications, 2);
+  assert.equal(cache.getCachedSnapshotBalance('user:alice', true), null);
+  unsub();
 });

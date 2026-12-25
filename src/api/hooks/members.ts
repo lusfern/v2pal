@@ -6,8 +6,13 @@ import { QUERY_STALE_TIME } from '@/api/config';
 import type { DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
+import type { Member } from '@/api/types';
 import { getCachedWebOnce, type MemberActionState } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
+import {
+  preloadUserListsSnapshot,
+  USER_LISTS_STALE_UPDATED_AT,
+} from '@/utils/userListsSnapshotCache';
 
 export function useTokenInfo() {
   const { hasToken } = useAuth();
@@ -23,10 +28,12 @@ const MEMBER_COLD_START_DEFER_MS = 1_500;
 let memberColdStartReady = false;
 
 export function useCurrentMember(options?: { deferOnColdStart?: boolean; enabled?: boolean }) {
-  const { isHydrated, isAuthenticated } = useAuth();
+  const { isHydrated, isAuthenticated, accountKey } = useAuth();
+  const queryClient = useQueryClient();
   const enabled = options?.enabled ?? true;
   const shouldDefer = Boolean(options?.deferOnColdStart);
   const [coldStartReady, setColdStartReady] = useState(() => !shouldDefer || memberColdStartReady);
+  const queryEnabled = isHydrated && isAuthenticated && enabled && (!shouldDefer || coldStartReady);
 
   useEffect(() => {
     if (!enabled || !shouldDefer || coldStartReady || !isHydrated || !isAuthenticated) return;
@@ -37,10 +44,27 @@ export function useCurrentMember(options?: { deferOnColdStart?: boolean; enabled
     return () => clearTimeout(timer);
   }, [coldStartReady, enabled, isAuthenticated, isHydrated, shouldDefer]);
 
+  useEffect(() => {
+    if (!queryEnabled || !accountKey || accountKey === 'guest') return;
+    if (queryClient.getQueryData(v2exKeys.me()) !== undefined) return;
+    void preloadUserListsSnapshot().then((snapshot) => {
+      if (
+        !snapshot?.member ||
+        snapshot.accountKey !== accountKey ||
+        queryClient.getQueryData(v2exKeys.me()) !== undefined
+      ) {
+        return;
+      }
+      queryClient.setQueryData<Member>(v2exKeys.me(), snapshot.member, {
+        updatedAt: USER_LISTS_STALE_UPDATED_AT,
+      });
+    });
+  }, [accountKey, queryClient, queryEnabled]);
+
   return useQuery({
     queryKey: v2exKeys.me(),
     queryFn: () => withRequestDebugSource('CurrentMember', () => auth.me(), { onlyIfUnset: true }),
-    enabled: isHydrated && isAuthenticated && enabled && (!shouldDefer || coldStartReady),
+    enabled: queryEnabled,
     staleTime: QUERY_STALE_TIME.MEMBER,
   });
 }
