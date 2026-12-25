@@ -33,6 +33,10 @@ export interface TopicBottomBarHandle {
   openPagePicker: () => void;
   closePagePicker: () => void;
   closeActionsMenu: () => void;
+  tapScrubber: () => void;
+  startScrub: (floor: number) => void;
+  updateScrubFloor: (floor: number) => void;
+  endScrub: (targetFloor: number, shouldCommit: boolean) => void;
 }
 
 interface TopicBottomBarProps {
@@ -125,42 +129,6 @@ export function TopicBottomBar({
     Keyboard.dismiss();
   }, [onComposerOpenChange]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      open: (intent) => {
-        setPagePickerOpen(false);
-        setActionsMenuOpen(false);
-        const composer = composerRef.current;
-        if (composer) {
-          if (intent) {
-            composer.apply(intent);
-          } else {
-            composer.focus();
-          }
-          return;
-        }
-        setComposerSeed(intent);
-        setComposerOpen(true);
-        onComposerOpenChange?.(true);
-      },
-      close: handleCloseComposer,
-      openPagePicker: () => {
-        if (!composerOpen) {
-          setActionsMenuOpen(false);
-          setPagePickerOpen((prev) => !prev);
-        }
-      },
-      closePagePicker: () => {
-        setPagePickerOpen(false);
-      },
-      closeActionsMenu: () => {
-        setActionsMenuOpen((prev) => (prev ? false : prev));
-      },
-    }),
-    [composerOpen, handleCloseComposer, onComposerOpenChange],
-  );
-
   const keyboard = useAnimatedKeyboard();
   const glassKeyboardStyle = useAnimatedStyle(() => {
     const kbHeight = keyboard.height.value;
@@ -247,6 +215,68 @@ export function TopicBottomBar({
       }
     },
     [pagination],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open: (intent) => {
+        setPagePickerOpen(false);
+        setActionsMenuOpen(false);
+        const composer = composerRef.current;
+        if (composer) {
+          if (intent) {
+            composer.apply(intent);
+          } else {
+            composer.focus();
+          }
+          return;
+        }
+        setComposerSeed(intent);
+        setComposerOpen(true);
+        onComposerOpenChange?.(true);
+      },
+      close: handleCloseComposer,
+      openPagePicker: () => {
+        if (!composerOpen) {
+          setActionsMenuOpen(false);
+          setPagePickerOpen((prev) => !prev);
+        }
+      },
+      closePagePicker: () => {
+        setPagePickerOpen(false);
+      },
+      closeActionsMenu: () => {
+        setActionsMenuOpen((prev) => (prev ? false : prev));
+      },
+      tapScrubber: () => {
+        if (!composerOpen) {
+          handleScrubberTap();
+        }
+      },
+      startScrub: (floor) => {
+        if (!composerOpen) {
+          handleScrubStart(floor);
+        }
+      },
+      updateScrubFloor: (floor) => {
+        if (!composerOpen) {
+          handleScrubFloorChange(floor);
+        }
+      },
+      endScrub: (targetFloor, shouldCommit) => {
+        handleScrubEnd(targetFloor, shouldCommit);
+      },
+    }),
+    [
+      composerOpen,
+      handleCloseComposer,
+      handleScrubEnd,
+      handleScrubFloorChange,
+      handleScrubStart,
+      handleScrubberTap,
+      onComposerOpenChange,
+    ],
   );
 
   const expandedComposerContent = composerOpen ? (

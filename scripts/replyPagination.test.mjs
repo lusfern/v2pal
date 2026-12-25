@@ -6,6 +6,7 @@ import {
   computeFloorProgress,
   computeReplyFloorScrubMeta,
   computeScrubScrollOffset,
+  computeToolbarScrubberWidth,
   findTargetIndexForFloor,
   isFloorLoaded,
   resolveFloorFromProgress,
@@ -343,5 +344,23 @@ test('updateVelocityScrubStep upgrades immediately on fast drags and waits 120ms
     totalFloors: 18,
   });
   assert.equal(shortState.step, 1);
+});
+
+test('computeToolbarScrubberWidth clamps explicit width for narrow, standard, wide, and invalid inputs', () => {
+  // Invalid / non-positive widths fall back to the minimum usable toolbar scrubber width.
+  assert.equal(computeToolbarScrubberWidth(0), 116);
+  assert.equal(computeToolbarScrubberWidth(-50), 116);
+  assert.equal(computeToolbarScrubberWidth(Number.NaN), 116);
+  assert.equal(computeToolbarScrubberWidth(Number.POSITIVE_INFINITY), 116);
+
+  // Narrow split pane clamps to minimum 116pt so side toolbar buttons are never squeezed.
+  assert.equal(computeToolbarScrubberWidth(260), 116);
+
+  // Intermediate width reserves 168pt for left/right toolbar buttons & spacers.
+  assert.equal(computeToolbarScrubberWidth(320), 152);
+
+  // Wide unfolded Duo screen caps at 196pt to match the regular iPhone scrubber max width.
+  assert.equal(computeToolbarScrubberWidth(430), 196);
+  assert.equal(computeToolbarScrubberWidth(768), 196);
 });
 
