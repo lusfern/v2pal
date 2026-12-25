@@ -1,8 +1,17 @@
 import { GlassView } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
-import React, { useCallback, useEffect, useMemo } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
   useAnimatedStyle,
@@ -10,6 +19,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { ReplyQuickPaginationState } from '@/components/topicDetail/ReplyPageJumpPopover';
@@ -17,6 +27,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import {
   computeFloorProgress,
+  computeToolbarScrubberWidth,
   SCRUB_FAST_HYSTERESIS_THRESHOLD,
   SCRUB_FAST_VELOCITY_THRESHOLD,
   SCRUB_MEDIUM_VELOCITY_THRESHOLD,
@@ -41,6 +52,7 @@ interface ReplyProgressScrubberProps {
   useLiquidGlass: boolean;
   glassColorScheme: 'dark' | 'light';
   scrubPreviewFloor: number | null;
+  containerStyle?: StyleProp<ViewStyle>;
   onTap: () => void;
   onTouchActiveChange?: (active: boolean) => void;
   onScrubStart: (floor: number) => void;
@@ -54,6 +66,7 @@ export function ReplyProgressScrubber({
   useLiquidGlass,
   glassColorScheme,
   scrubPreviewFloor,
+  containerStyle,
   onTap,
   onTouchActiveChange,
   onScrubStart,
@@ -404,7 +417,7 @@ export function ReplyProgressScrubber({
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View style={[styles.outerWrap, containerScaleStyle]}>
+      <Animated.View style={[styles.outerWrap, containerStyle, containerScaleStyle]}>
         {showGlassBackground ? (
           <GlassView
             glassEffectStyle="regular"
@@ -435,6 +448,101 @@ export function ReplyProgressScrubber({
         )}
       </Animated.View>
     </GestureDetector>
+  );
+}
+
+interface ToolbarReplyProgressScrubberProps {
+  pagination: ReplyQuickPaginationState | null;
+  useLiquidGlass: boolean;
+  glassColorScheme: 'dark' | 'light';
+  onTap: () => void;
+  onTouchActiveChange?: (active: boolean) => void;
+  onScrubStart: (floor: number) => void;
+  onScrubProgress: (progress: number) => void;
+  onScrubFloorChange: (floor: number) => void;
+  onScrubEnd: (targetFloor: number, shouldCommit: boolean) => void;
+}
+
+/**
+ * Self-contained scrubber wrapper for iOS `Stack.Toolbar.View` (`UIBarButtonItem(customView:)`).
+ * Provides an isolated `GestureHandlerRootView` (since `UIToolbar` sits outside the root RNGH
+ * view hierarchy), computes explicit fixed bounds for UIKit, and keeps local scrub preview state
+ * so dragging never triggers full-screen re-renders of `TopicDetailContent`.
+ */
+export function ToolbarReplyProgressScrubber({
+  pagination,
+  useLiquidGlass,
+  glassColorScheme,
+  onTap,
+  onTouchActiveChange,
+  onScrubStart,
+  onScrubProgress,
+  onScrubFloorChange,
+  onScrubEnd,
+}: ToolbarReplyProgressScrubberProps) {
+  const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [localScrubPreviewFloor, setLocalScrubPreviewFloor] = useState<number | null>(null);
+
+  const hostWidth = computeToolbarScrubberWidth(windowWidth - insets.left - insets.right);
+  // Reserve 4pt on each side so the 1.04x active scale animation isn't clipped by UIBarButtonItem.
+  const innerWidth = Math.max(108, hostWidth - 8);
+
+  const handleScrubStart = useCallback(
+    (floor: number) => {
+      setLocalScrubPreviewFloor(floor);
+      onScrubStart(floor);
+    },
+    [onScrubStart],
+  );
+
+  const handleScrubFloorChange = useCallback(
+    (floor: number) => {
+      setLocalScrubPreviewFloor(floor);
+      onScrubFloorChange(floor);
+    },
+    [onScrubFloorChange],
+  );
+
+  const handleScrubEnd = useCallback(
+    (targetFloor: number, shouldCommit: boolean) => {
+      setLocalScrubPreviewFloor(null);
+      onScrubEnd(targetFloor, shouldCommit);
+    },
+    [onScrubEnd],
+  );
+
+  const containerStyle = useMemo<ViewStyle>(
+    () => ({
+      flex: 0,
+      width: innerWidth,
+      minWidth: undefined,
+      maxWidth: undefined,
+      marginHorizontal: 0,
+    }),
+    [innerWidth],
+  );
+
+  if (!pagination) {
+    return null;
+  }
+
+  return (
+    <GestureHandlerRootView style={[styles.toolbarHost, { width: hostWidth }]}>
+      <ReplyProgressScrubber
+        pagination={pagination}
+        useLiquidGlass={useLiquidGlass}
+        glassColorScheme={glassColorScheme}
+        scrubPreviewFloor={localScrubPreviewFloor}
+        containerStyle={containerStyle}
+        onTap={onTap}
+        onTouchActiveChange={onTouchActiveChange}
+        onScrubStart={handleScrubStart}
+        onScrubProgress={onScrubProgress}
+        onScrubFloorChange={handleScrubFloorChange}
+        onScrubEnd={handleScrubEnd}
+      />
+    </GestureHandlerRootView>
   );
 }
 
@@ -498,6 +606,11 @@ export function triggerScrubTickHaptic(floor: number, totalFloors: number) {
 }
 
 const styles = StyleSheet.create({
+  toolbarHost: {
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   outerWrap: {
     flex: 1,
     maxWidth: 196,

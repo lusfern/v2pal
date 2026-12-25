@@ -58,6 +58,7 @@ import {
 } from '@/api/replySortUtils';
 import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
 import type { ReplyQuickPaginationState } from '@/components/topicDetail/ReplyPageJumpPopover';
+import { ToolbarReplyProgressScrubber } from '@/components/topicDetail/ReplyProgressScrubber';
 import {
   ReplyLotteryModal,
   type ReplyLotterySubmitPayload,
@@ -2241,6 +2242,22 @@ export function TopicDetailContent({
   const hideIdleBottomBar = isDuo && !embedded;
   const bannerBottomOffset = hideIdleBottomBar ? bottomSafeInset + 12 : bottomSafeInset + 58;
 
+  const handleToolbarScrubberTap = useCallback(() => {
+    bottomBarRef.current?.tapScrubber();
+  }, []);
+
+  const handleToolbarScrubStart = useCallback((floor: number) => {
+    bottomBarRef.current?.startScrub(floor);
+  }, []);
+
+  const handleToolbarScrubFloorChange = useCallback((floor: number) => {
+    bottomBarRef.current?.updateScrubFloor(floor);
+  }, []);
+
+  const handleToolbarScrubEnd = useCallback((targetFloor: number, shouldCommit: boolean) => {
+    bottomBarRef.current?.endScrub(targetFloor, shouldCommit);
+  }, []);
+
   const getReplyItemType = useCallback(
     (item: Reply) =>
       computeReplyItemType(item, pageThreadStyle, Boolean(quotedRepliesMap?.get(item.id)?.length)),
@@ -2529,19 +2546,22 @@ export function TopicDetailContent({
               {isTopicThanked ? '已感谢' : '感谢'}
             </Stack.Toolbar.MenuAction>
           </Stack.Toolbar.Menu>
-          {replyQuickScrubber && floorScrubMeta.showScrubber ? (
+          {replyQuickScrubber && floorScrubMeta.showScrubber && floorScrubMeta.totalFloors > 1 ? (
             <>
               <Stack.Toolbar.Spacer />
-              <ToolbarActionButton
-                label={`#${jumpingTargetFloor ?? currentVisibleFloor}`}
-                sfIcon="list.number"
-                androidIcon="list-outline"
-                accessibilityLabel={`当前 #${currentVisibleFloor} 楼，共 ${floorScrubMeta.totalFloors} 楼，点击快速定位`}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  bottomBarRef.current?.openPagePicker();
-                }}
-              />
+              <Stack.Toolbar.View hidesSharedBackground>
+                <ToolbarReplyProgressScrubber
+                  pagination={quickPagination}
+                  useLiquidGlass={useLiquidGlass}
+                  glassColorScheme={glassColorScheme}
+                  onTap={handleToolbarScrubberTap}
+                  onTouchActiveChange={handleScrubberTouchChange}
+                  onScrubStart={handleToolbarScrubStart}
+                  onScrubProgress={handleLiveScrubProgress}
+                  onScrubFloorChange={handleToolbarScrubFloorChange}
+                  onScrubEnd={handleToolbarScrubEnd}
+                />
+              </Stack.Toolbar.View>
             </>
           ) : null}
           <Stack.Toolbar.Spacer />
