@@ -8,6 +8,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 
 import {
   v2exKeys,
+  type BalanceInfo,
   type Member,
   type MemberRepliesResult,
   type NodeSummary,
@@ -32,6 +33,7 @@ import {
 const BACKGROUND_PRELOAD_DELAY_MS = 600;
 
 export const USER_LISTS_SNAPSHOT_KEY_BUILDERS: UserListsSnapshotKeyBuilders = {
+  meKey: v2exKeys.me(),
   memberTopicsKey: (username) => v2exKeys.memberTopics(username),
   memberRepliesKey: (username) => v2exKeys.memberReplies(username),
   favoriteTopicsKey: v2exKeys.favoriteTopics(),
@@ -112,7 +114,10 @@ export function UserListsSnapshotSync() {
     if (!isHydrated || !isAuthenticated || accountKey === 'guest') return;
 
     let active = true;
-    const meHash = hashKey(v2exKeys.me());
+    const meKey = v2exKeys.me();
+    const meHash = hashKey(meKey);
+    const balanceKey = v2exKeys.balance();
+    const balanceHash = hashKey(balanceKey);
     const favoriteTopicsKey = USER_LISTS_SNAPSHOT_KEY_BUILDERS.favoriteTopicsKey;
     const favoriteTopicsHash = hashKey(favoriteTopicsKey);
     const favoriteNodesKey = USER_LISTS_SNAPSHOT_KEY_BUILDERS.favoriteNodesKey;
@@ -121,7 +126,7 @@ export function UserListsSnapshotSync() {
     const notificationsHash = hashKey(notificationsKey);
 
     const resolveUsername = () =>
-      activeUsername ?? queryClient.getQueryData<Member>(v2exKeys.me())?.username;
+      activeUsername ?? queryClient.getQueryData<Member>(meKey)?.username;
 
     const captureAndSchedule = () => {
       if (!active) return;
@@ -134,6 +139,30 @@ export function UserListsSnapshotSync() {
       }
 
       const resolvedUsername = resolveUsername();
+
+      let member: Member | undefined;
+      const meState = queryClient.getQueryState(meKey);
+      const meData = queryClient.getQueryData<Member>(meKey);
+      if (
+        meState?.status === 'success' &&
+        meState.dataUpdatedAt > USER_LISTS_STALE_UPDATED_AT &&
+        meData
+      ) {
+        member = meData;
+      }
+
+      let balance: BalanceInfo | undefined;
+      if (hasWebSession) {
+        const balanceState = queryClient.getQueryState(balanceKey);
+        const balanceData = queryClient.getQueryData<BalanceInfo | null>(balanceKey);
+        if (
+          balanceState?.status === 'success' &&
+          balanceState.dataUpdatedAt > USER_LISTS_STALE_UPDATED_AT &&
+          balanceData
+        ) {
+          balance = balanceData;
+        }
+      }
 
       let memberTopicsPage: PaginatedResult<TopicSummary> | undefined;
       let memberRepliesPage: MemberRepliesResult | undefined;
@@ -205,6 +234,8 @@ export function UserListsSnapshotSync() {
       const snapshot = buildUserListsSnapshot({
         scope: { accountKey, username: resolvedUsername, hasWebSession },
         previous: preloaded.snapshot,
+        member,
+        balance,
         memberTopicsPage,
         memberRepliesPage,
         favoriteTopicsPage,
@@ -233,6 +264,9 @@ export function UserListsSnapshotSync() {
             USER_LISTS_SNAPSHOT_KEY_BUILDERS,
           );
         }
+        if (event.query.state.dataUpdatedAt > USER_LISTS_STALE_UPDATED_AT) {
+          captureAndSchedule();
+        }
         return;
       }
 
@@ -240,7 +274,7 @@ export function UserListsSnapshotSync() {
         return;
       }
 
-      if (targetHash === notificationsHash) {
+      if (targetHash === notificationsHash || targetHash === balanceHash) {
         captureAndSchedule();
         return;
       }
