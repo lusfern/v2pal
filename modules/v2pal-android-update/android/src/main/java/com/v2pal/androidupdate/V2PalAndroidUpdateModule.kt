@@ -2,8 +2,11 @@ package com.v2pal.androidupdate
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -33,6 +36,11 @@ class V2PalAndroidUpdateModule : Module() {
         "installingPackageName" to readInstallingPackageName(context),
         "buildChannel" to readBuildChannel(context),
       )
+    }
+
+    Function("openOpenByDefaultSettings") {
+      val context = appContext.reactContext ?: return@Function false
+      openAppOpenByDefaultSettings(context, appContext.currentActivity)
     }
 
     AsyncFunction("checkPlayUpdate") { promise: Promise ->
@@ -232,5 +240,31 @@ class V2PalAndroidUpdateModule : Module() {
       }
       appInfo.metaData?.getString(DISTRIBUTION_CHANNEL_META_KEY)?.trim()?.takeIf { it.isNotEmpty() }
     }.getOrNull()
+  }
+
+  private fun openAppOpenByDefaultSettings(context: Context, activity: Activity?): Boolean {
+    val packageUri = Uri.parse("package:${context.packageName}")
+    val candidates = buildList {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, packageUri))
+      }
+      add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri))
+    }
+
+    for (intent in candidates) {
+      val started = runCatching {
+        if (activity != null) {
+          activity.startActivity(intent)
+        } else {
+          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(intent)
+        }
+        true
+      }.getOrDefault(false)
+      if (started) {
+        return true
+      }
+    }
+    return false
   }
 }

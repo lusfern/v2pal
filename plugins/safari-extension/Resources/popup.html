@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>V2Pal 跳转设置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f4f4f5;
+      --border: rgba(15, 23, 42, 0.1);
+      --text: #111827;
+      --sub: #6b7280;
+      --accent: #007aff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --surface: #2c2c2e;
+        --border: rgba(255, 255, 255, 0.12);
+        --text: #f4f4f5;
+        --sub: #a1a1aa;
+        --accent: #0a84ff;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      min-width: 260px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font-size: 14px;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .desc {
+      margin: 0 0 12px;
+      font-size: 12px;
+      color: var(--sub);
+      line-height: 1.4;
+    }
+    .options {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    label.opt {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    label.opt input {
+      margin: 2px 0 0;
+      accent-color: var(--accent);
+    }
+    .opt-title {
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .opt-sub {
+      font-size: 11px;
+      color: var(--sub);
+      margin-top: 2px;
+    }
+    .primary-btn {
+      margin-top: 12px;
+      width: 100%;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .primary-btn[hidden] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>V2Pal 浏览器跳转</h1>
+  <p class="desc">控制 Safari 访问 V2EX 帖子、节点与用户主页时的打开方式。</p>
+
+  <div class="options" role="radiogroup" aria-label="跳转模式">
+    <label class="opt">
+      <input type="radio" name="mode" value="auto" checked />
+      <div>
+        <div class="opt-title">自动跳转进 V2Pal</div>
+        <div class="opt-sub">打开支持的页面时直接拉起客户端</div>
+      </div>
+    </label>
+    <label class="opt">
+      <input type="radio" name="mode" value="banner" />
+      <div>
+        <div class="opt-title">仅显示顶部横幅</div>
+        <div class="opt-sub">留在网页阅读，需要时手动点「打开」</div>
+      </div>
+    </label>
+    <label class="opt">
+      <input type="radio" name="mode" value="off" />
+      <div>
+        <div class="opt-title">暂停跳转</div>
+        <div class="opt-sub">暂时不在 V2EX 页面介入</div>
+      </div>
+    </label>
+  </div>
+
+  <button id="open-now" class="primary-btn" type="button" hidden>立即在 V2Pal 中打开</button>
+
+  <script src="popup.js"></script>
+</body>
+</html>

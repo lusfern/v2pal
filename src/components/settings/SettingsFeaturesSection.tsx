@@ -5,7 +5,6 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { ENABLE_IMAGE_UPLOAD } from '@/api';
-import { PreferenceOptions } from '@/components/PersonalizationScreen';
 import {
   SettingsDivider,
   SettingsNavRow,
@@ -22,18 +21,12 @@ import { useAuth } from '@/store/AuthProvider';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useImgurConfig } from '@/store/ImgurProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
-import { useAppTheme, type ExternalLinkMode } from '@/theme/ThemeProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
-import { showActionMenu } from '@/utils/moderationActions';
 import { getNodeTopicsWidgetDefaultNode } from '@/widgets/syncNodeTopicsWidget';
 
-const linkOptions: [ExternalLinkMode, string][] = [
-  ['in_app', '内置浏览器'],
-  ['external', '外置浏览器'],
-];
-
 export function SettingsFeaturesSection() {
-  const { colors, externalLinkMode, setExternalLinkMode } = useAppTheme();
+  const { colors } = useAppTheme();
   const { hasWebSession } = useAuth();
   const {
     enabled: imageServiceEnabled,
@@ -134,35 +127,21 @@ export function SettingsFeaturesSection() {
         </>
       ) : null}
 
-      <SettingsDivider />
+      {Platform.OS !== 'web' ? (
+        <>
+          <SettingsDivider />
+          <SettingsNavRow
+            icon="open-outline"
+            title="在 V2Pal 中打开"
+            value={Platform.OS === 'ios' ? 'Safari 扩展' : '默认打开'}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push('/browser-redirect' as Href);
+            }}
+          />
+        </>
+      ) : null}
 
-      {Platform.OS === 'web' ? (
-        <PreferenceOptions
-          title="外链打开方式"
-          colors={colors}
-          options={linkOptions}
-          value={externalLinkMode}
-          onChange={setExternalLinkMode}
-        />
-      ) : (
-        <SettingsNavRow
-          icon="globe-outline"
-          title="外链打开方式"
-          value={linkOptions.find(([mode]) => mode === externalLinkMode)?.[1]}
-          accessibilityRole="button"
-          onPress={() => {
-            void Haptics.selectionAsync();
-            showActionMenu(
-              '外链打开方式',
-              undefined,
-              linkOptions.map(([mode, label]) => ({
-                label: mode === externalLinkMode ? `✓ ${label}` : label,
-                onPress: () => setExternalLinkMode(mode),
-              })),
-            );
-          }}
-        />
-      )}
       <SettingsDivider />
 
       <SettingsNavRow

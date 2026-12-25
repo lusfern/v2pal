@@ -24,6 +24,7 @@ export type GooglePlayUpdateStartResult =
 
 interface V2PalAndroidUpdateNativeModule {
   getInstallSourceInfo(): AndroidInstallSourceInfo | null;
+  openOpenByDefaultSettings?(): boolean;
   checkPlayUpdate(): Promise<GooglePlayUpdateCheckResult>;
   startPlayUpdate(): Promise<GooglePlayUpdateStartResult>;
 }
@@ -35,6 +36,20 @@ const nativeModule =
 
 export function isAndroidUpdateNativeAvailable(): boolean {
   return nativeModule !== null;
+}
+
+export function openAndroidOpenByDefaultSettings(): boolean {
+  if (!nativeModule || typeof nativeModule.openOpenByDefaultSettings !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(nativeModule.openOpenByDefaultSettings());
+  } catch (err) {
+    if (__DEV__) {
+      console.warn('[V2PalAndroidUpdate] Failed to open default-link settings:', err);
+    }
+    return false;
+  }
 }
 
 export function getAndroidInstallSourceInfo(): AndroidInstallSourceInfo | null {

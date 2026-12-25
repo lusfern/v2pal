@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "在 V2Pal 中打开",
+  "description": "在 Safari 访问 V2EX 首页、帖子、节点、用户或 World 页面时自动跳转至 V2Pal 客户端。",
+  "version": "1.0",
+  "icons": {
+    "48": "icon.png",
+    "96": "icon.png",
+    "128": "icon.png",
+    "256": "icon.png"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "*://v2ex.com/*",
+    "*://www.v2ex.com/*",
+    "*://global.v2ex.com/*",
+    "*://edge.v2ex.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "V2Pal 跳转设置",
+    "default_icon": {
+      "48": "icon.png",
+      "96": "icon.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://v2ex.com/*",
+        "*://www.v2ex.com/*",
+        "*://global.v2ex.com/*",
+        "*://edge.v2ex.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}

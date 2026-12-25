@@ -353,6 +353,13 @@ function RootNavigator() {
           }}
         />
         <Stack.Screen
+          name="browser-redirect"
+          options={{
+            title: '在 V2Pal 中打开',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
           name="app-icon"
           options={{
             title: '应用图标',

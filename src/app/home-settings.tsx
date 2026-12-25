@@ -10,6 +10,7 @@ import {
 import { SettingsDivider, SettingsNavRow } from '@/components/settings/SettingsSectionUi';
 import {
   useAppTheme,
+  type ExternalLinkMode,
   type ReplySortOrder,
   type ReplySortScope,
 } from '@/theme/ThemeProvider';
@@ -26,6 +27,11 @@ const SORT_SCOPE_OPTIONS: [ReplySortScope, string][] = [
   ['global', '全局'],
 ];
 
+const EXTERNAL_LINK_OPTIONS: [ExternalLinkMode, string][] = [
+  ['in_app', '内置浏览器'],
+  ['external', '外置浏览器'],
+];
+
 export default function HomeSettingsScreen() {
   const {
     colors,
@@ -37,6 +43,8 @@ export default function HomeSettingsScreen() {
     setReplyDefaultSort,
     replySortScope,
     setReplySortScope,
+    externalLinkMode,
+    setExternalLinkMode,
   } = useAppTheme();
 
   const divider = <View style={[shared.divider, { backgroundColor: colors.divider }]} />;
@@ -138,6 +146,25 @@ export default function HomeSettingsScreen() {
       <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
         帖子回复超过 10 楼时，在底部显示快速滑动条，支持左右拖拽定位楼层或轻点快速跳楼。
       </Text>
+
+      <Text
+        style={[
+          typography.sectionHeader,
+          shared.sectionTitle,
+          { color: colors.textSecondary },
+        ]}
+      >
+        外链
+      </Text>
+      <View style={[shared.card, { backgroundColor: colors.card }]}>
+        <PreferenceOptions
+          title="外链打开方式"
+          colors={colors}
+          options={EXTERNAL_LINK_OPTIONS}
+          value={externalLinkMode}
+          onChange={setExternalLinkMode}
+        />
+      </View>
     </PersonalizationScreen>
   );
 }

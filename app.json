@@ -291,6 +291,8 @@
       "./plugins/withAndroidWidgetPreviews",
       "./plugins/withAndroidLargeScreenOrientation",
       "./plugins/withAndroidPhantomQueries",
+      "./plugins/withAndroidV2exDeepLinks",
+      "./plugins/withSafariExtension",
       "@dahab-tech/react-native-media-editor"
     ],
     "experiments": {
@@ -316,6 +318,10 @@
                       "group.com.lusitong.v2pal"
                     ]
                   }
+                },
+                {
+                  "targetName": "V2PalSafariExtension",
+                  "bundleIdentifier": "com.lusitong.v2pal.SafariExtension"
                 }
               ]
             }
