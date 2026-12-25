@@ -373,6 +373,7 @@ export interface V2RequestOptions {
   skipAuthCallback?: boolean;
   publicRead?: boolean;
   timeoutMs?: number;
+  hostOverride?: string;
 }
 
 export async function requestV2<T>(path: string, options: V2RequestOptions = {}): Promise<T> {
@@ -387,7 +388,8 @@ export async function requestV2<T>(path: string, options: V2RequestOptions = {})
     throw new V2exApiError('V2 接口暂不可用，请下拉刷新', 0, 'NETWORK_ERROR');
   if (currentRead && guard.limited())
     throw new V2exApiError('已触发 V2EX API 频率限制，请稍后再试', 429, 'RATE_LIMITED');
-  const url = `${runtimeConfig.host}/api/v2${path}`;
+  const host = options.hostOverride ?? runtimeConfig.host;
+  const url = `${host}/api/v2${path}`;
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     Accept: 'application/json',
