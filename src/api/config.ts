@@ -1,4 +1,5 @@
 export const DEFAULT_API_HOST = 'https://www.v2ex.com' as const;
+export const EDGE_API_HOST = 'https://edge.v2ex.com' as const;
 
 export type ApiHost = typeof DEFAULT_API_HOST;
 

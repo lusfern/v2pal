@@ -126,6 +126,12 @@ export const webTopics = {
       captureWebPageMeta(html, { detectPassiveExpiry: true });
       const nodeTitle = parseNodeTitleFromHtml(html);
       const result = await parseWebTopicsAsync(html, page, { name: nodeName, title: nodeTitle });
+      if (
+        result.items.length === 0 &&
+        (isTwoFactorPage(html) || /\baction=["']\/signin(?:[?"'#]|$)/i.test(html))
+      ) {
+        throw new V2exApiError('查看该节点主题列表需要先登录 V2EX', 401, 'UNAUTHORIZED');
+      }
       const published = parseNodeTopicPublishedTimes(html);
       for (const topic of result.items) {
         topic.created = published.get(topic.id) ?? topic.created;

@@ -1,4 +1,5 @@
 import { requestV2, V2exApiError } from '@/api/client';
+import { EDGE_API_HOST } from '@/api/config';
 import {
   normalizeMember,
   normalizeNode,
@@ -70,11 +71,12 @@ export const v2 = {
       return normalizeNode(raw);
     },
 
-    /** GET /api/v2/nodes/:nodeName/topics?p=:page */
+    /** GET https://edge.v2ex.com/api/v2/nodes/:nodeName/topics?p=:page（edge 域名返回完整 member 头像与用户名） */
     async topics(nodeName: string, page = 1): Promise<PaginatedResult<TopicSummary>> {
+      const baseOptions = page > 1 ? paginationOptions : publicOptions;
       const rawList = await requestV2<RawTopic[]>(
         `/nodes/${encodeURIComponent(nodeName)}/topics?p=${page}`,
-        page > 1 ? paginationOptions : publicOptions,
+        { ...baseOptions, hostOverride: EDGE_API_HOST },
       );
       const items = checkedRows(rawList).map(normalizeTopic);
       return {
