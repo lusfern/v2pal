@@ -28,6 +28,7 @@ import { useDuo } from '@/hooks/useDuo';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useNodeHistoryActions } from '@/store/NodeHistoryProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -58,6 +59,7 @@ export function NodeDetailContent({
   selectedTopicId = null,
 }: NodeDetailContentProps) {
   const { colors, viewMode } = useAppTheme();
+  const viewedStore = useBrowsingHistoryViewedStore();
   const { isDuo } = useDuo();
   const { hasToken, accountKey, hasWebSession } = useAuth();
   const queryClient = useQueryClient();
@@ -201,6 +203,7 @@ export function NodeDetailContent({
       return topicsResult;
     },
     getItemIds: () => extractQueryDataIds(data),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
 
   const handleOpenTopic = useOpenTopic(

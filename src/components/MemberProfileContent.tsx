@@ -35,7 +35,11 @@ import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
-import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
+import {
+  useBrowsingHistory,
+  useBrowsingHistoryViewedStore,
+  type BrowsingHistoryItem,
+} from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -206,9 +210,11 @@ function MemberTopicsTab({
     return result;
   }, [topicsData, isOwnProfile, isBlocked, isTopicHidden, isUserBlocked, memberAvatar, targetUsername]);
 
+  const viewedStore = useBrowsingHistoryViewedStore();
   const topicsPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([onRefreshMember(), refetchTopics()]),
     getItemIds: () => extractQueryDataIds(topicsData),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
 
   const topicsPageCount = topicsData?.pages.length ?? 0;
@@ -533,10 +539,12 @@ function FavoriteTopicsTab({ enabled, onOpenTopic, onOpenNode }: FavoriteTopicsT
     });
   }, [favTopicsData, isTopicHidden, isUserBlocked]);
 
+  const viewedStore = useBrowsingHistoryViewedStore();
   const favTopicsPullRefresh = usePullToRefresh({
     enabled: hasWebSession,
     onRefresh: () => refetchFavTopics(),
     getItemIds: () => extractQueryDataIds(favTopicsData),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
 
   const showInitialLoading =
