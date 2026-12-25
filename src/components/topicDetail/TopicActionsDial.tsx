@@ -93,13 +93,13 @@ export function TopicActionsDial({
   const triggerIconNode =
     Platform.OS === 'ios' ? (
       <SymbolView
-        name={isOpen ? 'xmark' : hasActiveAction ? 'star.fill' : 'star'}
+        name={isOpen ? 'xmark' : 'star'}
         size={isOpen ? 17 : 18}
         tintColor={triggerColor}
       />
     ) : (
       <Ionicons
-        name={isOpen ? 'close' : hasActiveAction ? 'star' : 'star-outline'}
+        name={isOpen ? 'close' : 'star-outline'}
         size={isOpen ? 20 : 19}
         color={triggerColor}
       />
