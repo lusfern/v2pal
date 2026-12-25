@@ -36,6 +36,7 @@ import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -70,6 +71,7 @@ function extractTopicId(query: string): number {
 
 export default function SearchScreen() {
   const { colors, viewMode } = useAppTheme();
+  const viewedStore = useBrowsingHistoryViewedStore();
   const { accountKey, isHydrated } = useAuth();
   const { isFocused, hasVisited } = useHasVisitedScreen();
   const { isUserBlocked, isTopicHidden } = useModeration();
@@ -338,6 +340,7 @@ export default function SearchScreen() {
   const discoveryPullRefresh = usePullToRefresh({
     onRefresh: () => Promise.allSettled([refetchHotTopics(), refetchNodes()]),
     getItemIds: () => extractQueryDataIds(hotTopicsData),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
   const nodesPullRefresh = usePullToRefresh({
     onRefresh: () => {
@@ -349,6 +352,7 @@ export default function SearchScreen() {
   const topicsPullRefresh = usePullToRefresh({
     onRefresh: () => refetchTopics(),
     getItemIds: () => extractQueryDataIds(topicsData),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
   const activePullRefresh =
     activeQuery.length === 0
