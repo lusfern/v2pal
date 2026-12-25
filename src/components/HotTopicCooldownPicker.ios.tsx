@@ -19,7 +19,7 @@ import {
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import React, { useCallback, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 

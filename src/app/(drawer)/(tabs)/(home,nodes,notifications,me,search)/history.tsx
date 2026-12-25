@@ -1,5 +1,5 @@
 import { LegendList } from '@legendapp/list/react-native';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';

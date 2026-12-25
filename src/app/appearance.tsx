@@ -1,6 +1,6 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';

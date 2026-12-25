@@ -20,7 +20,7 @@ import {
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { GlassContainer, GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {

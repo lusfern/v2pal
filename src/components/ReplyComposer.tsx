@@ -1,6 +1,6 @@
 import MarkdownTextInput from '@expensify/react-native-live-markdown/src/MarkdownTextInput';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import React, {
   useCallback,
   useEffect,

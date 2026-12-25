@@ -198,6 +198,7 @@ function fields(scope: string): Spec[] {
       K.REPLY_DEFAULT_SORT,
       K.REPLY_SORT_SCOPE,
       K.EXTERNAL_LINK_MODE,
+      K.HAPTICS_ENABLED,
     ].map((key) => ({ group: 'appearance' as const, keys: [key] })),
     { group: 'font', keys: [K.FONT_SIZE] },
     { group: 'history', keys: [K.BROWSING_HISTORY], kind: 'history' },
