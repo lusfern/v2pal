@@ -6,7 +6,7 @@ import {
 import { foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image, type ImageLoadEventData } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';

@@ -1,4 +1,4 @@
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import type * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';

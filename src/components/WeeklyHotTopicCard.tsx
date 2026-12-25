@@ -1,4 +1,4 @@
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -125,6 +125,7 @@ export function WeeklyHotTopicCard({
 
   const handleOpenTopic = () => {
     if (isDrawerGestureBlockingTap()) return;
+    void Haptics.selectionAsync();
     onPress(topic);
   };
 

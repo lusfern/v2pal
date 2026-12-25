@@ -33,6 +33,7 @@ import {
 } from '@/theme/tokens';
 
 import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/externalLink';
+import { parseHapticsEnabled, setRuntimeHapticsEnabled } from '@/utils/haptics';
 import {
   parseReplySortOrder,
   parseReplySortScope,
@@ -86,6 +87,8 @@ interface AppThemeContextValue {
   setReplySortScope: (scope: ReplySortScope) => void;
   externalLinkMode: ExternalLinkMode;
   setExternalLinkMode: (mode: ExternalLinkMode) => void;
+  hapticsEnabled: boolean;
+  setHapticsEnabled: (enabled: boolean) => void;
   resetTheme: () => void;
 }
 
@@ -120,6 +123,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setReplySortScope: () => {},
   externalLinkMode: 'in_app',
   setExternalLinkMode: () => {},
+  hapticsEnabled: true,
+  setHapticsEnabled: () => {},
   resetTheme: () => {},
 });
 
@@ -131,6 +136,7 @@ const MIGRATABLE_THEME_KEYS = [
   STORAGE_KEYS.FONT_SIZE,
   STORAGE_KEYS.ACCENT_COLOR,
   STORAGE_KEYS.EXTERNAL_LINK_MODE,
+  STORAGE_KEYS.HAPTICS_ENABLED,
 ] as const;
 
 const DEVICE_THEME_KEYS = [
@@ -147,6 +153,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.FONT_SIZE,
   STORAGE_KEYS.ACCENT_COLOR,
   STORAGE_KEYS.EXTERNAL_LINK_MODE,
+  STORAGE_KEYS.HAPTICS_ENABLED,
 ] as const;
 
 /**
@@ -242,6 +249,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
+  const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(true);
 
   const applyDeviceThemePrefs = useCallback((prefs: Map<string, string | null>) => {
     const savedTheme = prefs.get(STORAGE_KEYS.THEME_MODE) ?? null;
@@ -257,6 +265,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedFontSize = prefs.get(STORAGE_KEYS.FONT_SIZE) ?? null;
     const savedAccent = prefs.get(STORAGE_KEYS.ACCENT_COLOR) ?? null;
     const savedExternalLink = prefs.get(STORAGE_KEYS.EXTERNAL_LINK_MODE) ?? null;
+    const savedHapticsEnabled = prefs.get(STORAGE_KEYS.HAPTICS_ENABLED) ?? null;
 
     setThemeModeState(
       savedTheme === 'system' || savedTheme === 'light' || savedTheme === 'dark'
@@ -305,6 +314,10 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       savedExternalLink === 'external' ? 'external' : 'in_app';
     setExternalLinkModeState(resolvedLinkMode);
     setRuntimeExternalLinkMode(resolvedLinkMode);
+
+    const resolvedHapticsEnabled = parseHapticsEnabled(savedHapticsEnabled);
+    setHapticsEnabledState(resolvedHapticsEnabled);
+    setRuntimeHapticsEnabled(resolvedHapticsEnabled);
   }, []);
 
   useEffect(() => {
@@ -441,6 +454,12 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.EXTERNAL_LINK_MODE, mode);
   }, []);
 
+  const setHapticsEnabled = useCallback((enabled: boolean) => {
+    setHapticsEnabledState(enabled);
+    setRuntimeHapticsEnabled(enabled);
+    void setPrefItem(STORAGE_KEYS.HAPTICS_ENABLED, enabled ? '1' : '0');
+  }, []);
+
   const resetTheme = useCallback(() => {
     setThemeModeState('system');
     setViewModeState(null);
@@ -458,6 +477,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');
     setRuntimeExternalLinkMode('in_app');
+    setHapticsEnabledState(true);
+    setRuntimeHapticsEnabled(true);
   }, []);
 
   const resolvedDark = themeMode === 'dark' || (themeMode === 'system' && systemScheme === 'dark');
@@ -508,6 +529,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setReplySortScope,
       externalLinkMode,
       setExternalLinkMode,
+      hapticsEnabled,
+      setHapticsEnabled,
       resetTheme,
     }),
     [
@@ -541,6 +564,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setReplySortScope,
       externalLinkMode,
       setExternalLinkMode,
+      hapticsEnabled,
+      setHapticsEnabled,
       resetTheme,
     ],
   );

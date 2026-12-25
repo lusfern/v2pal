@@ -23,7 +23,7 @@ import {
   shapes,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import React, { useCallback, useMemo } from 'react';
 
 import type { ReplyThreadStyle } from '@/api';
