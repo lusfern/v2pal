@@ -235,6 +235,21 @@ test('node pages match publication times by topic ID and retain the visible acti
 
   responses.push(new Response('<title>Just a moment...</title>', { status: 200 }));
   await assert.rejects(() => web.topics.byNode('qna', 1), /Cloudflare/);
+
+  // Login-gated node returning signin form throws 401 UNAUTHORIZED, while a normal empty node returns []
+  configureApiClient({ webSession: null });
+  responses.push(
+    new Response('<form method="post" action="/signin"><input name="u" /></form>', { status: 200 }),
+  );
+  await assert.rejects(() => web.topics.byNode('flamewar', 1), (err) => err.status === 401);
+
+  responses.push(
+    new Response('<div class="header"><a href="/signin">登录</a></div><div id="TopicsNode"></div>', {
+      status: 200,
+    }),
+  );
+  const emptyPublic = await web.topics.byNode('empty', 1);
+  assert.deepEqual(emptyPublic.items, []);
 });
 
 test('web.topics covers hot, all, tab auth guard, byUsername, get auth gates, and create', async () => {

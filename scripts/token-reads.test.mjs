@@ -305,6 +305,51 @@ test('an empty V2 response is retried using Web, a real empty node is left alone
   assert.equal(requests.length, 2);
 });
 
+test('token node topics request edge.v2ex.com to include member avatar and username while other V2 endpoints stay on www.v2ex.com', async () => {
+  const seenUrls = [];
+  globalThis.fetch = async (url) => {
+    seenUrls.push(String(url));
+    const response = responses.shift();
+    assert(response, 'Unexpected request');
+    return response;
+  };
+  responses.push(
+    ok([
+      {
+        ...topic,
+        member: {
+          id: 510131,
+          username: 'alice',
+          avatar: 'https://cdn.v2ex.com/avatar/01d5/38d4/510131_xxxlarge.png',
+          pro: 1,
+          pro_tier: 2,
+        },
+      },
+    ]),
+    ok([topic]),
+    ok({ name: 'python', title: 'Python' }),
+  );
+
+  const page1 = await nodes.topics('python', 1);
+  assert.equal(page1.source, 'v2');
+  assert.equal(page1.items[0].member?.username, 'alice');
+  assert.equal(
+    page1.items[0].member?.avatar,
+    'https://cdn.v2ex.com/avatar/01d5/38d4/510131_xxxlarge.png',
+  );
+  assert.equal(page1.items[0].member?.isPro, true);
+  assert.equal(page1.items[0].member?.proTier, 2);
+
+  await nodes.topics('python', { source: 'v2', page: 2 });
+  await nodes.get('python');
+
+  assert.deepEqual(seenUrls, [
+    'https://edge.v2ex.com/api/v2/nodes/python/topics?p=1',
+    'https://edge.v2ex.com/api/v2/nodes/python/topics?p=2',
+    'https://www.v2ex.com/api/v2/nodes/python',
+  ]);
+});
+
 test('Token first page runs V2, V1, then Web serially with 2s / 2s / 4s timeouts', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   globalThis.fetch = (url, { signal }) =>
