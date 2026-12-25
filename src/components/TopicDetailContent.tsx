@@ -2504,7 +2504,7 @@ export function TopicDetailContent({
           backgroundColor={colors.card}
         >
           <Stack.Toolbar.Menu
-            icon={isCollected || isTopicThanked ? 'star.fill' : 'star'}
+            icon="star"
             tintColor={isCollected || isTopicThanked ? colors.brand : undefined}
             accessibilityLabel="收藏与感谢"
           >
