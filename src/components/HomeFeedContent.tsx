@@ -34,6 +34,7 @@ import { matchMemberForUsername, shouldFetchCurrentMemberForHome } from '@/utils
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 1, behind: 1 };
 const HOME_HEADER_HEIGHT = 44;
+const HOME_AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 
 function CollapsibleHomeTopBar({ children }: { children: React.ReactNode }) {
   const headerScrollY = useHeaderScrollY();
@@ -71,8 +72,15 @@ export function HomeFeedContent({
   const usesDuoRail = !isSplitPrimary && isDuo && verticalBarEdge !== null;
   const extendHotTopicsRight = !isSplitPrimary && isDuo && insets.right > 0;
   const rightSafeInset = extendHotTopicsRight ? insets.right : 0;
-  const { isAuthenticated, hasWebSession, webSessionExpired, token, savedTokenAccounts, webSession } =
-    useAuth();
+  const {
+    accountKey,
+    isAuthenticated,
+    hasWebSession,
+    webSessionExpired,
+    token,
+    savedTokenAccounts,
+    webSession,
+  } = useAuth();
   const showExpiredDot = hasWebSession && webSessionExpired;
   const { tabs, defaultTabKey, isLoaded } = useHomeTabs();
   const cachedTokenAccount = token
@@ -186,12 +194,14 @@ export function HomeFeedContent({
             {isAuthenticated && memberAvatar ? (
               <Image
                 source={{ uri: memberAvatar }}
+                recyclingKey={accountKey}
+                cachePolicy="memory-disk"
                 style={[
                   styles.avatarImage,
                   { backgroundColor: colors.surface2, borderColor: colors.divider },
                 ]}
                 contentFit="cover"
-                transition={150}
+                transition={HOME_AVATAR_TRANSITION}
               />
             ) : Platform.OS === 'ios' ? (
               <SymbolView name="person.crop.circle" size={26} tintColor={colors.textPrimary} />
@@ -245,6 +255,7 @@ export function HomeFeedContent({
       </View>
     ),
     [
+      accountKey,
       colors.alert,
       colors.card,
       colors.divider,

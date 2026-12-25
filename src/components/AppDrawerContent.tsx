@@ -18,6 +18,7 @@ import {
   useDailyCheckinStatus,
   useMyBalance,
   V2exApiError,
+  type BalanceInfo,
 } from '@/api';
 import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
 import { BalanceBadge } from '@/components/BalanceBadge';
@@ -32,9 +33,14 @@ import { useAuth } from '@/store/AuthProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
+import { resolveDrawerProfileState } from '@/utils/drawerProfileState';
 import { getErrorMessage } from '@/utils/errors';
 import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
+import {
+  getCachedSnapshotBalance,
+  subscribeUserListsSnapshot,
+} from '@/utils/userListsSnapshotCache';
 import {
   getWorldMode,
   openWorld,
@@ -44,6 +50,13 @@ import {
 import { syncDailyCheckinWidget } from '@/widgets/syncDailyCheckinWidget';
 
 const WORLD_ICON = require('@/assets/images/world.webp');
+const DRAWER_AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+const ZERO_BALANCE_PLACEHOLDER: BalanceInfo = {
+  gold: 0,
+  silver: 0,
+  bronze: 0,
+  unreadNotifications: 0,
+};
 
 const AUTH_MODE_BADGE = {
   hybrid: '网页 + Token',
@@ -80,15 +93,33 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   }, []);
 
   const echOn = echAvailable && isDrawerOpen ? Boolean(activeEch()) : echStateOn;
-  const { data: rawMember } = useCurrentMember({ enabled: isDrawerOpen });
+  const { data: rawMember, isError: isMemberError } = useCurrentMember({ enabled: isDrawerOpen });
   const cachedTokenAccount = token
     ? savedTokenAccounts.find((account) => account.token === token)
     : undefined;
   const activeUsername = cachedTokenAccount?.username ?? webSession?.username;
+  const localAvatar = cachedTokenAccount?.avatar ?? webSession?.avatar;
   const member = matchMemberForUsername(rawMember, activeUsername);
-  const displayAvatar = member?.avatar ?? cachedTokenAccount?.avatar ?? webSession?.avatar;
-  const displayUsername = member?.username ?? activeUsername;
-  const { data: myBalance } = useMyBalance(isDrawerOpen);
+  const { data: myBalance, isPending: isBalancePending } = useMyBalance(isDrawerOpen);
+  const cachedBalance = useSyncExternalStore(
+    subscribeUserListsSnapshot,
+    () => (hasWebSession ? getCachedSnapshotBalance(accountKey, true) : null),
+    () => null,
+  );
+  const profileView = isAuthenticated
+    ? resolveDrawerProfileState({
+        accountKey,
+        activeUsername,
+        localAvatar,
+        member,
+        isMemberError: Boolean(isMemberError),
+        hasWebSession,
+        webSessionExpired,
+        liveBalance: myBalance,
+        cachedBalance,
+        isBalancePending: Boolean(isBalancePending),
+      })
+    : null;
   const { data: checkinStatus, refetch: refetchCheckinStatus } =
     useDailyCheckinStatus(isDrawerOpen);
   const checkinMutation = useDailyCheckin();
@@ -265,7 +296,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
       >
         {/* User Profile & Management Header */}
         <View style={[styles.profileSection, { borderBottomColor: colors.divider }]}>
-          {isAuthenticated ? (
+          {isAuthenticated && profileView ? (
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
@@ -273,12 +304,14 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
               }}
               style={({ pressed }) => [styles.userHeaderRow, pressed && { opacity: 0.7 }]}
             >
-              {displayAvatar ? (
+              {profileView.avatarUri ? (
                 <Image
-                  source={{ uri: displayAvatar }}
+                  source={{ uri: profileView.avatarUri }}
+                  recyclingKey={profileView.avatarRecyclingKey}
+                  cachePolicy="memory-disk"
                   style={[styles.avatar, { backgroundColor: colors.surface2 }]}
                   contentFit="cover"
-                  transition={150}
+                  transition={DRAWER_AVATAR_TRANSITION}
                 />
               ) : (
                 <View
@@ -294,12 +327,31 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
 
               <View style={styles.userMeta}>
                 <View style={styles.usernameRow}>
-                  <Text
-                    style={[typography.navTitle, { color: colors.textPrimary, flexShrink: 1 }]}
-                    numberOfLines={1}
+                  <View
+                    style={[
+                      styles.usernameSlot,
+                      profileView.showUsernameSkeleton && styles.usernameSlotSkeleton,
+                    ]}
                   >
-                    {displayUsername ?? '已登录'}
-                  </Text>
+                    <Text
+                      style={[
+                        typography.navTitle,
+                        styles.singleLineText,
+                        { color: colors.textPrimary },
+                        !profileView.usernameText && styles.hiddenMeasure,
+                      ]}
+                      numberOfLines={1}
+                      accessible={Boolean(profileView.usernameText)}
+                    >
+                      {profileView.usernameText ?? '\u00A0'}
+                    </Text>
+                    {profileView.showUsernameSkeleton ? (
+                      <View
+                        pointerEvents="none"
+                        style={[styles.usernameSkeleton, { backgroundColor: colors.surface2 }]}
+                      />
+                    ) : null}
+                  </View>
                   {member?.isPro ? <ProBadge tier={member.proTier} /> : null}
                   <View
                     style={[
@@ -324,24 +376,52 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                     </Text>
                   </View>
                 </View>
-                {member?.tagline || member?.bio ? (
+                <View style={styles.subtitleSlot}>
                   <Text
-                    style={[typography.metadata, { color: colors.textSecondary }]}
+                    style={[
+                      typography.metadata,
+                      styles.singleLineText,
+                      {
+                        color:
+                          profileView.subtitleTone === 'secondary'
+                            ? colors.textSecondary
+                            : colors.textTertiary,
+                      },
+                      !profileView.subtitleText && styles.hiddenMeasure,
+                    ]}
                     numberOfLines={1}
+                    accessible={Boolean(profileView.subtitleText)}
                   >
-                    {member.tagline || member.bio}
+                    {profileView.subtitleText ?? '\u00A0'}
                   </Text>
-                ) : member?.id ? (
-                  <Text
-                    style={[typography.metadata, { color: colors.textTertiary }]}
-                    allowFontScaling={false}
-                  >
-                    第 {member.id} 号会员
-                  </Text>
-                ) : null}
-                {myBalance ? (
+                  {profileView.showSubtitleSkeleton ? (
+                    <View
+                      pointerEvents="none"
+                      style={[styles.subtitleSkeleton, { backgroundColor: colors.surface2 }]}
+                    />
+                  ) : null}
+                </View>
+                {profileView.reserveBalanceSlot ? (
                   <View style={styles.drawerBalanceWrap}>
-                    <BalanceBadge balance={myBalance} compact />
+                    {profileView.displayBalance ? (
+                      <BalanceBadge balance={profileView.displayBalance} compact />
+                    ) : (
+                      <View
+                        accessible={false}
+                        importantForAccessibility="no-hide-descendants"
+                        pointerEvents="none"
+                        style={[
+                          styles.balancePlaceholderPill,
+                          profileView.showBalanceSkeleton && { backgroundColor: colors.surface2 },
+                        ]}
+                      >
+                        <BalanceBadge
+                          balance={ZERO_BALANCE_PLACEHOLDER}
+                          compact
+                          style={styles.hiddenMeasure}
+                        />
+                      </View>
+                    )}
                   </View>
                 ) : null}
               </View>
@@ -720,6 +800,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+    flexShrink: 0,
   },
   avatarPlaceholder: {
     alignItems: 'center',
@@ -727,12 +808,44 @@ const styles = StyleSheet.create({
   },
   userMeta: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   usernameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  usernameSlot: {
+    flexShrink: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  usernameSlotSkeleton: {
+    width: 76,
+  },
+  usernameSkeleton: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 15,
+    borderRadius: radius.soft,
+  },
+  subtitleSlot: {
+    justifyContent: 'center',
+  },
+  subtitleSkeleton: {
+    position: 'absolute',
+    left: 0,
+    width: 92,
+    height: 11,
+    borderRadius: radius.soft,
+  },
+  singleLineText: {
+    includeFontPadding: false,
+  },
+  hiddenMeasure: {
+    opacity: 0,
   },
   modeBadge: {
     paddingHorizontal: 6,
@@ -747,6 +860,10 @@ const styles = StyleSheet.create({
   drawerBalanceWrap: {
     alignItems: 'flex-start',
     marginTop: 2,
+  },
+  balancePlaceholderPill: {
+    minWidth: 56,
+    borderRadius: radius.pill,
   },
   checkinCard: {
     marginTop: spacing.md,
