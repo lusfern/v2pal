@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   VIEW_MODE: 'v2ex_view_mode',
   SHOW_TOPIC_PREVIEW: 'v2ex_show_topic_preview',
   SHOW_HOT_TOPICS: 'v2ex_show_hot_topics',
+  HOME_HEADER_ACTIONS: 'v2ex_home_header_actions_v1',
   WEEKLY_HOT_LAYOUT_MODE: 'v2ex_weekly_hot_layout_mode',
   FULL_WIDTH_IMAGES: 'v2ex_full_width_images',
   LINK_PREVIEW_MODE: 'v2ex_link_preview_mode',

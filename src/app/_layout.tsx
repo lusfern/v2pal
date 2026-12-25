@@ -401,6 +401,13 @@ function RootNavigator() {
             presentation: 'modal',
           }}
         />
+        <Stack.Screen
+          name="edit-home-actions"
+          options={{
+            title: '右上角按钮',
+            presentation: 'modal',
+          }}
+        />
       </Stack>
       <Base64DecodeHost />
       {Platform.OS === 'android' ? <ActionMenuHost /> : null}

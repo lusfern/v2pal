@@ -17,6 +17,8 @@ import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-na
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
+import { echAvailable } from '@/api/ech';
+import { proxyAvailable } from '@/api/proxy';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
 import { HotTopicsHeader } from '@/components/HotTopicsHeader';
 import { SafeScreen } from '@/components/SafeScreen';
@@ -24,17 +26,24 @@ import { SessionExpiredBanner } from '@/components/SessionExpiredBanner';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
 import { useHeaderlessScreenOptions } from '@/hooks/useHeaderlessScreenOptions';
+import { openWorld } from '@/services/world/state';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import {
+  resolveVisibleHomeHeaderActions,
+  type HomeHeaderActionId,
+} from '@/utils/homeHeaderActions';
 import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
+import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { matchMemberForUsername, shouldFetchCurrentMemberForHome } from '@/utils/memberProfilePolicy';
 
 const HOME_TAB_WINDOW_CONFIG = { ahead: 1, behind: 1 };
 const HOME_HEADER_HEIGHT = 44;
 const HOME_AVATAR_TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
+const WORLD_ICON = require('@/assets/images/world.webp');
 
 function CollapsibleHomeTopBar({ children }: { children: React.ReactNode }) {
   const headerScrollY = useHeaderScrollY();
@@ -65,7 +74,7 @@ export function HomeFeedContent({
 }: HomeFeedContentProps) {
   const isSplitPrimary = mode === 'split-primary';
   const screenOptions = useHeaderlessScreenOptions('首页', !isSplitPrimary);
-  const { colors, typography, showHotTopics, viewMode } = useAppTheme();
+  const { colors, typography, showHotTopics, homeHeaderActions, viewMode } = useAppTheme();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
   const verticalBarEdge = useVerticalBarEdgeIOS();
@@ -150,9 +159,40 @@ export function HomeFeedContent({
     router.push('/edit-tabs');
   }, []);
 
-  const handleCreateTopic = useCallback(() => {
+  const handlePressHeaderAction = useCallback((actionId: HomeHeaderActionId) => {
     void Haptics.selectionAsync();
-    router.push('/create-topic');
+    switch (actionId) {
+      case 'create_topic':
+        router.push('/create-topic');
+        break;
+      case 'settings':
+        router.push('/settings');
+        break;
+      case 'messages':
+        router.navigate('/notifications');
+        break;
+      case 'search':
+        if (Platform.OS === 'android') {
+          emitSearchFocusRequest();
+        }
+        router.navigate('/search');
+        break;
+      case 'me':
+        router.navigate('/me');
+        break;
+      case 'history':
+        router.push('/history');
+        break;
+      case 'proxy':
+        router.push('/settings/proxy');
+        break;
+      case 'ech':
+        router.push('/settings/ech');
+        break;
+      case 'world':
+        openWorld();
+        break;
+    }
   }, []);
 
   const handleJumpToLatest = useCallback(() => {
@@ -165,6 +205,15 @@ export function HomeFeedContent({
 
   const useCenteredHeaderTitle = !isSplitPrimary && !usesDuoRail && Platform.OS === 'ios';
   const memberAvatar = member?.avatar ?? localAvatar;
+  const visibleHeaderActions = useMemo(
+    () =>
+      resolveVisibleHomeHeaderActions(homeHeaderActions, {
+        isAuthenticated,
+        echAvailable,
+        proxyAvailable,
+      }),
+    [homeHeaderActions, isAuthenticated],
+  );
 
   const homeHeaderRow = useMemo(
     () => (
@@ -237,20 +286,44 @@ export function HomeFeedContent({
             首页
           </Text>
         )}
-        {isAuthenticated ? (
-          <Pressable
-            hitSlop={8}
-            onPress={handleCreateTopic}
-            accessibilityRole="button"
-            accessibilityLabel="发布新主题"
-            style={({ pressed }) => [styles.headerActionButton, pressed && { opacity: 0.7 }]}
+        {visibleHeaderActions.length > 0 ? (
+          <View
+            style={
+              visibleHeaderActions.length > 1 ? styles.headerActionsGroup : undefined
+            }
           >
-            {Platform.OS === 'ios' ? (
-              <SymbolView name="square.and.pencil" size={22} tintColor={colors.textPrimary} />
-            ) : (
-              <Ionicons name="create-outline" size={22} color={colors.textPrimary} />
-            )}
-          </Pressable>
+            {visibleHeaderActions.map((action) => (
+              <Pressable
+                key={action.id}
+                hitSlop={
+                  visibleHeaderActions.length >= 3
+                    ? 2
+                    : visibleHeaderActions.length > 1
+                      ? 4
+                      : 8
+                }
+                onPress={() => handlePressHeaderAction(action.id)}
+                accessibilityRole="button"
+                accessibilityLabel={action.accessibilityLabel}
+                style={({ pressed }) => [
+                  visibleHeaderActions.length >= 3
+                    ? styles.headerActionButtonDense
+                    : visibleHeaderActions.length > 1
+                      ? styles.headerActionButtonCompact
+                      : styles.headerActionButton,
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                {action.id === 'world' ? (
+                  <Image source={WORLD_ICON} style={styles.headerWorldIcon} contentFit="cover" />
+                ) : Platform.OS === 'ios' ? (
+                  <SymbolView name={action.sfIcon} size={22} tintColor={colors.textPrimary} />
+                ) : (
+                  <Ionicons name={action.androidIcon} size={22} color={colors.textPrimary} />
+                )}
+              </Pressable>
+            ))}
+          </View>
         ) : null}
       </View>
     ),
@@ -261,8 +334,8 @@ export function HomeFeedContent({
       colors.divider,
       colors.surface2,
       colors.textPrimary,
-      handleCreateTopic,
       handleOpenDrawer,
+      handlePressHeaderAction,
       isAuthenticated,
       isSplitPrimary,
       memberAvatar,
@@ -270,6 +343,7 @@ export function HomeFeedContent({
       showExpiredDot,
       typography.navTitle,
       useCenteredHeaderTitle,
+      visibleHeaderActions,
     ],
   );
 
@@ -436,6 +510,28 @@ const styles = StyleSheet.create({
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerActionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  headerActionButtonCompact: {
+    width: 40,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerActionButtonDense: {
+    width: 36,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerWorldIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
   },
   duoHeaderTitle: {
     flex: 1,

@@ -27,9 +27,10 @@ import { formatReplySortSummaryLabel } from '@/components/settings/settingsSumma
 import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { formatHomeHeaderActionsSummary } from '@/utils/homeHeaderActions';
 
 export default function SettingsScreen() {
-  const { colors, replyDefaultSort, replySortScope } = useAppTheme();
+  const { colors, homeHeaderActions, replyDefaultSort, replySortScope } = useAppTheme();
   const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
   const [proxyOn, setProxyOn] = useState(() => Boolean(activeProxy()));
   const [proxyScheme, setProxyScheme] = useState(() => getProxyConfigSummary().scheme);
@@ -104,6 +105,16 @@ export default function SettingsScreen() {
             onPress={() => {
               void Haptics.selectionAsync();
               router.push('/reading');
+            }}
+          />
+          <SettingsDivider />
+          <SettingsNavRow
+            icon="apps-outline"
+            title="右上角按钮"
+            value={formatHomeHeaderActionsSummary(homeHeaderActions)}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push('/edit-home-actions');
             }}
           />
         </SettingsSection>

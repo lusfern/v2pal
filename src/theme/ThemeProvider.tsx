@@ -35,6 +35,13 @@ import {
 import { setRuntimeExternalLinkMode, type ExternalLinkMode } from '@/utils/externalLink';
 import { parseHapticsEnabled, setRuntimeHapticsEnabled } from '@/utils/haptics';
 import {
+  DEFAULT_HOME_HEADER_ACTIONS,
+  normalizeHomeHeaderActions,
+  parseHomeHeaderActions,
+  serializeHomeHeaderActions,
+  type HomeHeaderActionId,
+} from '@/utils/homeHeaderActions';
+import {
   parseReplySortOrder,
   parseReplySortScope,
   type ReplySortScope,
@@ -52,6 +59,7 @@ export type {
   AccentColorValue,
   ExternalLinkMode,
   FontSizeMode,
+  HomeHeaderActionId,
   ReplySortOrder,
   ReplySortScope,
 };
@@ -73,6 +81,8 @@ interface AppThemeContextValue {
   setShowTopicPreview: (enabled: boolean) => void;
   showHotTopics: boolean;
   setShowHotTopics: (enabled: boolean) => void;
+  homeHeaderActions: HomeHeaderActionId[];
+  setHomeHeaderActions: (actions: HomeHeaderActionId[]) => void;
   fullWidthImages: boolean;
   setFullWidthImages: (enabled: boolean) => void;
   linkPreviewMode: LinkPreviewMode;
@@ -109,6 +119,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setShowTopicPreview: () => {},
   showHotTopics: true,
   setShowHotTopics: () => {},
+  homeHeaderActions: [...DEFAULT_HOME_HEADER_ACTIONS],
+  setHomeHeaderActions: () => {},
   fullWidthImages: false,
   setFullWidthImages: () => {},
   linkPreviewMode: 'all',
@@ -144,6 +156,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.VIEW_MODE,
   STORAGE_KEYS.SHOW_TOPIC_PREVIEW,
   STORAGE_KEYS.SHOW_HOT_TOPICS,
+  STORAGE_KEYS.HOME_HEADER_ACTIONS,
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
   STORAGE_KEYS.LINK_PREVIEW_MODE,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
@@ -240,6 +253,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const viewMode = preferredViewMode ?? defaultViewMode;
   const [showTopicPreview, setShowTopicPreviewState] = useState(false);
   const [showHotTopics, setShowHotTopicsState] = useState(true);
+  const [homeHeaderActions, setHomeHeaderActionsState] = useState<HomeHeaderActionId[]>(() => [
+    ...DEFAULT_HOME_HEADER_ACTIONS,
+  ]);
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [linkPreviewMode, setLinkPreviewModeState] = useState<LinkPreviewMode>('all');
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
@@ -256,6 +272,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
     const savedTopicPreview = prefs.get(STORAGE_KEYS.SHOW_TOPIC_PREVIEW);
     const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
+    const savedHomeHeaderActions = prefs.get(STORAGE_KEYS.HOME_HEADER_ACTIONS) ?? null;
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
     const savedLinkPreviewMode = prefs.get(STORAGE_KEYS.LINK_PREVIEW_MODE) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
@@ -275,6 +292,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
     setShowTopicPreviewState(savedTopicPreview === '1');
     setShowHotTopicsState(savedShowHotTopics !== '0');
+    setHomeHeaderActionsState(parseHomeHeaderActions(savedHomeHeaderActions));
     setFullWidthImagesState(savedFullWidthImages === '1');
     setLinkPreviewModeState(
       savedLinkPreviewMode === 'off' ||
@@ -382,6 +400,12 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS, enabled ? '1' : '0');
   }, []);
 
+  const setHomeHeaderActions = useCallback((actions: HomeHeaderActionId[]) => {
+    const normalized = normalizeHomeHeaderActions(actions);
+    setHomeHeaderActionsState(normalized);
+    void setPrefItem(STORAGE_KEYS.HOME_HEADER_ACTIONS, serializeHomeHeaderActions(normalized));
+  }, []);
+
   const setFullWidthImages = useCallback((enabled: boolean) => {
     startTransition(() => {
       setFullWidthImagesState(enabled);
@@ -465,6 +489,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewModeState(null);
     setShowTopicPreviewState(false);
     setShowHotTopicsState(true);
+    setHomeHeaderActionsState([...DEFAULT_HOME_HEADER_ACTIONS]);
     setFullWidthImagesState(false);
     setLinkPreviewModeState('all');
     resetSplitMode();
@@ -515,6 +540,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       showHotTopics,
       setShowHotTopics,
+      homeHeaderActions,
+      setHomeHeaderActions,
       fullWidthImages,
       setFullWidthImages,
       linkPreviewMode,
@@ -550,6 +577,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       showHotTopics,
       setShowHotTopics,
+      homeHeaderActions,
+      setHomeHeaderActions,
       fullWidthImages,
       setFullWidthImages,
       linkPreviewMode,
