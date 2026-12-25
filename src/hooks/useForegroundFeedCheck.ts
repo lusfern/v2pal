@@ -10,6 +10,7 @@ import { feedOptions, hotApiOptions, hotWebOptions } from '@/api/readingQueries'
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import {
   collectNewTopicIds,
   countNewTopics,
@@ -113,6 +114,7 @@ export function useForegroundFeedCheck({
   const navigation = useNavigation();
   const isScreenFocusedRef = useRef(navigation.isFocused());
   const isTabFocused = useIsTabFocused(feedKey);
+  const viewedStore = useBrowsingHistoryViewedStore();
   const { isHydrated, hasToken, accountKey, webSession } = useAuth();
   const webUsername = webSession?.username;
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
@@ -345,7 +347,12 @@ export function useForegroundFeedCheck({
 
           const merged = mergeHotTopics(hotApi?.items ?? [], hotWeb?.items ?? []);
           const latest = latestRef.current;
-          const newCount = countNewTopics(latest.currentTopics, merged, latest.isTopicVisible);
+          const newCount = countNewTopics(
+            latest.currentTopics,
+            merged,
+            latest.isTopicVisible,
+            (topic) => viewedStore.isViewed(topic.id),
+          );
 
           if (newCount > 0) {
             setPendingUpdateSynced({
@@ -366,7 +373,12 @@ export function useForegroundFeedCheck({
         if (!mountedRef.current || requestSeqRef.current !== seq) return;
 
         const latest = latestRef.current;
-        const newCount = countNewTopics(latest.currentTopics, page.items, latest.isTopicVisible);
+        const newCount = countNewTopics(
+          latest.currentTopics,
+          page.items,
+          latest.isTopicVisible,
+          (topic) => viewedStore.isViewed(topic.id),
+        );
 
         if (newCount > 0) {
           setPendingUpdateSynced({
@@ -384,7 +396,7 @@ export function useForegroundFeedCheck({
         isCheckingRef.current = false;
       }
     },
-    [queryClient, setPendingUpdateSynced],
+    [queryClient, setPendingUpdateSynced, viewedStore],
   );
 
   // Trigger immediately when the app returns from background while this tab is focused.

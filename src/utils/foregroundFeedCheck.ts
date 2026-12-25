@@ -174,13 +174,24 @@ export function collectNewTopicIds(
 
 /**
  * Count how many visible incoming topics are not present in the currently displayed list.
+ * Pass `isExcluded` (e.g. already viewed in browsing history) to omit items from the prompt count
+ * without affecting the underlying refreshed data.
  */
 export function countNewTopics(
   currentTopics: readonly Pick<TopicSummary, 'id'>[],
   incomingTopics: readonly TopicSummary[],
   isVisible?: (topic: TopicSummary) => boolean,
+  isExcluded?: (topic: TopicSummary) => boolean,
 ): number {
-  return collectNewTopicIds(currentTopics, incomingTopics, isVisible).length;
+  const effectiveVisible =
+    isVisible || isExcluded
+      ? (topic: TopicSummary) => {
+          if (isVisible && !isVisible(topic)) return false;
+          if (isExcluded && isExcluded(topic)) return false;
+          return true;
+        }
+      : undefined;
+  return collectNewTopicIds(currentTopics, incomingTopics, effectiveVisible).length;
 }
 
 /**

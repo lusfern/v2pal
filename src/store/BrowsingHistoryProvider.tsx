@@ -363,6 +363,10 @@ export function useBrowsingHistoryActions() {
   return useContext(BrowsingHistoryActionsContext);
 }
 
+export function useBrowsingHistoryViewedStore() {
+  return useContext(BrowsingHistoryViewedContext);
+}
+
 export function useIsTopicViewed(topicId: number, enabled = true): boolean {
   const viewedStore = useContext(BrowsingHistoryViewedContext);
   const subscribe = useCallback(
