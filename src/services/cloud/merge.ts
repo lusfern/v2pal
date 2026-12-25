@@ -132,10 +132,11 @@ export function reconcile(
       if (time > cleared && time > (byId.get(key)?.time ?? 0)) byId.set(key, { item, time });
     }
   }
+  const limit = kind === 'history' ? 1000 : kind === 'images' ? 200 : 12;
   const rows = [...byId]
     .filter(([key, row]) => row.time > (removed[key] ?? 0))
     .sort((a, b) => b[1].time - a[1].time)
-    .slice(0, kind === 'history' || kind === 'images' ? 200 : 12);
+    .slice(0, limit);
   const times: Record<string, number> = {};
   for (const [key, row] of rows) {
     times[key] = row.time;
