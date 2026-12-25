@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   computeReplyItemType,
@@ -129,4 +130,96 @@ test('buildReplyMoreMenuConfig includes report and block for other users and omi
   const guestMenu = buildReplyMoreMenuConfig('alice', undefined);
   assert.equal(guestMenu.options.length, 2);
   assert.equal(guestMenu.options[1]?.id, 'block');
+});
+
+test('TopicBottomBar and Duo Stack.Toolbar merge favorite/thank into a left popup menu before reply', () => {
+  const bottomBarSource = readFileSync(
+    new URL('../src/components/topicDetail/TopicBottomBar.tsx', import.meta.url),
+    'utf8',
+  );
+  const glassRow = bottomBarSource.slice(
+    bottomBarSource.indexOf('styles.glassIdleRow'),
+    bottomBarSource.indexOf('styles.composer,'),
+  );
+  assert.ok(
+    glassRow.indexOf('<TopicActionsDial') > 0 &&
+      glassRow.indexOf('<TopicActionsDial') < glassRow.indexOf('onRequestOpenComposer'),
+    'Liquid Glass idle row should place TopicActionsDial on the left and reply on the right',
+  );
+
+  const solidRow = bottomBarSource.slice(
+    bottomBarSource.indexOf('styles.solidIdleRow'),
+    bottomBarSource.indexOf('<ReplyScrubPreviewBubble'),
+  );
+  assert.ok(
+    solidRow.indexOf('<TopicActionsDial') > 0 &&
+      solidRow.indexOf('<TopicActionsDial') < solidRow.indexOf('onRequestOpenComposer'),
+    'Solid idle row should place TopicActionsDial on the left and reply on the right',
+  );
+
+  const dialSource = readFileSync(
+    new URL('../src/components/topicDetail/TopicActionsDial.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    dialSource.includes('GlassView') &&
+      dialSource.includes('onToggleFavorite') &&
+      dialSource.includes('onThankTopic'),
+    'TopicActionsDial should render separated GlassView / solid buttons for favorite and thank actions',
+  );
+
+  const detailSource = readFileSync(
+    new URL('../src/components/TopicDetailContent.tsx', import.meta.url),
+    'utf8',
+  );
+  const duoToolbar = detailSource.slice(
+    detailSource.indexOf('<Stack.Toolbar'),
+    detailSource.indexOf('</Stack.Toolbar>'),
+  );
+  assert.ok(
+    duoToolbar.includes('<Stack.Toolbar.Menu') &&
+      duoToolbar.indexOf('<Stack.Toolbar.Menu') < duoToolbar.indexOf('handleOpenComposer'),
+    'Duo Stack.Toolbar should merge favorite/thank into a left Stack.Toolbar.Menu before reply',
+  );
+  assert.ok(
+    duoToolbar.includes('handleToggleFavorite') && duoToolbar.includes('handleThankTopic'),
+    'Duo Stack.Toolbar.Menu should include both favorite and thank actions',
+  );
+});
+
+test('TopicBottomBar renders outside-tap backdrop only for composer and lets list scroll/touch dismiss actions dial', () => {
+  const bottomBarSource = readFileSync(
+    new URL('../src/components/topicDetail/TopicBottomBar.tsx', import.meta.url),
+    'utf8',
+  );
+  const backdropIndex = bottomBarSource.indexOf('styles.composerBackdrop');
+  const glassOverlayIndex = bottomBarSource.indexOf('styles.glassComposerOverlay');
+  const solidComposerIndex = bottomBarSource.indexOf('styles.composer,');
+
+  assert.ok(backdropIndex > 0, 'composerBackdrop should be rendered when composerOpen is true');
+  assert.ok(
+    backdropIndex < glassOverlayIndex && backdropIndex < solidComposerIndex,
+    'composerBackdrop should render before both composer containers',
+  );
+  assert.match(
+    bottomBarSource,
+    /\{composerOpen \? \([\s\S]*?\[StyleSheet\.absoluteFill,\s*styles\.composerBackdrop\][\s\S]*?onPress=\{handleCloseComposer\}/,
+    'blocking backdrop should only mount for composerOpen so actions dial never blocks scrolling',
+  );
+  assert.match(bottomBarSource, /composerBackdrop:\s*\{[\s\S]*?zIndex:\s*15/);
+  assert.match(bottomBarSource, /composerRaised:\s*\{[\s\S]*?zIndex:\s*20/);
+  assert.ok(
+    bottomBarSource.includes('(composerOpen || isActionsMenuVisible) && styles.composerRaised'),
+    'open composer or actions dial container should be raised above list content',
+  );
+
+  const detailSource = readFileSync(
+    new URL('../src/components/TopicDetailContent.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    detailSource.includes('onTouchStart={handleListTouchStart}') &&
+      detailSource.includes('bottomBarRef.current?.closeActionsMenu()'),
+    'touching or scrolling the topic list should dismiss the actions dial without blocking scroll',
+  );
 });

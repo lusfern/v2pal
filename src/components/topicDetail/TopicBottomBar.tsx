@@ -1,5 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { GlassContainer, GlassView } from 'expo-glass-effect';
+import { GlassView } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
 import React, { useCallback, useImperativeHandle, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -21,6 +21,7 @@ import {
   triggerScrubStartHaptic,
   triggerScrubTickHaptic,
 } from '@/components/topicDetail/ReplyProgressScrubber';
+import { TopicActionsDial } from '@/components/topicDetail/TopicActionsDial';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 
@@ -31,6 +32,7 @@ export interface TopicBottomBarHandle {
   close: () => void;
   openPagePicker: () => void;
   closePagePicker: () => void;
+  closeActionsMenu: () => void;
 }
 
 interface TopicBottomBarProps {
@@ -103,6 +105,7 @@ export function TopicBottomBar({
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerSeed, setComposerSeed] = useState<ReplyComposerIntent | null>(null);
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [scrubPreviewFloor, setScrubPreviewFloor] = useState<number | null>(null);
   const composerRef = useRef<ReplyComposerHandle>(null);
 
@@ -111,6 +114,7 @@ export function TopicBottomBar({
     setComposerOpen(false);
     setComposerSeed(null);
     setPagePickerOpen(false);
+    setActionsMenuOpen(false);
     setScrubPreviewFloor(null);
   }
 
@@ -126,6 +130,7 @@ export function TopicBottomBar({
     () => ({
       open: (intent) => {
         setPagePickerOpen(false);
+        setActionsMenuOpen(false);
         const composer = composerRef.current;
         if (composer) {
           if (intent) {
@@ -142,11 +147,15 @@ export function TopicBottomBar({
       close: handleCloseComposer,
       openPagePicker: () => {
         if (!composerOpen) {
+          setActionsMenuOpen(false);
           setPagePickerOpen((prev) => !prev);
         }
       },
       closePagePicker: () => {
         setPagePickerOpen(false);
+      },
+      closeActionsMenu: () => {
+        setActionsMenuOpen((prev) => (prev ? false : prev));
       },
     }),
     [composerOpen, handleCloseComposer, onComposerOpenChange],
@@ -172,10 +181,29 @@ export function TopicBottomBar({
   const showBottomBar = !hideIdleBar || composerOpen;
   const showQuickPagination = Boolean(pagination && pagination.totalFloors > 1);
   const isPagePickerVisible = pagePickerOpen && showQuickPagination && !composerOpen;
+  const isActionsMenuVisible = actionsMenuOpen && !composerOpen && showBottomBar;
+
+  const handleToggleActionsMenu = useCallback(() => {
+    void Haptics.selectionAsync();
+    setPagePickerOpen(false);
+    setActionsMenuOpen((prev) => !prev);
+  }, []);
+
+  const handleSelectFavorite = useCallback(() => {
+    setActionsMenuOpen(false);
+    onToggleFavorite();
+  }, [onToggleFavorite]);
+
+  const handleSelectThank = useCallback(() => {
+    setActionsMenuOpen(false);
+    void Haptics.selectionAsync();
+    onThankTopic();
+  }, [onThankTopic]);
 
   const handleScrubberTap = useCallback(() => {
     if (!pagination) return;
     void Haptics.selectionAsync();
+    setActionsMenuOpen(false);
     if (pagination.jumpingTargetFloor !== null) {
       pagination.onCancelJump();
       return;
@@ -185,6 +213,7 @@ export function TopicBottomBar({
 
   const handleScrubStart = useCallback((floor: number) => {
     setPagePickerOpen(false);
+    setActionsMenuOpen(false);
     setScrubPreviewFloor(floor);
     triggerScrubStartHaptic();
   }, []);
@@ -237,12 +266,22 @@ export function TopicBottomBar({
 
   return (
     <>
+      {composerOpen ? (
+        <Pressable
+          style={[StyleSheet.absoluteFill, styles.composerBackdrop]}
+          onPress={handleCloseComposer}
+          accessibilityRole="button"
+          accessibilityLabel="关闭回复输入框"
+        />
+      ) : null}
+
       {showBottomBar ? (
         useLiquidGlass ? (
           <Animated.View
             pointerEvents="box-none"
             style={[
               styles.glassComposerOverlay,
+              (composerOpen || isActionsMenuVisible) && styles.composerRaised,
               { paddingBottom: bottomSafeInset },
               glassKeyboardStyle,
             ]}
@@ -257,7 +296,35 @@ export function TopicBottomBar({
                 {expandedComposerContent}
               </GlassView>
             ) : (
-              <GlassContainer spacing={8} style={styles.glassIdleRow}>
+              <View pointerEvents="box-none" style={styles.glassIdleRow}>
+                <TopicActionsDial
+                  isOpen={isActionsMenuVisible}
+                  useLiquidGlass
+                  glassColorScheme={glassColorScheme}
+                  isCollected={isCollected}
+                  isTopicThanked={isTopicThanked}
+                  isTogglingFavorite={isTogglingFavorite}
+                  isThankingTopic={isThankingTopic}
+                  onToggleOpen={handleToggleActionsMenu}
+                  onToggleFavorite={handleSelectFavorite}
+                  onThankTopic={handleSelectThank}
+                />
+
+                {showQuickPagination && pagination ? (
+                  <ReplyProgressScrubber
+                    pagination={pagination}
+                    useLiquidGlass
+                    glassColorScheme={glassColorScheme}
+                    scrubPreviewFloor={scrubPreviewFloor}
+                    onTap={handleScrubberTap}
+                    onTouchActiveChange={onScrubberTouchChange}
+                    onScrubStart={handleScrubStart}
+                    onScrubProgress={handleScrubProgress}
+                    onScrubFloorChange={handleScrubFloorChange}
+                    onScrubEnd={handleScrubEnd}
+                  />
+                ) : null}
+
                 <GlassView
                   glassEffectStyle="regular"
                   isInteractive
@@ -279,73 +346,14 @@ export function TopicBottomBar({
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
                 </GlassView>
-
-                {showQuickPagination && pagination ? (
-                  <ReplyProgressScrubber
-                    pagination={pagination}
-                    useLiquidGlass
-                    glassColorScheme={glassColorScheme}
-                    scrubPreviewFloor={scrubPreviewFloor}
-                    onTap={handleScrubberTap}
-                    onTouchActiveChange={onScrubberTouchChange}
-                    onScrubStart={handleScrubStart}
-                    onScrubProgress={handleScrubProgress}
-                    onScrubFloorChange={handleScrubFloorChange}
-                    onScrubEnd={handleScrubEnd}
-                  />
-                ) : null}
-
-                <GlassView
-                  glassEffectStyle="regular"
-                  isInteractive
-                  colorScheme={glassColorScheme}
-                  style={styles.glassActionsPill}
-                >
-                  <Pressable
-                    hitSlop={6}
-                    disabled={isTogglingFavorite}
-                    onPress={onToggleFavorite}
-                    accessibilityRole="button"
-                    accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                    style={({ pressed }) => [
-                      styles.glassActionItem,
-                      { opacity: pressed ? 0.65 : 1 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                      size={20}
-                      color={isCollected ? colors.brand : colors.textPrimary}
-                    />
-                  </Pressable>
-                  <Pressable
-                    hitSlop={6}
-                    disabled={isTopicThanked || isThankingTopic}
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      onThankTopic();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                    style={({ pressed }) => [
-                      styles.glassActionItem,
-                      { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                    ]}
-                  >
-                    <Ionicons
-                      name={isTopicThanked ? 'heart' : 'heart-outline'}
-                      size={21}
-                      color={isTopicThanked ? colors.brand : colors.textPrimary}
-                    />
-                  </Pressable>
-                </GlassView>
-              </GlassContainer>
+              </View>
             )}
           </Animated.View>
         ) : (
           <Animated.View
             style={[
               styles.composer,
+              (composerOpen || isActionsMenuVisible) && styles.composerRaised,
               {
                 backgroundColor: colors.card,
                 borderTopColor: colors.divider,
@@ -360,6 +368,32 @@ export function TopicBottomBar({
             ) : (
               <View style={styles.composerRow}>
                 <View style={styles.solidIdleRow}>
+                  <TopicActionsDial
+                    isOpen={isActionsMenuVisible}
+                    useLiquidGlass={false}
+                    glassColorScheme={glassColorScheme}
+                    isCollected={isCollected}
+                    isTopicThanked={isTopicThanked}
+                    isTogglingFavorite={isTogglingFavorite}
+                    isThankingTopic={isThankingTopic}
+                    onToggleOpen={handleToggleActionsMenu}
+                    onToggleFavorite={handleSelectFavorite}
+                    onThankTopic={handleSelectThank}
+                  />
+                  {showQuickPagination && pagination ? (
+                    <ReplyProgressScrubber
+                      pagination={pagination}
+                      useLiquidGlass={false}
+                      glassColorScheme={glassColorScheme}
+                      scrubPreviewFloor={scrubPreviewFloor}
+                      onTap={handleScrubberTap}
+                      onTouchActiveChange={onScrubberTouchChange}
+                      onScrubStart={handleScrubStart}
+                      onScrubProgress={handleScrubProgress}
+                      onScrubFloorChange={handleScrubFloorChange}
+                      onScrubEnd={handleScrubEnd}
+                    />
+                  ) : null}
                   <Pressable
                     hitSlop={6}
                     onPress={() => {
@@ -378,59 +412,6 @@ export function TopicBottomBar({
                   >
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
                   </Pressable>
-                  {showQuickPagination && pagination ? (
-                    <ReplyProgressScrubber
-                      pagination={pagination}
-                      useLiquidGlass={false}
-                      glassColorScheme={glassColorScheme}
-                      scrubPreviewFloor={scrubPreviewFloor}
-                      onTap={handleScrubberTap}
-                      onTouchActiveChange={onScrubberTouchChange}
-                      onScrubStart={handleScrubStart}
-                      onScrubProgress={handleScrubProgress}
-                      onScrubFloorChange={handleScrubFloorChange}
-                      onScrubEnd={handleScrubEnd}
-                    />
-                  ) : null}
-                  <View style={styles.solidIdleRight}>
-                    <Pressable
-                      hitSlop={6}
-                      disabled={isTogglingFavorite}
-                      onPress={onToggleFavorite}
-                      accessibilityRole="button"
-                      accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
-                      style={({ pressed }) => [
-                        styles.bottomActionBtn,
-                        { opacity: pressed ? 0.65 : 1 },
-                      ]}
-                    >
-                      <Ionicons
-                        name={isCollected ? 'bookmark' : 'bookmark-outline'}
-                        size={21}
-                        color={isCollected ? colors.brand : colors.textSecondary}
-                      />
-                    </Pressable>
-                    <Pressable
-                      hitSlop={6}
-                      disabled={isTopicThanked || isThankingTopic}
-                      onPress={() => {
-                        void Haptics.selectionAsync();
-                        onThankTopic();
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-                      style={({ pressed }) => [
-                        styles.bottomActionBtn,
-                        { opacity: pressed && !isTopicThanked ? 0.65 : 1 },
-                      ]}
-                    >
-                      <Ionicons
-                        name={isTopicThanked ? 'heart' : 'heart-outline'}
-                        size={22}
-                        color={isTopicThanked ? colors.brand : colors.textSecondary}
-                      />
-                    </Pressable>
-                  </View>
                 </View>
               </View>
             )}
@@ -628,6 +609,12 @@ function PendingRepliesBanner({
 }
 
 const styles = StyleSheet.create({
+  composerBackdrop: {
+    zIndex: 15,
+  },
+  composerRaised: {
+    zIndex: 20,
+  },
   composer: {
     flexDirection: 'column',
     gap: spacing.xs,
@@ -681,27 +668,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  solidIdleRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  glassActionsPill: {
-    height: 44,
-    borderRadius: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-    gap: 2,
-    overflow: 'hidden',
-  },
-  glassActionItem: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   glassCircleBtn: {
     width: 44,

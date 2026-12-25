@@ -1381,8 +1381,13 @@ export function TopicDetailContent({
     return undefined;
   }, [queryClient]);
 
+  const handleListTouchStart = useCallback(() => {
+    bottomBarRef.current?.closeActionsMenu();
+  }, []);
+
   const handleListScrollBeginDrag = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      bottomBarRef.current?.closeActionsMenu();
       if (!embedded) {
         handleTopicScrollBeginDrag(event);
       }
@@ -2285,6 +2290,7 @@ export function TopicDetailContent({
             const h = event.nativeEvent.layout.height;
             if (h > 0) listLayoutHeightRef.current = h;
           }}
+          onTouchStart={handleListTouchStart}
           onScrollBeginDrag={handleListScrollBeginDrag}
           onScrollEndDrag={handleListScrollEndDrag}
           onScrollToTop={embedded ? undefined : handleTopicScrollToTop}
@@ -2492,16 +2498,32 @@ export function TopicDetailContent({
           tintColor={colors.textPrimary}
           backgroundColor={colors.card}
         >
-          <ToolbarActionButton
-            label="回复"
-            sfIcon="bubble.left"
-            androidIcon="chatbubble-outline"
-            accessibilityLabel="回复"
-            onPress={() => {
-              void Haptics.selectionAsync();
-              handleOpenComposer();
-            }}
-          />
+          <Stack.Toolbar.Menu
+            icon={isCollected || isTopicThanked ? 'star.fill' : 'star'}
+            tintColor={isCollected || isTopicThanked ? colors.brand : undefined}
+            accessibilityLabel="收藏与感谢"
+          >
+            <Stack.Toolbar.MenuAction
+              icon={isCollected ? 'bookmark.fill' : 'bookmark'}
+              disabled={isTogglingFavorite}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                void handleToggleFavorite();
+              }}
+            >
+              {isCollected ? '取消收藏' : '收藏'}
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction
+              icon={isTopicThanked ? 'heart.fill' : 'heart'}
+              disabled={isTopicThanked || isThankingTopic}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                handleThankTopic();
+              }}
+            >
+              {isTopicThanked ? '已感谢' : '感谢'}
+            </Stack.Toolbar.MenuAction>
+          </Stack.Toolbar.Menu>
           {replyQuickScrubber && floorScrubMeta.showScrubber ? (
             <>
               <Stack.Toolbar.Spacer />
@@ -2519,27 +2541,13 @@ export function TopicDetailContent({
           ) : null}
           <Stack.Toolbar.Spacer />
           <ToolbarActionButton
-            label={isCollected ? '已收藏' : '收藏'}
-            sfIcon={isCollected ? 'bookmark.fill' : 'bookmark'}
-            androidIcon={isCollected ? 'bookmark' : 'bookmark-outline'}
-            tintColor={isCollected ? colors.brand : undefined}
-            disabled={isTogglingFavorite}
-            accessibilityLabel={isCollected ? '取消收藏' : '收藏'}
+            label="回复"
+            sfIcon="bubble.left"
+            androidIcon="chatbubble-outline"
+            accessibilityLabel="回复"
             onPress={() => {
               void Haptics.selectionAsync();
-              void handleToggleFavorite();
-            }}
-          />
-          <ToolbarActionButton
-            label={isTopicThanked ? '已感谢' : '感谢'}
-            sfIcon={isTopicThanked ? 'heart.fill' : 'heart'}
-            androidIcon={isTopicThanked ? 'heart' : 'heart-outline'}
-            tintColor={isTopicThanked ? colors.brand : undefined}
-            disabled={isTopicThanked || isThankingTopic}
-            accessibilityLabel={isTopicThanked ? '已感谢' : '感谢'}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              handleThankTopic();
+              handleOpenComposer();
             }}
           />
         </Stack.Toolbar>
