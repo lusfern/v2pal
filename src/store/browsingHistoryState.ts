@@ -1,9 +1,155 @@
-export const MAX_HISTORY_ITEMS = 200;
+import type { TopicSummary } from '@/api';
+
+export const MAX_HISTORY_ITEMS = 1000;
 export const HISTORY_PERSIST_DEBOUNCE_MS = 800;
 
 export interface HistoryEntryBase {
   id: number;
   viewedAt: number;
+}
+
+export interface BrowsingHistoryItem extends TopicSummary {
+  /** Unix timestamp in milliseconds when the user last viewed this topic. */
+  viewedAt: number;
+}
+
+interface CompactHistoryMember {
+  id?: number;
+  username: string;
+  avatar?: string;
+  isPro?: true;
+  proTier?: number;
+}
+
+interface CompactHistoryNode {
+  name: string;
+  title: string;
+}
+
+interface CompactHistoryRecord {
+  id: number;
+  title: string;
+  replies: number;
+  member?: CompactHistoryMember;
+  node?: CompactHistoryNode;
+  viewedAt: number;
+}
+
+function buildCompactMember(member: TopicSummary['member'] | undefined): CompactHistoryMember | undefined {
+  if (!member || typeof member !== 'object') return undefined;
+  const username = typeof member.username === 'string' ? member.username.trim() : '';
+  if (!username) return undefined;
+
+  const compact: CompactHistoryMember = { username };
+  if (typeof member.id === 'number' && Number.isFinite(member.id)) {
+    compact.id = member.id;
+  }
+  if (typeof member.avatar === 'string' && member.avatar.length > 0) {
+    compact.avatar = member.avatar;
+  }
+  if (member.isPro === true) {
+    compact.isPro = true;
+    if (Number.isSafeInteger(member.proTier)) {
+      compact.proTier = member.proTier;
+    }
+  }
+  return compact;
+}
+
+function buildCompactNode(node: TopicSummary['node'] | undefined): CompactHistoryNode | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  const name = typeof node.name === 'string' ? node.name.trim() : '';
+  if (!name) return undefined;
+
+  const title = typeof node.title === 'string' && node.title.trim() ? node.title.trim() : name;
+  return { name, title };
+}
+
+/**
+ * 精简 TopicSummary 为浏览历史条目，仅保留列表卡片、屏蔽过滤与桌面小组件所需字段，
+ * 去掉正文、URL、节点头像、最后回复者与多余时间戳以控制本地存储和 iCloud 同步体积。
+ */
+export function toHistoryItem(topic: TopicSummary, viewedAt: number): BrowsingHistoryItem {
+  const member = buildCompactMember(topic.member);
+  const node = buildCompactNode(topic.node);
+
+  return {
+    id: topic.id,
+    title: topic.title.trim(),
+    replies:
+      typeof topic.replies === 'number' && Number.isFinite(topic.replies) ? topic.replies : 0,
+    created: 0,
+    ...(member ? { member } : {}),
+    ...(node ? { node } : {}),
+    viewedAt,
+  };
+}
+
+/**
+ * 序列化为紧凑 JSON（省略内存兼容字段 `created: 0`），用于本地持久化与 iCloud 同步。
+ */
+export function serializeHistoryItems(items: readonly BrowsingHistoryItem[]): string {
+  const compact: CompactHistoryRecord[] = items.map((item) => {
+    const member = buildCompactMember(item.member);
+    const node = buildCompactNode(item.node);
+    const record: CompactHistoryRecord = {
+      id: item.id,
+      title: item.title,
+      replies:
+        typeof item.replies === 'number' && Number.isFinite(item.replies) ? item.replies : 0,
+      viewedAt: item.viewedAt,
+    };
+    if (member) record.member = member;
+    if (node) record.node = node;
+    return record;
+  });
+  return JSON.stringify(compact);
+}
+
+/**
+ * 清洗并兼容解析新旧格式的浏览历史记录（自动丢弃旧版多余字段并截断至 MAX_HISTORY_ITEMS）。
+ */
+export function sanitizeHistory(
+  raw: unknown,
+  maxItems = MAX_HISTORY_ITEMS,
+): BrowsingHistoryItem[] {
+  if (!Array.isArray(raw)) return [];
+
+  const seen = new Set<number>();
+  const valid: BrowsingHistoryItem[] = [];
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as Partial<BrowsingHistoryItem>;
+    const id = typeof candidate.id === 'number' && Number.isFinite(candidate.id) ? candidate.id : 0;
+    const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+    if (id <= 0 || !title || seen.has(id)) continue;
+    seen.add(id);
+
+    const viewedAt =
+      typeof candidate.viewedAt === 'number' && Number.isFinite(candidate.viewedAt)
+        ? candidate.viewedAt
+        : Date.now();
+    const member = buildCompactMember(candidate.member);
+    const node = buildCompactNode(candidate.node);
+
+    valid.push({
+      id,
+      title,
+      replies:
+        typeof candidate.replies === 'number' && Number.isFinite(candidate.replies)
+          ? candidate.replies
+          : 0,
+      created: 0,
+      ...(member ? { member } : {}),
+      ...(node ? { node } : {}),
+      viewedAt,
+    });
+
+    if (valid.length >= maxItems) break;
+  }
+
+  return valid;
 }
 
 export function mergeHistoryLists<T extends HistoryEntryBase>(...lists: T[][]): T[] {
