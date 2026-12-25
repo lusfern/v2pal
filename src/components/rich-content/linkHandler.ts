@@ -1,4 +1,4 @@
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
 
 import { parseV2exInternalLink, type V2exInternalTarget } from '@/components/rich-content/v2exLink';

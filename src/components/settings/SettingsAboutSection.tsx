@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
 import React, { Fragment, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, Text } from 'react-native';

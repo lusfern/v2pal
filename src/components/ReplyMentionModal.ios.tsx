@@ -18,7 +18,7 @@ import {
   presentationSizing,
 } from '@expo/ui/swift-ui/modifiers';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useMemo } from 'react';

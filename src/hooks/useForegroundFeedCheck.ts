@@ -1,5 +1,5 @@
 import { onlineManager, useQueryClient, type InfiniteData } from '@tanstack/react-query';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { useNavigation } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, type AppStateStatus, type NativeEventSubscription } from 'react-native';

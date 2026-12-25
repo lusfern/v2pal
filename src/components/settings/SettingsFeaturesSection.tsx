@@ -1,5 +1,4 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
 import { router, useFocusEffect, type Href } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
@@ -24,6 +23,7 @@ import { useImgurConfig } from '@/store/ImgurProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
 import { useAppTheme, type ExternalLinkMode } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
+import * as Haptics from '@/utils/haptics';
 import { showActionMenu } from '@/utils/moderationActions';
 import { getNodeTopicsWidgetDefaultNode } from '@/widgets/syncNodeTopicsWidget';
 

@@ -26,6 +26,7 @@ export const STORAGE_KEYS = {
   FONT_SIZE: 'v2ex_font_size',
   ACCENT_COLOR: 'v2ex_accent_color',
   EXTERNAL_LINK_MODE: 'v2ex_external_link_mode',
+  HAPTICS_ENABLED: 'v2ex_haptics_enabled_v1',
   BG_NOTIFICATIONS_ENABLED: 'v2ex_bg_notifications_enabled',
   NOTIFY_CHECKIN_ENABLED: 'v2ex_notify_checkin_enabled',
   NOTIFY_REPLY_ENABLED: 'v2ex_notify_reply_enabled',

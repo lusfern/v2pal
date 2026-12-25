@@ -1,6 +1,6 @@
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 
 import {
   PersonalizationScreen,
@@ -37,7 +37,16 @@ export default function HomeSettingsScreen() {
     setReplyDefaultSort,
     replySortScope,
     setReplySortScope,
+    hapticsEnabled,
+    setHapticsEnabled,
   } = useAppTheme();
+
+  const handleToggleHaptics = (nextValue: boolean) => {
+    setHapticsEnabled(nextValue);
+    if (nextValue) {
+      void Haptics.selectionAsync();
+    }
+  };
 
   const divider = <View style={[shared.divider, { backgroundColor: colors.divider }]} />;
 
@@ -138,6 +147,37 @@ export default function HomeSettingsScreen() {
       <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
         帖子回复超过 10 楼时，在底部显示快速滑动条，支持左右拖拽定位楼层或轻点快速跳楼。
       </Text>
+      {Platform.OS !== 'web' ? (
+        <>
+          <Text
+            style={[
+              typography.sectionHeader,
+              shared.sectionTitle,
+              { color: colors.textSecondary },
+            ]}
+          >
+            交互反馈
+          </Text>
+          <View style={[shared.card, { backgroundColor: colors.card }]}>
+            <SettingsNavRow
+              icon="pulse-outline"
+              title="震动反馈"
+              trailing={
+                <Switch
+                  accessibilityLabel="震动反馈"
+                  value={hapticsEnabled}
+                  onValueChange={handleToggleHaptics}
+                  trackColor={{ false: colors.surface2, true: colors.brand }}
+                  ios_backgroundColor={colors.surface2}
+                />
+              }
+            />
+          </View>
+          <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
+            点击帖子、切换选项、下拉刷新与操作提示时的触感震动。
+          </Text>
+        </>
+      ) : null}
     </PersonalizationScreen>
   );
 }

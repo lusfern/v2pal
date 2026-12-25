@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { LegendList } from '@legendapp/list/react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router, Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';

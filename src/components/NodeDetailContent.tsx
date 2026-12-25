@@ -1,6 +1,6 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import { router, Stack } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';

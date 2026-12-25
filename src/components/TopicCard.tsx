@@ -1,5 +1,5 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -69,6 +69,7 @@ export const TopicCard = React.memo(function TopicCard({
     <Pressable
       onPress={() => {
         if (isDrawerGestureBlockingTap()) return;
+        void Haptics.selectionAsync();
         onPress(topic);
       }}
       onLongPress={
