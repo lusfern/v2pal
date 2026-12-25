@@ -4,6 +4,7 @@ import * as Haptics from '@/utils/haptics';
 import React, { useMemo } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import type { ReplySortOrder } from '@/api/replySortUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { buildFloorAnchorList } from '@/utils/replyPagination';
@@ -13,11 +14,16 @@ const QUICK_STEP_FLOORS = 20;
 export interface ReplyQuickPaginationState {
   currentFloor: number;
   totalFloors: number;
+  /** Monotonic 0..1 scroll progress (0 = top, 1 = bottom), independent of threaded reply order. */
+  scrollProgress: number;
+  /** Fraction (0..1) of the topic currently loaded in memory (`1` when all pages are loaded). */
+  loadedProgressFraction: number;
+  sortOrder?: ReplySortOrder;
   isFloorLoaded: (floor: number) => boolean;
   jumpingTargetFloor: number | null;
   onJumpToFloor: (floor: number) => void;
   onLiveScrubProgress: (progress: number) => void;
-  onCommitScrubFloor: (floor: number) => void;
+  onCommitScrubProgress: (progress: number) => void;
   onJumpToTopicTop: () => void;
   onCancelJump: () => void;
 }

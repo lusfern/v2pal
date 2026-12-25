@@ -28,11 +28,7 @@ import { spacing } from '@/theme/tokens';
 import {
   computeFloorProgress,
   computeToolbarScrubberWidth,
-  SCRUB_FAST_HYSTERESIS_THRESHOLD,
-  SCRUB_FAST_VELOCITY_THRESHOLD,
-  SCRUB_MEDIUM_VELOCITY_THRESHOLD,
-  SCRUB_SLOW_CONFIRM_MS,
-  SCRUB_SLOW_VELOCITY_THRESHOLD,
+  SCRUB_TOP_PROGRESS_THRESHOLD,
 } from '@/utils/replyPagination';
 
 const LONG_PRESS_SCRUB_MS = 120;
@@ -42,81 +38,69 @@ const SCRUB_HAPTIC_THROTTLE_MS = 45;
 
 let lastScrubHapticAt = 0;
 
-function getWorkletNowMs(): number {
-  'worklet';
-  return Date.now();
-}
-
 interface ReplyProgressScrubberProps {
   pagination: ReplyQuickPaginationState;
   useLiquidGlass: boolean;
   glassColorScheme: 'dark' | 'light';
-  scrubPreviewFloor: number | null;
+  scrubPreviewPercent: number | null;
   containerStyle?: StyleProp<ViewStyle>;
   onTap: () => void;
   onTouchActiveChange?: (active: boolean) => void;
-  onScrubStart: (floor: number) => void;
+  onScrubStart: (percent: number) => void;
   onScrubProgress: (progress: number) => void;
-  onScrubFloorChange: (floor: number) => void;
-  onScrubEnd: (targetFloor: number, shouldCommit: boolean) => void;
+  onScrubPercentChange: (percent: number) => void;
+  onScrubEnd: (finalProgress: number, shouldCommit: boolean) => void;
 }
 
 export function ReplyProgressScrubber({
   pagination,
   useLiquidGlass,
   glassColorScheme,
-  scrubPreviewFloor,
+  scrubPreviewPercent,
   containerStyle,
   onTap,
   onTouchActiveChange,
   onScrubStart,
   onScrubProgress,
-  onScrubFloorChange,
+  onScrubPercentChange,
   onScrubEnd,
 }: ReplyProgressScrubberProps) {
   const { colors } = useAppTheme();
-  const { currentFloor, totalFloors, jumpingTargetFloor } = pagination;
-  const isJumping = jumpingTargetFloor !== null;
-  const isScrubbing = scrubPreviewFloor !== null;
-
-  const displayFloor = scrubPreviewFloor ?? jumpingTargetFloor ?? currentFloor;
-  const committedProgress = computeFloorProgress(
-    jumpingTargetFloor ?? currentFloor,
+  const {
     totalFloors,
-  );
+    scrollProgress,
+    sortOrder = 'default',
+    jumpingTargetFloor,
+  } = pagination;
+  const isLatestSort = sortOrder === 'latest';
+  const isJumping = jumpingTargetFloor !== null;
+  const isScrubbing = scrubPreviewPercent !== null;
+
+  const committedProgress =
+    jumpingTargetFloor !== null
+      ? isLatestSort
+        ? 1 - computeFloorProgress(jumpingTargetFloor, totalFloors)
+        : computeFloorProgress(jumpingTargetFloor, totalFloors)
+      : Math.min(1, Math.max(0, Number.isFinite(scrollProgress) ? scrollProgress : 0));
+
+  const displayPercent = scrubPreviewPercent ?? Math.round(committedProgress * 100);
 
   const progressSV = useSharedValue(committedProgress);
   const startProgressSV = useSharedValue(committedProgress);
   const trackWidthSV = useSharedValue(110);
-  const currentFloorSV = useSharedValue(currentFloor);
-  const totalFloorsSV = useSharedValue(totalFloors);
-  const lastFloorSV = useSharedValue(currentFloor);
+  const lastPercentSV = useSharedValue(Math.round(committedProgress * 100));
   const lastSentProgressSV = useSharedValue(committedProgress);
-  const emaVelocitySV = useSharedValue(0);
-  const activeStepSV = useSharedValue<1 | 5 | 10>(1);
-  const slowSinceMsSV = useSharedValue(0);
   const isScrubbingSV = useSharedValue(0);
   const scrubOwnerSV = useSharedValue<0 | 1 | 2>(0);
   const didMoveSV = useSharedValue(0);
   const scrubActiveAnimSV = useSharedValue(0);
 
   useEffect(() => {
-    currentFloorSV.set(currentFloor);
-    totalFloorsSV.set(totalFloors);
     if (isScrubbingSV.get() === 0) {
-      progressSV.set(withTiming(committedProgress, { duration: 160 }));
-      lastFloorSV.set(currentFloor);
+      progressSV.set(withTiming(committedProgress, { duration: 120 }));
+      lastPercentSV.set(Math.round(committedProgress * 100));
     }
-  }, [
-    committedProgress,
-    currentFloor,
-    currentFloorSV,
-    isScrubbingSV,
-    lastFloorSV,
-    progressSV,
-    totalFloors,
-    totalFloorsSV,
-  ]);
+  }, [committedProgress, isScrubbingSV, lastPercentSV, progressSV]);
 
   useEffect(() => {
     return () => {
@@ -143,68 +127,11 @@ export function ReplyProgressScrubber({
 
   /* eslint-disable react-hooks/immutability */
   const gesture = useMemo(() => {
-    const computeNextVelocityStep = (absVelocity: number, total: number): 1 | 5 | 10 => {
+    const resolvePercentForProgress = (nextProgress: number) => {
       'worklet';
-      const maxStep: 1 | 5 | 10 = total <= 20 ? 1 : total <= 60 ? 5 : 10;
-      const prevEma = emaVelocitySV.value;
-      const ema = prevEma <= 0 ? absVelocity : prevEma * 0.65 + absVelocity * 0.35;
-      emaVelocitySV.value = ema;
-
-      if (maxStep === 1) {
-        activeStepSV.value = 1;
-        slowSinceMsSV.value = 0;
-        return 1;
-      }
-
-      if (maxStep >= 10 && ema >= SCRUB_FAST_VELOCITY_THRESHOLD) {
-        activeStepSV.value = 10;
-        slowSinceMsSV.value = 0;
-        return 10;
-      }
-
-      if (activeStepSV.value === 10 && ema >= SCRUB_FAST_HYSTERESIS_THRESHOLD) {
-        slowSinceMsSV.value = 0;
-        return 10;
-      }
-
-      if (ema >= SCRUB_MEDIUM_VELOCITY_THRESHOLD) {
-        activeStepSV.value = 5;
-        slowSinceMsSV.value = 0;
-        return 5;
-      }
-
-      if (ema < SCRUB_SLOW_VELOCITY_THRESHOLD) {
-        if (activeStepSV.value === 1) {
-          slowSinceMsSV.value = 0;
-          return 1;
-        }
-        const now = getWorkletNowMs();
-        if (slowSinceMsSV.value === 0) {
-          slowSinceMsSV.value = now;
-        } else if (now - slowSinceMsSV.value >= SCRUB_SLOW_CONFIRM_MS) {
-          activeStepSV.value = 1;
-          slowSinceMsSV.value = 0;
-          return 1;
-        }
-        return activeStepSV.value;
-      }
-
-      slowSinceMsSV.value = 0;
-      return activeStepSV.value;
-    };
-
-    const resolveFloorForProgress = (nextProgress: number, step: 1 | 5 | 10) => {
-      'worklet';
-      const total = totalFloorsSV.value;
-      if (total <= 1) return 1;
-      const rawFloor = Math.round(nextProgress * (total - 1)) + 1;
-      if (step <= 1) {
-        return Math.min(total, Math.max(1, rawFloor));
-      }
-      const halfStep = Math.floor(step / 2);
-      if (rawFloor <= 1 + halfStep) return 1;
-      if (rawFloor >= total - halfStep) return total;
-      return Math.min(total, Math.max(1, Math.round(rawFloor / step) * step));
+      if (nextProgress <= SCRUB_TOP_PROGRESS_THRESHOLD) return 0;
+      if (nextProgress >= 1 - SCRUB_TOP_PROGRESS_THRESHOLD) return 100;
+      return Math.min(99, Math.max(1, Math.round(nextProgress * 100)));
     };
 
     const startScrub = (owner: 1 | 2) => {
@@ -213,17 +140,15 @@ export function ReplyProgressScrubber({
       isScrubbingSV.value = 1;
       scrubOwnerSV.value = owner;
       didMoveSV.value = 0;
-      emaVelocitySV.value = 0;
-      activeStepSV.value = 1;
-      slowSinceMsSV.value = 0;
       startProgressSV.value = progressSV.value;
       lastSentProgressSV.value = progressSV.value;
-      lastFloorSV.value = currentFloorSV.value;
+      const initialPercent = resolvePercentForProgress(progressSV.value);
+      lastPercentSV.value = initialPercent;
       scrubActiveAnimSV.value = withSpring(1, SCRUB_SPRING_CONFIG);
-      scheduleOnRN(onScrubStart, currentFloorSV.value);
+      scheduleOnRN(onScrubStart, initialPercent);
     };
 
-    const updateScrub = (translationX: number, velocityX: number) => {
+    const updateScrub = (translationX: number) => {
       'worklet';
       if (Math.abs(translationX) > 2) {
         didMoveSV.value = 1;
@@ -239,11 +164,10 @@ export function ReplyProgressScrubber({
         lastSentProgressSV.value = nextProgress;
         scheduleOnRN(onScrubProgress, nextProgress);
       }
-      const step = computeNextVelocityStep(Math.abs(velocityX), totalFloorsSV.value);
-      const nextFloor = resolveFloorForProgress(nextProgress, step);
-      if (nextFloor !== lastFloorSV.value) {
-        lastFloorSV.value = nextFloor;
-        scheduleOnRN(onScrubFloorChange, nextFloor);
+      const nextPercent = resolvePercentForProgress(nextProgress);
+      if (nextPercent !== lastPercentSV.value) {
+        lastPercentSV.value = nextPercent;
+        scheduleOnRN(onScrubPercentChange, nextPercent);
       }
     };
 
@@ -255,15 +179,12 @@ export function ReplyProgressScrubber({
       }
       scheduleOnRN(notifyTouchActive, false);
       if (isScrubbingSV.value !== 1) return;
-      const finalFloor = lastFloorSV.value;
+      const finalProgress = progressSV.value;
       const shouldCommit = success && didMoveSV.value === 1;
       isScrubbingSV.value = 0;
       scrubOwnerSV.value = 0;
-      emaVelocitySV.value = 0;
-      activeStepSV.value = 1;
-      slowSinceMsSV.value = 0;
       scrubActiveAnimSV.value = withSpring(0, SCRUB_SPRING_CONFIG);
-      scheduleOnRN(onScrubEnd, finalFloor, shouldCommit);
+      scheduleOnRN(onScrubEnd, finalProgress, shouldCommit);
     };
 
     const directPan = Gesture.Pan()
@@ -277,7 +198,7 @@ export function ReplyProgressScrubber({
         startScrub(1);
       })
       .onUpdate((e) => {
-        updateScrub(e.translationX, e.velocityX);
+        updateScrub(e.translationX);
       })
       .onFinalize((_e, success) => {
         finishScrub(1, success);
@@ -295,7 +216,7 @@ export function ReplyProgressScrubber({
         startScrub(2);
       })
       .onUpdate((e) => {
-        updateScrub(e.translationX, e.velocityX);
+        updateScrub(e.translationX);
       })
       .onFinalize((_e, success) => {
         finishScrub(2, success);
@@ -316,26 +237,21 @@ export function ReplyProgressScrubber({
 
     return Gesture.Exclusive(Gesture.Race(directPan, longPressPan), tap);
   }, [
-    activeStepSV,
-    currentFloorSV,
     didMoveSV,
-    emaVelocitySV,
     isJumping,
     isScrubbingSV,
-    lastFloorSV,
+    lastPercentSV,
     lastSentProgressSV,
     notifyTouchActive,
     onScrubEnd,
-    onScrubFloorChange,
+    onScrubPercentChange,
     onScrubProgress,
     onScrubStart,
     onTap,
     progressSV,
     scrubActiveAnimSV,
     scrubOwnerSV,
-    slowSinceMsSV,
     startProgressSV,
-    totalFloorsSV,
     trackWidthSV,
   ]);
   /* eslint-enable react-hooks/immutability */
@@ -370,8 +286,8 @@ export function ReplyProgressScrubber({
       accessibilityRole="adjustable"
       accessibilityLabel={
         isJumping
-          ? `正在前往 #${displayFloor} 楼，点击取消`
-          : `当前 #${displayFloor} 楼，共 ${totalFloors} 楼，滑动快速定位，轻点展开楼层定位`
+          ? `正在前往 #${jumpingTargetFloor} 楼，点击取消`
+          : `当前阅读进度 ${displayPercent}%，滑动快速浏览，轻点展开楼层定位`
       }
     >
       <View style={styles.trackArea} onLayout={handleTrackLayout}>
@@ -457,10 +373,10 @@ interface ToolbarReplyProgressScrubberProps {
   glassColorScheme: 'dark' | 'light';
   onTap: () => void;
   onTouchActiveChange?: (active: boolean) => void;
-  onScrubStart: (floor: number) => void;
+  onScrubStart: (percent: number) => void;
   onScrubProgress: (progress: number) => void;
-  onScrubFloorChange: (floor: number) => void;
-  onScrubEnd: (targetFloor: number, shouldCommit: boolean) => void;
+  onScrubPercentChange: (percent: number) => void;
+  onScrubEnd: (finalProgress: number, shouldCommit: boolean) => void;
 }
 
 /**
@@ -477,37 +393,37 @@ export function ToolbarReplyProgressScrubber({
   onTouchActiveChange,
   onScrubStart,
   onScrubProgress,
-  onScrubFloorChange,
+  onScrubPercentChange,
   onScrubEnd,
 }: ToolbarReplyProgressScrubberProps) {
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [localScrubPreviewFloor, setLocalScrubPreviewFloor] = useState<number | null>(null);
+  const [localScrubPreviewPercent, setLocalScrubPreviewPercent] = useState<number | null>(null);
 
   const hostWidth = computeToolbarScrubberWidth(windowWidth - insets.left - insets.right);
   // Reserve 4pt on each side so the 1.04x active scale animation isn't clipped by UIBarButtonItem.
   const innerWidth = Math.max(108, hostWidth - 8);
 
   const handleScrubStart = useCallback(
-    (floor: number) => {
-      setLocalScrubPreviewFloor(floor);
-      onScrubStart(floor);
+    (percent: number) => {
+      setLocalScrubPreviewPercent(percent);
+      onScrubStart(percent);
     },
     [onScrubStart],
   );
 
-  const handleScrubFloorChange = useCallback(
-    (floor: number) => {
-      setLocalScrubPreviewFloor(floor);
-      onScrubFloorChange(floor);
+  const handleScrubPercentChange = useCallback(
+    (percent: number) => {
+      setLocalScrubPreviewPercent(percent);
+      onScrubPercentChange(percent);
     },
-    [onScrubFloorChange],
+    [onScrubPercentChange],
   );
 
   const handleScrubEnd = useCallback(
-    (targetFloor: number, shouldCommit: boolean) => {
-      setLocalScrubPreviewFloor(null);
-      onScrubEnd(targetFloor, shouldCommit);
+    (finalProgress: number, shouldCommit: boolean) => {
+      setLocalScrubPreviewPercent(null);
+      onScrubEnd(finalProgress, shouldCommit);
     },
     [onScrubEnd],
   );
@@ -533,13 +449,13 @@ export function ToolbarReplyProgressScrubber({
         pagination={pagination}
         useLiquidGlass={useLiquidGlass}
         glassColorScheme={glassColorScheme}
-        scrubPreviewFloor={localScrubPreviewFloor}
+        scrubPreviewPercent={localScrubPreviewPercent}
         containerStyle={containerStyle}
         onTap={onTap}
         onTouchActiveChange={onTouchActiveChange}
         onScrubStart={handleScrubStart}
         onScrubProgress={onScrubProgress}
-        onScrubFloorChange={handleScrubFloorChange}
+        onScrubPercentChange={handleScrubPercentChange}
         onScrubEnd={handleScrubEnd}
       />
     </GestureHandlerRootView>
@@ -547,19 +463,19 @@ export function ToolbarReplyProgressScrubber({
 }
 
 interface ReplyScrubPreviewBubbleProps {
-  previewFloor: number;
-  totalFloors: number;
+  previewPercent: number;
   isLoaded: boolean;
   bottomOffset: number;
 }
 
 export function ReplyScrubPreviewBubble({
-  previewFloor,
-  totalFloors,
+  previewPercent,
   isLoaded,
   bottomOffset,
 }: ReplyScrubPreviewBubbleProps) {
   const { colors } = useAppTheme();
+  const label =
+    previewPercent <= 0 ? '返回顶部' : previewPercent >= 100 ? '底部' : `${previewPercent}%`;
 
   return (
     <View pointerEvents="none" style={[styles.previewWrap, { bottom: bottomOffset }]}>
@@ -574,12 +490,9 @@ export function ReplyScrubPreviewBubble({
       >
         <View style={styles.previewInner}>
           <Text style={[styles.previewFloorText, { color: colors.textPrimary }]} numberOfLines={1}>
-            #{previewFloor}
-            <Text style={[styles.previewTotalText, { color: colors.textTertiary }]}>
-              {' '}/ {totalFloors}
-            </Text>
+            {label}
           </Text>
-          {!isLoaded ? (
+          {previewPercent > 0 && !isLoaded ? (
             <Text style={[styles.previewHintText, { color: colors.textSecondary }]} numberOfLines={1}>
               松手加载
             </Text>
@@ -595,9 +508,9 @@ export function triggerScrubStartHaptic() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 }
 
-export function triggerScrubTickHaptic(floor: number, totalFloors: number) {
+export function triggerScrubTickHaptic(percent: number) {
   const now = Date.now();
-  const isEdge = floor <= 1 || floor >= totalFloors;
+  const isEdge = percent <= 0 || percent >= 100;
   if (!isEdge && now - lastScrubHapticAt < SCRUB_HAPTIC_THROTTLE_MS) {
     return;
   }
