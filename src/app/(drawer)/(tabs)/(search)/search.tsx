@@ -43,6 +43,7 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
+import { subscribeSearchFocusRequest } from '@/utils/searchFocusEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 type SearchScope = 'sumup' | 'created' | 'nodes';
@@ -73,12 +74,58 @@ export default function SearchScreen() {
   const { isFocused, hasVisited } = useHasVisitedScreen();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const searchBarRef = useRef<SearchBarCommands | null>(null);
+  const pendingAndroidFocusRef = useRef(false);
+  const isFocusedRef = useRef(isFocused);
+  const androidFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [inputText, setInputText] = useState('');
+
+  useEffect(() => {
+    isFocusedRef.current = isFocused;
+  }, [isFocused]);
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('sumup');
   const [history, setHistory] = useState<string[]>([]);
   const [visibleNodeCount, setVisibleNodeCount] = useState(NODES_PAGE_SIZE);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // On Android, tapping the Search tab should expand and focus the native SearchBar.
+  const scheduleAndroidSearchFocus = useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    if (androidFocusTimerRef.current !== null) {
+      clearTimeout(androidFocusTimerRef.current);
+    }
+    androidFocusTimerRef.current = setTimeout(() => {
+      androidFocusTimerRef.current = null;
+      if (isFocusedRef.current) {
+        searchBarRef.current?.focus();
+      }
+    }, 120);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    return subscribeSearchFocusRequest(() => {
+      if (isFocusedRef.current) {
+        scheduleAndroidSearchFocus();
+      } else {
+        pendingAndroidFocusRef.current = true;
+      }
+    });
+  }, [scheduleAndroidSearchFocus]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (isFocused && pendingAndroidFocusRef.current) {
+      pendingAndroidFocusRef.current = false;
+      scheduleAndroidSearchFocus();
+    }
+    return () => {
+      if (androidFocusTimerRef.current !== null) {
+        clearTimeout(androidFocusTimerRef.current);
+        androidFocusTimerRef.current = null;
+      }
+    };
+  }, [isFocused, scheduleAndroidSearchFocus]);
 
   // Track keyboard height purely for bottom padding — avoid iOS automaticallyAdjustKeyboardInsets,
   // which can auto-scroll contentOffset down when a native UISearchBar outside the ScrollView focuses.
@@ -315,6 +362,7 @@ export default function SearchScreen() {
       <Stack.Screen options={{ title: '搜索' }} />
       <Stack.SearchBar
         ref={searchBarRef}
+        autoFocus={Platform.OS === 'android'}
         placeholder="搜索主题、帖子 ID 或节点"
         cancelButtonText="取消"
         autoCapitalize="none"

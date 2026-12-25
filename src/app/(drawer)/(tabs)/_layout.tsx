@@ -17,6 +17,7 @@ import { TabBadgeContext } from '@/store/TabBadgeContext';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
+import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
 const TOP_LEVEL_TAB_SEGMENTS = new Set(['index', 'nodes', 'notifications', 'me', 'search']);
@@ -155,7 +156,20 @@ export default function TabsLayout() {
         />
       </NativeTabs.Trigger>
 
-      <NativeTabs.Trigger name="(search)" role="search" contentStyle={contentStyle}>
+      <NativeTabs.Trigger
+        name="(search)"
+        role="search"
+        contentStyle={contentStyle}
+        listeners={
+          Platform.OS === 'android'
+            ? {
+                tabPress: () => {
+                  emitSearchFocusRequest();
+                },
+              }
+            : undefined
+        }
+      >
         <NativeTabs.Trigger.Label>搜索</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon
           renderingMode="template"
