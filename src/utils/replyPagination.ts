@@ -414,3 +414,19 @@ export function buildFloorAnchorList(totalFloors: number): number[] {
   }
   return anchors;
 }
+
+const TOOLBAR_SCRUBBER_RESERVED_WIDTH = 168;
+const TOOLBAR_SCRUBBER_MIN_WIDTH = 116;
+const TOOLBAR_SCRUBBER_MAX_WIDTH = 196;
+
+/**
+ * Computes an explicit width for the reply scrubber when hosted inside a native
+ * `Stack.Toolbar.View` (`UIBarButtonItem(customView:)`), which requires fixed bounds.
+ */
+export function computeToolbarScrubberWidth(availableWidth: number): number {
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) {
+    return TOOLBAR_SCRUBBER_MIN_WIDTH;
+  }
+  const candidate = Math.round(availableWidth - TOOLBAR_SCRUBBER_RESERVED_WIDTH);
+  return Math.min(TOOLBAR_SCRUBBER_MAX_WIDTH, Math.max(TOOLBAR_SCRUBBER_MIN_WIDTH, candidate));
+}
