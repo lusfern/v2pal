@@ -1,5 +1,7 @@
 import * as Burnt from 'burnt';
 
+import { getRuntimeHapticsEnabled } from '@/utils/haptics';
+
 interface ToastSuccessOptions {
   message?: string;
   /** Optional iOS SF Symbol name for custom icon toast */
@@ -23,7 +25,7 @@ export function toastSuccess(title: string, options: ToastSuccessOptions = {}): 
             color: iosIconColor ?? '#34C759',
           },
         },
-        haptic: 'success',
+        haptic: getRuntimeHapticsEnabled() ? 'success' : 'none',
         from: 'top',
         duration,
       });
@@ -32,7 +34,7 @@ export function toastSuccess(title: string, options: ToastSuccessOptions = {}): 
         title,
         message,
         preset: 'done',
-        haptic: 'success',
+        haptic: getRuntimeHapticsEnabled() ? 'success' : 'none',
         from: 'top',
         duration,
       });
@@ -50,7 +52,7 @@ export function toastError(title: string, message?: string, duration?: number): 
       title,
       message,
       preset: 'error',
-      haptic: 'error',
+      haptic: getRuntimeHapticsEnabled() ? 'error' : 'none',
       from: 'top',
       duration: resolvedDuration,
     });

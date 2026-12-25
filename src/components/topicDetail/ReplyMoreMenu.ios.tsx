@@ -7,7 +7,7 @@ import {
   menuOrder,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import React, { useContext } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 

@@ -304,7 +304,7 @@ function RootNavigator() {
         <Stack.Screen
           name="home-settings"
           options={{
-            title: '首页与评论',
+            title: '浏览与交互',
             presentation: 'modal',
             headerTransparent: true,
             headerStyle: { backgroundColor: 'transparent' },

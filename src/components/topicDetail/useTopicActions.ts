@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { Alert, Platform, Share } from 'react-native';

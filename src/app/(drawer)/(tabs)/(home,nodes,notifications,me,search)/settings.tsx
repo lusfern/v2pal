@@ -1,4 +1,4 @@
-import * as Haptics from 'expo-haptics';
+import * as Haptics from '@/utils/haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet } from 'react-native';
@@ -89,8 +89,8 @@ export default function SettingsScreen() {
           />
           <SettingsDivider />
           <SettingsNavRow
-            icon="home-outline"
-            title="首页与评论"
+            icon="options-outline"
+            title="浏览与交互"
             value={formatReplySortSummaryLabel(replyDefaultSort, replySortScope)}
             onPress={() => {
               void Haptics.selectionAsync();
