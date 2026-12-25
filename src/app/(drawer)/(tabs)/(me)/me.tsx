@@ -19,7 +19,11 @@ import { USER_LISTS_SNAPSHOT_KEY_BUILDERS } from '@/components/UserListsSnapshot
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { useAuth } from '@/store/AuthProvider';
-import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
+import {
+  MAX_HISTORY_ITEMS,
+  useBrowsingHistory,
+  type BrowsingHistoryItem,
+} from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
@@ -258,7 +262,7 @@ export default function MeScreen() {
               isLoadingMore={false}
               hasMore={false}
               hasItems={historyItems.length > 0}
-              endLabel="仅保留最近 200 条本地浏览记录"
+              endLabel={`仅保留最近 ${MAX_HISTORY_ITEMS} 条本地浏览记录`}
             />
           }
         />

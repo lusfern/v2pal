@@ -17,15 +17,16 @@ import {
   createViewedTopicIdsStore,
   MAX_HISTORY_ITEMS,
   mergeHistoryLists,
+  sanitizeHistory,
+  serializeHistoryItems,
+  toHistoryItem,
+  type BrowsingHistoryItem,
   type ViewedTopicIdsStore,
 } from '@/store/browsingHistoryState';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { getPrefItem, setPrefItem, STORAGE_KEYS } from '@/store/storage';
 
-export interface BrowsingHistoryItem extends TopicSummary {
-  /** Unix timestamp in milliseconds when the user last viewed this topic. */
-  viewedAt: number;
-}
+export { MAX_HISTORY_ITEMS, type BrowsingHistoryItem };
 
 interface BrowsingHistoryContextValue {
   items: BrowsingHistoryItem[];
@@ -78,115 +79,6 @@ const BrowsingHistoryViewedContext = createContext<ViewedTopicIdsStore>(EMPTY_VI
 
 const noopUnsubscribe = () => {};
 
-function toHistoryItem(topic: TopicSummary, viewedAt: number): BrowsingHistoryItem {
-  return {
-    id: topic.id,
-    title: topic.title,
-    url: topic.url,
-    replies:
-      typeof topic.replies === 'number' && Number.isFinite(topic.replies) ? topic.replies : 0,
-    created:
-      typeof topic.created === 'number' && Number.isFinite(topic.created) ? topic.created : 0,
-    lastModified: topic.lastModified,
-    lastTouched: topic.lastTouched,
-    lastReplyBy: topic.lastReplyBy,
-    member: topic.member
-      ? {
-          id: topic.member.id,
-          username: topic.member.username,
-          avatar: topic.member.avatar,
-          isPro: topic.member.isPro,
-          proTier: topic.member.proTier,
-        }
-      : undefined,
-    node: topic.node
-      ? {
-          name: topic.node.name,
-          title: topic.node.title,
-          avatar: topic.node.avatar,
-        }
-      : undefined,
-    viewedAt,
-  };
-}
-
-function sanitizeHistory(raw: unknown): BrowsingHistoryItem[] {
-  if (!Array.isArray(raw)) return [];
-
-  const seen = new Set<number>();
-  const valid: BrowsingHistoryItem[] = [];
-
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const candidate = entry as Partial<BrowsingHistoryItem>;
-    const id = typeof candidate.id === 'number' && Number.isFinite(candidate.id) ? candidate.id : 0;
-    const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
-    if (id <= 0 || !title || seen.has(id)) continue;
-    seen.add(id);
-
-    const viewedAt =
-      typeof candidate.viewedAt === 'number' && Number.isFinite(candidate.viewedAt)
-        ? candidate.viewedAt
-        : Date.now();
-
-    const member =
-      candidate.member &&
-      typeof candidate.member === 'object' &&
-      typeof candidate.member.username === 'string' &&
-      candidate.member.username.trim()
-        ? {
-            id: typeof candidate.member.id === 'number' ? candidate.member.id : undefined,
-            username: candidate.member.username.trim(),
-            avatar:
-              typeof candidate.member.avatar === 'string' ? candidate.member.avatar : undefined,
-            isPro: typeof candidate.member.isPro === 'boolean' ? candidate.member.isPro : undefined,
-            proTier: Number.isSafeInteger(candidate.member.proTier)
-              ? candidate.member.proTier
-              : undefined,
-          }
-        : undefined;
-
-    const node =
-      candidate.node &&
-      typeof candidate.node === 'object' &&
-      typeof candidate.node.name === 'string' &&
-      candidate.node.name.trim()
-        ? {
-            name: candidate.node.name.trim(),
-            title:
-              typeof candidate.node.title === 'string' && candidate.node.title.trim()
-                ? candidate.node.title.trim()
-                : candidate.node.name.trim(),
-            avatar: typeof candidate.node.avatar === 'string' ? candidate.node.avatar : undefined,
-          }
-        : undefined;
-
-    valid.push({
-      id,
-      title,
-      url: typeof candidate.url === 'string' ? candidate.url : undefined,
-      replies:
-        typeof candidate.replies === 'number' && Number.isFinite(candidate.replies)
-          ? candidate.replies
-          : 0,
-      created:
-        typeof candidate.created === 'number' && Number.isFinite(candidate.created)
-          ? candidate.created
-          : 0,
-      lastModified: typeof candidate.lastModified === 'number' ? candidate.lastModified : undefined,
-      lastTouched: typeof candidate.lastTouched === 'number' ? candidate.lastTouched : undefined,
-      lastReplyBy: typeof candidate.lastReplyBy === 'string' ? candidate.lastReplyBy : undefined,
-      member,
-      node,
-      viewedAt,
-    });
-
-    if (valid.length >= MAX_HISTORY_ITEMS) break;
-  }
-
-  return valid;
-}
-
 async function loadBrowsingHistorySnapshot(
   cloudRevision: number,
 ): Promise<{ items: BrowsingHistoryItem[]; replaceDirect: boolean }> {
@@ -222,7 +114,7 @@ async function loadBrowsingHistorySnapshot(
       const legacyPairs = await AsyncStorage.multiGet(legacyKeys);
       const legacyLists = legacyPairs.map(([, value]) => sanitizeHistory(parseRawHistory(value)));
       loadedItems = mergeHistoryLists(primaryItems, ...legacyLists);
-      await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(loadedItems));
+      await setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, serializeHistoryItems(loadedItems));
       try {
         await AsyncStorage.multiRemove(legacyKeys);
       } catch {
@@ -245,7 +137,7 @@ export function BrowsingHistoryProvider({ children }: { children: React.ReactNod
   const [coordinator] = useState(() =>
     createBrowsingHistoryCoordinator<BrowsingHistoryItem>({
       persist: (nextItems, removedTopicId) =>
-        setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, JSON.stringify(nextItems), removedTopicId),
+        setPrefItem(STORAGE_KEYS.BROWSING_HISTORY, serializeHistoryItems(nextItems), removedTopicId),
     }),
   );
 
