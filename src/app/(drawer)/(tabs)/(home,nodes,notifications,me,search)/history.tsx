@@ -13,7 +13,11 @@ import { SafeScreen } from '@/components/SafeScreen';
 import { TopicCard } from '@/components/TopicCard';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
-import { useBrowsingHistory, type BrowsingHistoryItem } from '@/store/BrowsingHistoryProvider';
+import {
+  MAX_HISTORY_ITEMS,
+  useBrowsingHistory,
+  type BrowsingHistoryItem,
+} from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
@@ -149,7 +153,7 @@ export default function BrowsingHistoryScreen() {
             isLoadingMore={false}
             hasMore={false}
             hasItems={historyItems.length > 0}
-            endLabel="仅保留最近 200 条浏览记录"
+            endLabel={`仅保留最近 ${MAX_HISTORY_ITEMS} 条浏览记录`}
           />
         }
       />

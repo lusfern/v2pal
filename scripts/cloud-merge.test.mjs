@@ -28,7 +28,7 @@ test('清空后旧设备只能合入新记录', () => {
   const clear = list([], 40, old);
   assert.deepEqual(values(merge(clear, list([topic(3, 50), topic(1, 20)], 50))), [topic(3, 50)]);
 });
-test('历史最多 200 条，搜索和发帖节点最多 12 条', () => {
+test('历史最多 1000 条，搜索和发帖节点最多 12 条', () => {
   const terms = Array.from({ length: 12 }, (_, i) => String(i));
   for (const kind of ['search', 'nodes']) {
     const rows = kind === 'nodes' ? terms.map((name) => ({ name })) : terms;
@@ -37,10 +37,10 @@ test('历史最多 200 条，搜索和发帖节点最多 12 条', () => {
     assert.deepEqual(values(result), [first, rows[1], rows[0], ...rows.slice(2, 11)]);
   }
   const many = list(
-    Array.from({ length: 200 }, (_, i) => topic(i + 3, 100 + i)),
-    300,
+    Array.from({ length: 1000 }, (_, i) => topic(i + 3, 100 + i)),
+    1200,
   );
-  assert.equal(values(merge(many, old)).length, 200);
+  assert.equal(values(merge(many, old)).length, 1000);
 });
 test('标签排序和默认标签始终一起合并和恢复', () => {
   const a = { at: 40, values: ['["hot"]', 'hot'] };

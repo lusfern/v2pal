@@ -36,6 +36,7 @@ import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
 import {
+  MAX_HISTORY_ITEMS,
   useBrowsingHistory,
   useBrowsingHistoryViewedStore,
   type BrowsingHistoryItem,
@@ -848,7 +849,7 @@ function BrowsingHistoryTab({
           isLoadingMore={false}
           hasMore={false}
           hasItems={historyItems.length > 0}
-          endLabel="仅保留最近 200 条浏览记录"
+          endLabel={`仅保留最近 ${MAX_HISTORY_ITEMS} 条浏览记录`}
         />
       }
     />
