@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
 
+import type { BalanceInfo } from '@/api/parsers';
 import type {
+  Member,
   MemberRepliesResult,
   MemberReplyItem,
   NodeSummary,
@@ -25,6 +27,9 @@ export const MAX_FAVORITE_NODES_SNAPSHOT_ITEMS = 120;
 export const MAX_NOTIFICATIONS_SNAPSHOT_ITEMS = 50;
 export const MAX_REPLY_CONTENT_CHARS = 500;
 export const MAX_NOTIFICATION_PAYLOAD_CHARS = 500;
+export const MAX_MEMBER_TAGLINE_CHARS = 200;
+export const MAX_MEMBER_BIO_CHARS = 500;
+export const MAX_MEMBER_URL_CHARS = 300;
 export const SAVE_DEBOUNCE_MS = 1_000;
 export const SAVE_TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -48,6 +53,8 @@ export interface UserListsSnapshotV1 {
   savedAt: number;
   accountKey: string;
   username?: string;
+  member?: Member;
+  balance?: BalanceInfo;
   memberTopics?: PaginatedResult<TopicSummary>;
   memberReplies?: MemberRepliesResult;
   favoriteTopics?: PaginatedResult<TopicSummary>;
@@ -56,6 +63,7 @@ export interface UserListsSnapshotV1 {
 }
 
 export interface UserListsSnapshotKeyBuilders {
+  meKey?: QueryKey;
   memberTopicsKey: (username: string) => QueryKey;
   memberRepliesKey: (username: string) => QueryKey;
   favoriteTopicsKey: QueryKey;
@@ -64,6 +72,7 @@ export interface UserListsSnapshotKeyBuilders {
 }
 
 export interface SeedUserListsSnapshotOutcome {
+  seededMember: boolean;
   seededMemberTopics: boolean;
   seededMemberReplies: boolean;
   seededFavoriteTopics: boolean;
@@ -79,6 +88,12 @@ function optionalNonEmptyString(value: unknown): string | undefined {
 
 function optionalPositiveSafeInt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+function optionalNonNegativeSafeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
 }
 
 function optionalNonNegativeFiniteNumber(value: unknown): number | undefined {
@@ -291,6 +306,62 @@ export function trimNotificationsPageForSnapshot(
   };
 }
 
+/** Validate and cap a Member profile summary for local snapshot persistence. */
+export function trimMemberForSnapshot(raw: unknown): Member | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<Member>;
+  const id = optionalPositiveSafeInt(candidate.id);
+  const username = optionalNonEmptyString(candidate.username);
+  if (id === undefined || !username) {
+    return null;
+  }
+
+  const avatar = optionalNonEmptyString(candidate.avatar);
+  const tagline = clipText(candidate.tagline, MAX_MEMBER_TAGLINE_CHARS);
+  const bio = clipText(candidate.bio, MAX_MEMBER_BIO_CHARS);
+  const url = clipText(candidate.url, MAX_MEMBER_URL_CHARS);
+  const website = clipText(candidate.website, MAX_MEMBER_URL_CHARS);
+  const twitter = clipText(candidate.twitter, MAX_MEMBER_TAGLINE_CHARS);
+  const github = clipText(candidate.github, MAX_MEMBER_TAGLINE_CHARS);
+  const created = optionalNonNegativeFiniteNumber(candidate.created);
+  const proTier = optionalPositiveSafeInt(candidate.proTier);
+  const isPro = candidate.isPro === true || proTier !== undefined;
+
+  return {
+    id,
+    username,
+    ...(avatar ? { avatar } : {}),
+    ...(tagline ? { tagline } : {}),
+    ...(bio ? { bio } : {}),
+    ...(url ? { url } : {}),
+    ...(website ? { website } : {}),
+    ...(twitter ? { twitter } : {}),
+    ...(github ? { github } : {}),
+    ...(created !== undefined ? { created } : {}),
+    ...(isPro ? { isPro: true } : {}),
+    ...(proTier !== undefined ? { proTier } : {}),
+  };
+}
+
+/** Validate coin balance for display snapshot persistence, stripping ephemeral unreadNotifications. */
+export function trimBalanceForSnapshot(raw: unknown): BalanceInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<BalanceInfo>;
+  const gold = optionalNonNegativeSafeInt(candidate.gold);
+  const silver = optionalNonNegativeSafeInt(candidate.silver);
+  const bronze = optionalNonNegativeSafeInt(candidate.bronze);
+  if (gold === undefined || silver === undefined || bronze === undefined) {
+    return null;
+  }
+
+  return {
+    gold,
+    silver,
+    bronze,
+    unreadNotifications: 0,
+  };
+}
+
 /** Parse and validate a serialized UserLists snapshot from storage, rejecting stale or malformed payloads. */
 export function parseUserListsSnapshot(
   raw: string | null,
@@ -322,6 +393,14 @@ export function parseUserListsSnapshot(
   }
 
   const username = optionalNonEmptyString(candidate.username);
+  const rawMember = trimMemberForSnapshot(candidate.member) ?? undefined;
+  const member =
+    rawMember &&
+    (!username || rawMember.username.toLowerCase() === username.toLowerCase()) &&
+    `user:${rawMember.username.toLowerCase()}` === accountKey
+      ? rawMember
+      : undefined;
+  const balance = trimBalanceForSnapshot(candidate.balance) ?? undefined;
   const memberTopics =
     trimTopicPageForUserLists(candidate.memberTopics, MAX_MEMBER_TOPICS_SNAPSHOT_ITEMS) ??
     undefined;
@@ -338,7 +417,15 @@ export function parseUserListsSnapshot(
     trimNotificationsPageForSnapshot(candidate.notifications, MAX_NOTIFICATIONS_SNAPSHOT_ITEMS) ??
     undefined;
 
-  if (!memberTopics && !memberReplies && !favoriteTopics && !favoriteNodes && !notifications) {
+  if (
+    !member &&
+    !balance &&
+    !memberTopics &&
+    !memberReplies &&
+    !favoriteTopics &&
+    !favoriteNodes &&
+    !notifications
+  ) {
     return null;
   }
 
@@ -347,6 +434,8 @@ export function parseUserListsSnapshot(
     savedAt,
     accountKey,
     ...(username ? { username } : {}),
+    ...(member ? { member } : {}),
+    ...(balance ? { balance } : {}),
     ...(memberTopics ? { memberTopics } : {}),
     ...(memberReplies ? { memberReplies } : {}),
     ...(favoriteTopics ? { favoriteTopics } : {}),
@@ -359,6 +448,8 @@ export function parseUserListsSnapshot(
 export function buildUserListsSnapshot(input: {
   scope: UserListsSnapshotScope;
   previous?: UserListsSnapshotV1 | null;
+  member?: Member;
+  balance?: BalanceInfo | null;
   memberTopicsPage?: PaginatedResult<TopicSummary>;
   memberRepliesPage?: MemberRepliesResult;
   favoriteTopicsPage?: PaginatedResult<TopicSummary>;
@@ -378,6 +469,20 @@ export function buildUserListsSnapshot(input: {
     : Boolean(prevMatchesAccount && prevUsername);
   const resolvedUsername = scopeUsername ?? prevUsername;
 
+  const trimmedInputMember = trimMemberForSnapshot(input.member);
+  const validInputMember =
+    trimmedInputMember &&
+    (!resolvedUsername ||
+      trimmedInputMember.username.toLowerCase() === resolvedUsername.toLowerCase()) &&
+    `user:${trimmedInputMember.username.toLowerCase()}` === accountKey
+      ? trimmedInputMember
+      : null;
+  const member =
+    validInputMember ?? (canInheritMemberLists ? prev?.member : undefined);
+  const balance = input.scope.hasWebSession
+    ? (trimBalanceForSnapshot(input.balance) ?? (prevMatchesAccount ? prev?.balance : undefined))
+    : undefined;
+
   const memberTopics =
     trimTopicPageForUserLists(input.memberTopicsPage, MAX_MEMBER_TOPICS_SNAPSHOT_ITEMS) ??
     (canInheritMemberLists ? prev?.memberTopics : undefined);
@@ -394,7 +499,15 @@ export function buildUserListsSnapshot(input: {
     trimNotificationsPageForSnapshot(input.notificationsPage, MAX_NOTIFICATIONS_SNAPSHOT_ITEMS) ??
     (prevMatchesAccount ? prev?.notifications : undefined);
 
-  if (!memberTopics && !memberReplies && !favoriteTopics && !favoriteNodes && !notifications) {
+  if (
+    !member &&
+    !balance &&
+    !memberTopics &&
+    !memberReplies &&
+    !favoriteTopics &&
+    !favoriteNodes &&
+    !notifications
+  ) {
     return null;
   }
 
@@ -403,6 +516,8 @@ export function buildUserListsSnapshot(input: {
     savedAt: input.now ?? Date.now(),
     accountKey,
     ...(resolvedUsername ? { username: resolvedUsername } : {}),
+    ...(member ? { member } : {}),
+    ...(balance ? { balance } : {}),
     ...(memberTopics ? { memberTopics } : {}),
     ...(memberReplies ? { memberReplies } : {}),
     ...(favoriteTopics ? { favoriteTopics } : {}),
@@ -419,6 +534,7 @@ export function seedUserListsSnapshotToQueryClient(
   keys: UserListsSnapshotKeyBuilders,
 ): SeedUserListsSnapshotOutcome {
   const outcome: SeedUserListsSnapshotOutcome = {
+    seededMember: false,
     seededMemberTopics: false,
     seededMemberReplies: false,
     seededFavoriteTopics: false,
@@ -437,6 +553,18 @@ export function seedUserListsSnapshotToQueryClient(
     snapshotUsername &&
     scopeUsername.toLowerCase() === snapshotUsername.toLowerCase(),
   );
+
+  if (keys.meKey && snapshot.member) {
+    const memberMatchesScope = scopeUsername
+      ? snapshot.member.username.toLowerCase() === scopeUsername.toLowerCase()
+      : `user:${snapshot.member.username.toLowerCase()}` === scope.accountKey;
+    if (memberMatchesScope && queryClient.getQueryData(keys.meKey) === undefined) {
+      queryClient.setQueryData<Member>(keys.meKey, snapshot.member, {
+        updatedAt: USER_LISTS_STALE_UPDATED_AT,
+      });
+      outcome.seededMember = true;
+    }
+  }
 
   if (usernameMatches && snapshot.memberTopics && scopeUsername) {
     const key = keys.memberTopicsKey(scopeUsername);
@@ -504,6 +632,38 @@ let pendingSnapshot: UserListsSnapshotV1 | null = null;
 let lastSavedSignature = '';
 let lastSavedAt = 0;
 let generation = 0;
+const snapshotListeners = new Set<() => void>();
+
+function notifySnapshotListeners(): void {
+  for (const listener of snapshotListeners) {
+    listener();
+  }
+}
+
+/** Subscribe to preloaded/updated UserLists snapshot changes in memory. */
+export function subscribeUserListsSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener);
+  return () => {
+    snapshotListeners.delete(listener);
+  };
+}
+
+/**
+ * Read cached coin balance for the active web session without seeding `v2exKeys.balance()`
+ * (avoiding stale `unreadNotifications` side effects on foreground notification sync).
+ */
+export function getCachedSnapshotBalance(
+  accountKey: string,
+  hasWebSession: boolean,
+): BalanceInfo | null {
+  if (!hasWebSession || !accountKey || accountKey === 'guest') {
+    return null;
+  }
+  if (!loadedSnapshot || loadedSnapshot.accountKey !== accountKey) {
+    return null;
+  }
+  return loadedSnapshot.balance ?? null;
+}
 
 function clearScheduledTimer(): void {
   if (saveTimer !== null) {
@@ -536,11 +696,13 @@ export function preloadUserListsSnapshot(): Promise<UserListsSnapshotV1 | null> 
       const parsed = parseUserListsSnapshot(raw ?? null);
       loadedSnapshot = parsed;
       hasPreloaded = true;
+      notifySnapshotListeners();
       return parsed;
     } catch {
       if (generation === startGeneration) {
         loadedSnapshot = null;
         hasPreloaded = true;
+        notifySnapshotListeners();
       }
       return null;
     } finally {
@@ -592,9 +754,14 @@ export function scheduleUserListsSnapshotSave(
   snapshot: UserListsSnapshotV1,
   delayMs = SAVE_DEBOUNCE_MS,
 ): void {
+  const prevBalance = loadedSnapshot?.balance;
+  const prevAccountKey = loadedSnapshot?.accountKey;
   pendingSnapshot = snapshot;
   loadedSnapshot = snapshot;
   hasPreloaded = true;
+  if (prevAccountKey !== snapshot.accountKey || prevBalance !== snapshot.balance) {
+    notifySnapshotListeners();
+  }
   clearScheduledTimer();
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -630,12 +797,16 @@ export async function flushUserListsSnapshotSave(): Promise<void> {
 export async function clearUserListsSnapshot(): Promise<void> {
   generation += 1;
   clearScheduledTimer();
+  const hadSnapshot = loadedSnapshot !== null;
   pendingSnapshot = null;
   loadedSnapshot = null;
   hasPreloaded = true;
   preloadPromise = null;
   lastSavedSignature = '';
   lastSavedAt = 0;
+  if (hadSnapshot) {
+    notifySnapshotListeners();
+  }
 
   try {
     await AsyncStorage?.removeItem?.(USER_LISTS_SNAPSHOT_STORAGE_KEY);
@@ -654,4 +825,5 @@ export function resetUserListsSnapshotCacheForTests(): void {
   preloadPromise = null;
   lastSavedSignature = '';
   lastSavedAt = 0;
+  snapshotListeners.clear();
 }

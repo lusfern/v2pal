@@ -4,7 +4,7 @@ import {
   getDrawerStatusFromState,
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 
@@ -19,25 +19,55 @@ import { SWIPE_EDGE_WIDTH, SWIPE_MIN_DISTANCE, type SwipeStart } from '@/utils/d
 const TOP_LEVEL_TAB_PATHS = new Set(['/', '/nodes', '/notifications', '/me', '/search']);
 const DRAWER_PREMOUNT_DELAY_MS = 1_200;
 
+let drawerMountRequested = false;
+const drawerMountListeners = new Set<() => void>();
+
+function requestDrawerContentMount(): void {
+  if (drawerMountRequested) return;
+  drawerMountRequested = true;
+  for (const listener of drawerMountListeners) {
+    listener();
+  }
+  drawerMountListeners.clear();
+}
+
+function subscribeDrawerMountRequest(listener: () => void): () => void {
+  if (drawerMountRequested) {
+    return () => {};
+  }
+  drawerMountListeners.add(listener);
+  return () => {
+    drawerMountListeners.delete(listener);
+  };
+}
+
+function getDrawerMountRequested(): boolean {
+  return drawerMountRequested;
+}
+
 /**
  * 延迟抽屉重内容的首次挂载，避免冷启动首帧立即渲染完整抽屉子树与订阅；
- * 打开抽屉时立即挂载，或冷启动 1.2s 后静默预挂载，保证首次边缘滑出无空白闪烁。
+ * 边缘开始拖拽、打开抽屉或冷启动 1.2s 后静默预挂载，保证首次滑出无空白闪烁与跳变。
  */
 const DeferredDrawerContent = React.memo(function DeferredDrawerContent(
   props: DrawerContentComponentProps,
 ) {
   const { colors } = useAppTheme();
   const isOpen = getDrawerStatusFromState(props.state, 'closed') === 'open';
-  const [mounted, setMounted] = useState(isOpen);
-
-  if (isOpen && !mounted) {
-    setMounted(true);
-  }
+  const mountRequested = useSyncExternalStore(
+    subscribeDrawerMountRequest,
+    getDrawerMountRequested,
+    () => false,
+  );
+  const mounted = isOpen || mountRequested;
 
   useEffect(() => {
-    if (mounted) return;
+    if (mounted) {
+      requestDrawerContentMount();
+      return;
+    }
     const timer = setTimeout(() => {
-      setMounted(true);
+      requestDrawerContentMount();
     }, DRAWER_PREMOUNT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [mounted]);
@@ -68,10 +98,16 @@ export default function DrawerLayout() {
       <Drawer
         drawerContent={renderDrawerContent}
         screenListeners={{
-          gestureStart: () => onDrawerGestureStart(),
+          gestureStart: () => {
+            requestDrawerContentMount();
+            onDrawerGestureStart();
+          },
           gestureEnd: () => onDrawerGestureEnd(),
           gestureCancel: () => onDrawerGestureEnd(),
-          transitionStart: () => onDrawerGestureStart(),
+          transitionStart: () => {
+            requestDrawerContentMount();
+            onDrawerGestureStart();
+          },
           transitionEnd: () => onDrawerGestureEnd(),
         }}
         screenOptions={{
