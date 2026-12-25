@@ -194,6 +194,31 @@ test('countNewTopics counts unique new visible topics and ignores existing or fi
   assert.equal(countNewTopics(current, []), 0);
 });
 
+test('countNewTopics excludes already-viewed topics without altering collectNewTopicIds', () => {
+  const current = [makeTopic(10), makeTopic(9), makeTopic(8)];
+  const incoming = [
+    makeTopic(13, 'carol'),
+    makeTopic(12, 'bob'),
+    makeTopic(11, 'blockedUser'),
+    makeTopic(10, 'alice'),
+  ];
+  const viewed = new Set([12]);
+  const isVisible = (topic) => topic.member?.username !== 'blockedUser';
+  const isExcluded = (topic) => viewed.has(topic.id);
+
+  // 13 and 12 are visible new topics, but 12 is already viewed -> prompt count is 1
+  assert.equal(countNewTopics(current, incoming, isVisible, isExcluded), 1);
+
+  // If all visible new topics are already viewed -> prompt count is 0
+  assert.equal(
+    countNewTopics(current, incoming, isVisible, (topic) => topic.id === 12 || topic.id === 13),
+    0,
+  );
+
+  // Without isVisible, isExcluded still works standalone
+  assert.equal(countNewTopics(current, incoming, undefined, isExcluded), 2);
+});
+
 test('collectNewTopicIds returns unique new visible topic IDs in incoming order', () => {
   const current = [makeTopic(10), makeTopic(9), makeTopic(8)];
   const incoming = [

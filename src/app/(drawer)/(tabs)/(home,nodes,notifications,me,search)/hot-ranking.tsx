@@ -37,6 +37,7 @@ import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { WeeklyHotTopicCard } from '@/components/WeeklyHotTopicCard';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { useImageService } from '@/store/ImageServiceProvider';
 import { useModeration } from '@/store/ModerationProvider';
@@ -101,6 +102,7 @@ function HotRankingHeaderTitle({ color, visibility }: HotRankingHeaderTitleProps
 
 export default function WeeklyHotRankingScreen() {
   const { colors } = useAppTheme();
+  const viewedStore = useBrowsingHistoryViewedStore();
   const { enabled: showTopicThumbnails } = useImageService();
   const { isTopicHidden, isUserBlocked } = useModeration();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -256,6 +258,7 @@ export default function WeeklyHotRankingScreen() {
   const { refreshControl, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: refetch,
     getItemIds: () => extractQueryDataIds(data),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
     progressViewOffset: isAndroidFloatingHeader ? ANDROID_HEADER_HEIGHT : undefined,
   });
 

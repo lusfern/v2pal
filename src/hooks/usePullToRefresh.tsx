@@ -28,6 +28,8 @@ export function triggerRefreshStartHaptic(): void {
 export interface UsePullToRefreshOptions {
   onRefresh: () => void | Promise<unknown>;
   getItemIds?: () => readonly RefreshItemKey[] | null | undefined;
+  /** Optional predicate to exclude specific newly surfaced keys from the `更新了 N 条` feedback count (does not alter data). */
+  shouldIgnoreNewKey?: (key: RefreshItemKey) => boolean;
   enabled?: boolean;
   minDurationMs?: number;
   progressViewOffset?: number;
@@ -47,6 +49,7 @@ export interface UsePullToRefreshResult {
 export function usePullToRefresh({
   onRefresh,
   getItemIds,
+  shouldIgnoreNewKey,
   enabled = true,
   minDurationMs = DEFAULT_MIN_REFRESH_DURATION_MS,
   progressViewOffset,
@@ -58,6 +61,7 @@ export function usePullToRefresh({
 
   const onRefreshRef = useRef(onRefresh);
   const getItemIdsRef = useRef(getItemIds);
+  const shouldIgnoreNewKeyRef = useRef(shouldIgnoreNewKey);
   const mountedRef = useRef(true);
   const refreshingRef = useRef(false);
   const feedbackIdRef = useRef(0);
@@ -70,6 +74,10 @@ export function usePullToRefresh({
   useEffect(() => {
     getItemIdsRef.current = getItemIds;
   }, [getItemIds]);
+
+  useEffect(() => {
+    shouldIgnoreNewKeyRef.current = shouldIgnoreNewKey;
+  }, [shouldIgnoreNewKey]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -104,7 +112,12 @@ export function usePullToRefresh({
           succeeded = didRefreshSucceed(result);
           if (succeeded && successMessage !== false) {
             const afterIds = extractRefreshItemIds(result);
-            nextFeedback = buildRefreshFeedback(beforeIds, afterIds, successMessage);
+            nextFeedback = buildRefreshFeedback(
+              beforeIds,
+              afterIds,
+              successMessage,
+              shouldIgnoreNewKeyRef.current,
+            );
           }
         })
         .catch(() => {

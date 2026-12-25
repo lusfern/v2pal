@@ -158,3 +158,26 @@ test('buildRefreshFeedback computes updated count, up-to-date state, and fallbac
     tone: 'upToDate',
   });
 });
+
+test('buildRefreshFeedback subtracts ignored (e.g. already-viewed) keys from the count prompt', () => {
+  const viewed = new Set([3, 4]);
+  const isViewed = (key) => typeof key === 'number' && viewed.has(key);
+
+  // 3, 4, 5 are not in beforeIds, but 3 and 4 are already viewed -> only 5 counts
+  assert.deepEqual(buildRefreshFeedback([1, 2], [5, 4, 3, 2, 1], '已更新', isViewed), {
+    message: '更新了 1 条',
+    tone: 'updated',
+  });
+
+  // All newly surfaced items were already viewed in history -> 已是最新
+  assert.deepEqual(buildRefreshFeedback([1, 2], [4, 3, 2, 1], '已更新', isViewed), {
+    message: '已是最新',
+    tone: 'upToDate',
+  });
+
+  // Duplicate unviewed key is still counted once
+  assert.deepEqual(buildRefreshFeedback([1, 2], [6, 6, 3, 2, 1], '已更新', isViewed), {
+    message: '更新了 1 条',
+    tone: 'updated',
+  });
+});

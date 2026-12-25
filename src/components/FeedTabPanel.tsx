@@ -27,6 +27,7 @@ import { useNewlyArrivedHighlight } from '@/hooks/useNewlyArrivedHighlight';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
+import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
@@ -111,6 +112,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
   onPressMoreLatest,
 }: FeedTabPanelProps) {
   const { colors, viewMode } = useAppTheme();
+  const viewedStore = useBrowsingHistoryViewedStore();
   const { webSession } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const insets = useSafeAreaInsets();
@@ -241,6 +243,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
   const { refreshControl, triggerRefresh, feedback, clearFeedback } = usePullToRefresh({
     onRefresh: handleRefresh,
     getItemIds: () => extractQueryDataIds(data),
+    shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
 
   useEffect(() => {

@@ -142,6 +142,7 @@ export function buildRefreshFeedback(
   beforeIds: readonly RefreshItemKey[] | null | undefined,
   afterIds: readonly RefreshItemKey[] | null | undefined,
   fallbackMessage = '已更新',
+  shouldIgnoreNewKey?: (key: RefreshItemKey) => boolean,
 ): { message: string; tone: 'updated' | 'upToDate' } {
   if (!beforeIds || beforeIds.length === 0 || !afterIds) {
     return { message: fallbackMessage, tone: 'updated' };
@@ -149,9 +150,9 @@ export function buildRefreshFeedback(
   const beforeSet = new Set<RefreshItemKey>(beforeIds);
   const newKeys = new Set<RefreshItemKey>();
   for (const key of afterIds) {
-    if (!beforeSet.has(key)) {
-      newKeys.add(key);
-    }
+    if (beforeSet.has(key)) continue;
+    if (shouldIgnoreNewKey?.(key)) continue;
+    newKeys.add(key);
   }
   if (newKeys.size > 0) {
     return { message: `更新了 ${newKeys.size} 条`, tone: 'updated' };
