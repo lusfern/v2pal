@@ -31,6 +31,9 @@ import { openExternalUrl } from '@/utils/externalLink';
 
 export type SolanaLoginStage = 'connecting' | 'nonce' | 'signing' | 'verifying';
 
+const PHANTOM_BUTTON_BG = '#ab9ff2';
+const PHANTOM_BUTTON_FG = '#1A1A1B';
+
 const SOLANA_STAGE_LABELS: Record<SolanaLoginStage, string> = {
   connecting: '正在连接 Phantom 钱包...',
   nonce: '正在获取签名凭证...',
@@ -272,23 +275,23 @@ export function SolanaSigninSection({
         accessibilityLabel="使用 Phantom 钱包登录"
         style={({ pressed }) => [
           signinSharedStyles.secondaryBtn,
+          styles.phantomBtn,
           {
-            borderColor: colors.divider,
             opacity: pressed || solanaBusy || submittingAccount ? 0.7 : 1,
           },
         ]}
       >
         {solanaBusy ? (
           <>
-            <ActivityIndicator size="small" color={colors.textPrimary} />
-            <Text style={[typography.button, { color: colors.textPrimary }]}>
+            <ActivityIndicator size="small" color={PHANTOM_BUTTON_FG} />
+            <Text style={[typography.button, { color: PHANTOM_BUTTON_FG }]}>
               {SOLANA_STAGE_LABELS[solanaStage]}
             </Text>
           </>
         ) : (
           <>
-            <Ionicons name="wallet-outline" size={16} color={colors.textPrimary} />
-            <Text style={[typography.button, { color: colors.textPrimary }]}>
+            <Ionicons name="wallet-outline" size={16} color={PHANTOM_BUTTON_FG} />
+            <Text style={[typography.button, { color: PHANTOM_BUTTON_FG }]}>
               使用 Phantom 钱包登录
             </Text>
           </>
@@ -314,6 +317,10 @@ export function SolanaSigninSection({
 const styles = StyleSheet.create({
   solanaSection: {
     gap: spacing.sm,
+  },
+  phantomBtn: {
+    backgroundColor: PHANTOM_BUTTON_BG,
+    borderColor: PHANTOM_BUTTON_BG,
   },
   solanaCancelBtn: {
     alignSelf: 'center',
