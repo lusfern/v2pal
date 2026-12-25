@@ -102,7 +102,8 @@ export const ReplyItem = React.memo(function ReplyItem({
   currentUsername,
   onMoreAction,
 }: ReplyItemProps) {
-  const { colors, typography } = useAppTheme();
+  const { colors, typography, accentColor } = useAppTheme();
+  const heartColor = accentColor === 'v2ex' ? colors.alert : colors.brand;
   const displayThanks = thanksCount ?? reply.thanks ?? 0;
   const quoteFontSize = Math.max(12, (typography.body.fontSize ?? 16) - 2);
   const quoteLineHeight = Math.round(quoteFontSize * 1.45);
@@ -324,12 +325,9 @@ export const ReplyItem = React.memo(function ReplyItem({
 
         {displayThanks > 0 ? (
           <View style={styles.thanksBadge}>
-            <Ionicons name="heart" size={11} color={isThanked ? colors.brand : colors.accentWarm} />
+            <Ionicons name="heart" size={11} color={heartColor} />
             <Text
-              style={[
-                typography.metadata,
-                { color: isThanked ? colors.brand : colors.textSecondary },
-              ]}
+              style={[typography.metadata, { color: colors.textSecondary }]}
               allowFontScaling={false}
             >
               {displayThanks}
@@ -595,13 +593,10 @@ export const ReplyItem = React.memo(function ReplyItem({
               <Ionicons
                 name={isThanked ? 'heart' : 'heart-outline'}
                 size={14}
-                color={isThanked ? colors.brand : colors.iconInactive}
+                color={isThanked ? heartColor : colors.iconInactive}
               />
               <Text
-                style={[
-                  typography.metadata,
-                  { color: isThanked ? colors.brand : colors.textSecondary },
-                ]}
+                style={[typography.metadata, { color: colors.textSecondary }]}
                 allowFontScaling={false}
               >
                 {isThanked ? '已感谢' : '感谢'}

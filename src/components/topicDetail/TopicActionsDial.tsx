@@ -54,7 +54,8 @@ export function TopicActionsDial({
   onToggleFavorite,
   onThankTopic,
 }: TopicActionsDialProps) {
-  const { colors } = useAppTheme();
+  const { colors, accentColor } = useAppTheme();
+  const heartColor = accentColor === 'v2ex' ? colors.alert : colors.brand;
   const progress = useSharedValue(isOpen ? 1 : 0);
 
   const btnSize = useLiquidGlass ? GLASS_BTN_SIZE : SOLID_BTN_SIZE;
@@ -201,7 +202,7 @@ export function TopicActionsDial({
           <Ionicons
             name={isTopicThanked ? 'heart' : 'heart-outline'}
             size={20}
-            color={isTopicThanked ? colors.brand : colors.textPrimary}
+            color={isTopicThanked ? heartColor : colors.textPrimary}
           />,
           onThankTopic,
           isTopicThanked ? '已感谢' : '感谢',
