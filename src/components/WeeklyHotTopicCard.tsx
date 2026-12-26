@@ -1,3 +1,4 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import React, { useEffect, useState } from 'react';
@@ -32,6 +33,31 @@ const COVER_IMAGE_TRANSITION = {
 } as const;
 const MEDIA_HEIGHT_SINGLE = 144;
 const MEDIA_HEIGHT_GRID = 132;
+const TOP_RANK_BG_COLORS = ['#EF4444', '#F97316', '#F59E0B'] as const;
+
+function getRankBadgeColors(
+  rank: number,
+  variant: 'inline' | 'overlay',
+  fallbackBg: string,
+  fallbackText: string,
+): { backgroundColor: string; color: string } {
+  if (rank >= 1 && rank <= TOP_RANK_BG_COLORS.length) {
+    return {
+      backgroundColor: TOP_RANK_BG_COLORS[rank - 1],
+      color: '#FFFFFF',
+    };
+  }
+  if (variant === 'overlay') {
+    return {
+      backgroundColor: 'rgba(15, 23, 42, 0.68)',
+      color: '#FFFFFF',
+    };
+  }
+  return {
+    backgroundColor: fallbackBg,
+    color: fallbackText,
+  };
+}
 
 function CoverLoadingPulse({ color }: { color: string }) {
   const reducedMotion = useReducedMotion();
@@ -73,6 +99,7 @@ function CoverLoadingPulse({ color }: { color: string }) {
 interface WeeklyHotTopicCardProps {
   topic: WeeklyHotTopic;
   showThumbnail: boolean;
+  showRank?: boolean;
   layoutMode?: WeeklyHotLayoutMode;
   inGrid?: boolean;
   dimWhenViewed?: boolean;
@@ -84,6 +111,7 @@ interface WeeklyHotTopicCardProps {
 export function WeeklyHotTopicCard({
   topic,
   showThumbnail,
+  showRank = false,
   layoutMode = DEFAULT_WEEKLY_HOT_LAYOUT_MODE,
   inGrid = false,
   dimWhenViewed = true,
@@ -207,11 +235,61 @@ export function WeeklyHotTopicCard({
     </Pressable>
   ) : null;
 
+  const rankNumber = Number.isFinite(topic.rank) && topic.rank > 0 ? Math.trunc(topic.rank) : null;
+  const shouldShowRank = showRank && rankNumber !== null;
+  const inlineRankBadgeMarginTop = Math.max(0, Math.round((titleLineHeight - 20) / 2));
+
+  const renderRankBadge = (variant: 'inline' | 'overlay') => {
+    if (!shouldShowRank || rankNumber === null) return null;
+    const badgeColors = getRankBadgeColors(
+      rankNumber,
+      variant,
+      colors.surface2,
+      colors.textSecondary,
+    );
+    return (
+      <View
+        style={[
+          variant === 'overlay' ? styles.rankBadgeOverlay : styles.rankBadgeInline,
+          variant === 'inline' ? { marginTop: inlineRankBadgeMarginTop } : null,
+          { backgroundColor: badgeColors.backgroundColor },
+        ]}
+        accessibilityLabel={`第 ${rankNumber} 名`}
+      >
+        <Text
+          style={[
+            variant === 'overlay' ? styles.rankBadgeOverlayText : styles.rankBadgeInlineText,
+            { color: badgeColors.color },
+          ]}
+          numberOfLines={1}
+          allowFontScaling={false}
+        >
+          {rankNumber}
+        </Text>
+      </View>
+    );
+  };
+
+  const repliesBadge =
+    showRank && topic.replies > 0 ? (
+      <View style={styles.repliesMeta} accessibilityLabel={`${topic.replies} 条回复`}>
+        <Ionicons name="chatbubble-outline" size={11} color={colors.textSecondary} />
+        <Text
+          style={[compactMetaStyle, styles.repliesMetaText, { color: colors.textSecondary }]}
+          numberOfLines={1}
+          allowFontScaling={false}
+        >
+          {topic.replies}
+        </Text>
+      </View>
+    ) : null;
+
   const metaRow = (
     <View style={styles.metaRow}>
       {authorTrigger}
       {timestampNode}
       <View style={styles.spacer} />
+      {repliesBadge}
       {nodePill}
     </View>
   );
@@ -264,6 +342,7 @@ export function WeeklyHotTopicCard({
             onLoad={() => setLoadedImageUri(topic.imageUrl ?? null)}
             onError={() => setFailedImageUri(topic.imageUrl ?? null)}
           />
+          {!isCompact ? renderRankBadge('overlay') : null}
         </View>
 
         <View style={isCompact ? styles.compactBody : styles.mediaBody}>
@@ -277,15 +356,19 @@ export function WeeklyHotTopicCard({
                 },
             ]}
           >
-            <Text
-              style={[
-                compactTitleStyle,
-                { color: isViewed ? colors.textVisited : colors.textPrimary },
-              ]}
-              numberOfLines={2}
-            >
-              {topic.title}
-            </Text>
+            <View style={isCompact && shouldShowRank ? styles.titleWithRankRow : undefined}>
+              {isCompact ? renderRankBadge('inline') : null}
+              <Text
+                style={[
+                  compactTitleStyle,
+                  isCompact && shouldShowRank ? styles.titleWithRankText : null,
+                  { color: isViewed ? colors.textVisited : colors.textPrimary },
+                ]}
+                numberOfLines={2}
+              >
+                {topic.title}
+              </Text>
+            </View>
             {previewText.length > 0 ? (
               <Text
                 style={[compactMetaStyle, { color: colors.textSecondary }]}
@@ -320,15 +403,19 @@ export function WeeklyHotTopicCard({
       ]}
     >
       <View style={styles.textBody}>
-        <Text
-          style={[
-            compactTitleStyle,
-            { color: isViewed ? colors.textVisited : colors.textPrimary },
-          ]}
-          numberOfLines={2}
-        >
-          {topic.title}
-        </Text>
+        <View style={shouldShowRank ? styles.titleWithRankRow : undefined}>
+          {renderRankBadge('inline')}
+          <Text
+            style={[
+              compactTitleStyle,
+              shouldShowRank ? styles.titleWithRankText : null,
+              { color: isViewed ? colors.textVisited : colors.textPrimary },
+            ]}
+            numberOfLines={2}
+          >
+            {topic.title}
+          </Text>
+        </View>
         {previewText.length > 0 ? (
           <Text style={[typography.metadata, { color: colors.textSecondary }]} numberOfLines={1}>
             {previewText}
@@ -443,5 +530,55 @@ const styles = StyleSheet.create({
   },
   textBody: {
     gap: 4,
+  },
+  titleWithRankRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  titleWithRankText: {
+    flex: 1,
+  },
+  rankBadgeInline: {
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  rankBadgeInlineText: {
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 14,
+    fontVariant: ['tabular-nums'],
+  },
+  rankBadgeOverlay: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    minWidth: 24,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankBadgeOverlayText: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 15,
+    fontVariant: ['tabular-nums'],
+  },
+  repliesMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginRight: 2,
+  },
+  repliesMetaText: {
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
 });

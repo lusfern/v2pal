@@ -252,6 +252,61 @@ async function fetchV2palJson<T>(
   }
 }
 
+async function fetchWeeklyHotPage(
+  endpoint: '/api/hot/random' | '/api/hot/weekly',
+  page = 1,
+  limit = WEEKLY_HOT_DEFAULT_LIMIT,
+): Promise<WeeklyHotTopicsPage> {
+  if (!V2PAL_API_HOST) {
+    throw new V2exApiError('未配置热议服务地址', 0, 'API_ERROR');
+  }
+
+  const safePage = clampWeeklyHotPage(page);
+  const safeLimit = clampWeeklyHotLimit(limit);
+  const url = `${V2PAL_API_HOST}${endpoint}?page=${safePage}&limit=${safeLimit}`;
+
+  const json = await fetchV2palJson<WeeklyHotTopicsResponseRaw>(url, REQUEST_TIMEOUT_MS, {
+    requestFailed: '热议接口请求失败',
+    parseFailed: '热议接口响应解析失败，请稍后重试',
+    mapErrorCode: mapWeeklyErrorMessage,
+  });
+
+  const resolvedPage =
+    typeof json.page === 'number' && Number.isInteger(json.page) && json.page >= 1
+      ? json.page
+      : safePage;
+  const resolvedLimit =
+    typeof json.limit === 'number' && Number.isInteger(json.limit) && json.limit >= 1
+      ? json.limit
+      : safeLimit;
+  const hasMore = Boolean(json.has_more);
+  const nextPage =
+    hasMore &&
+    typeof json.next_page === 'number' &&
+    Number.isInteger(json.next_page) &&
+    json.next_page >= 1 &&
+    json.next_page <= WEEKLY_HOT_MAX_PAGE
+      ? json.next_page
+      : null;
+
+  const items = (json.topics ?? [])
+    .filter((item): item is WeeklyHotTopicRaw => Boolean(item && typeof item.id === 'number'))
+    .map((raw, index) => normalizeWeeklyHotTopic(raw, index, resolvedPage, resolvedLimit));
+
+  return {
+    period: json.period || 'weekly',
+    windowDays: typeof json.window_days === 'number' ? json.window_days : 7,
+    sort: json.sort || 'replies',
+    since: json.since,
+    until: json.until,
+    page: resolvedPage,
+    limit: resolvedLimit,
+    hasMore,
+    nextPage,
+    items,
+  };
+}
+
 export const v2pal = {
   hot: {
     /** GET /api/hot/daily */
@@ -309,55 +364,13 @@ export const v2pal = {
     },
 
     /** GET /api/hot/random?page=:page&limit=:limit */
-    async weekly(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
-      if (!V2PAL_API_HOST) {
-        throw new V2exApiError('未配置热议服务地址', 0, 'API_ERROR');
-      }
+    weekly(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
+      return fetchWeeklyHotPage('/api/hot/random', page, limit);
+    },
 
-      const safePage = clampWeeklyHotPage(page);
-      const safeLimit = clampWeeklyHotLimit(limit);
-      const url = `${V2PAL_API_HOST}/api/hot/random?page=${safePage}&limit=${safeLimit}`;
-
-      const json = await fetchV2palJson<WeeklyHotTopicsResponseRaw>(url, REQUEST_TIMEOUT_MS, {
-        requestFailed: '热议接口请求失败',
-        parseFailed: '热议接口响应解析失败，请稍后重试',
-        mapErrorCode: mapWeeklyErrorMessage,
-      });
-
-      const resolvedPage =
-        typeof json.page === 'number' && Number.isInteger(json.page) && json.page >= 1
-          ? json.page
-          : safePage;
-      const resolvedLimit =
-        typeof json.limit === 'number' && Number.isInteger(json.limit) && json.limit >= 1
-          ? json.limit
-          : safeLimit;
-      const hasMore = Boolean(json.has_more);
-      const nextPage =
-        hasMore &&
-        typeof json.next_page === 'number' &&
-        Number.isInteger(json.next_page) &&
-        json.next_page >= 1 &&
-        json.next_page <= WEEKLY_HOT_MAX_PAGE
-          ? json.next_page
-          : null;
-
-      const items = (json.topics ?? [])
-        .filter((item): item is WeeklyHotTopicRaw => Boolean(item && typeof item.id === 'number'))
-        .map((raw, index) => normalizeWeeklyHotTopic(raw, index, resolvedPage, resolvedLimit));
-
-      return {
-        period: json.period || 'weekly',
-        windowDays: typeof json.window_days === 'number' ? json.window_days : 7,
-        sort: json.sort || 'replies',
-        since: json.since,
-        until: json.until,
-        page: resolvedPage,
-        limit: resolvedLimit,
-        hasMore,
-        nextPage,
-        items,
-      };
+    /** GET /api/hot/weekly?page=:page&limit=:limit */
+    weeklyRanking(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
+      return fetchWeeklyHotPage('/api/hot/weekly', page, limit);
     },
   },
 

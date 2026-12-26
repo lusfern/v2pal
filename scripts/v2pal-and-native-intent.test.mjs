@@ -374,6 +374,55 @@ test('v2pal.hot.weekly maps HTTP, JSON parse, AbortError, and network failures t
   );
 });
 
+test('v2pal.hot.weeklyRanking hits /api/hot/weekly and preserves explicit rank with fallback', async () => {
+  const seenRequests = [];
+  globalThis.fetch = async (url, init) => {
+    seenRequests.push({ url, init });
+    return new Response(
+      JSON.stringify({
+        period: 'weekly',
+        window_days: 7,
+        sort: 'replies',
+        page: 1,
+        limit: 10,
+        has_more: true,
+        next_page: 2,
+        topics: [
+          {
+            rank: 1,
+            id: 1001,
+            title: 'Top ranked weekly topic',
+            status: 'ready',
+            image_url: 'https://cdn.example/top1.png',
+            replies: 256,
+            author: 'bob',
+            node: { name: 'share', title: '分享发现' },
+          },
+          {
+            id: 1002,
+            title: 'Fallback rank topic',
+            replies: 120,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const page = await v2pal.hot.weeklyRanking(1, 10);
+  assert.equal(seenRequests.length, 1);
+  assert.equal(seenRequests[0].url, 'https://api.v2pal.test/api/hot/weekly?page=1&limit=10');
+  assert.equal(seenRequests[0].init.method, 'GET');
+  assert.equal(seenRequests[0].init.credentials, 'omit');
+  assert.equal(page.hasMore, true);
+  assert.equal(page.nextPage, 2);
+  assert.equal(page.items.length, 2);
+  assert.equal(page.items[0].rank, 1);
+  assert.equal(page.items[0].replies, 256);
+  assert.equal(page.items[1].rank, 2);
+  assert.equal(page.items[1].replies, 120);
+});
+
 test('redirectSystemPath routes Phantom solana callbacks cleanly and never requires phantom for normal routes', () => {
   let requireCount = 0;
   const handledUrls = [];

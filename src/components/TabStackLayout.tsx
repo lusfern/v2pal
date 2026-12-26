@@ -30,17 +30,7 @@ export function TabStackLayout() {
         name="hot-ranking"
         options={{
           title: '近期热议',
-          ...(Platform.OS === 'ios'
-            ? {
-                headerBackButtonDisplayMode: 'minimal',
-                headerTransparent: true,
-                headerStyle: { backgroundColor: 'transparent' },
-                headerShadowVisible: false,
-                scrollEdgeEffects: { top: 'hidden' },
-              }
-            : {
-                headerShown: false,
-              }),
+          headerBackButtonDisplayMode: 'minimal',
         }}
       />
       <Stack.Screen

@@ -12,7 +12,12 @@ import { v2exKeys } from '@/api/queryKeys';
 import { feedOptions, hotApiOptions, hotWebOptions, refreshFirstPage } from '@/api/readingQueries';
 import type { PaginatedResult, TopicSummary } from '@/api/types';
 import { clampWeeklyHotLimit } from '@/api/v2pal';
-import { refreshWeeklyHotFirstPage, weeklyHotOptions } from '@/api/weeklyHotQueries';
+import {
+  refreshWeeklyHotFirstPage,
+  refreshWeeklyHotRankingFirstPage,
+  weeklyHotOptions,
+  weeklyHotRankingOptions,
+} from '@/api/weeklyHotQueries';
 import type { SearchSortMode } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
 
@@ -49,14 +54,46 @@ export function useHotTopicsWeb(enabled = true, subscribed = true) {
 }
 
 /** 获取 V2Pal 按周热门榜单（分页无限滚动，支持本地持久化缓存与单页强制刷新） */
-export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
+export function useWeeklyHotTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT, enabled = true) {
   const queryClient = useQueryClient();
   const safeLimit = clampWeeklyHotLimit(limit);
   const options = useMemo(() => weeklyHotOptions(safeLimit), [safeLimit]);
-  const query = useInfiniteQuery(options);
+  const query = useInfiniteQuery({
+    ...options,
+    enabled,
+  });
 
   const refetch = useCallback(
     () => refreshWeeklyHotFirstPage(queryClient, safeLimit),
+    [queryClient, safeLimit],
+  );
+
+  return useMemo(
+    () =>
+      new Proxy(query, {
+        get(target, prop) {
+          if (prop === 'refetch') {
+            return refetch;
+          }
+          return Reflect.get(target, prop, target);
+        },
+      }) as Omit<typeof query, 'refetch'> & { refetch: typeof refetch },
+    [query, refetch],
+  );
+}
+
+/** 获取 V2Pal 本周最热排行（/api/hot/weekly，分页无限滚动，支持单页强制刷新） */
+export function useWeeklyHotRankingTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT, enabled = true) {
+  const queryClient = useQueryClient();
+  const safeLimit = clampWeeklyHotLimit(limit);
+  const options = useMemo(() => weeklyHotRankingOptions(safeLimit), [safeLimit]);
+  const query = useInfiniteQuery({
+    ...options,
+    enabled,
+  });
+
+  const refetch = useCallback(
+    () => refreshWeeklyHotRankingFirstPage(queryClient, safeLimit),
     [queryClient, safeLimit],
   );
 

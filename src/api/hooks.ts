@@ -4,6 +4,7 @@ export {
   useHotTopicsWeb,
   useSearchTopics,
   useTopicsFeed,
+  useWeeklyHotRankingTopics,
   useWeeklyHotTopics,
   type TopicsFeedQueryResult,
 } from '@/api/hooks/feeds';

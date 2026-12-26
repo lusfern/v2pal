@@ -22,5 +22,7 @@ export {
   hydrateWeeklyHotQueryFromDisk,
   prefetchWeeklyHotTopics,
   refreshWeeklyHotFirstPage,
+  refreshWeeklyHotRankingFirstPage,
   weeklyHotOptions,
+  weeklyHotRankingOptions,
 } from '@/api/weeklyHotQueries';

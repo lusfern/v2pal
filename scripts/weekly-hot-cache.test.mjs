@@ -140,6 +140,10 @@ const hooks = registerHooks({
                   globalThis.__WH_TEST_V2PAL__.calls.push({ page, limit });
                   return globalThis.__WH_TEST_V2PAL__.handler(page, limit);
                 },
+                async weeklyRanking(page = 1, limit = 20) {
+                  globalThis.__WH_TEST_V2PAL__.calls.push({ endpoint: 'weekly', page, limit });
+                  return globalThis.__WH_TEST_V2PAL__.handler(page, limit);
+                },
               },
             };
           `),
@@ -615,4 +619,42 @@ test('prefetchWeeklyHotTopics returns fresh pages with 0 network and prefetches 
   await flush();
   assert.deepEqual(v2palMockState.calls, [{ page: 1, limit: 20 }]);
   assert.equal(qcCold.getQueryData(v2exKeys.hotWeekly(20))?.pages[0].items[0].id, 701);
+});
+
+test('weeklyHotRankingOptions fetches /api/hot/weekly independently and refreshes page 1', async () => {
+  const qc = createTestQueryClient();
+  const key = v2exKeys.hotWeeklyRanking(20);
+  v2palMockState.handler = async (page, limit) =>
+    makePage(page, limit, {
+      items: [makeTopic(800 + page, { rank: (page - 1) * limit + 1, replies: 100 - page })],
+      hasMore: page === 1,
+      nextPage: page === 1 ? 2 : null,
+    });
+
+  const observer = new InfiniteQueryObserver(qc, queries.weeklyHotRankingOptions(20));
+  const unsubscribe = observer.subscribe(() => {});
+  await flush();
+  await flush();
+
+  assert.deepEqual(v2palMockState.calls, [{ endpoint: 'weekly', page: 1, limit: 20 }]);
+  assert.equal(qc.getQueryData(key)?.pages[0].items[0].id, 801);
+  assert.equal(qc.getQueryData(v2exKeys.hotWeekly(20)), undefined);
+
+  await observer.fetchNextPage();
+  assert.equal(qc.getQueryData(key)?.pages.length, 2);
+  assert.equal(qc.getQueryData(key)?.pages[1].items[0].id, 802);
+
+  v2palMockState.handler = async (page, limit) =>
+    makePage(page, limit, {
+      items: [makeTopic(901, { rank: 1, replies: 300 })],
+      hasMore: true,
+      nextPage: 2,
+    });
+
+  await queries.refreshWeeklyHotRankingFirstPage(qc, 20);
+  assert.equal(qc.getQueryData(key)?.pages.length, 1);
+  assert.equal(qc.getQueryData(key)?.pages[0].items[0].id, 901);
+
+  unsubscribe();
+  observer.destroy();
 });
