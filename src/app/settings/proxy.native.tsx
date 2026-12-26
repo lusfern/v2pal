@@ -664,9 +664,11 @@ export default function ProxySettings() {
               onPress={closeEditor}
               disabled={saving}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="取消"
               style={({ pressed }) => [styles.modalHeaderBtn, pressed && { opacity: 0.6 }]}
             >
-              <Text style={[typography.body, { color: colors.textSecondary }]}>取消</Text>
+              <Ionicons name="close" size={22} color={colors.textSecondary} />
             </Pressable>
             <Text style={[typography.navTitle, { color: colors.textPrimary }]}>
               {editingProfile ? '编辑代理' : '添加代理'}
@@ -675,11 +677,15 @@ export default function ProxySettings() {
               onPress={() => void handleEditorSave()}
               disabled={saving}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="保存"
               style={({ pressed }) => [styles.modalHeaderBtn, pressed && { opacity: 0.6 }]}
             >
-              <Text style={[typography.body, { color: colors.brand, fontWeight: '600' }]}>
-                {saving ? '保存中…' : '保存'}
-              </Text>
+              {saving ? (
+                <ActivityIndicator size="small" color={colors.brand} />
+              ) : (
+                <Ionicons name="checkmark" size={22} color={colors.brand} />
+              )}
             </Pressable>
           </View>
 
@@ -1027,7 +1033,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   modalHeaderBtn: {
-    minWidth: 48,
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   segmentGroup: {
     flexDirection: 'row',

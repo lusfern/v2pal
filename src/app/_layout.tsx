@@ -308,9 +308,6 @@ function RootNavigator() {
           options={{
             title: '浏览与交互',
             presentation: 'modal',
-            headerTransparent: true,
-            headerStyle: { backgroundColor: 'transparent' },
-            headerShadowVisible: false,
           }}
         />
         <Stack.Screen
@@ -318,9 +315,6 @@ function RootNavigator() {
           options={{
             title: '阅读与排版',
             presentation: 'modal',
-            headerTransparent: true,
-            headerStyle: { backgroundColor: 'transparent' },
-            headerShadowVisible: false,
           }}
         />
         {Platform.OS === 'ios' && (

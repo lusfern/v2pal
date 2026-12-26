@@ -16,6 +16,7 @@ import {
   presentationDetents,
   presentationDragIndicator,
   presentationSizing,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
@@ -316,7 +317,8 @@ export function ReplyMentionModal({
                 <SwiftUIToolbarItem placement="topBarTrailing">
                   <SwiftUIButton
                     label="确定"
-                    modifiers={[disabled(!selected.size)]}
+                    systemImage="checkmark"
+                    modifiers={[tint(colors.brand), disabled(!selected.size)]}
                     onPress={() => onConfirm([...selected])}
                   />
                 </SwiftUIToolbarItem>

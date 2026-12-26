@@ -11,9 +11,11 @@ import { radius, spacing, typography, type AppColors } from '@/theme/tokens';
 
 export function PersonalizationScreen({
   colors,
+  showAmbientGlow = false,
   children,
 }: {
   colors: AppColors;
+  showAmbientGlow?: boolean;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -35,12 +37,14 @@ export function PersonalizationScreen({
         />
       ) : null}
       <View style={styles.container}>
-        <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} deferMount />
+        {showAmbientGlow ? (
+          <AmbientBrandGlow brandColor={colors.brand} isDark={colors.isDark} deferMount />
+        ) : null}
         <ScrollView
           style={styles.container}
           contentContainerStyle={[
             styles.content,
-            Platform.OS === 'android' ? { paddingTop: insets.top + 56 } : null,
+            showAmbientGlow && Platform.OS === 'android' ? { paddingTop: insets.top + 56 } : null,
           ]}
           contentInsetAdjustmentBehavior="automatic"
           keyboardShouldPersistTaps="handled"

@@ -58,7 +58,7 @@ export default function AppearanceSettingsScreen() {
   };
 
   return (
-    <PersonalizationScreen colors={colors}>
+    <PersonalizationScreen colors={colors} showAmbientGlow>
       <Text
         style={[typography.sectionHeader, shared.sectionTitle, { color: colors.textSecondary }]}
       >

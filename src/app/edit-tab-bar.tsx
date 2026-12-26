@@ -338,6 +338,9 @@ export default function EditTabBarScreen() {
           {
             key: 'cancel',
             label: '取消',
+            sfIcon: 'xmark',
+            androidIcon: 'close',
+            accessibilityLabel: '取消',
             onPress: () => router.back(),
           },
         ]}
@@ -348,7 +351,10 @@ export default function EditTabBarScreen() {
           {
             key: 'done',
             label: '完成',
-            variant: 'done',
+            sfIcon: 'checkmark',
+            androidIcon: 'checkmark',
+            tintColor: colors.brand,
+            accessibilityLabel: '完成',
             onPress: handleSave,
           },
         ]}

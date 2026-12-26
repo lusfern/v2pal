@@ -14,6 +14,7 @@ import {
   navigationBarTitleDisplayMode,
   navigationTitle,
   preferredColorScheme,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
@@ -997,11 +998,20 @@ export function ReplyLotteryModal({
                       {useLiquidGlass ? (
                         <SwiftUIButton role="close" onPress={handleCancelTemplateEditor} />
                       ) : (
-                        <SwiftUIButton label="取消" onPress={handleCancelTemplateEditor} />
+                        <SwiftUIButton
+                          label="取消"
+                          systemImage="xmark"
+                          onPress={handleCancelTemplateEditor}
+                        />
                       )}
                     </SwiftUIToolbarItem>
                     <SwiftUIToolbarItem placement="topBarTrailing">
-                      <SwiftUIButton label="保存" onPress={handleSaveTemplateEditor} />
+                      <SwiftUIButton
+                        label="保存"
+                        systemImage="checkmark"
+                        modifiers={[tint(colors.brand)]}
+                        onPress={handleSaveTemplateEditor}
+                      />
                     </SwiftUIToolbarItem>
                   </SwiftUIToolbar.Content>
                 </SwiftUIToolbar>

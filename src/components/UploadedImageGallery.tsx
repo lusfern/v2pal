@@ -411,7 +411,9 @@ export function UploadedImageGallery(props: UploadedImageGalleryProps) {
         {
           key: 'done',
           label: '完成',
-          variant: 'done',
+          sfIcon: 'checkmark',
+          androidIcon: 'checkmark',
+          tintColor: colors.brand,
           accessibilityLabel: '完成多选',
           onPress: () => {
             setIsSelecting(false);
@@ -450,7 +452,7 @@ export function UploadedImageGallery(props: UploadedImageGalleryProps) {
       });
     }
     return actions;
-  }, [isSelecting, isUploading, items.length, mode, pickAndUpload]);
+  }, [colors.brand, isSelecting, isUploading, items.length, mode, pickAndUpload]);
 
   const showBottomBar = (mode === 'manage' && isSelecting) || (mode === 'pick' && items.length > 0);
   const bottomBarHeight = showBottomBar ? 64 + Math.max(insets.bottom, spacing.sm) : 0;

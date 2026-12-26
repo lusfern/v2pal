@@ -1,9 +1,10 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from '@/utils/haptics';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import React from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { SettingsDivider, SettingsSection } from '@/components/settings/SettingsSectionUi';
 import { useAppTheme } from '@/theme/ThemeProvider';
@@ -79,6 +80,20 @@ export default function BrowserRedirectScreen() {
   return (
     <SafeScreen>
       <Stack.Screen options={{ title: '在 V2Pal 中打开' }} />
+      {Platform.OS === 'ios' ? (
+        <HeaderToolbar
+          placement="right"
+          items={[
+            {
+              key: 'close',
+              label: '关闭',
+              sfIcon: 'xmark',
+              accessibilityLabel: '关闭',
+              onPress: () => router.back(),
+            },
+          ]}
+        />
+      ) : null}
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.content}
