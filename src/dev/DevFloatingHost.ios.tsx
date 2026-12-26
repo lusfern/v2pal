@@ -24,6 +24,9 @@ import { FullWindowOverlay } from 'react-native-screens';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import {
+  getDevLocateBannerPreviewEnabled,
+  subscribeDevLocateBannerPreview,
+  toggleDevLocateBannerPreview,
   triggerDevMockHomeFeedUpdate,
   triggerDevMockTopicRepliesUpdate,
 } from '@/dev/mockUpdates';
@@ -66,6 +69,9 @@ function DevFloatingOverlay() {
   const insets = useSafeAreaInsets();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [locateBannerPreview, setLocateBannerPreview] = useState(
+    getDevLocateBannerPreviewEnabled,
+  );
   const anchorRef = useRef<FloatingAnchor>(DEFAULT_ANCHOR);
   const initializedRef = useRef(false);
   const clearingCacheRef = useRef(false);
@@ -128,6 +134,10 @@ function DevFloatingOverlay() {
     };
   }, []);
 
+  useEffect(() => {
+    return subscribeDevLocateBannerPreview(setLocateBannerPreview);
+  }, []);
+
   const commitAnchor = useCallback((edge: FloatingEdge, yRatio: number) => {
     anchorRef.current = { edge, yRatio };
   }, []);
@@ -146,6 +156,15 @@ function DevFloatingOverlay() {
     if (!handled) {
       toastInfo('当前不在帖子详情页', '请先打开任意帖子后再试');
     }
+  }, []);
+
+  const handleToggleLocateBannerPreview = useCallback(() => {
+    void Haptics.selectionAsync();
+    const enabled = toggleDevLocateBannerPreview();
+    toastInfo(
+      enabled ? '已开启楼层定位悬浮窗常显' : '已关闭楼层定位悬浮窗常显',
+      enabled ? '在任意帖子详情页顶部即可查看样式' : undefined,
+    );
   }, []);
 
   const handleClearCache = useCallback(() => {
@@ -243,6 +262,11 @@ function DevFloatingOverlay() {
             label="帖子内容增加 2 条回复"
             systemImage="bubble.left.and.bubble.right"
             onPress={handleMockTopicReplies}
+          />
+          <SwiftUIButton
+            label={locateBannerPreview ? '关闭楼层定位悬浮窗' : '常显楼层定位悬浮窗'}
+            systemImage={locateBannerPreview ? 'eye.slash' : 'arrow.down.to.line'}
+            onPress={handleToggleLocateBannerPreview}
           />
         </SwiftUISection>
         <SwiftUISection>

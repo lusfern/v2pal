@@ -2,7 +2,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassView } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
 import React, { useCallback, useImperativeHandle, useRef, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
 
 import type { Reply } from '@/api';
@@ -561,6 +561,93 @@ export function JustPostedReplyBanner({
   );
 }
 
+export function LocatingReplyBanner({
+  message,
+  topOffset,
+  useLiquidGlass,
+  onCancel,
+}: {
+  message: string;
+  topOffset: number;
+  useLiquidGlass: boolean;
+  onCancel: () => void;
+}) {
+  const { colors } = useAppTheme();
+
+  const content = (
+    <>
+      <ActivityIndicator size="small" color={colors.brand} style={styles.locatingBannerSpinner} />
+      <Text
+        style={[styles.locatingBannerLabel, { color: colors.textPrimary }]}
+        numberOfLines={1}
+        accessibilityLiveRegion="polite"
+      >
+        {message}
+      </Text>
+      <View
+        style={[
+          styles.locatingBannerDivider,
+          {
+            backgroundColor: colors.isDark
+              ? 'rgba(255, 255, 255, 0.18)'
+              : 'rgba(0, 0, 0, 0.14)',
+          },
+        ]}
+      />
+      <Pressable
+        hitSlop={8}
+        onPress={onCancel}
+        accessibilityRole="button"
+        accessibilityLabel="取消定位目标楼层"
+        style={({ pressed }) => [styles.locatingBannerCancelBtn, pressed && { opacity: 0.65 }]}
+      >
+        <Text style={[styles.locatingBannerCancelText, { color: colors.textSecondary }]}>取消</Text>
+      </Pressable>
+    </>
+  );
+
+  return (
+    <View pointerEvents="box-none" style={[styles.locatingBannerWrap, { top: topOffset }]}>
+      {useLiquidGlass ? (
+        <View style={styles.locatingBannerShadow}>
+          <GlassView
+            glassEffectStyle="regular"
+            isInteractive
+            colorScheme={colors.isDark ? 'dark' : 'light'}
+            tintColor={colors.isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(248, 249, 251, 0.68)'}
+            style={[
+              styles.locatingBannerGlass,
+              {
+                borderColor: colors.isDark
+                  ? 'rgba(255, 255, 255, 0.12)'
+                  : 'rgba(0, 0, 0, 0.07)',
+              },
+            ]}
+          >
+            {content}
+          </GlassView>
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.locatingBannerSolid,
+            {
+              backgroundColor: colors.isDark
+                ? 'rgba(44, 44, 48, 0.95)'
+                : 'rgba(248, 249, 251, 0.96)',
+              borderColor: colors.isDark
+                ? 'rgba(255, 255, 255, 0.12)'
+                : 'rgba(0, 0, 0, 0.08)',
+            },
+          ]}
+        >
+          {content}
+        </View>
+      )}
+    </View>
+  );
+}
+
 interface PendingRepliesBannerProps {
   count: number;
   bottomOffset: number;
@@ -766,5 +853,65 @@ const styles = StyleSheet.create({
   pendingRepliesDivider: {
     width: StyleSheet.hairlineWidth,
     height: 14,
+  },
+  locatingBannerWrap: {
+    position: 'absolute',
+    left: spacing.md,
+    right: spacing.md,
+    alignItems: 'center',
+    zIndex: 21,
+  },
+  locatingBannerShadow: {
+    borderRadius: 22,
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+  },
+  locatingBannerGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 12,
+    paddingVertical: 9,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  locatingBannerSolid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 14,
+    paddingRight: 12,
+    paddingVertical: 9,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  locatingBannerLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  locatingBannerDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 14,
+  },
+  locatingBannerSpinner: {
+    transform: [{ scale: 0.85 }],
+  },
+  locatingBannerCancelBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  locatingBannerCancelText: {
+    fontSize: 13,
+    fontWeight: '500',
   },
 });

@@ -56,7 +56,11 @@ import {
   type ReplySortOrder,
   type ReplySource,
 } from '@/api/replySortUtils';
-import { TopicBottomBar, type TopicBottomBarHandle } from '@/components/topicDetail/TopicBottomBar';
+import {
+  LocatingReplyBanner,
+  TopicBottomBar,
+  type TopicBottomBarHandle,
+} from '@/components/topicDetail/TopicBottomBar';
 import type { ReplyQuickPaginationState } from '@/components/topicDetail/ReplyPageJumpPopover';
 import { ToolbarReplyProgressScrubber } from '@/components/topicDetail/ReplyProgressScrubber';
 import {
@@ -91,7 +95,9 @@ import { promptEulaConsent } from '@/utils/moderationActions';
 import {
   chooseInitialReplyTargetSort,
   findMatchingReply,
+  formatInitialReplyLocateMessage,
   hasInitialReplyTarget,
+  INITIAL_REPLY_LOCATE_BANNER_DELAY_MS,
   isTargetBeyondFirstPage,
   resolveTargetPageForSource,
   shouldAutoFetchMoreForTarget,
@@ -300,7 +306,28 @@ export function TopicDetailContent({
     initialReplySnippet,
   ]);
   const hasInitialTarget = Boolean(initialReplyTarget);
+  const initialTargetKey = useMemo(() => {
+    if (!initialReplyTarget) return null;
+    return [
+      topicId,
+      initialReplyTarget.replyId ?? '',
+      initialReplyTarget.floor ?? '',
+      initialReplyTarget.page ?? '',
+      initialReplyTarget.author ?? '',
+      initialReplyTarget.snippet ?? '',
+    ].join(':');
+  }, [topicId, initialReplyTarget]);
 
+  const [settledInitialTargetKey, setSettledInitialTargetKey] = useState<string | null>(null);
+  const [refetchingInitialTargetKey, setRefetchingInitialTargetKey] = useState<string | null>(null);
+  const [locateDelayElapsedKey, setLocateDelayElapsedKey] = useState<string | null>(null);
+  const [devLocateBannerPreview, setDevLocateBannerPreviewState] = useState(() => {
+    if (!__DEV__) return false;
+    const { getDevLocateBannerPreviewEnabled } =
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+    return getDevLocateBannerPreviewEnabled();
+  });
   const [pullUpReady, setPullUpReady] = useState(false);
   const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
     getCachedTopicReplySort(topicId, hasInitialTarget),
@@ -319,6 +346,9 @@ export function TopicDetailContent({
     setCollapsedTreeIds(new Set());
     setPinnedLine(null);
     setPreviewChipTarget(null);
+    setSettledInitialTargetKey(null);
+    setRefetchingInitialTargetKey(null);
+    setLocateDelayElapsedKey(null);
     setPullUpReady(false);
     setReplySortOrder(getCachedTopicReplySort(topicId, hasInitialTarget));
     setHasManualSortOverride(false);
@@ -336,6 +366,8 @@ export function TopicDetailContent({
   const hasRefetchedForTargetRef = useRef(false);
   const initialScrollRafRef = useRef<number | null>(null);
   const initialScrollInnerRafRef = useRef<number | null>(null);
+  const initialLocateSettleRafRef = useRef<number | null>(null);
+  const initialLocateRefetchRafRef = useRef<number | null>(null);
   const submittingReplyRef = useRef(false);
   const recordedTopicIdRef = useRef<number | null>(null);
   const isNearBottomRef = useRef(false);
@@ -387,6 +419,14 @@ export function TopicDetailContent({
       cancelAnimationFrame(initialScrollInnerRafRef.current);
       initialScrollInnerRafRef.current = null;
     }
+    if (initialLocateSettleRafRef.current !== null) {
+      cancelAnimationFrame(initialLocateSettleRafRef.current);
+      initialLocateSettleRafRef.current = null;
+    }
+    if (initialLocateRefetchRafRef.current !== null) {
+      cancelAnimationFrame(initialLocateRefetchRafRef.current);
+      initialLocateRefetchRafRef.current = null;
+    }
     if (highlightTimerRef.current) {
       clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = null;
@@ -430,6 +470,12 @@ export function TopicDetailContent({
       }
       if (initialScrollInnerRafRef.current !== null) {
         cancelAnimationFrame(initialScrollInnerRafRef.current);
+      }
+      if (initialLocateSettleRafRef.current !== null) {
+        cancelAnimationFrame(initialLocateSettleRafRef.current);
+      }
+      if (initialLocateRefetchRafRef.current !== null) {
+        cancelAnimationFrame(initialLocateRefetchRafRef.current);
       }
       if (preserveScrollRafRef.current !== null) {
         cancelAnimationFrame(preserveScrollRafRef.current);
@@ -1084,26 +1130,136 @@ export function TopicDetailContent({
     });
   }, []);
 
+  const isInitialTargetLocating = Boolean(
+    initialTargetKey && settledInitialTargetKey !== initialTargetKey,
+  );
+  const isRefetchingInitialTarget = Boolean(
+    initialTargetKey && refetchingInitialTargetKey === initialTargetKey,
+  );
+
+  useEffect(() => {
+    if (!initialTargetKey || !isInitialTargetLocating) return;
+    const timer = setTimeout(() => {
+      setLocateDelayElapsedKey(initialTargetKey);
+    }, INITIAL_REPLY_LOCATE_BANNER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [initialTargetKey, isInitialTargetLocating]);
+
+  const dismissInitialReplyLocate = useCallback(() => {
+    pendingInitialReplyRef.current = null;
+    if (initialLocateSettleRafRef.current !== null) {
+      cancelAnimationFrame(initialLocateSettleRafRef.current);
+      initialLocateSettleRafRef.current = null;
+    }
+    if (initialLocateRefetchRafRef.current !== null) {
+      cancelAnimationFrame(initialLocateRefetchRafRef.current);
+      initialLocateRefetchRafRef.current = null;
+    }
+    if (!initialTargetKey) return;
+    setSettledInitialTargetKey((curr) => (curr === initialTargetKey ? curr : initialTargetKey));
+    setRefetchingInitialTargetKey((curr) => (curr === initialTargetKey ? null : curr));
+  }, [initialTargetKey]);
+
+  useEffect(() => {
+    if (!__DEV__) return;
+    const { subscribeDevLocateBannerPreview } =
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+    return subscribeDevLocateBannerPreview(setDevLocateBannerPreviewState);
+  }, []);
+
+  const handleCancelInitialReplyLocate = useCallback(() => {
+    void Haptics.selectionAsync();
+    if (initialTargetKey && isInitialTargetLocating) {
+      dismissInitialReplyLocate();
+    }
+    if (__DEV__ && devLocateBannerPreview) {
+      const { setDevLocateBannerPreview } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+      setDevLocateBannerPreview(false);
+    }
+  }, [devLocateBannerPreview, dismissInitialReplyLocate, initialTargetKey, isInitialTargetLocating]);
+
+  const shouldShowInitialLocateBanner = Boolean(
+    initialReplyTarget &&
+      isInitialTargetLocating &&
+      Boolean(topic) &&
+      !isTopicModerated &&
+      (isFetchingNextPage ||
+        isRefetchingInitialTarget ||
+        (repliesData?.pages.length ?? 0) > 1 ||
+        (locateDelayElapsedKey === initialTargetKey &&
+          (deferDefaultRepliesForDirection ||
+            isPendingReplies ||
+            isLoadingReplies ||
+            isRefetchingReplies ||
+            isSwitchingSort ||
+            Boolean(repliesData)))),
+  );
+
+  const locatingReplyMessage = useMemo(() => {
+    if (!shouldShowInitialLocateBanner || !initialReplyTarget) return null;
+    const activeSource = repliesData?.pages[0]?.source ?? expectedReplySource;
+    return formatInitialReplyLocateMessage({
+      target: initialReplyTarget,
+      source: activeSource,
+      sortOrder: effectiveReplySortOrder,
+      loadedPagesCount: repliesData?.pages.length ?? 0,
+      totalReplies: topic?.replies,
+      isRefetching: isRefetchingInitialTarget && isRefetchingReplies,
+      isWaitingForDirection: deferDefaultRepliesForDirection,
+    });
+  }, [
+    deferDefaultRepliesForDirection,
+    effectiveReplySortOrder,
+    expectedReplySource,
+    initialReplyTarget,
+    isRefetchingInitialTarget,
+    isRefetchingReplies,
+    repliesData?.pages,
+    shouldShowInitialLocateBanner,
+    topic?.replies,
+  ]);
+
+  const effectiveLocatingReplyMessage =
+    locatingReplyMessage ??
+    (__DEV__ && devLocateBannerPreview && Boolean(topic) && !isTopicModerated
+      ? '正在前往 #248 楼 · 2/4 页'
+      : null);
+
   const handleCancelFloorJump = useCallback(() => {
     clearPendingLiveScrub();
     clearPendingScrubAlign();
     jumpAutoFetchCountRef.current = 0;
     setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
-  }, [clearPendingLiveScrub, clearPendingScrubAlign, visibleFloorScopeKey]);
+    if (jumpingTargetFloor === null && isInitialTargetLocating) {
+      dismissInitialReplyLocate();
+    }
+  }, [
+    clearPendingLiveScrub,
+    clearPendingScrubAlign,
+    dismissInitialReplyLocate,
+    isInitialTargetLocating,
+    jumpingTargetFloor,
+    visibleFloorScopeKey,
+  ]);
 
   const handleJumpToTopicTop = useCallback(() => {
     clearPendingLiveScrub();
     clearPendingScrubAlign();
+    dismissInitialReplyLocate();
     jumpAutoFetchCountRef.current = 0;
     setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
     lastReportedProgressRef.current = 0;
     setScrollProgressTracker({ scopeKey: visibleFloorScopeKey, progress: 0 });
-  }, [clearPendingLiveScrub, clearPendingScrubAlign, visibleFloorScopeKey]);
+  }, [clearPendingLiveScrub, clearPendingScrubAlign, dismissInitialReplyLocate, visibleFloorScopeKey]);
 
   const handleJumpToFloor = useCallback(
     (rawFloor: number) => {
       clearPendingLiveScrub();
+      dismissInitialReplyLocate();
       const targetFloor = Math.min(Math.max(1, Math.floor(rawFloor)), floorScrubMeta.totalFloors);
       const needsFetch = shouldFetchMoreForTargetFloor({
         targetFloor,
@@ -1131,6 +1287,7 @@ export function TopicDetailContent({
     },
     [
       clearPendingLiveScrub,
+      dismissInitialReplyLocate,
       displayReplies.length,
       displaySortOrder,
       fetchNextPage,
@@ -1503,7 +1660,7 @@ export function TopicDetailContent({
       }
       isDraggingListRef.current = true;
       hasUserScrolledBodyRef.current = true;
-      pendingInitialReplyRef.current = null;
+      dismissInitialReplyLocate();
       setJumpingFloorTracker((prev) =>
         prev.targetFloor !== null ? { ...prev, targetFloor: null } : prev,
       );
@@ -1515,7 +1672,14 @@ export function TopicDetailContent({
         restScrollOffsetYRef.current = y;
       }
     },
-    [clearPendingScrubAlign, embedded, handleTopicScrollBeginDrag, insets.top, useFrostedIosHeader],
+    [
+      clearPendingScrubAlign,
+      dismissInitialReplyLocate,
+      embedded,
+      handleTopicScrollBeginDrag,
+      insets.top,
+      useFrostedIosHeader,
+    ],
   );
 
   const handleListScroll = useCallback(
@@ -1728,7 +1892,7 @@ export function TopicDetailContent({
       if (next === effectiveReplySortOrder) return;
       void Haptics.selectionAsync();
       userToggledSortRef.current = true;
-      pendingInitialReplyRef.current = null;
+      dismissInitialReplyLocate();
       setHasManualSortOverride(true);
       pullUpReadyRef.current = false;
       setPullUpReady(false);
@@ -1739,7 +1903,7 @@ export function TopicDetailContent({
       setTopicReplySort(topicId, next);
       setReplySortOrder(next);
     },
-    [effectiveReplySortOrder, topicId],
+    [dismissInitialReplyLocate, effectiveReplySortOrder, topicId],
   );
 
   const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
@@ -1945,8 +2109,24 @@ export function TopicDetailContent({
   useEffect(() => {
     const pending = pendingInitialReplyRef.current;
     if (!pending) return;
-    if (userToggledSortRef.current || hasUserScrolledBodyRef.current) {
+
+    const settleLocate = () => {
       pendingInitialReplyRef.current = null;
+      if (!initialTargetKey) return;
+      if (initialLocateSettleRafRef.current !== null) {
+        cancelAnimationFrame(initialLocateSettleRafRef.current);
+      }
+      initialLocateSettleRafRef.current = requestAnimationFrame(() => {
+        initialLocateSettleRafRef.current = null;
+        setSettledInitialTargetKey((curr) =>
+          curr === initialTargetKey ? curr : initialTargetKey,
+        );
+        setRefetchingInitialTargetKey((curr) => (curr === initialTargetKey ? null : curr));
+      });
+    };
+
+    if (userToggledSortRef.current || hasUserScrolledBodyRef.current) {
+      settleLocate();
       return;
     }
 
@@ -1960,7 +2140,8 @@ export function TopicDetailContent({
       return;
     }
     if (repliesError) {
-      pendingInitialReplyRef.current = null;
+      settleLocate();
+      toastError('定位目标回复失败', getErrorMessage(repliesError));
       return;
     }
     if (!repliesData || repliesData.pages.length === 0) return;
@@ -1980,7 +2161,7 @@ export function TopicDetailContent({
 
       const idx = displayReplies.findIndex((item) => item.id === matched.id);
       if (idx === -1) return false;
-      pendingInitialReplyRef.current = null;
+      settleLocate();
       scheduleInitialScrollToReply(matched.id, idx, isLatestSort ? 'top' : 'end');
       return true;
     };
@@ -2014,6 +2195,15 @@ export function TopicDetailContent({
         repliesDataUpdatedAt < targetRequestedAtRef.current
       ) {
         hasRefetchedForTargetRef.current = true;
+        if (initialTargetKey) {
+          if (initialLocateRefetchRafRef.current !== null) {
+            cancelAnimationFrame(initialLocateRefetchRafRef.current);
+          }
+          initialLocateRefetchRafRef.current = requestAnimationFrame(() => {
+            initialLocateRefetchRafRef.current = null;
+            setRefetchingInitialTargetKey(initialTargetKey);
+          });
+        }
         if (pending.floor && topic && pending.floor > topic.replies) {
           void refetchTopic();
         }
@@ -2025,7 +2215,7 @@ export function TopicDetailContent({
       if (fallbackMatched && jumpToMatched(fallbackMatched)) {
         return;
       }
-      pendingInitialReplyRef.current = null;
+      settleLocate();
       const floorHint = pending.floor ? ` #${pending.floor}` : '';
       toastInfo(
         estimatedTargetPage
@@ -2042,6 +2232,7 @@ export function TopicDetailContent({
     fetchNextPage,
     hasNextPage,
     initialReplyTarget,
+    initialTargetKey,
     isFetchingNextPage,
     isLatestSort,
     isLoadingReplies,
@@ -2569,8 +2760,19 @@ export function TopicDetailContent({
         />
       ) : null}
 
+      {effectiveLocatingReplyMessage ? (
+        <LocatingReplyBanner
+          message={effectiveLocatingReplyMessage}
+          topOffset={
+            useFrostedIosHeader ? insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + spacing.xxl : spacing.xl
+          }
+          useLiquidGlass={useLiquidGlass}
+          onCancel={handleCancelInitialReplyLocate}
+        />
+      ) : null}
+
       <RefreshFeedbackPill
-        feedback={feedback}
+        feedback={effectiveLocatingReplyMessage ? null : feedback}
         onHidden={clearFeedback}
         topOffset={
           useFrostedIosHeader ? insets.top + IOS_NAV_BAR_ESTIMATED_HEIGHT + spacing.sm : spacing.sm

@@ -9,6 +9,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import {
+  getDevLocateBannerPreviewEnabled,
+  subscribeDevLocateBannerPreview,
+  toggleDevLocateBannerPreview,
   triggerDevMockHomeFeedUpdate,
   triggerDevMockTopicRepliesUpdate,
 } from '@/dev/mockUpdates';
@@ -47,6 +50,9 @@ function DevFloatingOverlay() {
   const insets = useSafeAreaInsets();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [locateBannerPreview, setLocateBannerPreview] = useState(
+    getDevLocateBannerPreviewEnabled,
+  );
   const anchorRef = useRef<FloatingAnchor>(DEFAULT_ANCHOR);
   const initializedRef = useRef(false);
   const clearingCacheRef = useRef(false);
@@ -109,6 +115,10 @@ function DevFloatingOverlay() {
     };
   }, []);
 
+  useEffect(() => {
+    return subscribeDevLocateBannerPreview(setLocateBannerPreview);
+  }, []);
+
   const commitAnchor = useCallback((edge: FloatingEdge, yRatio: number) => {
     anchorRef.current = { edge, yRatio };
   }, []);
@@ -151,12 +161,22 @@ function DevFloatingOverlay() {
         },
       },
       {
+        label: locateBannerPreview ? '关闭楼层定位悬浮窗' : '常显楼层定位悬浮窗',
+        onPress: () => {
+          const enabled = toggleDevLocateBannerPreview();
+          toastInfo(
+            enabled ? '已开启楼层定位悬浮窗常显' : '已关闭楼层定位悬浮窗常显',
+            enabled ? '在任意帖子详情页顶部即可查看样式' : undefined,
+          );
+        },
+      },
+      {
         label: '清空缓存',
         destructive: true,
         onPress: handleClearCache,
       },
     ]);
-  }, [handleClearCache]);
+  }, [handleClearCache, locateBannerPreview]);
 
   /* eslint-disable react-hooks/immutability, react-hooks/refs */
   const gesture = useMemo(() => {

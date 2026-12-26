@@ -23,6 +23,8 @@ const {
   buildTopicRouteWithReplyTarget,
   chooseInitialReplyTargetSort,
   findMatchingReply,
+  formatInitialReplyLocateMessage,
+  INITIAL_REPLY_LOCATE_BANNER_DELAY_MS,
   isTargetBeyondFirstPage,
   MAX_AUTO_PAGES_WITH_HINT,
   MAX_AUTO_PAGES_WITHOUT_HINT,
@@ -404,5 +406,128 @@ test('findMatchingReply resolves exact id, exact floor, shifted floor, duplicate
       { allowFloorFallback: true },
     )?.id,
     103,
+  );
+});
+
+test('formatInitialReplyLocateMessage formats progress for floor, page, latest sort, refetch, and snippet targets', () => {
+  assert.ok(INITIAL_REPLY_LOCATE_BANNER_DELAY_MS >= 100 && INITIAL_REPLY_LOCATE_BANNER_DELAY_MS <= 500);
+
+  // Waiting for topic detail / direction
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 248 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 0,
+      isWaitingForDirection: true,
+    }),
+    '正在定位 #248 楼…',
+  );
+
+  // Default pagination: floor 248 -> page 3 (100/page)
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 248 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 1,
+      totalReplies: 800,
+    }),
+    '正在前往 #248 楼 · 1/3 页',
+  );
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 248 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 2,
+      totalReplies: 800,
+    }),
+    '正在前往 #248 楼 · 2/3 页',
+  );
+  // Boundary page beyond estimated page count
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 248 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 3,
+      totalReplies: 800,
+    }),
+    '正在定位 #248 楼 · 已加载 3 页',
+  );
+
+  // Latest pagination: total 800 (8 pages), floor 550 -> page 6 => 3 steps (8 -> 7 -> 6)
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 550 },
+      source: 'web',
+      sortOrder: 'latest',
+      loadedPagesCount: 1,
+      totalReplies: 800,
+    }),
+    '正在前往 #550 楼 · 1/3 页',
+  );
+
+  // Page-only target
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { page: 4 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 0,
+    }),
+    '正在前往第 4 页…',
+  );
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { page: 4 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 2,
+    }),
+    '正在前往第 4 页 · 2/4 页',
+  );
+
+  // Snippet-only target (e.g. thank on reply without floor)
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { author: 'myuser', snippet: '好建议' },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 0,
+    }),
+    '正在查找目标回复…',
+  );
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { author: 'myuser', snippet: '好建议' },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 2,
+    }),
+    '正在查找目标回复 · 已加载 2 页',
+  );
+
+  // Stale cache refetch state
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { floor: 248 },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 3,
+      isRefetching: true,
+    }),
+    '正在刷新回复以定位 #248 楼…',
+  );
+  assert.equal(
+    formatInitialReplyLocateMessage({
+      target: { snippet: '好建议' },
+      source: 'web',
+      sortOrder: 'default',
+      loadedPagesCount: 1,
+      isRefetching: true,
+    }),
+    '正在刷新最新回复以定位…',
   );
 });

@@ -1,11 +1,43 @@
 import { DevSettings, Platform } from 'react-native';
 
 type DevMockCountListener = (count: number) => boolean;
+type DevLocateBannerPreviewListener = (enabled: boolean) => void;
 
 const homeFeedListeners = new Set<DevMockCountListener>();
 const topicRepliesListeners = new Set<DevMockCountListener>();
+const locateBannerPreviewListeners = new Set<DevLocateBannerPreviewListener>();
 
 let devMenuRegistered = false;
+let devLocateBannerPreviewEnabled = false;
+
+export function getDevLocateBannerPreviewEnabled(): boolean {
+  return __DEV__ ? devLocateBannerPreviewEnabled : false;
+}
+
+export function setDevLocateBannerPreview(enabled: boolean): void {
+  if (!__DEV__) return;
+  if (devLocateBannerPreviewEnabled === enabled) return;
+  devLocateBannerPreviewEnabled = enabled;
+  for (const listener of locateBannerPreviewListeners) {
+    listener(enabled);
+  }
+}
+
+export function toggleDevLocateBannerPreview(): boolean {
+  if (!__DEV__) return false;
+  setDevLocateBannerPreview(!devLocateBannerPreviewEnabled);
+  return devLocateBannerPreviewEnabled;
+}
+
+export function subscribeDevLocateBannerPreview(
+  listener: DevLocateBannerPreviewListener,
+): () => void {
+  if (!__DEV__) return () => {};
+  locateBannerPreviewListeners.add(listener);
+  return () => {
+    locateBannerPreviewListeners.delete(listener);
+  };
+}
 
 export function triggerDevMockHomeFeedUpdate(count = 3): boolean {
   if (!__DEV__) return false;

@@ -27,6 +27,7 @@ export interface ReplyTargetRouteParams {
 export const MAX_REPLY_SNIPPET_LENGTH = 80;
 export const MAX_AUTO_PAGES_WITH_HINT = 10;
 export const MAX_AUTO_PAGES_WITHOUT_HINT = 5;
+export const INITIAL_REPLY_LOCATE_BANNER_DELAY_MS = 220;
 
 const FALLBACK_UNKNOWN_ACTOR = 'V2EX 用户';
 
@@ -245,6 +246,77 @@ export function shouldAutoFetchMoreForTarget(options: {
 
   // Allow +1 boundary page in case earlier replies were deleted/shifted across a page boundary.
   return boundaryPage < targetPage + 1;
+}
+
+export interface InitialReplyLocateMessageOptions {
+  target: InitialReplyTarget;
+  source: ReplySource;
+  sortOrder: ReplySortOrder;
+  loadedPagesCount: number;
+  totalReplies?: number;
+  isRefetching?: boolean;
+  isWaitingForDirection?: boolean;
+}
+
+/**
+ * Formats a concise status message for the floating banner while auto-locating
+ * a notification / deep-link target reply across pages.
+ */
+export function formatInitialReplyLocateMessage(options: InitialReplyLocateMessageOptions): string {
+  const {
+    target,
+    source,
+    sortOrder,
+    loadedPagesCount,
+    totalReplies,
+    isRefetching = false,
+    isWaitingForDirection = false,
+  } = options;
+
+  const hasFloor = Boolean(target.floor && target.floor > 0);
+  const hasPage = Boolean(target.page && target.page > 0);
+
+  if (isRefetching) {
+    return hasFloor
+      ? `正在刷新回复以定位 #${target.floor} 楼…`
+      : '正在刷新最新回复以定位…';
+  }
+
+  if (isWaitingForDirection || loadedPagesCount <= 0) {
+    if (hasFloor) return `正在定位 #${target.floor} 楼…`;
+    if (hasPage) return `正在前往第 ${target.page} 页…`;
+    return '正在查找目标回复…';
+  }
+
+  const pageSize = getRepliesPageSize(source);
+  const targetPage = resolveTargetPageForSource(target, source);
+  let estimatedSteps: number | undefined;
+
+  if (targetPage !== undefined && pageSize !== null) {
+    if (sortOrder === 'latest' && totalReplies && Number.isFinite(totalReplies) && totalReplies > 0) {
+      const totalPages = Math.max(1, Math.ceil(totalReplies / pageSize));
+      const clampedTargetPage = Math.min(Math.max(1, targetPage), totalPages);
+      estimatedSteps = Math.max(1, totalPages - clampedTargetPage + 1);
+    } else if (sortOrder === 'default') {
+      estimatedSteps = Math.max(1, targetPage);
+    }
+  }
+
+  if (hasFloor) {
+    if (estimatedSteps && estimatedSteps > 1 && loadedPagesCount < estimatedSteps) {
+      return `正在前往 #${target.floor} 楼 · ${loadedPagesCount}/${estimatedSteps} 页`;
+    }
+    return `正在定位 #${target.floor} 楼 · 已加载 ${loadedPagesCount} 页`;
+  }
+
+  if (hasPage) {
+    if (estimatedSteps && estimatedSteps > 1 && loadedPagesCount < estimatedSteps) {
+      return `正在前往第 ${target.page} 页 · ${loadedPagesCount}/${estimatedSteps} 页`;
+    }
+    return `正在前往第 ${target.page} 页 · 已加载 ${loadedPagesCount} 页`;
+  }
+
+  return `正在查找目标回复 · 已加载 ${loadedPagesCount} 页`;
 }
 
 function matchesAuthor(reply: Reply, normalizedAuthor: string): boolean {
