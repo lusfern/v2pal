@@ -94,7 +94,7 @@ test('Drawer defers cold-start mount and scopes balance subscription to open sta
 test('ModerationProvider isolates isSyncingRemote into a separate context', () => {
   const providerSource = readRepoFile('src/store/ModerationProvider.tsx');
   const screenSource = readRepoFile(
-    'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search)/moderation.tsx',
+    'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search,settings)/moderation.tsx',
   );
 
   assert.match(

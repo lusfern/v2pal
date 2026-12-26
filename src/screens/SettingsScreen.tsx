@@ -1,7 +1,7 @@
 import * as Haptics from '@/utils/haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { Platform, ScrollView, StyleSheet } from 'react-native';
 
 import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
 import {
@@ -28,9 +28,11 @@ import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { formatHomeHeaderActionsSummary } from '@/utils/homeHeaderActions';
+import { formatTabBarItemsSummary, isSearchTabPositionLocked } from '@/utils/tabBarConfig';
 
 export default function SettingsScreen() {
-  const { colors, homeHeaderActions, replyDefaultSort, replySortScope } = useAppTheme();
+  const { colors, homeHeaderActions, tabBarItems, replyDefaultSort, replySortScope } =
+    useAppTheme();
   const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
   const [proxyOn, setProxyOn] = useState(() => Boolean(activeProxy()));
   const [proxyScheme, setProxyScheme] = useState(() => getProxyConfigSummary().scheme);
@@ -115,6 +117,18 @@ export default function SettingsScreen() {
             onPress={() => {
               void Haptics.selectionAsync();
               router.push('/edit-home-actions');
+            }}
+          />
+          <SettingsDivider />
+          <SettingsNavRow
+            icon="browsers-outline"
+            title="底部导航栏"
+            value={formatTabBarItemsSummary(tabBarItems, {
+              pinSearchLast: isSearchTabPositionLocked(Platform.OS),
+            })}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push('/edit-tab-bar');
             }}
           />
         </SettingsSection>

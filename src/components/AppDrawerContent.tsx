@@ -36,6 +36,7 @@ import { radius, spacing, typography } from '@/theme/tokens';
 import { resolveDrawerProfileState } from '@/utils/drawerProfileState';
 import { getErrorMessage } from '@/utils/errors';
 import { matchMemberForUsername } from '@/utils/memberProfilePolicy';
+import { openTabTarget } from '@/utils/tabBarNavigation';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import {
   getCachedSnapshotBalance,
@@ -300,7 +301,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             <Pressable
               onPress={() => {
                 void Haptics.selectionAsync();
-                closeAndRun(() => router.navigate('/me'));
+                closeAndRun(() => openTabTarget('me'));
               }}
               style={({ pressed }) => [styles.userHeaderRow, pressed && { opacity: 0.7 }]}
             >
@@ -714,7 +715,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
           icon="settings-outline"
           label="设置"
           style={styles.footerMenuRow}
-          onPress={() => closeAndRun(() => router.push('/settings'))}
+          onPress={() => closeAndRun(() => openTabTarget('settings'))}
         />
       </View>
     </View>

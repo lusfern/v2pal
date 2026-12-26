@@ -188,7 +188,7 @@ test('topic list cards trigger selection haptic when opening a topic without dup
     'utf8',
   );
   const searchSrc = readFileSync(
-    path.join(ROOT_DIR, 'src/app/(drawer)/(tabs)/(search)/search.tsx'),
+    path.join(ROOT_DIR, 'src/screens/SearchScreen.tsx'),
     'utf8',
   );
 

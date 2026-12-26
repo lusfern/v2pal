@@ -9,7 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 import type { ReplySortOrder } from '@/api/replySortUtils';
 import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
@@ -41,6 +41,15 @@ import {
   serializeHomeHeaderActions,
   type HomeHeaderActionId,
 } from '@/utils/homeHeaderActions';
+import {
+  DEFAULT_TAB_BAR_ITEMS,
+  isSearchTabPositionLocked,
+  normalizeTabBarItems,
+  parseTabBarItems,
+  serializeTabBarItems,
+  type TabBarItemId,
+} from '@/utils/tabBarConfig';
+import { setRuntimeTabBarItems } from '@/utils/tabBarNavigation';
 import {
   parseReplySortOrder,
   parseReplySortScope,
@@ -83,6 +92,8 @@ interface AppThemeContextValue {
   setShowHotTopics: (enabled: boolean) => void;
   homeHeaderActions: HomeHeaderActionId[];
   setHomeHeaderActions: (actions: HomeHeaderActionId[]) => void;
+  tabBarItems: TabBarItemId[];
+  setTabBarItems: (items: TabBarItemId[]) => void;
   fullWidthImages: boolean;
   setFullWidthImages: (enabled: boolean) => void;
   linkPreviewMode: LinkPreviewMode;
@@ -121,6 +132,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setShowHotTopics: () => {},
   homeHeaderActions: [...DEFAULT_HOME_HEADER_ACTIONS],
   setHomeHeaderActions: () => {},
+  tabBarItems: [...DEFAULT_TAB_BAR_ITEMS],
+  setTabBarItems: () => {},
   fullWidthImages: false,
   setFullWidthImages: () => {},
   linkPreviewMode: 'all',
@@ -157,6 +170,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.SHOW_TOPIC_PREVIEW,
   STORAGE_KEYS.SHOW_HOT_TOPICS,
   STORAGE_KEYS.HOME_HEADER_ACTIONS,
+  STORAGE_KEYS.TAB_BAR_ITEMS,
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
   STORAGE_KEYS.LINK_PREVIEW_MODE,
   STORAGE_KEYS.REPLY_QUOTE_MODE,
@@ -256,6 +270,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [homeHeaderActions, setHomeHeaderActionsState] = useState<HomeHeaderActionId[]>(() => [
     ...DEFAULT_HOME_HEADER_ACTIONS,
   ]);
+  const [tabBarItems, setTabBarItemsState] = useState<TabBarItemId[]>(() =>
+    normalizeTabBarItems(DEFAULT_TAB_BAR_ITEMS, {
+      pinSearchLast: isSearchTabPositionLocked(Platform.OS),
+    }),
+  );
   const [fullWidthImages, setFullWidthImagesState] = useState(false);
   const [linkPreviewMode, setLinkPreviewModeState] = useState<LinkPreviewMode>('all');
   const [replyQuoteMode, setReplyQuoteModeState] = useState<boolean>(true);
@@ -273,6 +292,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedTopicPreview = prefs.get(STORAGE_KEYS.SHOW_TOPIC_PREVIEW);
     const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
     const savedHomeHeaderActions = prefs.get(STORAGE_KEYS.HOME_HEADER_ACTIONS) ?? null;
+    const savedTabBarItems = prefs.get(STORAGE_KEYS.TAB_BAR_ITEMS) ?? null;
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
     const savedLinkPreviewMode = prefs.get(STORAGE_KEYS.LINK_PREVIEW_MODE) ?? null;
     const savedReplyQuoteMode = prefs.get(STORAGE_KEYS.REPLY_QUOTE_MODE) ?? null;
@@ -293,6 +313,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setShowTopicPreviewState(savedTopicPreview === '1');
     setShowHotTopicsState(savedShowHotTopics !== '0');
     setHomeHeaderActionsState(parseHomeHeaderActions(savedHomeHeaderActions));
+    const resolvedTabBarItems = parseTabBarItems(savedTabBarItems, {
+      pinSearchLast: isSearchTabPositionLocked(Platform.OS),
+    });
+    setTabBarItemsState(resolvedTabBarItems);
+    setRuntimeTabBarItems(resolvedTabBarItems);
     setFullWidthImagesState(savedFullWidthImages === '1');
     setLinkPreviewModeState(
       savedLinkPreviewMode === 'off' ||
@@ -406,6 +431,14 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.HOME_HEADER_ACTIONS, serializeHomeHeaderActions(normalized));
   }, []);
 
+  const setTabBarItems = useCallback((items: TabBarItemId[]) => {
+    const options = { pinSearchLast: isSearchTabPositionLocked(Platform.OS) };
+    const normalized = normalizeTabBarItems(items, options);
+    setTabBarItemsState(normalized);
+    setRuntimeTabBarItems(normalized);
+    void setPrefItem(STORAGE_KEYS.TAB_BAR_ITEMS, serializeTabBarItems(normalized, options));
+  }, []);
+
   const setFullWidthImages = useCallback((enabled: boolean) => {
     startTransition(() => {
       setFullWidthImagesState(enabled);
@@ -490,6 +523,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setShowTopicPreviewState(false);
     setShowHotTopicsState(true);
     setHomeHeaderActionsState([...DEFAULT_HOME_HEADER_ACTIONS]);
+    const defaultTabBarItems = normalizeTabBarItems(DEFAULT_TAB_BAR_ITEMS, {
+      pinSearchLast: isSearchTabPositionLocked(Platform.OS),
+    });
+    setTabBarItemsState(defaultTabBarItems);
+    setRuntimeTabBarItems(defaultTabBarItems);
     setFullWidthImagesState(false);
     setLinkPreviewModeState('all');
     resetSplitMode();
@@ -542,6 +580,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowHotTopics,
       homeHeaderActions,
       setHomeHeaderActions,
+      tabBarItems,
+      setTabBarItems,
       fullWidthImages,
       setFullWidthImages,
       linkPreviewMode,
@@ -579,6 +619,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowHotTopics,
       homeHeaderActions,
       setHomeHeaderActions,
+      tabBarItems,
+      setTabBarItems,
       fullWidthImages,
       setFullWidthImages,
       linkPreviewMode,

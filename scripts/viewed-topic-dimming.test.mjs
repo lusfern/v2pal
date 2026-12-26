@@ -101,9 +101,9 @@ test('TopicCard and WeeklyHotTopicCard dim viewed topics via per-topic subscript
 
 test('history lists and reading preview opt out of viewed dimming', () => {
   const historySource = readRepoFile(
-    'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search)/history.tsx',
+    'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search,settings)/history.tsx',
   );
-  const meSource = readRepoFile('src/app/(drawer)/(tabs)/(me)/me.tsx');
+  const meSource = readRepoFile('src/screens/MeScreen.tsx');
   const memberProfileSource = readRepoFile('src/components/MemberProfileContent.tsx');
   const readingPreviewSource = readRepoFile('src/components/ReadingPreview.tsx');
 

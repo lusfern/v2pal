@@ -2,8 +2,9 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { Image } from 'expo-image';
 import * as Haptics from '@/utils/haptics';
 import { router, Stack } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -19,6 +20,7 @@ import { proxyAvailable } from '@/api/proxy';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { SafeScreen } from '@/components/SafeScreen';
 import { useDuo } from '@/hooks/useDuo';
+import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import {
@@ -31,7 +33,7 @@ import {
   type HomeHeaderActionMeta,
 } from '@/utils/homeHeaderActions';
 
-const ROW_HEIGHT = 52;
+const ROW_HEIGHT = 48;
 const SPRING_CONFIG = { damping: 24, stiffness: 280, mass: 0.8 };
 const WORLD_ICON = require('@/assets/images/world.webp');
 
@@ -52,7 +54,7 @@ interface DraggableActionRowProps {
   activeTranslationY: SharedValue<number>;
   onDragStart: () => void;
   onDragEnd: (finalPositions: Record<string, number>) => void;
-  onSwapHaptic: () => void;
+  onSwapSlot: (nextPositions: Record<string, number>) => void;
   onRemove: (id: HomeHeaderActionId) => void;
 }
 
@@ -65,7 +67,7 @@ function DraggableActionRow({
   activeTranslationY,
   onDragStart,
   onDragEnd,
-  onSwapHaptic,
+  onSwapSlot,
   onRemove,
 }: DraggableActionRowProps) {
   const { colors } = useAppTheme();
@@ -108,7 +110,7 @@ function DraggableActionRow({
               }
             }
             positions.set(nextMap);
-            runOnJS(onSwapHaptic)();
+            runOnJS(onSwapSlot)(nextMap);
           }
         })
         .onFinalize(() => {
@@ -127,7 +129,7 @@ function DraggableActionRow({
       canDrag,
       onDragEnd,
       onDragStart,
-      onSwapHaptic,
+      onSwapSlot,
       positions,
       totalCount,
     ],
@@ -185,9 +187,6 @@ function DraggableActionRow({
           >
             {action.label}
           </Text>
-          <Text style={[typography.metadata, { color: colors.textTertiary }]} numberOfLines={1}>
-            {action.description}
-          </Text>
         </View>
       </View>
 
@@ -205,10 +204,12 @@ function DraggableActionRow({
 
 export default function EditHomeActionsScreen() {
   const { colors, homeHeaderActions, setHomeHeaderActions } = useAppTheme();
+  const { isAuthenticated } = useAuth();
   const { isDuo } = useDuo();
   const insets = useSafeAreaInsets();
 
   const [draftActions, setDraftActions] = useState<HomeHeaderActionId[]>(homeHeaderActions);
+  const [livePositions, setLivePositions] = useState<Record<string, number> | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const positions = useSharedValue<Record<string, number>>(buildPositionsMap(homeHeaderActions));
@@ -219,6 +220,17 @@ export default function EditHomeActionsScreen() {
   useEffect(() => {
     positions.set(buildPositionsMap(draftActions));
   }, [draftActions, positions]);
+
+  const previewActions = useMemo(() => {
+    const orderedIds = livePositions
+      ? reorderHomeHeaderActions(draftActions, livePositions)
+      : draftActions;
+    return orderedIds
+      .map((id) => getHomeHeaderActionMeta(id))
+      .filter((meta) => (!meta.requiresEch || echAvailable) && (!meta.requiresProxy || proxyAvailable));
+  }, [draftActions, livePositions]);
+
+  const useCenteredHeaderTitle = !isDuo && Platform.OS === 'ios';
 
   const selectedSet = useMemo(() => new Set(draftActions), [draftActions]);
   const isAtLimit = draftActions.length >= MAX_HOME_HEADER_ACTIONS;
@@ -236,17 +248,20 @@ export default function EditHomeActionsScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, []);
 
-  const handleSwapHaptic = useCallback(() => {
+  const handleSwapSlot = useCallback((nextPositions: Record<string, number>) => {
+    setLivePositions(nextPositions);
     void Haptics.selectionAsync();
   }, []);
 
   const handleDragEnd = useCallback((finalPositions: Record<string, number>) => {
     setIsDragging(false);
+    setLivePositions(null);
     setDraftActions((prev) => reorderHomeHeaderActions(prev, finalPositions));
   }, []);
 
   const handleRemove = useCallback((id: HomeHeaderActionId) => {
     void Haptics.selectionAsync();
+    setLivePositions(null);
     setDraftActions((prev) => prev.filter((item) => item !== id));
   }, []);
 
@@ -259,6 +274,7 @@ export default function EditHomeActionsScreen() {
         return;
       }
       void Haptics.selectionAsync();
+      setLivePositions(null);
       setDraftActions((prev) => [...prev, id]);
     },
     [draftActions.length, selectedSet],
@@ -272,6 +288,7 @@ export default function EditHomeActionsScreen() {
         style: 'destructive',
         onPress: () => {
           void Haptics.selectionAsync();
+          setLivePositions(null);
           setDraftActions([...DEFAULT_HOME_HEADER_ACTIONS]);
         },
       },
@@ -318,6 +335,90 @@ export default function EditHomeActionsScreen() {
         scrollEnabled={!isDragging}
       >
         <View style={styles.sectionHeaderRow}>
+          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>预览</Text>
+        </View>
+
+        <View
+          pointerEvents="none"
+          accessibilityLabel="首页右上角按钮预览"
+          style={[
+            styles.previewFrame,
+            { backgroundColor: colors.card, borderColor: colors.divider },
+          ]}
+        >
+          <View style={styles.previewHeader}>
+            <View style={styles.previewHeaderBtn}>
+              {Platform.OS === 'ios' ? (
+                <SymbolView name="person.crop.circle" size={26} tintColor={colors.textPrimary} />
+              ) : (
+                <Ionicons name="person-circle-outline" size={28} color={colors.textPrimary} />
+              )}
+            </View>
+
+            {useCenteredHeaderTitle ? (
+              <>
+                <Text
+                  style={[
+                    typography.navTitle,
+                    styles.previewCenteredTitle,
+                    { color: colors.textPrimary },
+                  ]}
+                >
+                  首页
+                </Text>
+                <View style={styles.previewHeaderSpacer} />
+              </>
+            ) : (
+              <Text
+                style={[typography.navTitle, styles.previewLeadingTitle, { color: colors.textPrimary }]}
+              >
+                首页
+              </Text>
+            )}
+
+            {previewActions.length > 0 ? (
+              <View style={previewActions.length > 1 ? styles.previewActionsGroup : undefined}>
+                {previewActions.map((action) => {
+                  const dimmedForGuest = Boolean(action.requiresAuth && !isAuthenticated);
+                  const slotStyle =
+                    previewActions.length >= 3
+                      ? styles.previewActionDense
+                      : previewActions.length > 1
+                        ? styles.previewActionCompact
+                        : styles.previewHeaderBtn;
+                  return (
+                    <View
+                      key={action.id}
+                      style={[slotStyle, dimmedForGuest && { opacity: 0.35 }]}
+                    >
+                      {action.id === 'world' ? (
+                        <Image
+                          source={WORLD_ICON}
+                          style={styles.previewWorldIcon}
+                          contentFit="cover"
+                        />
+                      ) : Platform.OS === 'ios' ? (
+                        <SymbolView
+                          name={action.sfIcon}
+                          size={22}
+                          tintColor={colors.textPrimary}
+                        />
+                      ) : (
+                        <Ionicons
+                          name={action.androidIcon}
+                          size={22}
+                          color={colors.textPrimary}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.sectionHeaderRow}>
           <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
             当前按钮（{draftActions.length}/{MAX_HOME_HEADER_ACTIONS}）
           </Text>
@@ -354,7 +455,7 @@ export default function EditHomeActionsScreen() {
                 activeTranslationY={activeTranslationY}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
-                onSwapHaptic={handleSwapHaptic}
+                onSwapSlot={handleSwapSlot}
                 onRemove={handleRemove}
               />
             ))}
@@ -366,16 +467,9 @@ export default function EditHomeActionsScreen() {
               { backgroundColor: colors.card, borderColor: colors.divider },
             ]}
           >
-            <Text style={[typography.metadata, { color: colors.textSecondary }]}>
-              已隐藏首页右上角按钮，可从下方添加
-            </Text>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>暂无按钮</Text>
           </View>
         )}
-
-        <Text style={[typography.metadata, styles.hintText, { color: colors.textTertiary }]}>
-          从上到下对应首页右上角从左到右的显示顺序；最多可添加 {MAX_HOME_HEADER_ACTIONS}{' '}
-          个，拖动右侧手柄排序
-        </Text>
 
         <View style={styles.sectionHeaderRow}>
           <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>添加按钮</Text>
@@ -454,6 +548,59 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
     marginTop: spacing.xs,
   },
+  previewFrame: {
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  previewHeader: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    gap: 6,
+  },
+  previewHeaderBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewActionCompact: {
+    width: 40,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewActionDense: {
+    width: 36,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewActionsGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  previewWorldIcon: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+  },
+  previewLeadingTitle: {
+    flex: 1,
+  },
+  previewCenteredTitle: {
+    position: 'absolute',
+    left: 56,
+    right: 56,
+    textAlign: 'center',
+  },
+  previewHeaderSpacer: {
+    flex: 1,
+  },
   card: {
     borderRadius: radius.card,
     borderCurve: 'continuous',
@@ -523,10 +670,6 @@ const styles = StyleSheet.create({
     height: ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  hintText: {
-    paddingHorizontal: 2,
-    lineHeight: 18,
   },
   chipWrap: {
     flexDirection: 'row',

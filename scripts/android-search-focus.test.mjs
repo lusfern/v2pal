@@ -68,7 +68,7 @@ test('Android search tab press triggers search focus while keeping iOS untouched
     'utf8',
   );
   const searchScreenSrc = readFileSync(
-    path.join(ROOT_DIR, 'src/app/(drawer)/(tabs)/(search)/search.tsx'),
+    path.join(ROOT_DIR, 'src/screens/SearchScreen.tsx'),
     'utf8',
   );
 

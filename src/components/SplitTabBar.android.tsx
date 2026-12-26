@@ -7,17 +7,10 @@ import { TabBadgeContext } from '@/store/TabBadgeContext';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
 import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
-
-const tabs = [
-  { key: 'home', label: '首页', icon: 'home-outline', href: '/' },
-  { key: 'nodes', label: '节点', icon: 'grid-outline', href: '/nodes' },
-  { key: 'notifications', label: '消息', icon: 'notifications-outline', href: '/notifications' },
-  { key: 'me', label: '我的', icon: 'person-outline', href: '/me' },
-  { key: 'search', label: '搜索', icon: 'search-outline', href: '/search' },
-] as const;
+import { getTabBarItemMeta } from '@/utils/tabBarConfig';
 
 export function SplitTabBar({ active }: { active: 'home' | 'nodes' }) {
-  const { colors } = useAppTheme();
+  const { colors, tabBarItems } = useAppTheme();
   const unread = useContext(TabBadgeContext);
   // NativeTabs already applies the Android system navigation inset when hidden.
   return (
@@ -25,7 +18,8 @@ export function SplitTabBar({ active }: { active: 'home' | 'nodes' }) {
       accessibilityRole="tablist"
       style={[styles.bar, { backgroundColor: colors.tabBarBg, borderTopColor: colors.divider }]}
     >
-      {tabs.map(({ key, label, icon, href }) => {
+      {tabBarItems.map((key) => {
+        const { label, androidIcon: icon, tabHref: href } = getTabBarItemMeta(key);
         const selected = key === active;
         const color = selected ? colors.brand : colors.textSecondary;
         const badge = key === 'notifications' ? unread : undefined;

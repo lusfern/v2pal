@@ -12,6 +12,9 @@ export const unstable_settings = {
   search: {
     anchor: 'search',
   },
+  settings: {
+    anchor: 'settings-tab',
+  },
 };
 
 export { TabStackLayout as default } from '@/components/TabStackLayout';

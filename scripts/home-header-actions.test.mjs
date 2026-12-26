@@ -161,7 +161,7 @@ test('home header actions preference is wired into storage, ThemeProvider, iClou
   const cloudSyncSrc = fs.readFileSync(path.join(ROOT, 'src/services/cloud/sync.ios.ts'), 'utf8');
   const rootLayoutSrc = fs.readFileSync(path.join(ROOT, 'src/app/_layout.tsx'), 'utf8');
   const settingsSrc = fs.readFileSync(
-    path.join(ROOT, 'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search)/settings.tsx'),
+    path.join(ROOT, 'src/screens/SettingsScreen.tsx'),
     'utf8',
   );
   const editActionsSrc = fs.readFileSync(path.join(ROOT, 'src/app/edit-home-actions.tsx'), 'utf8');
@@ -175,6 +175,7 @@ test('home header actions preference is wired into storage, ThemeProvider, iClou
   assert.match(settingsSrc, /router\.push\('\/edit-home-actions'\)/);
   assert.match(editActionsSrc, /Gesture\.Pan\(\)/);
   assert.match(editActionsSrc, /reorderHomeHeaderActions/);
+  assert.match(editActionsSrc, /accessibilityLabel="首页右上角按钮预览"/);
   assert.match(homeFeedSrc, /resolveVisibleHomeHeaderActions/);
   assert.match(homeFeedSrc, /openWorld\(\)/);
   assert.match(homeFeedSrc, /router\.push\('\/settings\/proxy'\)/);

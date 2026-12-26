@@ -337,7 +337,7 @@ test('Stack.Screen names in TabStackLayout and RootLayout match existing route f
     'app',
     '(drawer)',
     '(tabs)',
-    '(home,nodes,notifications,me,search)',
+    '(home,nodes,notifications,me,search,settings)',
   );
   const sharedRoutes = new Set(
     walkTsFiles(sharedGroupDir)

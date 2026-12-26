@@ -331,3 +331,24 @@ test('TabBarScrollSyncModule.swift resolves UITab, clears previous tab, resets o
   assert.match(swiftSource, /scrollView\.isScrollEnabled/);
   assert.match(swiftSource, /Function\("forceSyncActiveScrollView"\)/);
 });
+
+test('TabBarScrollSyncModule.swift ignores detached RNSTabBarController orphans and resets state on controller swap', () => {
+  const swiftSource = fs.readFileSync(
+    new URL('../modules/tab-bar-scroll-sync/ios/TabBarScrollSyncModule.swift', import.meta.url),
+    'utf8',
+  );
+  const tabsLayoutSource = fs.readFileSync(
+    new URL('../src/app/(drawer)/(tabs)/_layout.tsx', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(swiftSource, /lastSyncedTabBarController:\s*UITabBarController\?/);
+  assert.match(swiftSource, /lastSyncedTabBarController\s*!==\s*tabBarController/);
+  assert.match(
+    swiftSource,
+    /controllers\.last\(where:\s*\{\s*isRNSTabBarController\(\$0\)\s*&&\s*isVisibleInWindow\(\$0,\s*window:\s*window\)/,
+  );
+  assert.match(swiftSource, /view\.window\s*===\s*window\s*&&\s*!view\.isHidden\s*&&\s*view\.alpha\s*>\s*0\.01/);
+  assert.match(tabsLayoutSource, /const tabBarSignature = tabBarItems\.join\(','\)/);
+  assert.match(tabsLayoutSource, /\[isTabsActive,\s*isTabBarHidden,\s*routeSignature,\s*tabBarSignature\]/);
+});

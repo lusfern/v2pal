@@ -18,11 +18,23 @@ import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
 import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
+import { getTabBarItemMeta, type TabBarItemId } from '@/utils/tabBarConfig';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
-const TOP_LEVEL_TAB_SEGMENTS = new Set(['index', 'nodes', 'notifications', 'me', 'search']);
+const TOP_LEVEL_TAB_SEGMENTS = new Set([
+  'index',
+  'nodes',
+  'notifications',
+  'me',
+  'search',
+  'settings-tab',
+]);
 const SUPPORTS_TAB_BAR_MINIMIZE =
   Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 26;
+
+export const unstable_settings = {
+  anchor: '(home)',
+};
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -42,7 +54,7 @@ const RefinedIonicons = {
  * - 在 iPhone Duo（折叠态 / 书本态 / 分屏态）上由 iOS 系统自动适配为侧边垂直导航栏（Vertical Rail）
  */
 export default function TabsLayout() {
-  const { colors } = useAppTheme();
+  const { colors, tabBarItems } = useAppTheme();
   const { isDuo } = useDuo();
   const collapsedDetail = useCollapsedDetail();
   const { isAuthenticated, hasWebSession } = useAuth();
@@ -79,15 +91,103 @@ export default function TabsLayout() {
   }
 
   const routeSignature = segments.join('/');
+  const tabBarSignature = tabBarItems.join(',');
   const isTabsActive = segments[1] === '(tabs)';
   useEffect(() => {
     if (!isTabsActive || isTabBarHidden) return;
     scheduleTabBarScrollSync({ force: true });
-  }, [isTabsActive, isTabBarHidden, routeSignature]);
+  }, [isTabsActive, isTabBarHidden, routeSignature, tabBarSignature]);
 
   const inactiveColor = colors.isDark ? '#6E7176' : '#A6AAB2';
   const activeColor = colors.brand;
   const contentStyle = isDuo ? { backgroundColor: colors.card } : undefined;
+
+  const renderTrigger = (id: TabBarItemId) => {
+    const meta = getTabBarItemMeta(id);
+
+    if (id === 'home') {
+      return (
+        <NativeTabs.Trigger
+          key={id}
+          name={meta.routeName}
+          contentStyle={contentStyle}
+          disableScrollToTop
+          listeners={({ navigation }) => ({
+            tabPress: () => {
+              if (navigation.isFocused() && !isTabBarHidden) {
+                emitHomeTabRefresh();
+              }
+            },
+          })}
+        >
+          <NativeTabs.Trigger.Label>{meta.label}</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            sf={{ default: meta.sfIconDefault, selected: meta.sfIconSelected }}
+            src={
+              <NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name={meta.androidIcon} />
+            }
+          />
+        </NativeTabs.Trigger>
+      );
+    }
+
+    if (id === 'notifications') {
+      return (
+        <NativeTabs.Trigger key={id} name={meta.routeName} contentStyle={contentStyle}>
+          <NativeTabs.Trigger.Label>{meta.label}</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            sf={{ default: meta.sfIconDefault, selected: meta.sfIconSelected }}
+            src={
+              <NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name={meta.androidIcon} />
+            }
+          />
+          <NativeTabs.Trigger.Badge hidden={!unreadBadge}>{unreadBadge}</NativeTabs.Trigger.Badge>
+        </NativeTabs.Trigger>
+      );
+    }
+
+    if (id === 'search') {
+      return (
+        <NativeTabs.Trigger
+          key={id}
+          name="(search)"
+          role="search"
+          contentStyle={contentStyle}
+          listeners={
+            Platform.OS === 'android'
+              ? {
+                  tabPress: () => {
+                    emitSearchFocusRequest();
+                  },
+                }
+              : undefined
+          }
+        >
+          <NativeTabs.Trigger.Label>{meta.label}</NativeTabs.Trigger.Label>
+          <NativeTabs.Trigger.Icon
+            renderingMode="template"
+            sf={meta.sfIconDefault}
+            src={
+              <NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name={meta.androidIcon} />
+            }
+          />
+        </NativeTabs.Trigger>
+      );
+    }
+
+    return (
+      <NativeTabs.Trigger key={id} name={meta.routeName} contentStyle={contentStyle}>
+        <NativeTabs.Trigger.Label>{meta.label}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon
+          renderingMode="template"
+          sf={{ default: meta.sfIconDefault, selected: meta.sfIconSelected }}
+          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name={meta.androidIcon} />}
+        />
+      </NativeTabs.Trigger>
+    );
+  };
 
   const tabs = (
     <NativeTabs
@@ -106,77 +206,7 @@ export default function TabsLayout() {
         selected: { color: activeColor, fontSize: 10, fontWeight: '500' },
       }}
     >
-      <NativeTabs.Trigger
-        name="(home)"
-        contentStyle={contentStyle}
-        disableScrollToTop
-        listeners={({ navigation }) => ({
-          tabPress: () => {
-            if (navigation.isFocused() && !isTabBarHidden) {
-              emitHomeTabRefresh();
-            }
-          },
-        })}
-      >
-        <NativeTabs.Trigger.Label>首页</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          renderingMode="template"
-          sf={{ default: 'house', selected: 'house.fill' }}
-          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="home-outline" />}
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="(nodes)" contentStyle={contentStyle}>
-        <NativeTabs.Trigger.Label>节点</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          renderingMode="template"
-          sf={{ default: 'square.grid.2x2', selected: 'square.grid.2x2.fill' }}
-          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="grid-outline" />}
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="(notifications)" contentStyle={contentStyle}>
-        <NativeTabs.Trigger.Label>消息</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          renderingMode="template"
-          sf={{ default: 'bell', selected: 'bell.fill' }}
-          src={
-            <NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="notifications-outline" />
-          }
-        />
-        <NativeTabs.Trigger.Badge hidden={!unreadBadge}>{unreadBadge}</NativeTabs.Trigger.Badge>
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger name="(me)" contentStyle={contentStyle}>
-        <NativeTabs.Trigger.Label>我的</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          renderingMode="template"
-          sf={{ default: 'person', selected: 'person.fill' }}
-          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="person-outline" />}
-        />
-      </NativeTabs.Trigger>
-
-      <NativeTabs.Trigger
-        name="(search)"
-        role="search"
-        contentStyle={contentStyle}
-        listeners={
-          Platform.OS === 'android'
-            ? {
-                tabPress: () => {
-                  emitSearchFocusRequest();
-                },
-              }
-            : undefined
-        }
-      >
-        <NativeTabs.Trigger.Label>搜索</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon
-          renderingMode="template"
-          sf="magnifyingglass"
-          src={<NativeTabs.Trigger.VectorIcon family={RefinedIonicons} name="search-outline" />}
-        />
-      </NativeTabs.Trigger>
+      {tabBarItems.map(renderTrigger)}
     </NativeTabs>
   );
 

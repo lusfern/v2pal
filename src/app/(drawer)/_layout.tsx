@@ -16,7 +16,14 @@ import { configureDrawerGesture, DrawerPanContext, type DrawerPanRef } from '@/u
 import { onDrawerGestureEnd, onDrawerGestureStart } from '@/utils/drawerGestureGuard';
 import { SWIPE_EDGE_WIDTH, SWIPE_MIN_DISTANCE, type SwipeStart } from '@/utils/drawerSwipe';
 
-const TOP_LEVEL_TAB_PATHS = new Set(['/', '/nodes', '/notifications', '/me', '/search']);
+const TOP_LEVEL_TAB_PATHS = new Set([
+  '/',
+  '/nodes',
+  '/notifications',
+  '/me',
+  '/search',
+  '/settings-tab',
+]);
 const DRAWER_PREMOUNT_DELAY_MS = 1_200;
 
 let drawerMountRequested = false;

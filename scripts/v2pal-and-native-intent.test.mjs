@@ -434,7 +434,7 @@ test('redirectSystemPath routes Phantom solana callbacks cleanly and never requi
 });
 
 test('非法主题链接返回首页，正常链接保留回复定位参数', () => {
-  const file = 'app/(drawer)/(tabs)/(home,nodes,notifications,me,search)/topic/[id].tsx';
+  const file = 'app/(drawer)/(tabs)/(home,nodes,notifications,me,search,settings)/topic/[id].tsx';
   const { outputText } = ts.transpileModule(
     readFileSync(new URL('../src/' + file, import.meta.url), 'utf8'),
     { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } },

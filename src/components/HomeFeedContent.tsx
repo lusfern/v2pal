@@ -36,7 +36,7 @@ import {
   type HomeHeaderActionId,
 } from '@/utils/homeHeaderActions';
 import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
-import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
+import { openTabTarget } from '@/utils/tabBarNavigation';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 import { matchMemberForUsername, shouldFetchCurrentMemberForHome } from '@/utils/memberProfilePolicy';
 
@@ -166,19 +166,16 @@ export function HomeFeedContent({
         router.push('/create-topic');
         break;
       case 'settings':
-        router.push('/settings');
+        openTabTarget('settings');
         break;
       case 'messages':
-        router.navigate('/notifications');
+        openTabTarget('notifications');
         break;
       case 'search':
-        if (Platform.OS === 'android') {
-          emitSearchFocusRequest();
-        }
-        router.navigate('/search');
+        openTabTarget('search');
         break;
       case 'me':
-        router.navigate('/me');
+        openTabTarget('me');
         break;
       case 'history':
         router.push('/history');

@@ -65,6 +65,34 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
+        name="tab-nodes"
+        options={{
+          title: '节点',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
+        name="tab-notifications"
+        options={{
+          title: '消息',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
+        name="tab-me"
+        options={{
+          title: '我的',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
+        name="tab-search"
+        options={{
+          title: '搜索',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
         name="history"
         options={{
           title: '浏览历史',

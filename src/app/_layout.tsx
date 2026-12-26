@@ -48,6 +48,7 @@ import {
 import { AuthProvider, useAuth } from '@/store/AuthProvider';
 import { configureImageCache } from '@/utils/storageCache';
 import { preloadHomeSnapshot } from '@/utils/homeSnapshotCache';
+import { setRuntimeCurrentPathname } from '@/utils/tabBarNavigation';
 import { hydrateTopicBodyReadStore } from '@/utils/topicBodyReadStore';
 import { hydrateTopicReplySortStore } from '@/utils/topicReplySortStore';
 import { BrowsingHistoryProvider } from '@/store/BrowsingHistoryProvider';
@@ -119,6 +120,7 @@ function RootStartupAndEffects() {
 
   useEffect(() => {
     pathnameRef.current = pathname;
+    setRuntimeCurrentPathname(pathname);
     authSnapshotRef.current = {
       isAuthenticated,
       hasSavedAccounts,
@@ -405,6 +407,13 @@ function RootNavigator() {
           name="edit-home-actions"
           options={{
             title: '右上角按钮',
+            presentation: 'modal',
+          }}
+        />
+        <Stack.Screen
+          name="edit-tab-bar"
+          options={{
+            title: '底部导航栏',
             presentation: 'modal',
           }}
         />

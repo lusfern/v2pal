@@ -29,6 +29,15 @@ const INITIAL_CHECK_DELAY_MS = 1_500;
  *   - 具备 API v2 Token 时检查 v2.notifications.list(1)，精确按新回复/新收藏开关弹出本地通知，并为纯 Token 模式维护未读角标；
  * - 用户正在浏览「消息」Tab 时不弹出重复横幅，切回前台改为直接刷新提醒列表。
  */
+export function isNotificationsRouteSegments(segments: readonly string[]): boolean {
+  return (
+    segments[1] === '(tabs)' &&
+    ((segments[2] === '(notifications)' &&
+      (!segments[3] || segments[3] === 'notifications')) ||
+      segments[3] === 'tab-notifications')
+  );
+}
+
 export function useForegroundNotificationSync(): void {
   const { isHydrated, isAuthenticated, hasToken, hasWebSession, accountKey } = useAuth();
   const { preferences: notifyPrefs, isLoaded: prefsLoaded } = useNotificationPreferences();
@@ -37,10 +46,7 @@ export function useForegroundNotificationSync(): void {
   const segments: readonly string[] = useSegments();
 
   const messageNotifyEnabled = hasMessageNotificationsEnabled(notifyPrefs);
-  const isOnNotificationsScreen =
-    segments[1] === '(tabs)' &&
-    segments[2] === '(notifications)' &&
-    (!segments[3] || segments[3] === 'notifications');
+  const isOnNotificationsScreen = isNotificationsRouteSegments(segments);
 
   const prevAppStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastResumeCheckAtRef = useRef<number>(0);

@@ -3,6 +3,8 @@ import UIKit
 
 public class TabBarScrollSyncModule: Module {
   @MainActor
+  private static weak var lastSyncedTabBarController: UITabBarController?
+  @MainActor
   private static weak var lastSyncedTabVC: UIViewController?
   @MainActor
   private static weak var lastSyncedScreenVC: UIViewController?
@@ -49,11 +51,15 @@ public class TabBarScrollSyncModule: Module {
       return
     }
 
-    if let previousTabVC = lastSyncedTabVC, previousTabVC !== selectedVC {
-      previousTabVC.setContentScrollView(nil, for: .bottom)
-      if let previousScreenVC = lastSyncedScreenVC, previousScreenVC !== previousTabVC {
-        previousScreenVC.setContentScrollView(nil, for: .bottom)
+    let didControllerChange = lastSyncedTabBarController !== tabBarController
+    if didControllerChange || (lastSyncedTabVC != nil && lastSyncedTabVC !== selectedVC) {
+      if let previousTabVC = lastSyncedTabVC, previousTabVC !== selectedVC {
+        previousTabVC.setContentScrollView(nil, for: .bottom)
+        if let previousScreenVC = lastSyncedScreenVC, previousScreenVC !== previousTabVC {
+          previousScreenVC.setContentScrollView(nil, for: .bottom)
+        }
       }
+      lastSyncedTabBarController = tabBarController
       lastSyncedTabVC = nil
       lastSyncedScreenVC = nil
       lastSyncedScrollView = nil
@@ -84,6 +90,7 @@ public class TabBarScrollSyncModule: Module {
       bindContentScrollView(targetScrollView, to: selectedVC, resetIfSame: shouldResetBeforeBind)
     }
 
+    lastSyncedTabBarController = tabBarController
     lastSyncedTabVC = selectedVC
     lastSyncedScreenVC = activeScreenVC
     lastSyncedScrollView = targetScrollView
@@ -133,15 +140,15 @@ public class TabBarScrollSyncModule: Module {
       var visited = Set<ObjectIdentifier>()
       collectTabBarControllers(from: rootVC, visited: &visited, into: &controllers)
 
-      if let rnsMatch = controllers.first(where: { isRNSTabBarController($0) }) {
+      if let rnsMatch = controllers.last(where: {
+        isRNSTabBarController($0) && isVisibleInWindow($0, window: window)
+      }) {
         return (window, rnsMatch)
       }
 
       if fallbackMatch == nil,
-         let visibleNonHosting = controllers.first(where: { controller in
-           !isHostingTabBarController(controller) &&
-             controller.viewIfLoaded?.window != nil &&
-             !(controller.viewIfLoaded?.isHidden ?? true)
+         let visibleNonHosting = controllers.last(where: { controller in
+           !isHostingTabBarController(controller) && isVisibleInWindow(controller, window: window)
          }) {
         fallbackMatch = (window, visibleNonHosting)
       }
@@ -177,6 +184,14 @@ public class TabBarScrollSyncModule: Module {
 
   private static func isHostingTabBarController(_ controller: UITabBarController) -> Bool {
     NSStringFromClass(type(of: controller)).contains("HostingController")
+  }
+
+  @MainActor
+  private static func isVisibleInWindow(_ controller: UITabBarController, window: UIWindow) -> Bool {
+    guard let view = controller.viewIfLoaded else {
+      return false
+    }
+    return view.window === window && !view.isHidden && view.alpha > 0.01
   }
 
   @MainActor

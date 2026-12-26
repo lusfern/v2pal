@@ -10,6 +10,7 @@ import { Platform } from 'react-native';
 
 import { dispatchNotificationNavigation } from '@/services/notificationNavigation';
 import { emitHomeTabSelect } from '@/utils/homeRefreshEvent';
+import { openTabTarget } from '@/utils/tabBarNavigation';
 
 /**
  * 监听系统通知点击事件，跳转到对应主题、消息页或首页热议标签（含冷启动）
@@ -55,7 +56,13 @@ export function useNotificationResponseHandler(rootReady = true): void {
         dismissDelayMs: Platform.OS === 'ios' ? 400 : 140,
         navigator: {
           dismissAll: () => router.dismissAll(),
-          navigate: (route) => router.navigate(route),
+          navigate: (route) => {
+            if (route === '/notifications') {
+              openTabTarget('notifications');
+            } else {
+              router.navigate(route);
+            }
+          },
           push: (route) => router.push(route as `/topic/${string}`),
           selectHomeTab: emitHomeTabSelect,
         },
