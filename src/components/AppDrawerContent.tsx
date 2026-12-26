@@ -8,7 +8,7 @@ import {
   type DrawerContentComponentProps,
 } from 'expo-router/drawer';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -29,6 +29,7 @@ import {
   GOOGLE_PLAY_BETA_ENTRY_LABEL,
   GOOGLE_PLAY_BETA_TOPIC_ROUTE,
 } from '@/constants/googlePlayBeta';
+import { shouldShowGooglePlayBetaEntry } from '@/services/androidAppUpdates';
 import { markDailyCheckinCompleted } from '@/services/autoCheckin';
 import { useAuth } from '@/store/AuthProvider';
 import { useUploadedImages } from '@/store/UploadedImagesProvider';
@@ -744,7 +745,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
             closeAndRun(() => router.push({ pathname: '/node/[name]', params: { name: 'v2pal' } }))
           }
         />
-        {Platform.OS === 'android' ? (
+        {shouldShowGooglePlayBetaEntry() ? (
           <DrawerMenuRow
             icon="logo-google-playstore"
             label={GOOGLE_PLAY_BETA_ENTRY_LABEL}

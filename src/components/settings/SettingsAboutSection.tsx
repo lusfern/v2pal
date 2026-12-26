@@ -19,6 +19,7 @@ import {
   formatGitHubReleaseNotes,
   GOOGLE_PLAY_MARKET_URL,
   GOOGLE_PLAY_WEB_URL,
+  shouldShowGooglePlayBetaEntry,
   startGooglePlayUpdate,
 } from '@/services/androidAppUpdates';
 import { getCurrentUpdateLabel, reloadToApplyUpdate } from '@/services/appUpdates';
@@ -53,6 +54,7 @@ export function SettingsAboutSection() {
   const { colors } = useAppTheme();
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
   const currentUpdateLabel = getCurrentUpdateLabel();
+  const showGooglePlayBetaEntry = shouldShowGooglePlayBetaEntry();
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const openGooglePlayListing = () => {
@@ -263,7 +265,7 @@ export function SettingsAboutSection() {
           }}
         />
 
-        {Platform.OS === 'android' ? (
+        {showGooglePlayBetaEntry ? (
           <>
             <SettingsDivider />
             <SettingsNavRow
@@ -275,6 +277,11 @@ export function SettingsAboutSection() {
                 router.push(GOOGLE_PLAY_BETA_TOPIC_ROUTE);
               }}
             />
+          </>
+        ) : null}
+
+        {Platform.OS === 'android' ? (
+          <>
             <SettingsDivider />
             <SettingsNavRow
               icon="cloud-download-outline"

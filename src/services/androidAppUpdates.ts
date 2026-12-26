@@ -110,6 +110,20 @@ export function resolveAndroidDistributionChannel(
   return 'github';
 }
 
+/**
+ * 仅在 Android 非 Google Play 安装渠道（如 GitHub APK 或旧版未知渠道）展示「Google Play 内测版」入口。
+ * 已经通过 Google Play 安装的用户无需再次引导加入内测。
+ */
+export function shouldShowGooglePlayBetaEntry(
+  info?: AndroidInstallSourceInfo | null,
+): boolean {
+  if (Platform.OS !== 'android') {
+    return false;
+  }
+  const sourceInfo = info === undefined ? getAndroidInstallSourceInfo() : info;
+  return resolveAndroidDistributionChannel(sourceInfo) !== 'play';
+}
+
 function pickApkAssetUrl(assets: unknown): string | null {
   if (!Array.isArray(assets)) {
     return null;

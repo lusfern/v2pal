@@ -267,6 +267,9 @@ test('AppDrawerContent renders identical 3-row userMeta slot structure before an
       GOOGLE_PLAY_BETA_ENTRY_LABEL: 'Beta',
       GOOGLE_PLAY_BETA_TOPIC_ROUTE: '/t/1',
     },
+    '@/services/androidAppUpdates': {
+      shouldShowGooglePlayBetaEntry: () => false,
+    },
     '@/services/autoCheckin': { markDailyCheckinCompleted() {} },
     '@/store/AuthProvider': {
       useAuth: () => ({

@@ -18,24 +18,25 @@ test('googlePlayBeta constants target topic 1267040', () => {
   });
 });
 
-test('SettingsAboutSection exposes Google Play beta entry only on Android', () => {
+test('SettingsAboutSection gates Google Play beta entry via shouldShowGooglePlayBetaEntry', () => {
   const source = readFileSync(
     new URL('../src/components/settings/SettingsAboutSection.tsx', import.meta.url),
     'utf8',
   );
 
-  assert.match(source, /Platform\.OS === 'android'[\s\S]*?title=\{GOOGLE_PLAY_BETA_ENTRY_LABEL\}/);
+  assert.match(source, /shouldShowGooglePlayBetaEntry\(\)/);
+  assert.match(source, /showGooglePlayBetaEntry[\s\S]*?title=\{GOOGLE_PLAY_BETA_ENTRY_LABEL\}/);
   assert.match(source, /icon="logo-google-playstore"/);
   assert.match(source, /router\.push\(GOOGLE_PLAY_BETA_TOPIC_ROUTE\)/);
 });
 
-test('AppDrawerContent exposes Google Play beta entry only on Android and closes drawer first', () => {
+test('AppDrawerContent gates Google Play beta entry via shouldShowGooglePlayBetaEntry and closes drawer first', () => {
   const source = readFileSync(
     new URL('../src/components/AppDrawerContent.tsx', import.meta.url),
     'utf8',
   );
 
-  assert.match(source, /Platform\.OS === 'android'[\s\S]*?label=\{GOOGLE_PLAY_BETA_ENTRY_LABEL\}/);
+  assert.match(source, /shouldShowGooglePlayBetaEntry\(\)[\s\S]*?label=\{GOOGLE_PLAY_BETA_ENTRY_LABEL\}/);
   assert.match(source, /icon="logo-google-playstore"/);
   assert.match(source, /closeAndRun\(\(\) => router\.push\(GOOGLE_PLAY_BETA_TOPIC_ROUTE\)\)/);
 });

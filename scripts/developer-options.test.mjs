@@ -122,6 +122,9 @@ test('drawer limits developer entry to dev, closes before navigation, and links 
       openWorld: () => {},
       subscribeWorldMode: () => () => {},
     },
+    '@/services/androidAppUpdates': {
+      shouldShowGooglePlayBetaEntry: () => false,
+    },
     '@/components/settings/SettingsSectionUi': {
       SettingsSection: 'Section',
       SettingsDivider: 'Divider',

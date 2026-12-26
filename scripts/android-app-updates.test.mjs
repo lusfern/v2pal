@@ -98,6 +98,7 @@ const {
   formatGitHubReleaseNotes,
   parseGitHubLatestRelease,
   resolveAndroidDistributionChannel,
+  shouldShowGooglePlayBetaEntry,
   startGooglePlayUpdate,
 } = await import('../src/services/androidAppUpdates.ts');
 
@@ -165,6 +166,48 @@ test('resolveAndroidDistributionChannel prioritizes runtime Play installer over 
     }),
     'github',
   );
+});
+
+test('shouldShowGooglePlayBetaEntry hides entry on iOS and Google Play installs, shows on Android APK/unknown', () => {
+  platformState.OS = 'ios';
+  assert.equal(shouldShowGooglePlayBetaEntry({ installingPackageName: null, buildChannel: 'apk' }), false);
+
+  platformState.OS = 'android';
+  assert.equal(
+    shouldShowGooglePlayBetaEntry({
+      installingPackageName: GOOGLE_PLAY_INSTALLER_PACKAGE,
+      buildChannel: 'apk',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowGooglePlayBetaEntry({
+      installingPackageName: null,
+      buildChannel: 'play',
+    }),
+    false,
+  );
+  assert.equal(
+    shouldShowGooglePlayBetaEntry({
+      installingPackageName: 'com.google.android.packageinstaller',
+      buildChannel: 'apk',
+    }),
+    true,
+  );
+  assert.equal(shouldShowGooglePlayBetaEntry(null), true);
+
+  // Default reads from native install source info
+  nativeState.installSourceInfo = {
+    installingPackageName: GOOGLE_PLAY_INSTALLER_PACKAGE,
+    buildChannel: 'play',
+  };
+  assert.equal(shouldShowGooglePlayBetaEntry(), false);
+
+  nativeState.installSourceInfo = {
+    installingPackageName: null,
+    buildChannel: 'apk',
+  };
+  assert.equal(shouldShowGooglePlayBetaEntry(), true);
 });
 
 test('compareSemverVersions compares major, minor, patch, and prerelease correctly', () => {
