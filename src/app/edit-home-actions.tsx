@@ -169,7 +169,7 @@ function DraggableActionRow({
         accessibilityLabel={`移除 ${action.label}`}
         style={({ pressed }) => [styles.removeBtn, { opacity: pressed ? 0.6 : 1 }]}
       >
-        <Ionicons name="remove-circle" size={22} color={colors.brand} />
+        <Ionicons name="remove-circle" size={20} color={colors.alert} />
       </Pressable>
 
       <View style={styles.rowContent}>
@@ -180,14 +180,12 @@ function DraggableActionRow({
             <Ionicons name={action.androidIcon} size={17} color={colors.textPrimary} />
           )}
         </View>
-        <View style={styles.actionMeta}>
-          <Text
-            style={[typography.body, styles.actionTitle, { color: colors.textPrimary }]}
-            numberOfLines={1}
-          >
-            {action.label}
-          </Text>
-        </View>
+        <Text
+          style={[typography.body, styles.actionTitle, { color: colors.textPrimary }]}
+          numberOfLines={1}
+        >
+          {action.label}
+        </Text>
       </View>
 
       <GestureDetector gesture={panGesture}>
@@ -471,57 +469,65 @@ export default function EditHomeActionsScreen() {
           </View>
         )}
 
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>添加按钮</Text>
-        </View>
-
         {availableToAdd.length > 0 ? (
-          <View style={styles.chipWrap}>
-            {availableToAdd.map((opt) => (
-              <Pressable
-                key={opt.id}
-                onPress={() => handleAdd(opt.id)}
-                accessibilityRole="button"
-                accessibilityLabel={`添加 ${opt.label}`}
-                style={({ pressed }) => [
-                  styles.chip,
-                  {
-                    backgroundColor: isAtLimit ? colors.surface2 : colors.card,
-                    borderColor: isAtLimit ? colors.divider : colors.brand,
-                    opacity: isAtLimit ? 0.55 : pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="add"
-                  size={15}
-                  color={isAtLimit ? colors.textTertiary : colors.brand}
-                />
-                {opt.id === 'world' ? (
-                  <Image source={WORLD_ICON} style={styles.chipWorldIcon} contentFit="cover" />
-                ) : (
-                  <Ionicons
-                    name={opt.androidIcon}
-                    size={14}
-                    color={isAtLimit ? colors.textTertiary : colors.brand}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.chipText,
-                    { color: isAtLimit ? colors.textTertiary : colors.brand },
-                  ]}
-                >
-                  {opt.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : (
-          <Text style={[typography.metadata, styles.emptyHint, { color: colors.textTertiary }]}>
-            所有可用按钮均已添加
-          </Text>
-        )}
+          <>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                添加按钮
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.addCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              {availableToAdd.map((opt, index) => (
+                <React.Fragment key={opt.id}>
+                  <Pressable
+                    onPress={() => handleAdd(opt.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`添加 ${opt.label}`}
+                    style={({ pressed }) => [
+                      styles.addRow,
+                      pressed && !isAtLimit && { backgroundColor: colors.surface2 },
+                      isAtLimit && { opacity: 0.45 },
+                    ]}
+                  >
+                    <View style={styles.addBtnSlot}>
+                      <Ionicons
+                        name="add-circle"
+                        size={20}
+                        color={isAtLimit ? colors.textTertiary : colors.success}
+                      />
+                    </View>
+                    <View style={[styles.iconWrap, { backgroundColor: colors.surface2 }]}>
+                      {opt.id === 'world' ? (
+                        <Image source={WORLD_ICON} style={styles.worldIcon} contentFit="cover" />
+                      ) : (
+                        <Ionicons name={opt.androidIcon} size={17} color={colors.textPrimary} />
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        typography.body,
+                        styles.actionTitle,
+                        { color: colors.textPrimary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                  {index < availableToAdd.length - 1 ? (
+                    <View style={[styles.addRowDivider, { backgroundColor: colors.divider }]} />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -643,7 +649,7 @@ const styles = StyleSheet.create({
   iconWrap: {
     width: 30,
     height: 30,
-    borderRadius: 15,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -652,12 +658,9 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 4,
   },
-  actionMeta: {
-    flex: 1,
-    gap: 1,
-  },
   actionTitle: {
-    fontWeight: '600',
+    flex: 1,
+    fontWeight: '500',
   },
   removeBtn: {
     width: 30,
@@ -671,31 +674,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+  addCard: {
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
-  chip: {
+  addRow: {
+    height: ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.md,
+    gap: 10,
   },
-  chipWorldIcon: {
-    width: 15,
-    height: 15,
-    borderRadius: 4,
+  addBtnSlot: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  emptyHint: {
-    textAlign: 'center',
-    paddingVertical: spacing.lg,
+  addRowDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: spacing.md + 30 + 10,
   },
 });

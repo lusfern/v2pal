@@ -182,20 +182,19 @@ function DraggableTabRow({
         <Ionicons name={item.androidIcon} size={17} color={colors.textPrimary} />
       </View>
 
-      <View style={styles.rowTextWrap}>
-        <View style={styles.rowTitleLine}>
-          <Text style={[typography.body, { color: colors.textPrimary }]} numberOfLines={1}>
-            {item.label}
-          </Text>
-        </View>
-      </View>
+      <Text
+        style={[typography.body, styles.rowTitleText, { color: colors.textPrimary }]}
+        numberOfLines={1}
+      >
+        {item.label}
+      </Text>
 
       <GestureDetector gesture={panGesture}>
         <View
           style={[styles.dragHandle, !canDrag && { opacity: 0.28 }]}
           accessibilityLabel={canDrag ? `拖动排序 ${item.label}` : undefined}
         >
-          <Ionicons name="reorder-three" size={22} color={colors.textTertiary} />
+          <Ionicons name="reorder-three-outline" size={24} color={colors.textTertiary} />
         </View>
       </GestureDetector>
     </Animated.View>
@@ -560,63 +559,70 @@ export default function EditTabBarScreen() {
               <Ionicons name={searchMeta.androidIcon} size={17} color={colors.textPrimary} />
             </View>
 
-            <View style={styles.rowTextWrap}>
-              <View style={styles.rowTitleLine}>
-                <Text style={[typography.body, { color: colors.textPrimary }]} numberOfLines={1}>
-                  {searchMeta.label}
-                </Text>
-              </View>
-            </View>
+            <Text
+              style={[typography.body, styles.rowTitleText, { color: colors.textPrimary }]}
+              numberOfLines={1}
+            >
+              {searchMeta.label}
+            </Text>
           </View>
         ) : null}
 
-        <View style={styles.sectionHeaderRow}>
-          <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>可添加按钮</Text>
-        </View>
-
         {availableToAdd.length > 0 ? (
-          <View style={styles.chipWrap}>
-            {availableToAdd.map((opt) => (
-              <Pressable
-                key={opt.id}
-                onPress={() => handleAdd(opt.id)}
-                accessibilityRole="button"
-                accessibilityLabel={`添加 ${opt.label}`}
-                style={({ pressed }) => [
-                  styles.chip,
-                  {
-                    backgroundColor: isAtLimit ? colors.surface2 : colors.card,
-                    borderColor: isAtLimit ? colors.divider : colors.brand,
-                    opacity: isAtLimit ? 0.55 : pressed ? 0.7 : 1,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="add"
-                  size={15}
-                  color={isAtLimit ? colors.textTertiary : colors.brand}
-                />
-                <Ionicons
-                  name={opt.androidIcon}
-                  size={14}
-                  color={isAtLimit ? colors.textTertiary : colors.brand}
-                />
-                <Text
-                  style={[
-                    styles.chipText,
-                    { color: isAtLimit ? colors.textTertiary : colors.brand },
-                  ]}
-                >
-                  {opt.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : (
-          <Text style={[typography.metadata, styles.emptyHint, { color: colors.textTertiary }]}>
-            所有可用按钮均已显示
-          </Text>
-        )}
+          <>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[typography.sectionHeader, { color: colors.textSecondary }]}>
+                添加按钮
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.addCard,
+                { backgroundColor: colors.card, borderColor: colors.divider },
+              ]}
+            >
+              {availableToAdd.map((opt, index) => (
+                <React.Fragment key={opt.id}>
+                  <Pressable
+                    onPress={() => handleAdd(opt.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`添加 ${opt.label}`}
+                    style={({ pressed }) => [
+                      styles.addRow,
+                      pressed && !isAtLimit && { backgroundColor: colors.surface2 },
+                      isAtLimit && { opacity: 0.45 },
+                    ]}
+                  >
+                    <View style={styles.addBtnSlot}>
+                      <Ionicons
+                        name="add-circle"
+                        size={20}
+                        color={isAtLimit ? colors.textTertiary : colors.success}
+                      />
+                    </View>
+                    <View style={[styles.iconBadge, { backgroundColor: colors.surface2 }]}>
+                      <Ionicons name={opt.androidIcon} size={17} color={colors.textPrimary} />
+                    </View>
+                    <Text
+                      style={[
+                        typography.body,
+                        styles.rowTitleText,
+                        { color: colors.textPrimary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                  {index < availableToAdd.length - 1 ? (
+                    <View style={[styles.addRowDivider, { backgroundColor: colors.divider }]} />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -738,6 +744,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingLeft: spacing.md,
     paddingRight: spacing.xs,
+    gap: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
@@ -748,37 +755,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
+    gap: 10,
     borderRadius: radius.card,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
   removeBtn: {
-    width: 28,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.sm,
   },
   lockedSlot: {
-    width: 28,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.sm,
   },
   iconBadge: {
-    width: 32,
-    height: 32,
+    width: 30,
+    height: 30,
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.sm,
   },
-  rowTextWrap: {
+  rowTitleText: {
     flex: 1,
-    gap: 2,
-  },
-  rowTitleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    fontWeight: '500',
   },
   dragHandle: {
     width: 44,
@@ -786,25 +789,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
+  addCard: {
+    borderRadius: radius.card,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
-  chip: {
+  addRow: {
+    height: ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    borderWidth: 1,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.md,
+    gap: 10,
   },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '600',
+  addBtnSlot: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  emptyHint: {
-    paddingHorizontal: spacing.xs,
+  addRowDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: spacing.md + 30 + 10,
   },
 });
