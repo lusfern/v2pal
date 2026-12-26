@@ -351,7 +351,7 @@ test('openAppStoreProductPage prefers native StoreKit sheet and falls back to it
   assert.deepEqual(webOpened, ['https://apps.apple.com/cn/app/id6843578318']);
 });
 
-test('SettingsAboutSection uses version row with refresh icon for iOS update check (Plan B)', () => {
+test('SettingsAboutSection uses version row without refresh icon for iOS update check (Plan B)', () => {
   const source = readFileSync(
     new URL('../src/components/settings/SettingsAboutSection.tsx', import.meta.url),
     'utf8',
@@ -361,6 +361,7 @@ test('SettingsAboutSection uses version row with refresh icon for iOS update che
   assert.match(source, /Platform\.OS === 'android'[\s\S]*?title="检查更新"/);
   assert.doesNotMatch(source, /Platform\.OS === 'android' \|\| Platform\.OS === 'ios'/);
 
-  // Current version row handles iOS press and renders refresh-outline icon
-  assert.match(source, /title="当前版本"[\s\S]*?name="refresh-outline"[\s\S]*?onPress=\{Platform\.OS === 'ios'/);
+  // Current version row handles iOS press without rendering a trailing refresh icon
+  assert.match(source, /title="当前版本"[\s\S]*?onPress=\{Platform\.OS === 'ios'/);
+  assert.doesNotMatch(source, /refresh-outline/);
 });

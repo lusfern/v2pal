@@ -1,4 +1,3 @@
-import Ionicons from '@react-native-vector-icons/ionicons';
 import Constants from 'expo-constants';
 import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
@@ -309,12 +308,8 @@ export function SettingsAboutSection() {
             Platform.OS === 'ios' ? `当前版本 v${appVersion}，点击检查更新` : undefined
           }
           trailing={
-            Platform.OS === 'ios' ? (
-              checkingUpdate ? (
-                <ActivityIndicator size="small" color={colors.brand} />
-              ) : (
-                <Ionicons name="refresh-outline" size={15} color={colors.textTertiary} />
-              )
+            Platform.OS === 'ios' && checkingUpdate ? (
+              <ActivityIndicator size="small" color={colors.brand} />
             ) : undefined
           }
           trailingIcon={null}
