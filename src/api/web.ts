@@ -25,6 +25,7 @@ export type {
   CreateTopicResult,
   FadeTopicResult,
   MemberActionState,
+  MemberWebProfileMeta,
   NodeActionState,
   SearchSortMode,
   SigninInfo,

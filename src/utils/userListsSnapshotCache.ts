@@ -347,6 +347,7 @@ export function trimMemberForSnapshot(raw: unknown): Member | null {
 export function trimBalanceForSnapshot(raw: unknown): BalanceInfo | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<BalanceInfo>;
+  const diamond = optionalNonNegativeSafeInt(candidate.diamond);
   const gold = optionalNonNegativeSafeInt(candidate.gold);
   const silver = optionalNonNegativeSafeInt(candidate.silver);
   const bronze = optionalNonNegativeSafeInt(candidate.bronze);
@@ -355,6 +356,7 @@ export function trimBalanceForSnapshot(raw: unknown): BalanceInfo | null {
   }
 
   return {
+    ...(diamond !== undefined && diamond > 0 ? { diamond } : {}),
     gold,
     silver,
     bronze,

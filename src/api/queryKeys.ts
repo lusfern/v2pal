@@ -62,6 +62,8 @@ export const v2exKeys = {
   member: (username: string) => [...v2exKeys.all, 'member', username] as const,
   memberActionState: (username: string) =>
     [...v2exKeys.all, 'member', username, 'actionState'] as const,
+  memberProfileMeta: (username: string) =>
+    [...v2exKeys.all, 'member', username, 'profileMeta'] as const,
   memberTopics: (username: string) => [...v2exKeys.all, 'member', username, 'topics'] as const,
   memberReplies: (username: string) => [...v2exKeys.all, 'member', username, 'replies'] as const,
   favoriteTopics: () => [...v2exKeys.all, 'my', 'favoriteTopics'] as const,

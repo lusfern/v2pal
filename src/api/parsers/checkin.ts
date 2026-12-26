@@ -2,6 +2,7 @@ import { stripHtml } from '@/api/parsers/common';
 import { parseUnreadNotificationsFromHtml } from '@/api/parsers/notifications';
 
 export interface BalanceInfo {
+  diamond?: number;
   gold: number;
   silver: number;
   bronze: number;
@@ -104,28 +105,166 @@ export function parseDailyCheckinAmountFromBalanceHtml(html: string): number {
   return 0;
 }
 
-/**
- * 从桌面版 V2EX HTML 的 `.balance_area` / `#money` 解析金、银、铜币余额及未读提醒数
- */
-export function parseBalanceFromHtml(html: string): BalanceInfo | null {
-  const areaMatch =
-    html.match(/class=["'][^"']*balance_area[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div|span)>/i) ||
-    html.match(/id=["']money["'][^>]*>([\s\S]*?)<\/div>/i);
-  const scope = areaMatch?.[1] ?? html;
+function extractBalancedElementInnerHtml(html: string, startRegex: RegExp): string | null {
+  const startMatch = startRegex.exec(html);
+  if (!startMatch || !startMatch[1]) return null;
 
-  const goldMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/gold/i);
-  const silverMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/silver/i);
-  const bronzeMatch = scope.match(/(\d+)\s*<img[^>]+src=["'][^"']*\/static\/img\/bronze/i);
+  const tagName = startMatch[1].toLowerCase();
+  const contentStart = startMatch.index + startMatch[0].length;
+  const tagRegex = new RegExp(`<(\\/?)${tagName}\\b[^>]*>`, 'gi');
+  tagRegex.lastIndex = contentStart;
 
-  if (!goldMatch && !silverMatch && !bronzeMatch) {
+  let depth = 1;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = tagRegex.exec(html)) !== null) {
+    if (tagMatch[1] === '/') {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(contentStart, tagMatch.index);
+      }
+    } else if (!tagMatch[0].endsWith('/>')) {
+      depth += 1;
+    }
+  }
+
+  return null;
+}
+
+function extractSectionById(html: string, id: string): string | null {
+  const startRegex = new RegExp(`<div\\b[^>]+id=["']${id}["'][^>]*>`, 'i');
+  const startIdx = html.search(startRegex);
+  if (startIdx < 0) return null;
+  const tail = html.slice(startIdx);
+  const nextSectionRegex =
+    id.toLowerCase() === 'main'
+      ? /<div\b[^>]+id=["'](?:Bottom|Rightbar)["'][^>]*>/i
+      : /<div\b[^>]+id=["'](?:Main|Bottom)["'][^>]*>/i;
+  const nextIdx = tail.slice(1).search(nextSectionRegex);
+  return nextIdx >= 0 ? tail.slice(0, nextIdx + 1) : tail;
+}
+
+function extractCoinAmount(scope: string, imgPattern: string): number | undefined {
+  const regex = new RegExp(
+    `([\\d,]+)\\s*(?:<\\/span>\\s*)?<img\\b[^>]*src=["'][^"']*${imgPattern}`,
+    'i',
+  );
+  const match = scope.match(regex);
+  if (!match?.[1]) return undefined;
+  const parsed = Number(match[1].replace(/,/g, ''));
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+function extractDiamondFromCoinRow(section: string): number | undefined {
+  const coinRowRegex = /<div\b[^>]*class=["'][^"']*\bcoin-row\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = coinRowRegex.exec(section)) !== null) {
+    const amount = extractCoinAmount(match[1], '\\/static\\/img\\/diamond');
+    if (amount !== undefined && amount > 0) {
+      return amount;
+    }
+  }
+  return undefined;
+}
+
+function parseCoinsFromScope(scope: string): Omit<BalanceInfo, 'unreadNotifications'> | null {
+  const diamond = extractCoinAmount(scope, '\\/static\\/img\\/diamond');
+  const gold = extractCoinAmount(scope, '\\/static\\/img\\/gold');
+  const silver = extractCoinAmount(scope, '\\/static\\/img\\/silver');
+  const bronze = extractCoinAmount(scope, '\\/static\\/img\\/bronze');
+
+  if (
+    diamond === undefined &&
+    gold === undefined &&
+    silver === undefined &&
+    bronze === undefined
+  ) {
     return null;
   }
 
   return {
-    gold: goldMatch ? Number(goldMatch[1]) : 0,
-    silver: silverMatch ? Number(silverMatch[1]) : 0,
-    bronze: bronzeMatch ? Number(bronzeMatch[1]) : 0,
+    ...(diamond !== undefined && diamond > 0 ? { diamond } : {}),
+    gold: gold ?? 0,
+    silver: silver ?? 0,
+    bronze: bronze ?? 0,
+  };
+}
+
+/**
+ * 从桌面版 V2EX HTML 的 `.balance_area` / `#money` / `.coin-row` 解析钻石、金、银、铜币余额及未读提醒数
+ */
+export function parseBalanceFromHtml(html: string): BalanceInfo | null {
+  const rightbarSection = extractSectionById(html, 'Rightbar');
+  const viewerSection =
+    rightbarSection &&
+    (/class=["'][^"']*\bbalance_area\b/i.test(rightbarSection) ||
+      /id=["']money["']/i.test(rightbarSection) ||
+      /\/static\/img\/diamond/i.test(rightbarSection))
+      ? rightbarSection
+      : html;
+
+  const scope =
+    extractBalancedElementInnerHtml(
+      viewerSection,
+      /<(a|div|span)\b[^>]*class=["'][^"']*\bbalance_area\b[^"']*["'][^>]*>/i,
+    ) ??
+    extractBalancedElementInnerHtml(viewerSection, /<(div)\b[^>]*id=["']money["'][^>]*>/i) ??
+    viewerSection;
+
+  const baseCoins = parseCoinsFromScope(scope);
+  const diamond =
+    baseCoins?.diamond ??
+    extractDiamondFromCoinRow(viewerSection) ??
+    extractCoinAmount(viewerSection, '\\/static\\/img\\/diamond');
+  const validDiamond = diamond !== undefined && diamond > 0 ? diamond : undefined;
+
+  if (!baseCoins && validDiamond === undefined) {
+    return null;
+  }
+
+  return {
+    ...(validDiamond !== undefined ? { diamond: validDiamond } : {}),
+    gold: baseCoins?.gold ?? 0,
+    silver: baseCoins?.silver ?? 0,
+    bronze: baseCoins?.bronze ?? 0,
     unreadNotifications: parseUnreadNotificationsFromHtml(html),
+  };
+}
+
+/**
+ * 从 V2EX `/member/:username` 页面的 `#Main` 主体区域解析目标用户的公开 `.balance_area` 与 `.coin-row` 钻石余额。
+ * 严格排除 `#Rightbar` / `#money`，避免在查看隐藏余额的其他用户时误读当前登录用户的侧栏余额。
+ */
+export function parseMemberBalanceFromHtml(html: string): BalanceInfo | null {
+  const mainSection = extractSectionById(html, 'Main');
+  let memberSection: string;
+  if (mainSection !== null) {
+    memberSection = mainSection;
+  } else if (/id=["']Rightbar["']/i.test(html) || /id=["']money["']/i.test(html)) {
+    return null;
+  } else {
+    memberSection = html;
+  }
+
+  const areaInner = extractBalancedElementInnerHtml(
+    memberSection,
+    /<(a|div|span)\b[^>]*class=["'][^"']*\bbalance_area\b[^"']*["'][^>]*>/i,
+  );
+  const baseCoins = areaInner ? parseCoinsFromScope(areaInner) : null;
+  const diamond =
+    baseCoins?.diamond ??
+    extractDiamondFromCoinRow(memberSection) ??
+    extractCoinAmount(memberSection, '\\/static\\/img\\/diamond');
+  const validDiamond = diamond !== undefined && diamond > 0 ? diamond : undefined;
+
+  if (!baseCoins && validDiamond === undefined) {
+    return null;
+  }
+
+  return {
+    ...(validDiamond !== undefined ? { diamond: validDiamond } : {}),
+    gold: baseCoins?.gold ?? 0,
+    silver: baseCoins?.silver ?? 0,
+    bronze: baseCoins?.bronze ?? 0,
   };
 }
 

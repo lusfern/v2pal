@@ -44,6 +44,9 @@ const { configureApiClient } = await import('../src/api/client.ts');
 const { web } = await import('../src/api/web.ts');
 const {
   detectNotificationKind,
+  parseBalanceFromHtml,
+  parseMemberBalanceFromHtml,
+  parseMemberDauRankFromHtml,
   parseNotification,
   parseWebNotificationsHtml,
   parseUnreadNotificationsFromHtml,
@@ -408,6 +411,46 @@ test('web.members covers replies, favorites, actionState, toggleBlock, resetBloc
   const st = await web.members.actionState('bob');
   assert.deepEqual(st, { memberId: 88, once: '22222', isFollowing: true, isBlocked: true });
 
+  // actionState with DAU rank and target member balance_area (must ignore #Rightbar viewer balance)
+  responses.push(
+    new Response(
+      signedInWrap(
+        '<div id="Rightbar"><div id="money"><a href="/balance" class="balance_area">99 <img src="/static/img/gold.png"></a></div></div>' +
+          '<div id="Main"><span class="gray">V2EX 第 199288 号会员，加入于 2016-10-31 22:51:55 +08:00<div class="sep5"></div>今日活跃度排名 <a href="/top/dau">704</a></span>' +
+          '<div class="balance_area"><div class="coin-row"><span class="coin-widget-amount">1</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div> 3 <img src="/static/img/gold.png"> 12 <img src="/static/img/silver.png"> 45 <img src="/static/img/bronze.png"></div>' +
+          '<a href="/follow/199288?once=22223">follow</a></div>',
+      ),
+      { status: 200 },
+    ),
+  );
+  const stWithDau = await web.members.actionState('alice');
+  assert.deepEqual(stWithDau, {
+    memberId: 199288,
+    once: '22223',
+    isFollowing: false,
+    isBlocked: false,
+    dauRank: 704,
+    balance: { diamond: 1, gold: 3, silver: 12, bronze: 45 },
+  });
+
+  // public profileMeta helper (works with or without DAU rank / balance)
+  responses.push(
+    new Response(
+      '<html><body><div id="Main"><span class="gray">V2EX 第 199288 号会员，加入于 2016-10-31 22:51:55 +08:00<div class="sep5"></div>今日活跃度排名 <a href="/top/dau">704</a>\n\n</span>' +
+        '<div class="balance_area"><div class="coin-row"><span class="coin-widget-amount">2</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div></div></div></body></html>',
+      { status: 200 },
+    ),
+    new Response(
+      '<html><body><div id="Main"><span class="gray">V2EX 第 199288 号会员，加入于 2016-10-31 22:51:55 +08:00</span></div></body></html>',
+      { status: 200 },
+    ),
+  );
+  assert.deepEqual(await web.members.profileMeta('alice'), {
+    dauRank: 704,
+    balance: { diamond: 2, gold: 0, silver: 0, bronze: 0 },
+  });
+  assert.deepEqual(await web.members.profileMeta('inactive_user'), {});
+
   // toggleBlock by username: already blocked short-circuit
   responses.push(new Response(signedInWrap('<a href="/unblock/88?t=abc">unblock</a>'), { status: 200 }));
   assert.equal(await web.members.toggleBlock({ username: 'bob', currentlyBlocked: false }), true);
@@ -632,4 +675,91 @@ test('web.nodes, web.notifications, and web.search cover all primary and fallbac
   assert.equal(searchRes.hasMore, true);
   assert.equal(searchRes.items[0].member?.username, 'alice');
   assert.equal(searchRes.items[1].created, 0);
+});
+
+test('parseMemberDauRankFromHtml extracts positive DAU rank and ignores missing or non-numeric links', () => {
+  const realSnippet = `<span class="gray">V2EX 第 199288 号会员，加入于 2016-10-31 22:51:55 +08:00<div class="sep5"></div>今日活跃度排名 <a href="/top/dau">704</a>
+                
+                
+                </span>`;
+  assert.equal(parseMemberDauRankFromHtml(realSnippet), 704);
+  assert.equal(
+    parseMemberDauRankFromHtml('<span>Today\'s DAU rank <a class="dark" href="/top/dau"> 1,234 </a></span>'),
+    1234,
+  );
+  assert.equal(parseMemberDauRankFromHtml('<a href="/top/dau">42</a>'), 42);
+  assert.equal(
+    parseMemberDauRankFromHtml(
+      '<span class="gray">V2EX 第 199288 号会员，加入于 2016-10-31 22:51:55 +08:00</span>',
+    ),
+    undefined,
+  );
+  assert.equal(parseMemberDauRankFromHtml('<a href="/top/dau">活跃度排名</a>'), undefined);
+  assert.equal(parseMemberDauRankFromHtml('<a href="/top/dau">0</a>'), undefined);
+});
+
+test('parseBalanceFromHtml and parseMemberBalanceFromHtml support diamond coin-row and isolate #Main from #Rightbar', () => {
+  const diamondArea =
+    '<div class="balance_area">' +
+    '<div class="coin-row"><span class="coin-widget-amount">1</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div>' +
+    '<div class="coin-row"><span class="coin-widget-amount">5</span><img src="/static/img/gold@2x.png" height="16" alt="G" border="0"></div>' +
+    '<div class="coin-row"><span class="coin-widget-amount">18</span><img src="/static/img/silver@2x.png" height="16" alt="S" border="0"></div>' +
+    '<div class="coin-row"><span class="coin-widget-amount">42</span><img src="/static/img/bronze@2x.png" height="16" alt="B" border="0"></div>' +
+    '</div>';
+
+  assert.deepEqual(parseBalanceFromHtml(diamondArea), {
+    diamond: 1,
+    gold: 5,
+    silver: 18,
+    bronze: 42,
+    unreadNotifications: undefined,
+  });
+
+  // Member with hidden balance: #Rightbar has viewer balance, #Main has none -> must return null
+  const hiddenMemberHtml =
+    '<div id="Rightbar"><div id="money"><a href="/balance" class="balance_area">88 <img src="/static/img/gold.png"></a></div></div>' +
+    '<div id="Main"><div class="box"><span class="gray">V2EX 第 100 号会员</span></div></div>';
+  assert.equal(parseMemberBalanceFromHtml(hiddenMemberHtml), null);
+
+  // Member with public balance in #Main: returns #Main balance, not #Rightbar balance
+  const publicMemberHtml =
+    '<div id="Rightbar"><div id="money"><a href="/balance" class="balance_area">88 <img src="/static/img/gold.png"></a></div></div>' +
+    `<div id="Main"><div class="box">${diamondArea}</div></div>`;
+  assert.deepEqual(parseMemberBalanceFromHtml(publicMemberHtml), {
+    diamond: 1,
+    gold: 5,
+    silver: 18,
+    bronze: 42,
+  });
+
+  // Sibling .coin-row outside .balance_area (both in #Rightbar and #Main)
+  const siblingCoinRowHtml =
+    '<div id="Rightbar"><div id="money"><a href="/balance" class="balance_area">88 <img src="/static/img/gold.png"></a>' +
+    '<div class="coin-row"><span class="coin-widget-amount">3</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div></div></div>' +
+    '<div id="Main"><div class="box"><div class="balance_area">5 <img src="/static/img/gold.png"> 10 <img src="/static/img/bronze.png"></div>' +
+    '<div class="coin-row"><span class="coin-widget-amount">1</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div></div></div>';
+  assert.deepEqual(parseBalanceFromHtml(siblingCoinRowHtml), {
+    diamond: 3,
+    gold: 88,
+    silver: 0,
+    bronze: 0,
+    unreadNotifications: undefined,
+  });
+  assert.deepEqual(parseMemberBalanceFromHtml(siblingCoinRowHtml), {
+    diamond: 1,
+    gold: 5,
+    silver: 0,
+    bronze: 10,
+  });
+
+  // Member with only sibling .coin-row diamond and no .balance_area
+  const diamondOnlyMemberHtml =
+    '<div id="Rightbar"><div id="money"><a href="/balance" class="balance_area">88 <img src="/static/img/gold.png"></a></div></div>' +
+    '<div id="Main"><div class="box"><div class="coin-row"><span class="coin-widget-amount">2</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div></div></div>';
+  assert.deepEqual(parseMemberBalanceFromHtml(diamondOnlyMemberHtml), {
+    diamond: 2,
+    gold: 0,
+    silver: 0,
+    bronze: 0,
+  });
 });

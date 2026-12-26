@@ -87,6 +87,13 @@ export interface MemberActionState {
   once?: string;
   isFollowing: boolean;
   isBlocked: boolean;
+  dauRank?: number;
+  balance?: BalanceInfo;
+}
+
+export interface MemberWebProfileMeta {
+  dauRank?: number;
+  balance?: BalanceInfo;
 }
 
 export interface NodeActionState {

@@ -242,6 +242,7 @@ const hooks = registerHooks({
                 async favoriteTopics(p) { rec('web.members.favoriteTopics', p); return { items: [], page: p, hasMore: false, source: 'web' }; },
                 async favoriteNodes() { rec('web.members.favoriteNodes'); return []; },
                 async actionState(u) { rec('web.members.actionState', u); return { isFollowing: true, isBlocked: false }; },
+                async profileMeta(u) { rec('web.members.profileMeta', u); return { dauRank: 704, balance: { diamond: 1, gold: 2, silver: 3, bronze: 4 } }; },
                 async blacklist(o) { rec('web.members.blacklist', o); return { hasBlacklistMarker: true, blockedMemberIds: [], ignoredTopicIds: [] }; },
                 async toggleBlock(p) { rec('web.members.toggleBlock', p); return true; },
                 async resetBlocked() { rec('web.members.resetBlocked'); },
@@ -428,6 +429,10 @@ test('nodes, topics, members, notifications, search, and settings facades cover 
   assert.throws(() => members.favoriteTopics(), /网页登录/);
   assert.throws(() => members.favoriteNodes(), /网页登录/);
   assert.deepEqual(await members.actionState('alice'), { isFollowing: false, isBlocked: false });
+  assert.deepEqual(await members.profileMeta('alice'), {
+    dauRank: 704,
+    balance: { diamond: 1, gold: 2, silver: 3, bronze: 4 },
+  });
   assert.deepEqual(await members.blacklist(), {
     hasBlacklistMarker: false,
     blockedMemberIds: [],

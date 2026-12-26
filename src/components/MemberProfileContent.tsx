@@ -3,16 +3,31 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from '@/utils/haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import React, { useCallback, useEffect, useMemo } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import { DefaultTabBar, Tabs, type TabBarRenderProps } from 'react-native-collapsible-tab';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
+import {
+  DefaultTabBar,
+  Tabs,
+  type CollapsingTabsRef,
+  type TabBarRenderProps,
+} from 'react-native-collapsible-tab';
 import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   useFavoriteNodes,
   useFavoriteTopics,
   useMemberActionState,
+  useMemberProfileMeta,
   useMemberReplies,
   useMemberTopics,
   useMyBalance,
@@ -23,15 +38,16 @@ import {
   type MemberReplyItem,
   type NodeSummary,
   type TopicSummary,
+  type BalanceInfo,
 } from '@/api';
-import { BalanceBadge } from '@/components/BalanceBadge';
+import { BalanceBadge, DIAMOND_COLOR } from '@/components/BalanceBadge';
 import { EmptyState } from '@/components/EmptyState';
 import { ListFooter } from '@/components/ListFooter';
 import { MemberReplyRow } from '@/components/MemberReplyRow';
 import { ProBadge } from '@/components/ProBadge';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { TopicCard } from '@/components/TopicCard';
-import { TopicListSkeleton } from '@/components/TopicListSkeleton';
+import { TopicListSkeleton, useSkeletonPulseStyle } from '@/components/TopicListSkeleton';
 import { useOpenTopic } from '@/hooks/useOpenTopic';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { useAuth } from '@/store/AuthProvider';
@@ -153,6 +169,7 @@ interface MemberTopicsTabProps {
   onOpenTopic: (topic: TopicSummary) => void;
   onOpenNode: (nodeName: string) => void;
   onUnblockUser: (username: string) => Promise<void>;
+  onUserScroll: () => void;
 }
 
 function MemberTopicsTab({
@@ -168,6 +185,7 @@ function MemberTopicsTab({
   onOpenTopic,
   onOpenNode,
   onUnblockUser,
+  onUserScroll,
 }: MemberTopicsTabProps) {
   const { colors, viewMode } = useAppTheme();
   const { hasWebSession } = useAuth();
@@ -236,6 +254,9 @@ function MemberTopicsTab({
         data={topics}
         keyExtractor={(item) => String(item.id)}
         recycleItems
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets={false}
+        onScrollBeginDrag={onUserScroll}
         estimatedItemSize={viewMode === 'card' ? 104 : 76}
         style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={[
@@ -380,6 +401,7 @@ interface MemberRepliesTabProps {
   onRefreshMember: () => void | Promise<unknown>;
   onOpenReplyTopic: (item: MemberReplyItem) => void;
   onUnblockUser: (username: string) => Promise<void>;
+  onUserScroll: () => void;
 }
 
 function MemberRepliesTab({
@@ -393,6 +415,7 @@ function MemberRepliesTab({
   onRefreshMember,
   onOpenReplyTopic,
   onUnblockUser,
+  onUserScroll,
 }: MemberRepliesTabProps) {
   const { colors, viewMode } = useAppTheme();
   const { isTopicHidden } = useModeration();
@@ -431,6 +454,9 @@ function MemberRepliesTab({
         data={replies}
         keyExtractor={(item) => item.id}
         recycleItems
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets={false}
+        onScrollBeginDrag={onUserScroll}
         estimatedItemSize={108}
         style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={[
@@ -509,9 +535,15 @@ interface FavoriteTopicsTabProps {
   enabled: boolean;
   onOpenTopic: (topic: TopicSummary) => void;
   onOpenNode: (nodeName: string) => void;
+  onUserScroll: () => void;
 }
 
-function FavoriteTopicsTab({ enabled, onOpenTopic, onOpenNode }: FavoriteTopicsTabProps) {
+function FavoriteTopicsTab({
+  enabled,
+  onOpenTopic,
+  onOpenNode,
+  onUserScroll,
+}: FavoriteTopicsTabProps) {
   const { colors, viewMode } = useAppTheme();
   const { hasWebSession } = useAuth();
   const { isUserBlocked, isTopicHidden } = useModeration();
@@ -559,6 +591,9 @@ function FavoriteTopicsTab({ enabled, onOpenTopic, onOpenNode }: FavoriteTopicsT
         data={hasWebSession ? favTopics : []}
         keyExtractor={(item) => String(item.id)}
         recycleItems
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets={false}
+        onScrollBeginDrag={onUserScroll}
         estimatedItemSize={viewMode === 'card' ? 104 : 76}
         style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={[
@@ -639,9 +674,10 @@ function FavoriteTopicsTab({ enabled, onOpenTopic, onOpenNode }: FavoriteTopicsT
 interface FavoriteNodesTabProps {
   enabled: boolean;
   onOpenNode: (nodeName: string) => void;
+  onUserScroll: () => void;
 }
 
-function FavoriteNodesTab({ enabled, onOpenNode }: FavoriteNodesTabProps) {
+function FavoriteNodesTab({ enabled, onOpenNode, onUserScroll }: FavoriteNodesTabProps) {
   const { colors } = useAppTheme();
   const { hasWebSession } = useAuth();
   const insets = useSafeAreaInsets();
@@ -669,6 +705,9 @@ function FavoriteNodesTab({ enabled, onOpenNode }: FavoriteNodesTabProps) {
         data={hasWebSession ? favNodes : []}
         keyExtractor={(item: NodeSummary) => item.name}
         recycleItems
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustsScrollIndicatorInsets={false}
+        onScrollBeginDrag={onUserScroll}
         estimatedItemSize={64}
         style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={[
@@ -720,12 +759,14 @@ interface BrowsingHistoryTabProps {
   onOpenTopic: (topic: TopicSummary) => void;
   onOpenNode: (nodeName: string) => void;
   onOpenMember: (username: string) => void;
+  onUserScroll: () => void;
 }
 
 function BrowsingHistoryTab({
   onOpenTopic,
   onOpenNode,
   onOpenMember,
+  onUserScroll,
 }: BrowsingHistoryTabProps) {
   const { colors, viewMode } = useAppTheme();
   const {
@@ -786,6 +827,9 @@ function BrowsingHistoryTab({
       data={historyItems}
       keyExtractor={(item) => String(item.id)}
       recycleItems
+      contentInsetAdjustmentBehavior="never"
+      automaticallyAdjustsScrollIndicatorInsets={false}
+      onScrollBeginDrag={onUserScroll}
       estimatedItemSize={viewMode === 'card' ? 104 : 76}
       style={{ backgroundColor: colors.canvas }}
       contentContainerStyle={[
@@ -856,6 +900,333 @@ function BrowsingHistoryTab({
   );
 }
 
+interface MemberProfileHeaderProps {
+  username?: string;
+  targetUsername: string;
+  member?: Member;
+  displayAvatar?: string;
+  isLoadingMember: boolean;
+  isSelf: boolean;
+  isOwnProfile: boolean;
+  hasWebSession: boolean;
+  isLoadingFollowState: boolean;
+  isLoadingDauRank: boolean;
+  displayBalance?: BalanceInfo;
+  dauRank?: number;
+  isFollowing: boolean;
+  isBlocked: boolean;
+  isFollowPending: boolean;
+  onToggleFollow: () => void;
+  onMemberMore: () => void;
+  onHeaderLayout?: (event: LayoutChangeEvent) => void;
+}
+
+function MemberProfileHeader({
+  username,
+  targetUsername,
+  member,
+  displayAvatar,
+  isLoadingMember,
+  isSelf,
+  isOwnProfile,
+  hasWebSession,
+  isLoadingFollowState,
+  isLoadingDauRank,
+  displayBalance,
+  dauRank,
+  isFollowing,
+  isBlocked,
+  isFollowPending,
+  onToggleFollow,
+  onMemberMore,
+  onHeaderLayout,
+}: MemberProfileHeaderProps) {
+  const { colors } = useAppTheme();
+  const skeletonPulseStyle = useSkeletonPulseStyle();
+  const reducedMotion = useReducedMotion();
+  const fadeIn = reducedMotion ? undefined : FadeIn.duration(180);
+
+  const showAvatarSkeleton = !displayAvatar && isLoadingMember;
+  const showMetaSkeleton = !member && isLoadingMember;
+  const showFollowSkeleton = hasWebSession && isLoadingFollowState;
+  const showDauBadge = Boolean(dauRank) || isLoadingDauRank;
+  const diamondCount = displayBalance?.diamond ?? 0;
+  const hasStandardCoins = Boolean(
+    displayBalance &&
+      (displayBalance.gold > 0 || displayBalance.silver > 0 || displayBalance.bronze > 0),
+  );
+  const showCoinBalance = Boolean(displayBalance && (hasStandardCoins || (isSelf && !diamondCount)));
+  const hasMeta = Boolean(member?.id || member?.created);
+
+  return (
+    <View
+      onLayout={onHeaderLayout}
+      style={[
+        styles.profileCard,
+        { backgroundColor: colors.card, borderBottomColor: colors.divider },
+      ]}
+    >
+      <View style={styles.avatarColumn}>
+        {displayAvatar ? (
+          <Image
+            source={{ uri: displayAvatar }}
+            recyclingKey={targetUsername || 'member'}
+            style={[styles.avatar, { backgroundColor: colors.surface2 }]}
+            contentFit="cover"
+            transition={200}
+          />
+        ) : showAvatarSkeleton ? (
+          <Animated.View
+            style={[styles.avatar, { backgroundColor: colors.surface2 }, skeletonPulseStyle]}
+          />
+        ) : (
+          <View
+            style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}
+          >
+            <Ionicons name="person" size={28} color={colors.textSecondary} />
+          </View>
+        )}
+
+        {diamondCount > 0 ? (
+          <Animated.View
+            entering={fadeIn}
+            style={[styles.diamondBadge, { backgroundColor: colors.surface2 }]}
+            accessibilityLabel={`${diamondCount} 钻石`}
+          >
+            <Ionicons name="diamond" size={11} color={DIAMOND_COLOR} allowFontScaling={false} />
+            <Text
+              style={[styles.diamondValue, { color: colors.textPrimary }]}
+              numberOfLines={1}
+              allowFontScaling={false}
+            >
+              {diamondCount}
+            </Text>
+          </Animated.View>
+        ) : null}
+      </View>
+
+      <View style={styles.profileInfo}>
+        <View style={styles.topRow}>
+          <View style={styles.nameRow}>
+            <Text
+              style={[typography.largeTitle, { color: colors.textPrimary, flexShrink: 1 }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {member?.username ?? username ?? (isLoadingMember ? '加载中...' : 'V2EX 用户')}
+            </Text>
+            {member?.isPro ? (
+              <Animated.View entering={fadeIn}>
+                <ProBadge tier={member.proTier} />
+              </Animated.View>
+            ) : null}
+          </View>
+
+          {!isOwnProfile && targetUsername ? (
+            <View style={styles.headerActions}>
+              {showFollowSkeleton ? (
+                <Animated.View
+                  style={[
+                    styles.followBtnSkeleton,
+                    { backgroundColor: colors.surface2 },
+                    skeletonPulseStyle,
+                  ]}
+                />
+              ) : (
+                <Pressable
+                  disabled={isFollowPending}
+                  onPress={onToggleFollow}
+                  style={({ pressed }) => [
+                    styles.followBtn,
+                    isFollowing
+                      ? {
+                          backgroundColor: colors.surface2,
+                          borderColor: colors.divider,
+                        }
+                      : {
+                          backgroundColor: colors.brand,
+                          borderColor: colors.brand,
+                        },
+                    { opacity: pressed || isFollowPending ? 0.72 : 1 },
+                  ]}
+                >
+                  {isFollowPending ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={isFollowing ? colors.textSecondary : '#FFFFFF'}
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        typography.metadata,
+                        {
+                          color: isFollowing ? colors.textSecondary : '#FFFFFF',
+                          fontWeight: '600',
+                        },
+                      ]}
+                      allowFontScaling={false}
+                    >
+                      {isFollowing ? '已关注' : '+ 关注'}
+                    </Text>
+                  )}
+                </Pressable>
+              )}
+
+              <Pressable
+                hitSlop={8}
+                accessibilityLabel="更多操作"
+                onPress={onMemberMore}
+                style={({ pressed }) => [
+                  styles.moreBtn,
+                  {
+                    backgroundColor: isBlocked ? `${colors.alert}18` : colors.surface2,
+                    borderColor: isBlocked ? colors.alert : colors.divider,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={isBlocked ? 'ban' : 'ellipsis-horizontal'}
+                  size={15}
+                  color={isBlocked ? colors.alert : colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+
+        {member?.tagline || member?.bio ? (
+          <Animated.View entering={fadeIn}>
+            <Text style={[styles.bioText, { color: colors.textSecondary }]} numberOfLines={2}>
+              {member.tagline || member.bio}
+            </Text>
+          </Animated.View>
+        ) : null}
+
+        <View style={styles.metaRow}>
+          {showMetaSkeleton || hasMeta ? (
+            <View style={styles.metaContentRow}>
+              {showMetaSkeleton || member?.id ? (
+                <View style={styles.metaInlineGroup}>
+                  <Text
+                    style={[typography.metadata, { color: colors.textTertiary }]}
+                    allowFontScaling={false}
+                  >
+                    第
+                  </Text>
+                  {member?.id ? (
+                    <Animated.Text
+                      entering={fadeIn}
+                      style={[
+                        typography.metadata,
+                        styles.metaNumber,
+                        { color: colors.textTertiary },
+                      ]}
+                      allowFontScaling={false}
+                    >
+                      {member.id}
+                    </Animated.Text>
+                  ) : (
+                    <Animated.View
+                      style={[
+                        styles.metaValueSkeletonShort,
+                        { backgroundColor: colors.surface2 },
+                        skeletonPulseStyle,
+                      ]}
+                    />
+                  )}
+                  <Text
+                    style={[typography.metadata, { color: colors.textTertiary }]}
+                    allowFontScaling={false}
+                  >
+                    号会员
+                  </Text>
+                </View>
+              ) : null}
+
+              {showMetaSkeleton || member?.created ? (
+                <View style={styles.metaInlineGroup}>
+                  <Text
+                    style={[typography.metadata, { color: colors.textTertiary }]}
+                    allowFontScaling={false}
+                  >
+                    {showMetaSkeleton || member?.id ? '• 加入于' : '加入于'}
+                  </Text>
+                  {member?.created ? (
+                    <Animated.Text
+                      entering={fadeIn}
+                      style={[
+                        typography.metadata,
+                        styles.metaNumber,
+                        { color: colors.textTertiary },
+                      ]}
+                      allowFontScaling={false}
+                    >
+                      {formatDate(member.created)}
+                    </Animated.Text>
+                  ) : (
+                    <Animated.View
+                      style={[
+                        styles.metaValueSkeletonDate,
+                        { backgroundColor: colors.surface2 },
+                        skeletonPulseStyle,
+                      ]}
+                    />
+                  )}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+
+        {showDauBadge || showCoinBalance ? (
+          <View style={styles.statsRow}>
+            {showDauBadge ? (
+              <View
+                style={[styles.dauBadge, { backgroundColor: colors.surface2 }]}
+                accessibilityLabel={
+                  dauRank ? `今日活跃度排名第 ${dauRank} 名` : '正在加载今日活跃度排名'
+                }
+              >
+                <Text
+                  style={[styles.dauLabel, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  allowFontScaling={false}
+                >
+                  今日活跃度排名
+                </Text>
+                {dauRank ? (
+                  <Animated.Text
+                    entering={fadeIn}
+                    style={[styles.dauValue, { color: colors.textPrimary }]}
+                    numberOfLines={1}
+                    allowFontScaling={false}
+                  >
+                    {dauRank}
+                  </Animated.Text>
+                ) : (
+                  <Animated.View
+                    style={[
+                      styles.dauValueSkeleton,
+                      { backgroundColor: colors.divider },
+                      skeletonPulseStyle,
+                    ]}
+                  />
+                )}
+              </View>
+            ) : null}
+            {showCoinBalance && displayBalance ? (
+              <Animated.View entering={fadeIn}>
+                <BalanceBadge balance={displayBalance} showDiamond={false} />
+              </Animated.View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 export function MemberProfileContent({
   username,
   member,
@@ -869,8 +1240,34 @@ export function MemberProfileContent({
   const { hasWebSession, webSession } = useAuth();
   const { isUserBlocked, blockUser, unblockUser, markRemoteMemberBlockedState } = useModeration();
   const queryClient = useQueryClient();
+  const tabsRef = useRef<CollapsingTabsRef>(null);
+  const hasUserScrolledRef = useRef(false);
+  const prevHeaderHeightRef = useRef<number | null>(null);
 
   const targetUsername = member?.username ?? username ?? '';
+
+  useEffect(() => {
+    hasUserScrolledRef.current = false;
+    prevHeaderHeightRef.current = null;
+  }, [targetUsername]);
+
+  const handleUserScroll = useCallback(() => {
+    hasUserScrolledRef.current = true;
+  }, []);
+
+  const handleHeaderLayout = useCallback((event: LayoutChangeEvent) => {
+    const height = event.nativeEvent.layout.height;
+    const prev = prevHeaderHeightRef.current;
+    prevHeaderHeightRef.current = height;
+    if (prev === null || Math.abs(prev - height) < 1 || hasUserScrolledRef.current) {
+      return;
+    }
+    requestAnimationFrame(() => {
+      if (!hasUserScrolledRef.current) {
+        tabsRef.current?.scrollAllToTop();
+      }
+    });
+  }, []);
   const isOwnProfile =
     isSelf ||
     Boolean(
@@ -879,13 +1276,62 @@ export function MemberProfileContent({
       webSession.username.toLowerCase() === targetUsername.toLowerCase(),
     );
 
-  const { data: memberActionState } = useMemberActionState(targetUsername, !isOwnProfile && enabled);
+  const {
+    data: memberActionState,
+    isLoading: isLoadingActionState,
+    refetch: refetchActionState,
+  } = useMemberActionState(targetUsername, !isOwnProfile && enabled);
+  const {
+    data: profileMeta,
+    isLoading: isLoadingProfileMeta,
+    refetch: refetchProfileMeta,
+  } = useMemberProfileMeta(targetUsername, enabled && (isOwnProfile || !hasWebSession));
   const { data: myBalance } = useMyBalance(isSelf && enabled);
   const toggleFollowMutation = useToggleFollowMember(targetUsername);
   const resolvedMemberId = memberActionState?.memberId ?? (member?.id || undefined);
+  const dauRank = memberActionState?.dauRank ?? profileMeta?.dauRank;
+  const actionBalance = memberActionState?.balance;
+  const profileBalance = profileMeta?.balance;
+  const displayBalance = useMemo(() => {
+    const base = (isSelf ? myBalance : undefined) ?? actionBalance ?? profileBalance;
+    if (!base) return undefined;
+    if (base.diamond === undefined && profileBalance?.diamond) {
+      return { ...base, diamond: profileBalance.diamond };
+    }
+    return base;
+  }, [isSelf, myBalance, actionBalance, profileBalance]);
+
+  useEffect(() => {
+    const profileDiamond = profileBalance?.diamond;
+    if (!isOwnProfile || !hasWebSession || !profileDiamond) return;
+    queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) => {
+      if (!prev || prev.diamond === profileDiamond) return prev;
+      return { ...prev, diamond: profileDiamond };
+    });
+  }, [isOwnProfile, hasWebSession, profileBalance?.diamond, queryClient]);
+  const isLoadingDauRank =
+    !isOwnProfile && hasWebSession ? isLoadingActionState : isLoadingProfileMeta;
   const isFollowing = Boolean(memberActionState?.isFollowing);
   const isBlocked =
     isUserBlocked(targetUsername, resolvedMemberId) || Boolean(memberActionState?.isBlocked);
+
+  const handleRefreshMember = useCallback(() => {
+    const tasks: Promise<unknown>[] = [Promise.resolve(onRefreshMember())];
+    if (!isOwnProfile && hasWebSession && targetUsername) {
+      tasks.push(refetchActionState());
+    } else if (enabled && targetUsername) {
+      tasks.push(refetchProfileMeta());
+    }
+    return Promise.allSettled(tasks);
+  }, [
+    onRefreshMember,
+    isOwnProfile,
+    hasWebSession,
+    targetUsername,
+    enabled,
+    refetchActionState,
+    refetchProfileMeta,
+  ]);
 
   useEffect(() => {
     if (isOwnProfile || !resolvedMemberId || !targetUsername || !memberActionState) return;
@@ -1043,148 +1489,46 @@ export function MemberProfileContent({
 
   const renderHeader = useCallback(
     () => (
-      <View
-        style={[
-          styles.profileCard,
-          { backgroundColor: colors.card, borderBottomColor: colors.divider },
-        ]}
-      >
-        {displayAvatar ? (
-          <Image
-            source={{ uri: displayAvatar }}
-            style={[styles.avatar, { backgroundColor: colors.surface2 }]}
-            contentFit="cover"
-            transition={150}
-          />
-        ) : (
-          <View
-            style={[styles.avatar, styles.avatarPlaceholder, { backgroundColor: colors.surface2 }]}
-          >
-            <Ionicons name="person" size={28} color={colors.textSecondary} />
-          </View>
-        )}
-
-        <View style={styles.profileInfo}>
-          <View style={styles.topRow}>
-            <View style={styles.nameRow}>
-              <Text
-                style={[typography.largeTitle, { color: colors.textPrimary, flexShrink: 1 }]}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-              >
-                {member?.username ?? username ?? (isLoadingMember ? '加载中...' : 'V2EX 用户')}
-              </Text>
-              {member?.isPro ? <ProBadge tier={member.proTier} /> : null}
-            </View>
-
-            {!isOwnProfile && targetUsername ? (
-              <View style={styles.headerActions}>
-                <Pressable
-                  disabled={toggleFollowMutation.isPending}
-                  onPress={() => void handleToggleFollow()}
-                  style={({ pressed }) => [
-                    styles.followBtn,
-                    isFollowing
-                      ? {
-                          backgroundColor: colors.surface2,
-                          borderColor: colors.divider,
-                        }
-                      : {
-                          backgroundColor: colors.brand,
-                          borderColor: colors.brand,
-                        },
-                    { opacity: pressed || toggleFollowMutation.isPending ? 0.72 : 1 },
-                  ]}
-                >
-                  {toggleFollowMutation.isPending ? (
-                    <ActivityIndicator
-                      size="small"
-                      color={isFollowing ? colors.textSecondary : '#FFFFFF'}
-                    />
-                  ) : (
-                    <Text
-                      style={[
-                        typography.metadata,
-                        {
-                          color: isFollowing ? colors.textSecondary : '#FFFFFF',
-                          fontWeight: '600',
-                        },
-                      ]}
-                      allowFontScaling={false}
-                    >
-                      {isFollowing ? '已关注' : '+ 关注'}
-                    </Text>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  hitSlop={8}
-                  accessibilityLabel="更多操作"
-                  onPress={handleMemberMore}
-                  style={({ pressed }) => [
-                    styles.moreBtn,
-                    {
-                      backgroundColor: isBlocked ? `${colors.alert}18` : colors.surface2,
-                      borderColor: isBlocked ? colors.alert : colors.divider,
-                      opacity: pressed ? 0.72 : 1,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={isBlocked ? 'ban' : 'ellipsis-horizontal'}
-                    size={15}
-                    color={isBlocked ? colors.alert : colors.textSecondary}
-                  />
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
-          {member?.tagline || member?.bio ? (
-            <Text style={[typography.body, { color: colors.textSecondary }]} numberOfLines={2}>
-              {member.tagline || member.bio}
-            </Text>
-          ) : null}
-          <View style={styles.metaRow}>
-            {member?.id ? (
-              <Text
-                style={[typography.metadata, { color: colors.textTertiary }]}
-                allowFontScaling={false}
-              >
-                第 {member.id} 号会员
-              </Text>
-            ) : null}
-            {member?.created ? (
-              <Text
-                style={[typography.metadata, { color: colors.textTertiary }]}
-                allowFontScaling={false}
-              >
-                {member?.id ? '• ' : ''}加入于 {formatDate(member.created)}
-              </Text>
-            ) : null}
-          </View>
-          {isSelf && myBalance ? (
-            <View style={styles.balanceRow}>
-              <BalanceBadge balance={myBalance} />
-            </View>
-          ) : null}
-        </View>
-      </View>
+      <MemberProfileHeader
+        username={username}
+        targetUsername={targetUsername}
+        member={member}
+        displayAvatar={displayAvatar}
+        isLoadingMember={isLoadingMember}
+        isSelf={isSelf}
+        isOwnProfile={isOwnProfile}
+        hasWebSession={hasWebSession}
+        isLoadingFollowState={isLoadingActionState}
+        isLoadingDauRank={isLoadingDauRank}
+        displayBalance={displayBalance}
+        dauRank={dauRank}
+        isFollowing={isFollowing}
+        isBlocked={isBlocked}
+        isFollowPending={toggleFollowMutation.isPending}
+        onToggleFollow={() => void handleToggleFollow()}
+        onMemberMore={handleMemberMore}
+        onHeaderLayout={handleHeaderLayout}
+      />
     ),
     [
-      colors,
-      displayAvatar,
-      member,
       username,
-      isLoadingMember,
-      isOwnProfile,
-      isSelf,
-      myBalance,
       targetUsername,
+      member,
+      displayAvatar,
+      isLoadingMember,
+      isSelf,
+      isOwnProfile,
+      hasWebSession,
+      isLoadingActionState,
+      isLoadingDauRank,
+      displayBalance,
+      dauRank,
       isFollowing,
       isBlocked,
       toggleFollowMutation.isPending,
       handleToggleFollow,
       handleMemberMore,
+      handleHeaderLayout,
     ],
   );
 
@@ -1217,6 +1561,7 @@ export function MemberProfileContent({
 
   return (
     <Tabs.Container
+      ref={tabsRef}
       lazy
       renderHeader={renderHeader}
       renderTabBar={renderTabBar}
@@ -1239,10 +1584,11 @@ export function MemberProfileContent({
           isBlocked={isBlocked}
           targetUsername={targetUsername}
           isLoadingMember={isLoadingMember}
-          onRefreshMember={onRefreshMember}
+          onRefreshMember={handleRefreshMember}
           onOpenTopic={handleOpenTopic}
           onOpenNode={handleOpenNode}
           onUnblockUser={(name) => unblockUser(name)}
+          onUserScroll={handleUserScroll}
         />
       </Tabs.Tab>
 
@@ -1255,9 +1601,10 @@ export function MemberProfileContent({
           isBlocked={isBlocked}
           targetUsername={targetUsername}
           isLoadingMember={isLoadingMember}
-          onRefreshMember={onRefreshMember}
+          onRefreshMember={handleRefreshMember}
           onOpenReplyTopic={handleOpenReplyTopic}
           onUnblockUser={(name) => unblockUser(name)}
+          onUserScroll={handleUserScroll}
         />
       </Tabs.Tab>
 
@@ -1267,13 +1614,18 @@ export function MemberProfileContent({
             enabled={enabled}
             onOpenTopic={handleOpenTopic}
             onOpenNode={handleOpenNode}
+            onUserScroll={handleUserScroll}
           />
         </Tabs.Tab>
       ) : null}
 
       {isSelf ? (
         <Tabs.Tab name="favorite-nodes" label="节点收藏">
-          <FavoriteNodesTab enabled={enabled} onOpenNode={handleOpenNode} />
+          <FavoriteNodesTab
+            enabled={enabled}
+            onOpenNode={handleOpenNode}
+            onUserScroll={handleUserScroll}
+          />
         </Tabs.Tab>
       ) : null}
 
@@ -1283,6 +1635,7 @@ export function MemberProfileContent({
             onOpenTopic={handleOpenTopic}
             onOpenNode={handleOpenNode}
             onOpenMember={handleOpenMember}
+            onUserScroll={handleUserScroll}
           />
         </Tabs.Tab>
       ) : null}
@@ -1304,6 +1657,11 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  avatarColumn: {
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
   avatar: {
     width: 60,
     height: 60,
@@ -1312,6 +1670,20 @@ const styles = StyleSheet.create({
   avatarPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  diamondBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
+  diamondValue: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   profileInfo: {
     flex: 1,
@@ -1331,10 +1703,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  balanceRow: {
+  bioText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    minHeight: 22,
+    gap: 6,
+    marginTop: 2,
+  },
+  dauBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 2,
+    flexShrink: 0,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  dauLabel: {
+    fontSize: 12,
+  },
+  dauValue: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  dauValueSkeleton: {
+    width: 24,
+    height: 11,
+    borderRadius: 4,
   },
   headerActions: {
     flexDirection: 'row',
@@ -1351,6 +1752,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  followBtnSkeleton: {
+    width: 68,
+    height: 32,
+    borderRadius: radius.pill,
+  },
   moreBtn: {
     width: 32,
     height: 32,
@@ -1360,12 +1766,34 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   metaRow: {
+    minHeight: 18,
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  metaContentRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     columnGap: 6,
     rowGap: 2,
-    marginTop: 2,
+  },
+  metaInlineGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  metaNumber: {
+    fontVariant: ['tabular-nums'],
+  },
+  metaValueSkeletonShort: {
+    width: 38,
+    height: 11,
+    borderRadius: 4,
+  },
+  metaValueSkeletonDate: {
+    width: 64,
+    height: 11,
+    borderRadius: 4,
   },
   selfTabItem: {
     paddingHorizontal: 11,

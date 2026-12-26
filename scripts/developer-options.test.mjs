@@ -104,6 +104,7 @@ test('drawer limits developer entry to dev, closes before navigation, and links 
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '@/api': {
       useCurrentMember: () => ({}),
+      useMemberProfileMeta: () => ({}),
       useMyBalance: () => ({}),
       useDailyCheckinStatus: () => ({}),
       useDailyCheckin: () => ({}),

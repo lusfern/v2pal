@@ -689,16 +689,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!hasWeb) return;
     return subscribeWebBalance((next) => {
       queryClient.setQueryData<BalanceInfo | null>(v2exKeys.balance(), (prev) => {
+        const merged: BalanceInfo =
+          next.diamond === undefined && prev?.diamond
+            ? { ...next, diamond: prev.diamond }
+            : next;
         if (
           prev &&
-          prev.gold === next.gold &&
-          prev.silver === next.silver &&
-          prev.bronze === next.bronze &&
-          prev.unreadNotifications === next.unreadNotifications
+          prev.diamond === merged.diamond &&
+          prev.gold === merged.gold &&
+          prev.silver === merged.silver &&
+          prev.bronze === merged.bronze &&
+          prev.unreadNotifications === merged.unreadNotifications
         ) {
           return prev;
         }
-        return next;
+        return merged;
       });
     });
   }, [hasWeb, queryClient]);

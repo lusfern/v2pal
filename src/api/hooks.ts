@@ -15,6 +15,7 @@ export {
   useFavoriteTopics,
   useMemberActionState,
   useMemberProfile,
+  useMemberProfileMeta,
   useMemberReplies,
   useMemberTopics,
   useMyBalance,

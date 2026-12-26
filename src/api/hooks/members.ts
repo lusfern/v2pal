@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { auth, members, nextReadPage, type ReadPage } from '@/api/api';
 import { QUERY_STALE_TIME } from '@/api/config';
-import type { DailyCheckinStatus } from '@/api/parsers';
+import type { BalanceInfo, DailyCheckinStatus } from '@/api/parsers';
 import { v2exKeys } from '@/api/queryKeys';
 import { withRequestDebugSource } from '@/api/requestDebugLogger';
 import type { Member } from '@/api/types';
@@ -135,6 +135,7 @@ let balanceColdStartReady = false;
 
 export function useMyBalance(enabled = true) {
   const { isHydrated, hasWebSession } = useAuth();
+  const queryClient = useQueryClient();
   const [coldStartReady, setColdStartReady] = useState(() => balanceColdStartReady);
 
   useEffect(() => {
@@ -148,7 +149,19 @@ export function useMyBalance(enabled = true) {
 
   return useQuery({
     queryKey: v2exKeys.balance(),
-    queryFn: () => withRequestDebugSource('MyBalance', () => members.balance(), { onlyIfUnset: true }),
+    queryFn: async () => {
+      const next = await withRequestDebugSource('MyBalance', () => members.balance(), {
+        onlyIfUnset: true,
+      });
+      if (!next) return next;
+      if (next.diamond === undefined) {
+        const prev = queryClient.getQueryData<BalanceInfo | null>(v2exKeys.balance());
+        if (prev?.diamond) {
+          return { ...next, diamond: prev.diamond };
+        }
+      }
+      return next;
+    },
     enabled: isHydrated && hasWebSession && enabled && coldStartReady,
     staleTime: 60 * 1000,
     refetchInterval: 2 * 60 * 1000,
@@ -196,6 +209,16 @@ export function useMemberActionState(username?: string, enabled = true) {
   });
 }
 
+export function useMemberProfileMeta(username?: string, enabled = true) {
+  const { isHydrated } = useAuth();
+  return useQuery({
+    queryKey: v2exKeys.memberProfileMeta(username ?? ''),
+    queryFn: () => members.profileMeta(username!),
+    enabled: isHydrated && Boolean(username) && enabled,
+    staleTime: QUERY_STALE_TIME.MEMBER,
+  });
+}
+
 export function useToggleFollowMember(username: string) {
   const queryClient = useQueryClient();
   const key = v2exKeys.memberActionState(username);
@@ -209,6 +232,7 @@ export function useToggleFollowMember(username: string) {
       await queryClient.cancelQueries({ queryKey: key });
       const previous = queryClient.getQueryData<MemberActionState>(key);
       queryClient.setQueryData<MemberActionState>(key, (prev) => ({
+        ...prev,
         memberId: prev?.memberId,
         once: prev?.once,
         isFollowing: !currentlyFollowing,
@@ -218,6 +242,7 @@ export function useToggleFollowMember(username: string) {
     },
     onSuccess: (isFollowing) => {
       queryClient.setQueryData<MemberActionState>(key, (prev) => ({
+        ...prev,
         memberId: prev?.memberId,
         once: getCachedWebOnce() ?? prev?.once,
         isFollowing,

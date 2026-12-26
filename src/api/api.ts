@@ -42,6 +42,7 @@ import {
   type CreateTopicResult,
   type FadeTopicResult,
   type MemberActionState,
+  type MemberWebProfileMeta,
   type NodeActionState,
   type SearchSortMode,
   type SigninInfo,
@@ -698,6 +699,11 @@ export const members = {
       return web.members.actionState(username);
     }
     return Promise.resolve({ isFollowing: false, isBlocked: false });
+  },
+
+  /** 获取指定用户主页补充信息（今日活跃度排名与公开余额，Web HTML 公开解析） */
+  profileMeta(username: string): Promise<MemberWebProfileMeta> {
+    return web.members.profileMeta(username);
   },
 
   /** 获取当前登录账号的屏蔽用户与忽略主题 ID 列表（仅 Web 会话） */

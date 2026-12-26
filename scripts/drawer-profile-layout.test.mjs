@@ -253,13 +253,14 @@ test('AppDrawerContent renders identical 3-row userMeta slot structure before an
     '@/api': {
       ENABLE_IMAGE_UPLOAD: true,
       useCurrentMember: () => ({ data: currentMember, isError: false }),
+      useMemberProfileMeta: () => ({ data: undefined }),
       useMyBalance: () => ({ data: currentBalance, isPending: balancePending }),
       useDailyCheckinStatus: () => ({ data: undefined, refetch: async () => ({}) }),
       useDailyCheckin: () => ({ isPending: false, mutateAsync: async () => ({}) }),
       V2exApiError: class V2exApiError extends Error {},
     },
     '@/api/ech': { echAvailable: false, activeEch: () => null, subscribeEchState: () => () => {} },
-    '@/components/BalanceBadge': { BalanceBadge: 'BalanceBadge' },
+    '@/components/BalanceBadge': { BalanceBadge: 'BalanceBadge', DIAMOND_COLOR: '#38BDF8' },
     '@/components/ProBadge': { ProBadge: 'ProBadge' },
     '@/components/ThemeColorDot': { ThemeColorDot: 'ThemeColorDot' },
     '@/constants/googlePlayBeta': {

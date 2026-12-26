@@ -185,6 +185,20 @@ export function parseWebUserFromHtml(html: string): {
 }
 
 /**
+ * 从 V2EX `/member/:username` 网页 HTML 中提取「今日活跃度排名」（`/top/dau`）。
+ * 仅在页面明确包含正整数排名时返回数字，未上榜或缺失时返回 `undefined`。
+ */
+export function parseMemberDauRankFromHtml(html: string): number | undefined {
+  const match =
+    html.match(
+      /(?:今日活跃度排名|DAU[^<]{0,20})[\s\S]{0,60}?<a\b[^>]*href=["']\/top\/dau["'][^>]*>\s*([\d,]+)\s*<\/a>/i,
+    ) ?? html.match(/<a\b[^>]*href=["']\/top\/dau["'][^>]*>\s*([\d,]+)\s*<\/a>/i);
+  if (!match?.[1]) return undefined;
+  const parsed = Number(match[1].replace(/,/g, ''));
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+/**
  * 提取 V2EX 页面中所有非空且可见的 `<div class="problem">` 错误条目。
  * 注意：V2EX `/signin` 页面会先输出一个空的隐藏占位
  * `<div id="problem" class="problem ..." style="display: none;"></div>`，

@@ -1,3 +1,4 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
 import React from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -8,10 +9,13 @@ import { radius } from '@/theme/tokens';
 interface BalanceBadgeProps {
   balance: BalanceInfo;
   compact?: boolean;
+  showDiamond?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 type CoinKey = 'gold' | 'silver' | 'bronze';
+
+export const DIAMOND_COLOR = '#38BDF8';
 
 const COIN_ITEMS: { key: CoinKey; color: string; label: string }[] = [
   { key: 'gold', color: '#F5A623', label: '金币' },
@@ -19,10 +23,28 @@ const COIN_ITEMS: { key: CoinKey; color: string; label: string }[] = [
   { key: 'bronze', color: '#C87D4B', label: '铜币' },
 ];
 
-export function BalanceBadge({ balance, compact = false, style }: BalanceBadgeProps) {
+export function BalanceBadge({
+  balance,
+  compact = false,
+  showDiamond = true,
+  style,
+}: BalanceBadgeProps) {
   const { colors } = useAppTheme();
 
-  const visibleCoins = COIN_ITEMS.filter((coin) => balance[coin.key] > 0 || coin.key === 'bronze');
+  const diamondCount = showDiamond ? (balance.diamond ?? 0) : 0;
+  const hasDiamond = diamondCount > 0;
+  const hasStandardCoins = balance.gold > 0 || balance.silver > 0 || balance.bronze > 0;
+  const visibleCoins =
+    hasDiamond && !hasStandardCoins
+      ? []
+      : COIN_ITEMS.filter((coin) => balance[coin.key] > 0 || coin.key === 'bronze');
+
+  const accessibilityParts = [
+    ...(hasDiamond ? [`${diamondCount} 钻石`] : []),
+    `${balance.gold} 金币`,
+    `${balance.silver} 银币`,
+    `${balance.bronze} 铜币`,
+  ];
 
   return (
     <View
@@ -32,8 +54,29 @@ export function BalanceBadge({ balance, compact = false, style }: BalanceBadgePr
         { backgroundColor: colors.surface2 },
         style,
       ]}
-      accessibilityLabel={`余额：${balance.gold} 金币 ${balance.silver} 银币 ${balance.bronze} 铜币`}
+      accessibilityLabel={`余额：${accessibilityParts.join(' ')}`}
     >
+      {hasDiamond ? (
+        <View style={styles.coinItem}>
+          <Text
+            style={[
+              styles.countText,
+              compact ? styles.countTextCompact : null,
+              { color: colors.textPrimary },
+            ]}
+            numberOfLines={1}
+            allowFontScaling={false}
+          >
+            {diamondCount}
+          </Text>
+          <Ionicons
+            name="diamond"
+            size={compact ? 10 : 11}
+            color={DIAMOND_COLOR}
+            allowFontScaling={false}
+          />
+        </View>
+      ) : null}
       {visibleCoins.map((coin) => (
         <View key={coin.key} style={styles.coinItem}>
           <Text

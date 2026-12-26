@@ -16,12 +16,13 @@ import {
   useCurrentMember,
   useDailyCheckin,
   useDailyCheckinStatus,
+  useMemberProfileMeta,
   useMyBalance,
   V2exApiError,
   type BalanceInfo,
 } from '@/api';
 import { activeEch, echAvailable, subscribeEchState } from '@/api/ech';
-import { BalanceBadge } from '@/components/BalanceBadge';
+import { BalanceBadge, DIAMOND_COLOR } from '@/components/BalanceBadge';
 import { ProBadge } from '@/components/ProBadge';
 import { ThemeColorDot } from '@/components/ThemeColorDot';
 import {
@@ -102,11 +103,24 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
   const localAvatar = cachedTokenAccount?.avatar ?? webSession?.avatar;
   const member = matchMemberForUsername(rawMember, activeUsername);
   const { data: myBalance, isPending: isBalancePending } = useMyBalance(isDrawerOpen);
+  const { data: myProfileMeta } = useMemberProfileMeta(
+    activeUsername,
+    isDrawerOpen && hasWebSession && Boolean(activeUsername),
+  );
   const cachedBalance = useSyncExternalStore(
     subscribeUserListsSnapshot,
     () => (hasWebSession ? getCachedSnapshotBalance(accountKey, true) : null),
     () => null,
   );
+  const profileDiamond = myProfileMeta?.balance?.diamond;
+  const mergedLiveBalance =
+    myBalance && myBalance.diamond === undefined && profileDiamond
+      ? { ...myBalance, diamond: profileDiamond }
+      : myBalance;
+  const mergedCachedBalance =
+    cachedBalance && cachedBalance.diamond === undefined && profileDiamond
+      ? { ...cachedBalance, diamond: profileDiamond }
+      : cachedBalance;
   const profileView = isAuthenticated
     ? resolveDrawerProfileState({
         accountKey,
@@ -116,8 +130,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
         isMemberError: Boolean(isMemberError),
         hasWebSession,
         webSessionExpired,
-        liveBalance: myBalance,
-        cachedBalance,
+        liveBalance: mergedLiveBalance,
+        cachedBalance: mergedCachedBalance,
         isBalancePending: Boolean(isBalancePending),
       })
     : null;
@@ -405,7 +419,33 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 {profileView.reserveBalanceSlot ? (
                   <View style={styles.drawerBalanceWrap}>
                     {profileView.displayBalance ? (
-                      <BalanceBadge balance={profileView.displayBalance} compact />
+                      <>
+                        <BalanceBadge
+                          balance={profileView.displayBalance}
+                          compact
+                          showDiamond={false}
+                        />
+                        {(profileView.displayBalance.diamond ?? 0) > 0 ? (
+                          <View
+                            style={[styles.drawerDiamondPill, { backgroundColor: colors.surface2 }]}
+                            accessibilityLabel={`${profileView.displayBalance.diamond} 钻石`}
+                          >
+                            <Ionicons
+                              name="diamond"
+                              size={10}
+                              color={DIAMOND_COLOR}
+                              allowFontScaling={false}
+                            />
+                            <Text
+                              style={[styles.drawerDiamondText, { color: colors.textPrimary }]}
+                              numberOfLines={1}
+                              allowFontScaling={false}
+                            >
+                              {profileView.displayBalance.diamond}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </>
                     ) : (
                       <View
                         accessible={false}
@@ -419,6 +459,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                         <BalanceBadge
                           balance={ZERO_BALANCE_PLACEHOLDER}
                           compact
+                          showDiamond={false}
                           style={styles.hiddenMeasure}
                         />
                       </View>
@@ -859,8 +900,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   drawerBalanceWrap: {
-    alignItems: 'flex-start',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
     marginTop: 2,
+  },
+  drawerDiamondPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+  },
+  drawerDiamondText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   balancePlaceholderPill: {
     minWidth: 56,

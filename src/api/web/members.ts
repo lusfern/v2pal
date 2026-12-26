@@ -4,6 +4,8 @@ import {
   parseBalanceFromHtml,
   parseDailyCheckinAmountFromBalanceHtml,
   parseDailyMissionHtml,
+  parseMemberBalanceFromHtml,
+  parseMemberDauRankFromHtml,
   parseMemberRepliesHtml,
   parseMyNodesHtml,
   parseOnceFromHtml,
@@ -31,7 +33,11 @@ import {
   resolveSessionOnce,
   withWebMutationLock,
 } from '@/api/web/runtime';
-import type { MemberActionState, ToggleBlockParams } from '@/api/web/types';
+import type {
+  MemberActionState,
+  MemberWebProfileMeta,
+  ToggleBlockParams,
+} from '@/api/web/types';
 
 export const webMembers = {
   /** GET /member/:username/replies?p=:page */
@@ -80,7 +86,28 @@ export const webMembers = {
           ? Number(memberNumberMatch[1])
           : undefined;
     const once = followMatch?.[3] ?? parseOnceFromHtml(html);
-    return { memberId, once, isFollowing, isBlocked };
+    const dauRank = parseMemberDauRankFromHtml(html);
+    const balance = parseMemberBalanceFromHtml(html);
+    return {
+      memberId,
+      once,
+      isFollowing,
+      isBlocked,
+      ...(dauRank !== undefined ? { dauRank } : {}),
+      ...(balance ? { balance } : {}),
+    };
+  },
+
+  /** GET /member/:username 公开解析成员今日活跃度排名与公开余额（无需登录） */
+  async profileMeta(username: string): Promise<MemberWebProfileMeta> {
+    const html = await requestWeb(`/member/${encodeURIComponent(username)}`);
+    assertNotCloudflare(html);
+    const dauRank = parseMemberDauRankFromHtml(html);
+    const balance = parseMemberBalanceFromHtml(html);
+    return {
+      ...(dauRank !== undefined ? { dauRank } : {}),
+      ...(balance ? { balance } : {}),
+    };
   },
 
   /** GET / 或 /recent 提取当前账号的 blocked 与 ignored_topics 列表 */

@@ -4,6 +4,7 @@ export {
   parseBalanceFromHtml,
   parseDailyCheckinAmountFromBalanceHtml,
   parseDailyMissionHtml,
+  parseMemberBalanceFromHtml,
   type BalanceInfo,
   type DailyCheckinResult,
   type DailyCheckinStatus,
@@ -11,6 +12,7 @@ export {
 export {
   decodeHtmlEntities,
   parseMainNoticeFromHtml,
+  parseMemberDauRankFromHtml,
   parseMessageFromHtml,
   parseOnceFromHtml,
   parseProblemFromHtml,
