@@ -12,28 +12,33 @@ import type { PaginatedResult, TopicSummary } from '@/api/types';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import {
+  buildFeedScopeSignature,
+  hasConsumedColdStartRefresh,
+  markColdStartRefreshConsumed,
+  startOrJoinColdStartFeedRefresh,
+  type ColdStartFeedPayload,
+} from '@/utils/coldStartFeedRefresh';
+import {
   collectNewTopicIds,
   countNewTopics,
   isPendingUpdateBufferFresh,
+  mergeColdStartTailItems,
+  selectColdStartComparisonWindow,
+  shouldAutoApplyColdStartUpdate,
   shouldRunForegroundFeedCheck,
   type ForegroundCheckTrigger,
 } from '@/utils/foregroundFeedCheck';
+import { SNAPSHOT_STALE_UPDATED_AT } from '@/utils/homeSnapshotCache';
 
-type PendingFeedPayload =
-  | {
-      kind: 'standard';
-      page: PaginatedResult<TopicSummary>;
-    }
-  | {
-      kind: 'hot';
-      hotApi?: PaginatedResult<TopicSummary>;
-      hotWeb?: PaginatedResult<TopicSummary>;
-    };
+type PendingFeedPayload = ColdStartFeedPayload;
+
+export type PendingFeedUpdateSource = 'cold-start' | 'foreground';
 
 export interface PendingFeedUpdate {
   scopeSignature: string;
   count: number;
   fetchedAt: number;
+  source: PendingFeedUpdateSource;
   payload: PendingFeedPayload;
 }
 
@@ -41,7 +46,9 @@ export interface UseForegroundFeedCheckOptions {
   feedKey: string;
   currentTopics: readonly TopicSummary[];
   isFetching: boolean;
+  enabled?: boolean;
   isTopicVisible?: (topic: TopicSummary) => boolean;
+  hasUserInteractedRef?: React.RefObject<boolean>;
   onScrollToTop?: () => void;
   /** Called after applying a fresh buffered update (e.g. to refresh companion HotTopicsHeader and highlight newly arrived topics). */
   onAppliedUpdate?: (newTopicIds: number[]) => void;
@@ -105,7 +112,9 @@ export function useForegroundFeedCheck({
   feedKey,
   currentTopics,
   isFetching,
+  enabled = true,
   isTopicVisible,
+  hasUserInteractedRef,
   onScrollToTop,
   onAppliedUpdate,
   onStaleApply,
@@ -118,7 +127,13 @@ export function useForegroundFeedCheck({
   const { isHydrated, hasToken, accountKey, webSession } = useAuth();
   const webUsername = webSession?.username;
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
-  const scopeSignature = `${accountKey}|${feedKey}|${hasToken}|${webUsername ?? ''}`;
+  const scopeSignature = buildFeedScopeSignature({
+    accountKey,
+    feedKey,
+    hasToken,
+    webUsername,
+  });
+  const hasCurrentTopics = currentTopics.length > 0;
 
   const standardFeedOpts = useMemo(
     () => feedOptions(feedKey, { hasToken, accountKey }, webUsername),
@@ -137,14 +152,17 @@ export function useForegroundFeedCheck({
   const isCheckingRef = useRef(false);
   const lastCheckAtRef = useRef(0);
   const requestSeqRef = useRef(0);
+  const firstPaintedAtRef = useRef(0);
   const mountedRef = useRef(true);
 
   const latestRef = useRef({
     isHydrated,
     isTabFocused,
     isFetching,
+    enabled,
     currentTopics,
     isTopicVisible,
+    hasUserInteractedRef,
     isHotFeed,
     feedKey,
     scopeSignature,
@@ -161,8 +179,10 @@ export function useForegroundFeedCheck({
       isHydrated,
       isTabFocused,
       isFetching,
+      enabled,
       currentTopics,
       isTopicVisible,
+      hasUserInteractedRef,
       isHotFeed,
       feedKey,
       scopeSignature,
@@ -175,7 +195,9 @@ export function useForegroundFeedCheck({
     };
   }, [
     currentTopics,
+    enabled,
     feedKey,
+    hasUserInteractedRef,
     hotWebOpts,
     isFetching,
     isHotFeed,
@@ -202,11 +224,71 @@ export function useForegroundFeedCheck({
   useEffect(() => {
     requestSeqRef.current += 1;
     lastCheckAtRef.current = 0;
+    firstPaintedAtRef.current = 0;
   }, [scopeSignature]);
+
+  useEffect(() => {
+    if (hasCurrentTopics && firstPaintedAtRef.current === 0) {
+      firstPaintedAtRef.current = Date.now();
+    }
+  }, [hasCurrentTopics, scopeSignature]);
+
+  useEffect(() => {
+    if (!enabled) {
+      requestSeqRef.current += 1;
+      pendingUpdateRef.current = null;
+    }
+  }, [enabled]);
+
+  const applyPayloadToCache = useCallback(
+    (payload: PendingFeedPayload, fetchedAt: number): readonly TopicSummary[] => {
+      const { standardFeedOpts: feedOpts, hotWebOpts: webOpts } = latestRef.current;
+      if (payload.kind === 'standard') {
+        queryClient.setQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(
+          feedOpts.queryKey,
+          {
+            pages: [payload.page],
+            pageParams: [1],
+          },
+          { updatedAt: fetchedAt },
+        );
+        if (payload.hotApi) {
+          queryClient.setQueryData<PaginatedResult<TopicSummary>>(
+            hotApiOptions.queryKey,
+            payload.hotApi,
+            { updatedAt: fetchedAt },
+          );
+        }
+        return payload.page.items;
+      }
+
+      const incomingTopics = mergeHotTopics(
+        payload.hotApi?.items ?? [],
+        payload.hotWeb?.items ?? [],
+      );
+      if (payload.hotApi) {
+        queryClient.setQueryData<PaginatedResult<TopicSummary>>(
+          hotApiOptions.queryKey,
+          payload.hotApi,
+          { updatedAt: fetchedAt },
+        );
+      }
+      if (payload.hotWeb) {
+        queryClient.setQueryData<PaginatedResult<TopicSummary>>(
+          webOpts.queryKey,
+          payload.hotWeb,
+          { updatedAt: fetchedAt },
+        );
+      }
+      return incomingTopics;
+    },
+    [queryClient],
+  );
 
   const dismissPendingUpdate = useCallback(() => {
     requestSeqRef.current += 1;
     consumedResumeScopes.add(latestRef.current.scopeSignature);
+    markColdStartRefreshConsumed(latestRef.current.scopeSignature);
     setPendingUpdateSynced(null);
   }, [setPendingUpdateSynced]);
 
@@ -216,8 +298,6 @@ export function useForegroundFeedCheck({
       scopeSignature: activeScope,
       currentTopics: activeTopics,
       isTopicVisible: activeIsTopicVisible,
-      standardFeedOpts: feedOpts,
-      hotWebOpts: webOpts,
       onScrollToTop: scrollToTop,
       onAppliedUpdate: notifyApplied,
       onStaleApply: staleApply,
@@ -225,6 +305,7 @@ export function useForegroundFeedCheck({
     if (!current || current.scopeSignature !== activeScope) return;
 
     consumedResumeScopes.add(activeScope);
+    markColdStartRefreshConsumed(activeScope);
     setPendingUpdateSynced(null);
 
     if (Platform.OS === 'ios') {
@@ -240,42 +321,15 @@ export function useForegroundFeedCheck({
       return;
     }
 
-    let incomingTopics: readonly TopicSummary[] = [];
-    if (current.payload.kind === 'standard') {
-      incomingTopics = current.payload.page.items;
-      queryClient.setQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(
-        feedOpts.queryKey,
-        {
-          pages: [current.payload.page],
-          pageParams: [1],
-        },
-        { updatedAt: current.fetchedAt },
-      );
-    } else {
-      incomingTopics = mergeHotTopics(
-        current.payload.hotApi?.items ?? [],
-        current.payload.hotWeb?.items ?? [],
-      );
-      if (current.payload.hotApi) {
-        queryClient.setQueryData<PaginatedResult<TopicSummary>>(
-          hotApiOptions.queryKey,
-          current.payload.hotApi,
-          { updatedAt: current.fetchedAt },
-        );
-      }
-      if (current.payload.hotWeb) {
-        queryClient.setQueryData<PaginatedResult<TopicSummary>>(
-          webOpts.queryKey,
-          current.payload.hotWeb,
-          { updatedAt: current.fetchedAt },
-        );
-      }
-    }
-
-    const newTopicIds = collectNewTopicIds(activeTopics, incomingTopics, activeIsTopicVisible);
+    const incomingTopics = applyPayloadToCache(current.payload, current.fetchedAt);
+    const comparisonTopics =
+      current.source === 'cold-start'
+        ? selectColdStartComparisonWindow(incomingTopics, activeTopics.length, activeIsTopicVisible)
+        : incomingTopics;
+    const newTopicIds = collectNewTopicIds(activeTopics, comparisonTopics, activeIsTopicVisible);
     scrollToTop?.();
     notifyApplied?.(newTopicIds);
-  }, [queryClient, setPendingUpdateSynced]);
+  }, [applyPayloadToCache, setPendingUpdateSynced]);
 
   const runCheckIfEligible = useCallback(
     async (trigger: ForegroundCheckTrigger) => {
@@ -283,7 +337,7 @@ export function useForegroundFeedCheck({
       if (AppState.currentState !== 'active') return;
 
       const state = latestRef.current;
-      if (!state.isHydrated) return;
+      if (!state.isHydrated || !state.enabled) return;
 
       const getLastDataUpdatedAt = () => {
         if (state.isHotFeed) {
@@ -359,6 +413,8 @@ export function useForegroundFeedCheck({
               scopeSignature: state.scopeSignature,
               count: newCount,
               fetchedAt: Date.now(),
+              source:
+                lastDataUpdatedAt === SNAPSHOT_STALE_UPDATED_AT ? 'cold-start' : 'foreground',
               payload: { kind: 'hot', hotApi, hotWeb },
             });
           } else {
@@ -385,6 +441,8 @@ export function useForegroundFeedCheck({
             scopeSignature: state.scopeSignature,
             count: newCount,
             fetchedAt: Date.now(),
+            source:
+              lastDataUpdatedAt === SNAPSHOT_STALE_UPDATED_AT ? 'cold-start' : 'foreground',
             payload: { kind: 'standard', page },
           });
         } else {
@@ -398,6 +456,165 @@ export function useForegroundFeedCheck({
     },
     [queryClient, setPendingUpdateSynced, viewedStore],
   );
+
+  // Cold-start snapshot refresh: join the buffered network fetch started by HomeSnapshotSync.
+  // If the response arrives quickly while the user is still idle at the top, apply silently;
+  // otherwise keep the cached list intact and surface a persistent PendingUpdatePill.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (!enabled || !isHydrated || !isTabFocused || !hasCurrentTopics) return;
+    if (!onlineManager.isOnline()) return;
+    if (hasConsumedColdStartRefresh(scopeSignature)) return;
+
+    const state = latestRef.current;
+    const isSeededFromSnapshot = state.isHotFeed
+      ? queryClient.getQueryState(hotApiOptions.queryKey)?.dataUpdatedAt ===
+          SNAPSHOT_STALE_UPDATED_AT ||
+        queryClient.getQueryState(state.hotWebOpts.queryKey)?.dataUpdatedAt ===
+          SNAPSHOT_STALE_UPDATED_AT
+      : queryClient.getQueryState(state.standardFeedOpts.queryKey)?.dataUpdatedAt ===
+        SNAPSHOT_STALE_UPDATED_AT;
+
+    if (!isSeededFromSnapshot || isCheckingRef.current) return;
+
+    if (firstPaintedAtRef.current === 0) {
+      firstPaintedAtRef.current = Date.now();
+    }
+
+    isCheckingRef.current = true;
+    const seq = requestSeqRef.current + 1;
+    requestSeqRef.current = seq;
+
+    const includeHotApi =
+      !state.isHotFeed &&
+      queryClient.getQueryState(hotApiOptions.queryKey)?.dataUpdatedAt ===
+        SNAPSHOT_STALE_UPDATED_AT;
+
+    void startOrJoinColdStartFeedRefresh({
+      scopeSignature,
+      feedKey: state.feedKey,
+      isHotFeed: state.isHotFeed,
+      includeHotApi,
+    })
+      .then((result) => {
+        if (!mountedRef.current || requestSeqRef.current !== seq) return;
+        const latest = latestRef.current;
+        if (latest.scopeSignature !== scopeSignature || !result) return;
+
+        markColdStartRefreshConsumed(scopeSignature);
+        lastCheckAtRef.current = Date.now();
+
+        const incomingTopics =
+          result.payload.kind === 'standard'
+            ? result.payload.page.items
+            : mergeHotTopics(
+                result.payload.hotApi?.items ?? [],
+                result.payload.hotWeb?.items ?? [],
+              );
+
+        const comparisonTopics = selectColdStartComparisonWindow(
+          incomingTopics,
+          latest.currentTopics.length,
+          latest.isTopicVisible,
+        );
+
+        const visibleNewTopicIds = collectNewTopicIds(
+          latest.currentTopics,
+          comparisonTopics,
+          latest.isTopicVisible,
+        );
+
+        const newCount = countNewTopics(
+          latest.currentTopics,
+          comparisonTopics,
+          latest.isTopicVisible,
+          (topic) => viewedStore.isViewed(topic.id),
+        );
+
+        const canAutoApply = shouldAutoApplyColdStartUpdate({
+          isScreenFocused: isScreenFocusedRef.current,
+          isTabFocused: latest.isTabFocused,
+          hasUserInteracted: Boolean(latest.hasUserInteractedRef?.current),
+          firstPaintedAt: firstPaintedAtRef.current,
+        });
+
+        if (newCount === 0) {
+          if (canAutoApply) {
+            applyPayloadToCache(result.payload, result.fetchedAt);
+          } else if (result.payload.kind === 'standard') {
+            const incomingPage = result.payload.page;
+            queryClient.setQueryData<InfiniteData<PaginatedResult<TopicSummary>>>(
+              latest.standardFeedOpts.queryKey,
+              (existing) => {
+                if (!existing || existing.pages.length === 0 || visibleNewTopicIds.length > 0) {
+                  return existing;
+                }
+                const firstPage = existing.pages[0];
+                const mergedItems = mergeColdStartTailItems(firstPage.items, incomingPage.items);
+                if (mergedItems === firstPage.items && firstPage.hasMore === incomingPage.hasMore) {
+                  return existing;
+                }
+                return {
+                  ...existing,
+                  pages: [
+                    { ...firstPage, items: mergedItems, hasMore: incomingPage.hasMore },
+                    ...existing.pages.slice(1),
+                  ],
+                };
+              },
+              { updatedAt: result.fetchedAt },
+            );
+          } else {
+            if (queryClient.getQueryData(hotApiOptions.queryKey)) {
+              queryClient.setQueryData<PaginatedResult<TopicSummary>>(
+                hotApiOptions.queryKey,
+                (existing) => existing,
+                { updatedAt: result.fetchedAt },
+              );
+            }
+            if (queryClient.getQueryData(latest.hotWebOpts.queryKey)) {
+              queryClient.setQueryData<PaginatedResult<TopicSummary>>(
+                latest.hotWebOpts.queryKey,
+                (existing) => existing,
+                { updatedAt: result.fetchedAt },
+              );
+            }
+          }
+          setPendingUpdateSynced(null);
+          return;
+        }
+
+        if (canAutoApply) {
+          applyPayloadToCache(result.payload, result.fetchedAt);
+          setPendingUpdateSynced(null);
+          latest.onAppliedUpdate?.(visibleNewTopicIds);
+          return;
+        }
+
+        setPendingUpdateSynced({
+          scopeSignature,
+          count: newCount,
+          fetchedAt: result.fetchedAt,
+          source: 'cold-start',
+          payload: result.payload,
+        });
+      })
+      .finally(() => {
+        if (requestSeqRef.current === seq) {
+          isCheckingRef.current = false;
+        }
+      });
+  }, [
+    applyPayloadToCache,
+    enabled,
+    hasCurrentTopics,
+    isHydrated,
+    isTabFocused,
+    queryClient,
+    scopeSignature,
+    setPendingUpdateSynced,
+    viewedStore,
+  ]);
 
   // Trigger immediately when the app returns from background while this tab is focused.
   useEffect(() => {
@@ -456,6 +673,7 @@ export function useForegroundFeedCheck({
             scopeSignature: state.scopeSignature,
             count: mockTopics.length,
             fetchedAt,
+            source: 'foreground',
             payload: {
               kind: 'hot',
               hotApi: { items: merged, page: 1, hasMore: false, source: 'v1' },
@@ -466,6 +684,7 @@ export function useForegroundFeedCheck({
             scopeSignature: state.scopeSignature,
             count: mockTopics.length,
             fetchedAt,
+            source: 'foreground',
             payload: {
               kind: 'standard',
               page: { items: merged, page: 1, hasMore: true, source: 'web' },
@@ -479,7 +698,7 @@ export function useForegroundFeedCheck({
   }, [setPendingUpdateSynced]);
 
   const activePendingUpdate =
-    pendingUpdate?.scopeSignature === scopeSignature ? pendingUpdate : null;
+    enabled && pendingUpdate?.scopeSignature === scopeSignature ? pendingUpdate : null;
 
   return {
     pendingUpdate: activePendingUpdate,

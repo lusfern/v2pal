@@ -20,6 +20,14 @@ import {
 } from '@/api/weeklyHotQueries';
 import type { SearchSortMode } from '@/api/web';
 import { useAuth } from '@/store/AuthProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
+import { SNAPSHOT_STALE_UPDATED_AT } from '@/utils/homeSnapshotCache';
+
+const shouldRefetchWhenAutoPromptOn = (query: { state: { dataUpdatedAt: number } }) =>
+  query.state.dataUpdatedAt !== SNAPSHOT_STALE_UPDATED_AT;
+
+const shouldRefetchWhenManualOnly = (query: { state: { data: unknown } }) =>
+  query.state.data === undefined;
 
 export interface TopicsFeedQueryResult {
   data: InfiniteData<PaginatedResult<TopicSummary>> | undefined;
@@ -36,20 +44,28 @@ export interface TopicsFeedQueryResult {
 /** 仅获取今日热议官方 API v1（用于顶部轮播、搜索热帖与桌面小组件） */
 export function useHotTopicsApi(enabled = true, subscribed = true) {
   const { isHydrated } = useAuth();
+  const { homeFeedUpdatePrompt } = useAppTheme();
   return useQuery({
     ...hotApiOptions,
     enabled: isHydrated && enabled,
     subscribed,
+    refetchOnMount: homeFeedUpdatePrompt
+      ? shouldRefetchWhenAutoPromptOn
+      : shouldRefetchWhenManualOnly,
   });
 }
 
 /** 获取网页端「最热」标签页 HTML 列表（/?tab=hot） */
 export function useHotTopicsWeb(enabled = true, subscribed = true) {
   const { isHydrated, webSession } = useAuth();
+  const { homeFeedUpdatePrompt } = useAppTheme();
   return useQuery({
     ...hotWebOptions(webSession?.username),
     enabled: isHydrated && enabled,
     subscribed,
+    refetchOnMount: homeFeedUpdatePrompt
+      ? shouldRefetchWhenAutoPromptOn
+      : shouldRefetchWhenManualOnly,
   });
 }
 
@@ -114,6 +130,7 @@ export function useWeeklyHotRankingTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT, enab
 export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
   const queryClient = useQueryClient();
   const { hasToken, isHydrated, accountKey, webSession } = useAuth();
+  const { homeFeedUpdatePrompt } = useAppTheme();
   const isHotFeed = feedKey === 'hot' || feedKey === 'tab:hot';
   const standardFeedOpts = useMemo(
     () => feedOptions(feedKey, { hasToken, accountKey }, webSession?.username),
@@ -123,6 +140,9 @@ export function useTopicsFeed(feedKey: string): TopicsFeedQueryResult {
     ...standardFeedOpts,
     enabled: isHydrated && !isHotFeed,
     subscribed: !isHotFeed,
+    refetchOnMount: homeFeedUpdatePrompt
+      ? shouldRefetchWhenAutoPromptOn
+      : shouldRefetchWhenManualOnly,
   });
   const refetchStandardFeed = useCallback(
     () => refreshFirstPage(queryClient, standardFeedOpts),

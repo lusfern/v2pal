@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
+  COLD_START_AUTO_APPLY_WINDOW_MS,
   collectNewTopicIds,
   countNewTopics,
   FOREGROUND_CHECK_COOLDOWN_MS,
   FOREGROUND_CHECK_MIN_DATA_AGE_MS,
   formatPendingUpdateMessage,
   isPendingUpdateBufferFresh,
+  mergeColdStartTailItems,
   PENDING_UPDATE_AUTO_DISMISS_MS,
   PENDING_UPDATE_BUFFER_TTL_MS,
   PENDING_UPDATE_ENTER_DURATION_MS,
   PENDING_UPDATE_EXIT_DURATION_MS,
   schedulePendingUpdateAutoDismiss,
+  selectColdStartComparisonWindow,
+  shouldAutoApplyColdStartUpdate,
   shouldRunForegroundFeedCheck,
   TAB_SWITCH_STALE_CHECK_MS,
 } from '../src/utils/foregroundFeedCheck.ts';
@@ -313,4 +320,237 @@ test('schedulePendingUpdateAutoDismiss cancellation resets timer before exit and
   await new Promise((resolve) => setTimeout(resolve, 75));
   assert.equal(exitCalls, 1);
   assert.equal(dismissCalls, 0);
+});
+
+test('shouldAutoApplyColdStartUpdate auto-applies only within the brief untouched focus window', () => {
+  const firstPaintedAt = 1_000_000;
+  const base = {
+    isScreenFocused: true,
+    isTabFocused: true,
+    hasUserInteracted: false,
+    firstPaintedAt,
+    now: firstPaintedAt + 500,
+  };
+
+  assert.equal(COLD_START_AUTO_APPLY_WINDOW_MS, 1_200);
+  assert.equal(shouldAutoApplyColdStartUpdate(base), true);
+  // Boundary: exactly at window limit still auto-applies
+  assert.equal(
+    shouldAutoApplyColdStartUpdate({ ...base, now: firstPaintedAt + COLD_START_AUTO_APPLY_WINDOW_MS }),
+    true,
+  );
+  // Past window: must stay buffered behind PendingUpdatePill
+  assert.equal(
+    shouldAutoApplyColdStartUpdate({
+      ...base,
+      now: firstPaintedAt + COLD_START_AUTO_APPLY_WINDOW_MS + 1,
+    }),
+    false,
+  );
+  // Any user interaction (scroll/tap) immediately locks the list
+  assert.equal(shouldAutoApplyColdStartUpdate({ ...base, hasUserInteracted: true }), false);
+  // Blurred screen or unfocused tab locks the list
+  assert.equal(shouldAutoApplyColdStartUpdate({ ...base, isScreenFocused: false }), false);
+  assert.equal(shouldAutoApplyColdStartUpdate({ ...base, isTabFocused: false }), false);
+  // Uninitialized first paint timestamp cannot auto-apply
+  assert.equal(shouldAutoApplyColdStartUpdate({ ...base, firstPaintedAt: 0 }), false);
+});
+
+test('coldStartFeedRefresh deduplicates in-flight fetches, includes hotApi, and clears failed entries for retry', async () => {
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === '@/api/api') {
+        return {
+          shortCircuit: true,
+          url: 'data:text/javascript,' + encodeURIComponent('export const topics = {};'),
+        };
+      }
+      if (specifier === '@/api/requestDebugLogger') {
+        return {
+          shortCircuit: true,
+          url:
+            'data:text/javascript,' +
+            encodeURIComponent('export function withRequestDebugSource(_s, fn) { return fn(); }'),
+        };
+      }
+      return next(specifier, context);
+    },
+  });
+
+  try {
+    const mod = await import('../src/utils/coldStartFeedRefresh.ts');
+    mod.resetColdStartFeedRefreshState();
+
+    const scopeSignature = mod.buildFeedScopeSignature({
+      accountKey: 'guest',
+      feedKey: 'tab:all',
+      hasToken: false,
+    });
+    assert.equal(mod.hasConsumedColdStartRefresh(scopeSignature), false);
+
+    let feedCalls = 0;
+    let hotCalls = 0;
+    const fetcher = {
+      feed: async () => {
+        feedCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return { items: [makeTopic(100)], page: 1, hasMore: true, source: 'web' };
+      },
+      hot: async () => {
+        hotCalls += 1;
+        return { items: [makeTopic(200)], page: 1, hasMore: false, source: 'v1' };
+      },
+      hotWeb: async () => ({ items: [makeTopic(201)], page: 1, hasMore: false, source: 'web' }),
+    };
+
+    const [r1, r2] = await Promise.all([
+      mod.startOrJoinColdStartFeedRefresh({
+        scopeSignature,
+        feedKey: 'tab:all',
+        isHotFeed: false,
+        includeHotApi: true,
+        fetcher,
+      }),
+      mod.startOrJoinColdStartFeedRefresh({
+        scopeSignature,
+        feedKey: 'tab:all',
+        isHotFeed: false,
+        includeHotApi: true,
+        fetcher,
+      }),
+    ]);
+
+    assert.equal(feedCalls, 1);
+    assert.equal(hotCalls, 1);
+    assert.ok(r1 && r2 && r1 === r2);
+    assert.equal(r1.payload.kind, 'standard');
+    assert.equal(r1.payload.page.items[0].id, 100);
+    assert.equal(r1.payload.hotApi?.items[0].id, 200);
+
+    mod.markColdStartRefreshConsumed(scopeSignature);
+    assert.equal(mod.hasConsumedColdStartRefresh(scopeSignature), true);
+
+    // Failed fetch resolves to null and cleans up entry so a later retry actually runs
+    const retryScope = mod.buildFeedScopeSignature({
+      accountKey: 'guest',
+      feedKey: 'tab:tech',
+      hasToken: false,
+    });
+    let attempts = 0;
+    const flakyFetcher = {
+      feed: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('network down');
+        return { items: [makeTopic(300)], page: 1, hasMore: true, source: 'web' };
+      },
+      hot: async () => ({ items: [], page: 1, hasMore: false, source: 'v1' }),
+      hotWeb: async () => ({ items: [], page: 1, hasMore: false, source: 'web' }),
+    };
+
+    const firstTry = await mod.startOrJoinColdStartFeedRefresh({
+      scopeSignature: retryScope,
+      feedKey: 'tab:tech',
+      isHotFeed: false,
+      includeHotApi: false,
+      fetcher: flakyFetcher,
+    });
+    assert.equal(firstTry, null);
+
+    // Allow microtask cleanup of failed entry
+    await new Promise((r) => setTimeout(r, 0));
+    const secondTry = await mod.startOrJoinColdStartFeedRefresh({
+      scopeSignature: retryScope,
+      feedKey: 'tab:tech',
+      isHotFeed: false,
+      includeHotApi: false,
+      fetcher: flakyFetcher,
+    });
+    assert.equal(attempts, 2);
+    assert.equal(secondTry?.payload.kind, 'standard');
+    assert.equal(secondTry?.payload.page.items[0].id, 300);
+
+    mod.resetColdStartFeedRefreshState();
+  } finally {
+    hooks.deregister();
+  }
+});
+
+test('cold-start buffered refresh wiring prevents mount overwrite and keeps cold-start pill persistent', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..');
+  const feedsSource = readFileSync(path.join(repoRoot, 'src/api/hooks/feeds.ts'), 'utf8');
+  const panelSource = readFileSync(path.join(repoRoot, 'src/components/FeedTabPanel.tsx'), 'utf8');
+  const syncSource = readFileSync(path.join(repoRoot, 'src/components/HomeSnapshotSync.tsx'), 'utf8');
+  const homeSettingsSource = readFileSync(
+    path.join(repoRoot, 'src/app/home-settings.tsx'),
+    'utf8',
+  );
+  const cloudSyncSource = readFileSync(
+    path.join(repoRoot, 'src/services/cloud/sync.ios.ts'),
+    'utf8',
+  );
+
+  assert.match(feedsSource, /shouldRefetchWhenAutoPromptOn/);
+  assert.match(feedsSource, /shouldRefetchWhenManualOnly/);
+  assert.match(
+    panelSource,
+    /autoDismissDelayMs=\{pendingUpdate\?\.source === 'cold-start' \? 0 : undefined\}/,
+  );
+  assert.match(panelSource, /enabled:\s*isThemeHydrated && homeFeedUpdatePrompt/);
+  assert.match(panelSource, /onScrollBeginDrag=\{handleScrollBeginDrag\}/);
+  assert.match(syncSource, /if \(homeFeedUpdatePrompt\)\s*\{\s*void startOrJoinColdStartFeedRefresh\(/);
+  assert.match(homeSettingsSource, /title="列表新消息提醒"/);
+  assert.match(homeSettingsSource, /value=\{homeFeedUpdatePrompt\}/);
+  assert.match(cloudSyncSource, /K\.HOME_FEED_UPDATE_PROMPT/);
+});
+
+test('selectColdStartComparisonWindow ignores truncated snapshot tail items beyond 30-item snapshot limit', () => {
+  // Regression: snapshot trims /?tab=all to 30 items while live page returns 56 items.
+  // Without capping to currentVisibleCount, the 26 tail items were falsely reported as "26 updates".
+  const fullLivePage = Array.from({ length: 56 }, (_, i) => makeTopic(1000 - i));
+  const snapshot30 = fullLivePage.slice(0, 30);
+
+  // Case 1: Identical top 30, 26 tail items -> 0 updates
+  const windowSame = selectColdStartComparisonWindow(fullLivePage, snapshot30.length);
+  assert.equal(windowSame.length, 30);
+  assert.equal(countNewTopics(snapshot30, windowSame), 0);
+  assert.deepEqual(collectNewTopicIds(snapshot30, windowSame), []);
+
+  // Case 2: 2 genuine new topics arrive at top -> 2 updates (not 26)
+  const incomingWithTwoNew = [makeTopic(2002), makeTopic(2001), ...fullLivePage.slice(0, 54)];
+  const windowTwoNew = selectColdStartComparisonWindow(incomingWithTwoNew, snapshot30.length);
+  assert.equal(countNewTopics(snapshot30, windowTwoNew), 2);
+  assert.deepEqual(collectNewTopicIds(snapshot30, windowTwoNew), [2002, 2001]);
+
+  // Case 3: Blocked/hidden topic inside incoming head does not shrink visible comparison window
+  const incomingWithBlocked = [
+    makeTopic(3001, 'blockedUser'),
+    ...fullLivePage,
+  ];
+  const isVisible = (t) => t.member?.username !== 'blockedUser';
+  const windowFiltered = selectColdStartComparisonWindow(
+    incomingWithBlocked,
+    snapshot30.length,
+    isVisible,
+  );
+  assert.equal(windowFiltered.length, 30);
+  assert.equal(countNewTopics(snapshot30, windowFiltered, isVisible), 0);
+});
+
+test('mergeColdStartTailItems appends truncated page-1 tail without altering visible top order', () => {
+  const fullLivePage = Array.from({ length: 56 }, (_, i) => makeTopic(1000 - i));
+  const snapshot30 = fullLivePage.slice(0, 30);
+
+  const merged = mergeColdStartTailItems(snapshot30, fullLivePage);
+  assert.equal(merged.length, 56);
+  assert.deepEqual(
+    merged.slice(0, 30).map((t) => t.id),
+    snapshot30.map((t) => t.id),
+  );
+  assert.deepEqual(
+    merged.slice(30).map((t) => t.id),
+    fullLivePage.slice(30).map((t) => t.id),
+  );
+
+  // No tail items to append -> returns original array reference
+  assert.equal(mergeColdStartTailItems(snapshot30, snapshot30), snapshot30);
 });

@@ -44,6 +44,7 @@ interface FeedPendingUpdateHostProps {
   currentTopics: readonly TopicSummary[];
   isFetching: boolean;
   isTopicVisible: (topic: TopicSummary) => boolean;
+  hasUserInteractedRef: React.RefObject<boolean>;
   onScrollToTop?: () => void;
   onAppliedUpdate: (newTopicIds: number[]) => void;
   onStaleApply: () => void;
@@ -59,16 +60,20 @@ const FeedPendingUpdateHost = React.memo(function FeedPendingUpdateHost({
   currentTopics,
   isFetching,
   isTopicVisible,
+  hasUserInteractedRef,
   onScrollToTop,
   onAppliedUpdate,
   onStaleApply,
   dismissRef,
 }: FeedPendingUpdateHostProps) {
+  const { homeFeedUpdatePrompt, isHydrated: isThemeHydrated } = useAppTheme();
   const { pendingUpdate, applyPendingUpdate, dismissPendingUpdate } = useForegroundFeedCheck({
     feedKey,
     currentTopics,
     isFetching,
+    enabled: isThemeHydrated && homeFeedUpdatePrompt,
     isTopicVisible,
+    hasUserInteractedRef,
     onScrollToTop,
     onAppliedUpdate,
     onStaleApply,
@@ -87,6 +92,7 @@ const FeedPendingUpdateHost = React.memo(function FeedPendingUpdateHost({
     <PendingUpdatePill
       count={pendingUpdate?.count ?? 0}
       updateKey={pendingUpdate?.fetchedAt}
+      autoDismissDelayMs={pendingUpdate?.source === 'cold-start' ? 0 : undefined}
       onPress={applyPendingUpdate}
       onDismiss={dismissPendingUpdate}
       followCollapsibleHeader
@@ -169,6 +175,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
 
   const triggerRefreshRef = useRef<() => void>(() => {});
   const topicsRef = useRef(topics);
+  const hasUserInteractedRef = useRef(false);
   const staleApplyBeforeTopicsRef = useRef<readonly TopicSummary[] | null>(null);
   const {
     newlyArrivedIds: newlyArrivedTopicIds,
@@ -181,7 +188,12 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
 
   useEffect(() => {
     staleApplyBeforeTopicsRef.current = null;
+    hasUserInteractedRef.current = false;
   }, [feedKey]);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    hasUserInteractedRef.current = true;
+  }, []);
 
   const handleAppliedPendingUpdate = useCallback(
     (newTopicIds: number[]) => {
@@ -199,6 +211,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
   const dismissPendingUpdateRef = useRef<(() => void) | null>(null);
 
   const handleRefresh = useCallback(async () => {
+    hasUserInteractedRef.current = true;
     dismissPendingUpdateRef.current?.();
     const staleBeforeTopics = staleApplyBeforeTopicsRef.current;
     staleApplyBeforeTopicsRef.current = null;
@@ -270,13 +283,22 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
     };
   }, [feedKey, onRegisterRefresh]);
 
-  const handleOpenTopic = useOpenTopic(onSelectTopic);
+  const openTopic = useOpenTopic(onSelectTopic);
+  const handleOpenTopic = useCallback(
+    (topic: TopicSummary) => {
+      hasUserInteractedRef.current = true;
+      openTopic(topic);
+    },
+    [openTopic],
+  );
 
   const handleOpenNode = useCallback((nodeName: string) => {
+    hasUserInteractedRef.current = true;
     router.push({ pathname: '/node/[name]', params: { name: nodeName } });
   }, []);
 
   const handleOpenMember = useCallback((username: string) => {
+    hasUserInteractedRef.current = true;
     router.push({ pathname: '/member/[username]', params: { username } });
   }, []);
 
@@ -327,6 +349,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
       style={listStyle}
       contentContainerStyle={listContentContainerStyle}
       refreshControl={refreshControl}
+      onScrollBeginDrag={handleScrollBeginDrag}
       renderItem={renderTopicItem}
       onEndReached={handleEndReached}
       onEndReachedThreshold={1.2}
@@ -379,6 +402,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
         currentTopics={topics}
         isFetching={isFetching}
         isTopicVisible={isTopicVisible}
+        hasUserInteractedRef={hasUserInteractedRef}
         onScrollToTop={onScrollToTop}
         onAppliedUpdate={handleAppliedPendingUpdate}
         onStaleApply={handleStalePendingApply}

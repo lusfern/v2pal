@@ -90,6 +90,8 @@ interface AppThemeContextValue {
   setShowTopicPreview: (enabled: boolean) => void;
   showHotTopics: boolean;
   setShowHotTopics: (enabled: boolean) => void;
+  homeFeedUpdatePrompt: boolean;
+  setHomeFeedUpdatePrompt: (enabled: boolean) => void;
   homeHeaderActions: HomeHeaderActionId[];
   setHomeHeaderActions: (actions: HomeHeaderActionId[]) => void;
   tabBarItems: TabBarItemId[];
@@ -130,6 +132,8 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   setShowTopicPreview: () => {},
   showHotTopics: true,
   setShowHotTopics: () => {},
+  homeFeedUpdatePrompt: true,
+  setHomeFeedUpdatePrompt: () => {},
   homeHeaderActions: [...DEFAULT_HOME_HEADER_ACTIONS],
   setHomeHeaderActions: () => {},
   tabBarItems: [...DEFAULT_TAB_BAR_ITEMS],
@@ -169,6 +173,7 @@ const DEVICE_THEME_KEYS = [
   STORAGE_KEYS.VIEW_MODE,
   STORAGE_KEYS.SHOW_TOPIC_PREVIEW,
   STORAGE_KEYS.SHOW_HOT_TOPICS,
+  STORAGE_KEYS.HOME_FEED_UPDATE_PROMPT,
   STORAGE_KEYS.HOME_HEADER_ACTIONS,
   STORAGE_KEYS.TAB_BAR_ITEMS,
   STORAGE_KEYS.FULL_WIDTH_IMAGES,
@@ -267,6 +272,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const viewMode = preferredViewMode ?? defaultViewMode;
   const [showTopicPreview, setShowTopicPreviewState] = useState(false);
   const [showHotTopics, setShowHotTopicsState] = useState(true);
+  const [homeFeedUpdatePrompt, setHomeFeedUpdatePromptState] = useState(true);
   const [homeHeaderActions, setHomeHeaderActionsState] = useState<HomeHeaderActionId[]>(() => [
     ...DEFAULT_HOME_HEADER_ACTIONS,
   ]);
@@ -291,6 +297,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     const savedView = prefs.get(STORAGE_KEYS.VIEW_MODE) ?? null;
     const savedTopicPreview = prefs.get(STORAGE_KEYS.SHOW_TOPIC_PREVIEW);
     const savedShowHotTopics = prefs.get(STORAGE_KEYS.SHOW_HOT_TOPICS) ?? null;
+    const savedHomeFeedUpdatePrompt = prefs.get(STORAGE_KEYS.HOME_FEED_UPDATE_PROMPT) ?? null;
     const savedHomeHeaderActions = prefs.get(STORAGE_KEYS.HOME_HEADER_ACTIONS) ?? null;
     const savedTabBarItems = prefs.get(STORAGE_KEYS.TAB_BAR_ITEMS) ?? null;
     const savedFullWidthImages = prefs.get(STORAGE_KEYS.FULL_WIDTH_IMAGES) ?? null;
@@ -312,6 +319,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewModeState(savedView === 'card' || savedView === 'classic' ? savedView : null);
     setShowTopicPreviewState(savedTopicPreview === '1');
     setShowHotTopicsState(savedShowHotTopics !== '0');
+    setHomeFeedUpdatePromptState(savedHomeFeedUpdatePrompt !== '0');
     setHomeHeaderActionsState(parseHomeHeaderActions(savedHomeHeaderActions));
     const resolvedTabBarItems = parseTabBarItems(savedTabBarItems, {
       pinSearchLast: isSearchTabPositionLocked(Platform.OS),
@@ -425,6 +433,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.SHOW_HOT_TOPICS, enabled ? '1' : '0');
   }, []);
 
+  const setHomeFeedUpdatePrompt = useCallback((enabled: boolean) => {
+    setHomeFeedUpdatePromptState(enabled);
+    void setPrefItem(STORAGE_KEYS.HOME_FEED_UPDATE_PROMPT, enabled ? '1' : '0');
+  }, []);
+
   const setHomeHeaderActions = useCallback((actions: HomeHeaderActionId[]) => {
     const normalized = normalizeHomeHeaderActions(actions);
     setHomeHeaderActionsState(normalized);
@@ -522,6 +535,7 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setViewModeState(null);
     setShowTopicPreviewState(false);
     setShowHotTopicsState(true);
+    setHomeFeedUpdatePromptState(true);
     setHomeHeaderActionsState([...DEFAULT_HOME_HEADER_ACTIONS]);
     const defaultTabBarItems = normalizeTabBarItems(DEFAULT_TAB_BAR_ITEMS, {
       pinSearchLast: isSearchTabPositionLocked(Platform.OS),
@@ -578,6 +592,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       showHotTopics,
       setShowHotTopics,
+      homeFeedUpdatePrompt,
+      setHomeFeedUpdatePrompt,
       homeHeaderActions,
       setHomeHeaderActions,
       tabBarItems,
@@ -617,6 +633,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       setShowTopicPreview,
       showHotTopics,
       setShowHotTopics,
+      homeFeedUpdatePrompt,
+      setHomeFeedUpdatePrompt,
       homeHeaderActions,
       setHomeHeaderActions,
       tabBarItems,

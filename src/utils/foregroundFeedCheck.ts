@@ -21,6 +21,96 @@ export const PENDING_UPDATE_AUTO_DISMISS_MS = 5 * 1000;
 /** Exit animation duration for the pending update capsule (matches RefreshFeedbackPill). */
 export const PENDING_UPDATE_EXIT_DURATION_MS = 220;
 
+/**
+ * Maximum elapsed time (in ms) after the cold-start cached list first renders during which
+ * an arriving fresh payload may silently replace the list if the user has not interacted yet.
+ */
+export const COLD_START_AUTO_APPLY_WINDOW_MS = 1_200;
+
+export interface ShouldAutoApplyColdStartUpdateParams {
+  isScreenFocused: boolean;
+  isTabFocused: boolean;
+  hasUserInteracted: boolean;
+  firstPaintedAt: number;
+  now?: number;
+  windowMs?: number;
+}
+
+/**
+ * Decide whether a cold-start network refresh arriving over a cached snapshot should
+ * immediately replace the visible list or stay buffered behind PendingUpdatePill.
+ */
+export function shouldAutoApplyColdStartUpdate({
+  isScreenFocused,
+  isTabFocused,
+  hasUserInteracted,
+  firstPaintedAt,
+  now = Date.now(),
+  windowMs = COLD_START_AUTO_APPLY_WINDOW_MS,
+}: ShouldAutoApplyColdStartUpdateParams): boolean {
+  if (!isScreenFocused || !isTabFocused || hasUserInteracted) {
+    return false;
+  }
+  if (firstPaintedAt <= 0) {
+    return false;
+  }
+  const elapsedMs = Math.max(0, now - firstPaintedAt);
+  return elapsedMs <= windowMs;
+}
+
+/**
+ * Cap the incoming topic list to the visible head window matching the currently rendered
+ * cold-start snapshot length. Snapshots are trimmed to MAX_FEED_SNAPSHOT_ITEMS (30), while
+ * live pages (e.g. /?tab=all) can contain 50+ items; without capping, the 20+ tail items
+ * beyond the snapshot limit would be falsely counted as "new updates".
+ */
+export function selectColdStartComparisonWindow(
+  incomingTopics: readonly TopicSummary[],
+  currentVisibleCount: number,
+  isVisible?: (topic: TopicSummary) => boolean,
+): TopicSummary[] {
+  if (currentVisibleCount <= 0 || incomingTopics.length === 0) {
+    return [];
+  }
+  const windowItems: TopicSummary[] = [];
+  const seen = new Set<number>();
+  for (const topic of incomingTopics) {
+    if (seen.has(topic.id)) continue;
+    if (isVisible && !isVisible(topic)) continue;
+    seen.add(topic.id);
+    windowItems.push(topic);
+    if (windowItems.length >= currentVisibleCount) {
+      break;
+    }
+  }
+  return windowItems;
+}
+
+/**
+ * Append only the truncated page-1 tail items from a fresh page onto a cold-start snapshot
+ * page when the visible top window has no new topics, keeping the visible order untouched.
+ */
+export function mergeColdStartTailItems(
+  existingItems: readonly TopicSummary[],
+  incomingItems: readonly TopicSummary[],
+): TopicSummary[] {
+  const existingIds = new Set<number>();
+  for (const item of existingItems) {
+    existingIds.add(item.id);
+  }
+  const tailItems: TopicSummary[] = [];
+  for (const item of incomingItems) {
+    if (!existingIds.has(item.id)) {
+      existingIds.add(item.id);
+      tailItems.push(item);
+    }
+  }
+  if (tailItems.length === 0) {
+    return existingItems as TopicSummary[];
+  }
+  return [...existingItems, ...tailItems];
+}
+
 export interface SchedulePendingUpdateAutoDismissOptions {
   holdDurationMs?: number;
   exitDurationMs?: number;

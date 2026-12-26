@@ -15,6 +15,11 @@ import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import {
+  buildFeedScopeSignature,
+  resetColdStartFeedRefreshState,
+  startOrJoinColdStartFeedRefresh,
+} from '@/utils/coldStartFeedRefresh';
+import {
   buildHomeSnapshot,
   clearHomeSnapshot,
   flushHomeSnapshotSave,
@@ -37,7 +42,11 @@ export function HomeSnapshotSync() {
   const queryClient = useQueryClient();
   const { isHydrated, accountKey, hasToken, webSession } = useAuth();
   const { defaultTabKey, isLoaded: isTabsLoaded } = useHomeTabs();
-  const { showHotTopics } = useAppTheme();
+  const {
+    showHotTopics,
+    homeFeedUpdatePrompt,
+    isHydrated: isThemeHydrated,
+  } = useAppTheme();
   const webUsername = webSession?.username;
   const prevAccountKeyRef = useRef<string | null>(null);
   const prefetchedSignatureRef = useRef<string | null>(null);
@@ -45,6 +54,7 @@ export function HomeSnapshotSync() {
   useEffect(() => {
     if (!isHydrated) return;
     if (prevAccountKeyRef.current !== null && prevAccountKeyRef.current !== accountKey) {
+      resetColdStartFeedRefreshState();
       void clearHomeSnapshot();
     }
     prevAccountKeyRef.current = accountKey;
@@ -80,9 +90,9 @@ export function HomeSnapshotSync() {
   }, [accountKey, hasToken, isHydrated, queryClient, webUsername]);
 
   useEffect(() => {
-    if (!isHydrated || !isTabsLoaded || !onlineManager.isOnline()) return;
+    if (!isHydrated || !isTabsLoaded || !isThemeHydrated || !onlineManager.isOnline()) return;
 
-    const signature = `${accountKey}|${hasToken}|${webUsername ?? ''}|${defaultTabKey}|${showHotTopics}`;
+    const signature = `${accountKey}|${hasToken}|${webUsername ?? ''}|${defaultTabKey}|${showHotTopics}|${homeFeedUpdatePrompt}`;
     if (prefetchedSignatureRef.current === signature) return;
     prefetchedSignatureRef.current = signature;
 
@@ -96,26 +106,74 @@ export function HomeSnapshotSync() {
       );
     };
 
+    const isSnapshotSeeded = (key: QueryKey) => {
+      const state = queryClient.getQueryState(key);
+      return (
+        state?.status === 'success' &&
+        state.dataUpdatedAt === SNAPSHOT_STALE_UPDATED_AT &&
+        state.data !== undefined
+      );
+    };
+
+    const scopeSignature = buildFeedScopeSignature({
+      accountKey,
+      feedKey: defaultTabKey,
+      hasToken,
+      webUsername,
+    });
+
     withRequestDebugSource('HomeSnapshotSync', () => {
       if (defaultTabKey === 'hot' || defaultTabKey === 'tab:hot') {
+        const hw = hotWebOptions(webUsername);
+        const seededHot =
+          isSnapshotSeeded(hotApiOptions.queryKey) || isSnapshotSeeded(hw.queryKey);
+        if (seededHot) {
+          if (homeFeedUpdatePrompt) {
+            void startOrJoinColdStartFeedRefresh({
+              scopeSignature,
+              feedKey: defaultTabKey,
+              isHotFeed: true,
+              includeHotApi: true,
+            });
+          }
+          return;
+        }
         if (shouldPrefetch(hotApiOptions.queryKey)) {
           void queryClient.prefetchQuery(hotApiOptions);
         }
-        const hw = hotWebOptions(webUsername);
         if (shouldPrefetch(hw.queryKey)) {
           void queryClient.prefetchQuery(hw);
         }
         return;
       }
 
-      if (!((defaultTabKey === 'tab:members' || defaultTabKey === 'tab:nodes') && !webUsername)) {
+      const canFetchStandard = !(
+        (defaultTabKey === 'tab:members' || defaultTabKey === 'tab:nodes') &&
+        !webUsername
+      );
+      if (canFetchStandard) {
         const opts = feedOptions(defaultTabKey, { hasToken, accountKey }, webUsername);
+        if (isSnapshotSeeded(opts.queryKey)) {
+          const hotApiSeeded = showHotTopics && isSnapshotSeeded(hotApiOptions.queryKey);
+          if (homeFeedUpdatePrompt) {
+            void startOrJoinColdStartFeedRefresh({
+              scopeSignature,
+              feedKey: defaultTabKey,
+              isHotFeed: false,
+              includeHotApi: hotApiSeeded,
+            });
+          }
+          if (showHotTopics && !hotApiSeeded && shouldPrefetch(hotApiOptions.queryKey)) {
+            void queryClient.prefetchQuery(hotApiOptions);
+          }
+          return;
+        }
         if (shouldPrefetch(opts.queryKey)) {
           void queryClient.prefetchInfiniteQuery({ ...opts, pages: 1 });
         }
       }
 
-      if (showHotTopics && shouldPrefetch(hotApiOptions.queryKey)) {
+      if (showHotTopics && !isSnapshotSeeded(hotApiOptions.queryKey) && shouldPrefetch(hotApiOptions.queryKey)) {
         void queryClient.prefetchQuery(hotApiOptions);
       }
     });
@@ -123,8 +181,10 @@ export function HomeSnapshotSync() {
     accountKey,
     defaultTabKey,
     hasToken,
+    homeFeedUpdatePrompt,
     isHydrated,
     isTabsLoaded,
+    isThemeHydrated,
     queryClient,
     showHotTopics,
     webUsername,

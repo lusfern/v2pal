@@ -37,6 +37,8 @@ export default function HomeSettingsScreen() {
     colors,
     showHotTopics,
     setShowHotTopics,
+    homeFeedUpdatePrompt,
+    setHomeFeedUpdatePrompt,
     replyQuickScrubber,
     setReplyQuickScrubber,
     replyDefaultSort,
@@ -86,6 +88,20 @@ export default function HomeSettingsScreen() {
         />
         <SettingsDivider />
         <SettingsNavRow
+          icon="sparkles-outline"
+          title="列表新消息提醒"
+          trailing={
+            <Switch
+              accessibilityLabel="列表新消息提醒"
+              value={homeFeedUpdatePrompt}
+              onValueChange={setHomeFeedUpdatePrompt}
+              trackColor={{ false: colors.surface2, true: colors.brand }}
+              ios_backgroundColor={colors.surface2}
+            />
+          }
+        />
+        <SettingsDivider />
+        <SettingsNavRow
           icon="options-outline"
           title="编辑首页标签"
           onPress={() => {
@@ -94,6 +110,9 @@ export default function HomeSettingsScreen() {
           }}
         />
       </View>
+      <Text style={[typography.metadata, styles.hint, { color: colors.textTertiary }]}>
+        关闭“列表新消息提醒”后，首页列表不再在启动或切回时自动检测更新，仅在手动下拉刷新时更新。
+      </Text>
 
       <Text
         style={[
