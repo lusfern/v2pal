@@ -661,7 +661,7 @@ function promoteBlockImages(markdown: string): string {
     .trim();
 }
 
-const MAX_PARSE_CACHE_SIZE = 300;
+const MAX_PARSE_CACHE_SIZE = 1000;
 const prepareMarkdownCache = new Map<string, string>();
 const extractImageUrisCache = new Map<string, string[]>();
 const EMPTY_IMAGE_URIS: string[] = [];

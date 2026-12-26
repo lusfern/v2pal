@@ -1,8 +1,13 @@
 import type { ObserveErrorBoundaryFallbackProps } from 'expo-observe';
-import React from 'react';
+import * as SplashScreen from 'expo-splash-screen';
+import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
 
 export function ObserveErrorFallback({ error, resetError }: ObserveErrorBoundaryFallbackProps) {
+  useEffect(() => {
+    void SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
   const isDark = useColorScheme() === 'dark';
   const errorMessage =
     __DEV__ && error instanceof Error ? error.message : __DEV__ && error ? String(error) : null;

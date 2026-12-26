@@ -10,8 +10,10 @@ import {
   computeToolbarScrubberWidth,
   findTargetIndexForFloor,
   isFloorLoaded,
+  MAX_JUMP_AUTO_PAGES,
   resolveFloorFromProgress,
   resolveFloorFromScrollProgress,
+  resolveQuickJumpActions,
   resolveReplyFloorNumber,
   resolveScrubFloorStep,
   shouldFetchMoreForTargetFloor,
@@ -432,5 +434,61 @@ test('computeToolbarScrubberWidth clamps explicit width for narrow, standard, wi
   // Wide unfolded Duo screen caps at 196pt to match the regular iPhone scrubber max width.
   assert.equal(computeToolbarScrubberWidth(430), 196);
   assert.equal(computeToolbarScrubberWidth(768), 196);
+});
+
+test('resolveQuickJumpActions aligns bottom target and step direction for default, hot, and latest orders', () => {
+  // Default ascending order: top is #1, bottom is #totalFloors
+  const ascMid = resolveQuickJumpActions({
+    currentFloor: 40,
+    totalFloors: 100,
+    sortOrder: 'default',
+    step: 20,
+  });
+  assert.equal(ascMid.bottomFloor, 100);
+  assert.equal(ascMid.stepTowardTopFloor, 20);
+  assert.equal(ascMid.stepTowardTopLabel, '-20');
+  assert.equal(ascMid.canStepTowardTop, true);
+  assert.equal(ascMid.stepTowardBottomFloor, 60);
+  assert.equal(ascMid.stepTowardBottomLabel, '+20');
+  assert.equal(ascMid.canStepTowardBottom, true);
+
+  // Latest descending order: top is #totalFloors, bottom is #1
+  const latestTop = resolveQuickJumpActions({
+    currentFloor: 100,
+    totalFloors: 100,
+    sortOrder: 'latest',
+    step: 20,
+  });
+  assert.equal(latestTop.bottomFloor, 1);
+  assert.equal(latestTop.canStepTowardTop, false);
+  assert.equal(latestTop.stepTowardTopFloor, 100);
+  assert.equal(latestTop.stepTowardTopLabel, '+20');
+  assert.equal(latestTop.canStepTowardBottom, true);
+  assert.equal(latestTop.stepTowardBottomFloor, 80);
+  assert.equal(latestTop.stepTowardBottomLabel, '-20');
+
+  const latestBottom = resolveQuickJumpActions({
+    currentFloor: 1,
+    totalFloors: 100,
+    sortOrder: 'latest',
+    step: 20,
+  });
+  assert.equal(latestBottom.canStepTowardTop, true);
+  assert.equal(latestBottom.stepTowardTopFloor, 21);
+  assert.equal(latestBottom.canStepTowardBottom, false);
+  assert.equal(latestBottom.stepTowardBottomFloor, 1);
+
+  // Jumping disables step buttons
+  const jumping = resolveQuickJumpActions({
+    currentFloor: 50,
+    totalFloors: 100,
+    sortOrder: 'latest',
+    isJumping: true,
+  });
+  assert.equal(jumping.canStepTowardTop, false);
+  assert.equal(jumping.canStepTowardBottom, false);
+
+  // Auto-fetch page cap is bounded
+  assert.ok(MAX_JUMP_AUTO_PAGES > 0 && MAX_JUMP_AUTO_PAGES <= 15);
 });
 

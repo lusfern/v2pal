@@ -222,9 +222,13 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
         incomingTopics = mergeHotTopics(hotApi?.items ?? [], hotWeb?.items ?? []);
       } else {
         const refreshed = feedResult.value as
-          | { pages?: readonly PaginatedResult<TopicSummary>[] }
+          | {
+              data?: { pages?: readonly PaginatedResult<TopicSummary>[] };
+              pages?: readonly PaginatedResult<TopicSummary>[];
+            }
           | undefined;
-        incomingTopics = refreshed?.pages?.flatMap((page) => page.items) ?? [];
+        incomingTopics =
+          (refreshed?.data?.pages ?? refreshed?.pages)?.flatMap((page) => page.items) ?? [];
       }
       const newIds = collectNewTopicIds(staleBeforeTopics, incomingTopics, isTopicVisible);
       triggerNewlyArrivedTopics(newIds);
@@ -319,6 +323,7 @@ export const FeedTabPanel = React.memo(function FeedTabPanel({
       keyExtractor={topicKeyExtractor}
       recycleItems
       estimatedItemSize={viewMode === 'card' ? 116 : 84}
+      drawDistance={500}
       style={listStyle}
       contentContainerStyle={listContentContainerStyle}
       refreshControl={refreshControl}

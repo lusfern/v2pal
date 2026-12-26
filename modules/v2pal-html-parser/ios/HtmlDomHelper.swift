@@ -259,12 +259,6 @@ enum V2exHtmlUtils {
     options: .caseInsensitive
   )
 
-  private static let sharedIsoFormatterWithColon: ISO8601DateFormatter = {
-    let fmt = ISO8601DateFormatter()
-    fmt.formatOptions = [.withInternetDateTime]
-    return fmt
-  }()
-
   private static let timestampDateFormats = [
     "yyyy-MM-dd HH:mm:ss ZZZZZ",
     "yyyy-MM-dd'T'HH:mm:ssZZZZZ",
@@ -386,7 +380,9 @@ enum V2exHtmlUtils {
     normalized = normalized.replacingOccurrences(of: " +", with: "+")
     normalized = normalized.replacingOccurrences(of: " -", with: "-")
 
-    if let date = sharedIsoFormatterWithColon.date(from: normalized) {
+    let isoFormatter = ISO8601DateFormatter()
+    isoFormatter.formatOptions = [.withInternetDateTime]
+    if let date = isoFormatter.date(from: normalized) {
       return Int(date.timeIntervalSince1970)
     }
 

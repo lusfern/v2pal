@@ -120,6 +120,7 @@ internal class ProxySession(
     activeCalls.clear()
     client.dispatcher.cancelAll()
     client.connectionPool.evictAll()
+    client.dispatcher.executorService.shutdown()
   }
 
   private fun isUrlAllowed(url: HttpUrl): Boolean =

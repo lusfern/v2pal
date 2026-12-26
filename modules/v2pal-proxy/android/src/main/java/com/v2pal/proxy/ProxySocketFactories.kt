@@ -214,15 +214,23 @@ internal class HttpsProxySocketFactory(
       val addr = endpoint as? InetSocketAddress ?: throw IOException("代理地址无效")
       val effectiveTimeout = if (timeout > 0) timeout else 15_000
       val raw = Socket()
-      raw.connect(addr, effectiveTimeout)
-      raw.soTimeout = effectiveTimeout
-      val cleanHost = stripBrackets(proxyHost)
-      val ssl = sslFactory.createSocket(raw, cleanHost, addr.port, true) as SSLSocket
-      val params: SSLParameters = ssl.sslParameters
-      params.endpointIdentificationAlgorithm = "HTTPS"
-      ssl.sslParameters = params
-      ssl.startHandshake()
-      tlsSocket = ssl
+      var ssl: SSLSocket? = null
+      try {
+        raw.connect(addr, effectiveTimeout)
+        raw.soTimeout = effectiveTimeout
+        val cleanHost = stripBrackets(proxyHost)
+        val createdSsl = sslFactory.createSocket(raw, cleanHost, addr.port, true) as SSLSocket
+        ssl = createdSsl
+        val params: SSLParameters = createdSsl.sslParameters
+        params.endpointIdentificationAlgorithm = "HTTPS"
+        createdSsl.sslParameters = params
+        createdSsl.startHandshake()
+        tlsSocket = createdSsl
+      } catch (err: Exception) {
+        runCatching { ssl?.close() }
+        runCatching { raw.close() }
+        throw err
+      }
     }
 
     override fun getInputStream() = requireNotNull(tlsSocket).inputStream

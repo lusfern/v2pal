@@ -670,3 +670,24 @@ test('Bilibili inline embed builder and WebView navigation guard', () => {
   assert.equal(shouldAllowBilibiliWebViewRequest('https://dl.hdslb.com/mobile/latest'), false);
   assert.equal(shouldAllowBilibiliWebViewRequest(''), false);
 });
+
+test('extractLinkPreviews caches results by markdown and options without cross-contaminating options', () => {
+  const md = 'https://www.v2ex.com/t/1024567 和 https://github.com/expo/expo';
+  const first = extractLinkPreviews(md, { maxCount: 2 });
+  const second = extractLinkPreviews(md, { maxCount: 2 });
+  assert.equal(first, second);
+  assert.deepEqual(
+    first.map((item) => item.key),
+    ['v2ex_topic:1024567', 'github:repo:expo/expo'],
+  );
+
+  const limited = extractLinkPreviews(md, { maxCount: 1 });
+  assert.equal(limited.length, 1);
+  assert.equal(limited[0].key, 'v2ex_topic:1024567');
+
+  const excludingCurrent = extractLinkPreviews(md, { maxCount: 2, currentTopicId: 1024567 });
+  assert.deepEqual(
+    excludingCurrent.map((item) => item.key),
+    ['github:repo:expo/expo'],
+  );
+});

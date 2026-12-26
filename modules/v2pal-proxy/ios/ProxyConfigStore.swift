@@ -50,6 +50,8 @@ final class ProxyConfigStore {
   private let keychainAccount = "proxy_password"
 
   private let defaults = UserDefaults.standard
+  private let cacheLock = NSLock()
+  private var cachedConfig: ProxyConfig?
 
   func isEnabled() -> Bool {
     defaults.bool(forKey: enabledKey)
@@ -60,19 +62,26 @@ final class ProxyConfigStore {
   }
 
   func loadConfig() -> ProxyConfig {
+    if let cached = cacheLock.withLock({ cachedConfig }) {
+      return cached
+    }
     let rawScheme = defaults.string(forKey: schemeKey) ?? ProxyScheme.http.rawValue
     let scheme = ProxyScheme(rawValue: rawScheme) ?? .http
     let host = (defaults.string(forKey: hostKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let port = defaults.integer(forKey: portKey)
     let username = defaults.string(forKey: usernameKey) ?? ""
     let password = readKeychainPassword() ?? ""
-    return ProxyConfig(
+    let loaded = ProxyConfig(
       scheme: scheme,
       host: host,
       port: port,
       username: username,
       password: password
     )
+    cacheLock.withLock {
+      cachedConfig = loaded
+    }
+    return loaded
   }
 
   func saveConfig(
@@ -93,7 +102,7 @@ final class ProxyConfigStore {
     let nextPassword: String
     switch passwordMode {
     case .keep:
-      nextPassword = readKeychainPassword() ?? ""
+      nextPassword = cacheLock.withLock({ cachedConfig?.password }) ?? readKeychainPassword() ?? ""
     case .clear:
       deleteKeychainPassword()
       nextPassword = ""
@@ -107,13 +116,17 @@ final class ProxyConfigStore {
       nextPassword = value
     }
 
-    return ProxyConfig(
+    let nextConfig = ProxyConfig(
       scheme: scheme,
       host: trimmedHost,
       port: port,
       username: trimmedUser,
       password: nextPassword
     )
+    cacheLock.withLock {
+      cachedConfig = nextConfig
+    }
+    return nextConfig
   }
 
   func resolveDraftConfig(
@@ -127,7 +140,7 @@ final class ProxyConfigStore {
     let resolvedPassword: String
     switch passwordMode {
     case .keep:
-      resolvedPassword = readKeychainPassword() ?? ""
+      resolvedPassword = cacheLock.withLock({ cachedConfig?.password }) ?? readKeychainPassword() ?? ""
     case .clear:
       resolvedPassword = ""
     case .set:

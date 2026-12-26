@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import {
+  isDrawerGestureBlockingTap,
+  MAX_DRAWER_GESTURE_HOLD_MS,
+  onDrawerGestureEnd,
+  onDrawerGestureStart,
+} from '../src/utils/drawerGestureGuard.ts';
 import { drawerReleaseDistance, isMissedFeedSwipe } from '../src/utils/drawerSwipe.ts';
 
 const start = { x: 40, y: 400, time: 1000 };
@@ -36,4 +42,19 @@ test('首页分页抢占后仅补偿快速短右划，忽略点击、纵滑、�
   ]) {
     assert.equal(isMissedFeedSwipe(start, { ...swipe, ...change }, 1100), false);
   }
+});
+
+test('drawerGestureGuard 在 transitionEnd 丢失超过兜底时间后自动解除点击拦截', () => {
+  onDrawerGestureStart(10_000);
+  assert.equal(isDrawerGestureBlockingTap(10_100), true);
+  assert.equal(isDrawerGestureBlockingTap(10_000 + MAX_DRAWER_GESTURE_HOLD_MS - 1), true);
+  // 模拟动画被打断漏发 transitionEnd：超过上限自动复位，不再永久拦截卡片点击
+  assert.equal(isDrawerGestureBlockingTap(10_000 + MAX_DRAWER_GESTURE_HOLD_MS), false);
+  assert.equal(isDrawerGestureBlockingTap(10_000 + MAX_DRAWER_GESTURE_HOLD_MS + 10), false);
+
+  // 正常手势结束时仍保持 350ms 冷却期
+  onDrawerGestureStart(20_000);
+  onDrawerGestureEnd(20_200);
+  assert.equal(isDrawerGestureBlockingTap(20_400), true);
+  assert.equal(isDrawerGestureBlockingTap(20_600), false);
 });

@@ -182,7 +182,7 @@ export function canDecodeBase64Again(decoded: string): boolean {
 
 const MAX_AUTO_DETECT_ITEMS = 5;
 const MAX_SCAN_TEXT_LENGTH = 20000;
-const DETECT_CACHE_MAX_ENTRIES = 256;
+const DETECT_CACHE_MAX_ENTRIES = 1000;
 
 const EMPTY_DETECTED_ITEMS: readonly DetectedBase64Item[] = Object.freeze([]);
 const detectCache = new Map<string, readonly DetectedBase64Item[]>();

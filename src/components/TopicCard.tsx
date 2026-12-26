@@ -57,7 +57,14 @@ export const TopicCard = React.memo(function TopicCard({
   const previewText = useMemo(
     () =>
       showTopicPreview && showPreview
-        ? (topic.content || stripHtml(topic.contentRendered))
+        ? (
+            topic.content ||
+            stripHtml(
+              topic.contentRendered && topic.contentRendered.length > 1500
+                ? topic.contentRendered.slice(0, 1500)
+                : topic.contentRendered,
+            )
+          )
             .slice(0, 320)
             .replace(/\s+/g, ' ')
             .trim()

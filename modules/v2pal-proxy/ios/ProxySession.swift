@@ -95,6 +95,8 @@ private func extractSetCookies(from response: HTTPURLResponse) -> [String] {
   return cookies
 }
 
+private let maxProxyResponseBytes = 16 * 1024 * 1024
+
 private final class ProxyTaskState {
   let id: String
   let credentials: Bool
@@ -103,6 +105,7 @@ private final class ProxyTaskState {
   var redirectCount = 0
   var collectedSetCookies: [String] = []
   var authFailed = false
+  var responseTooLarge = false
   var data = Data()
   var lastResponse: HTTPURLResponse?
   var completion: ((Result<[String: Any], Error>) -> Void)?
@@ -165,7 +168,7 @@ final class ProxySession: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     }
 
     let delegateQueue = OperationQueue()
-    delegateQueue.maxConcurrentOperationCount = 4
+    delegateQueue.maxConcurrentOperationCount = 1
     delegateQueue.qualityOfService = .userInitiated
     self.session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
   }
@@ -481,23 +484,37 @@ final class ProxySession: NSObject, URLSessionDataDelegate, @unchecked Sendable 
   }
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-    lock.withLock {
-      statesByTaskId[dataTask.taskIdentifier]?.data.append(data)
+    let exceededLimit: Bool = lock.withLock {
+      guard let state = statesByTaskId[dataTask.taskIdentifier] else { return false }
+      if state.data.count + data.count > maxProxyResponseBytes {
+        state.responseTooLarge = true
+        return true
+      }
+      state.data.append(data)
+      return false
+    }
+    if exceededLimit {
+      dataTask.cancel()
     }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-    let state: ProxyTaskState? = lock.withLock {
+    let extracted: (ProxyTaskState, (Result<[String: Any], Error>) -> Void)? = lock.withLock {
       let s = statesByTaskId.removeValue(forKey: task.taskIdentifier)
       if let id = s?.id, tasksByRequestId[id]?.taskIdentifier == task.taskIdentifier {
         tasksByRequestId.removeValue(forKey: id)
       }
-      return s
+      guard let s, let cb = s.completion else { return nil }
+      s.completion = nil
+      return (s, cb)
     }
-    guard let state, let completion = state.completion else { return }
-    state.completion = nil
+    guard let (state, completion) = extracted else { return }
 
     if let error = error {
+      if state.responseTooLarge {
+        completion(.failure(ProxyError.network("响应体积超过 16MB 上限")))
+        return
+      }
       if state.authFailed {
         completion(.failure(ProxyError.authFailed))
         return

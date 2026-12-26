@@ -435,3 +435,25 @@ test('global proxy URLs allow external media/preview hosts while guarding agains
     null,
   );
 });
+
+test('native proxy and html parser hardening invariants stay intact', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
+
+  const iosSession = read('modules/v2pal-proxy/ios/ProxySession.swift');
+  assert.match(iosSession, /delegateQueue\.maxConcurrentOperationCount\s*=\s*1\b/);
+  assert.match(iosSession, /maxProxyResponseBytes\s*=\s*16\s*\*\s*1024\s*\*\s*1024/);
+
+  const iosStore = read('modules/v2pal-proxy/ios/ProxyConfigStore.swift');
+  assert.match(iosStore, /private var cachedConfig:\s*ProxyConfig\?/);
+
+  const iosHtmlHelper = read('modules/v2pal-html-parser/ios/HtmlDomHelper.swift');
+  assert.doesNotMatch(iosHtmlHelper, /static let sharedIsoFormatterWithColon/);
+
+  const androidSession = read('modules/v2pal-proxy/android/src/main/java/com/v2pal/proxy/ProxySession.kt');
+  assert.match(androidSession, /client\.dispatcher\.executorService\.shutdown\(\)/);
+
+  const androidSockets = read('modules/v2pal-proxy/android/src/main/java/com/v2pal/proxy/ProxySocketFactories.kt');
+  assert.match(androidSockets, /runCatching\s*\{\s*ssl\?\.close\(\)\s*\}/);
+  assert.match(androidSockets, /runCatching\s*\{\s*raw\.close\(\)\s*\}/);
+});

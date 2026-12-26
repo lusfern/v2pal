@@ -36,6 +36,7 @@ test('root layout configures Observe Expo Router integration and wraps app in Ob
 test('entry screens instrument markInteractive via useObserve', () => {
   const entryScreens = [
     'src/screens/HomeScreen.tsx',
+    'src/screens/HomeScreen.android.tsx',
     'src/app/onboarding.tsx',
     'src/app/web-signin.tsx',
     'src/app/(drawer)/(tabs)/(home,nodes,notifications,me,search,settings)/topic/[id].tsx',
@@ -47,4 +48,9 @@ test('entry screens instrument markInteractive via useObserve', () => {
     assert.match(source, /useObserve\(\)/, `${screenPath} should call useObserve()`);
     assert.match(source, /markInteractive\(\)/, `${screenPath} should call markInteractive()`);
   }
+});
+
+test('ObserveErrorFallback hides splash screen so startup crashes never deadlock on black screen', () => {
+  const fallbackSource = readText('src/components/ObserveErrorFallback.tsx');
+  assert.match(fallbackSource, /SplashScreen\.hideAsync\(\)/);
 });

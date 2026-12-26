@@ -87,15 +87,31 @@ const RIGHT_BLUR_LEAD_IN = 20;
 const WEEKLY_HOT_DISK_WARMUP_DELAY_MS = 1_500;
 const WEEKLY_HOT_PREFETCH_COVER_LIMIT = 6;
 
-const RIGHT_BLUR_MATERIAL_MODIFIERS = [foregroundStyle({ type: 'material', material: 'thin' })];
-const RIGHT_BLUR_MASK_MODIFIERS = [
-  foregroundStyle({
-    type: 'linearGradient',
-    colors: ['#00000000', '#00000040', '#000000B3', '#000000FF'],
-    startPoint: { x: 0, y: 0.5 },
-    endPoint: { x: 1, y: 0.5 },
-  }),
-];
+let cachedRightBlurMaterialModifiers: ReturnType<typeof foregroundStyle>[] | null = null;
+let cachedRightBlurMaskModifiers: ReturnType<typeof foregroundStyle>[] | null = null;
+
+function getRightBlurMaterialModifiers() {
+  if (!cachedRightBlurMaterialModifiers) {
+    cachedRightBlurMaterialModifiers = [
+      foregroundStyle({ type: 'material', material: 'thin' }),
+    ];
+  }
+  return cachedRightBlurMaterialModifiers;
+}
+
+function getRightBlurMaskModifiers() {
+  if (!cachedRightBlurMaskModifiers) {
+    cachedRightBlurMaskModifiers = [
+      foregroundStyle({
+        type: 'linearGradient',
+        colors: ['#00000000', '#00000040', '#000000B3', '#000000FF'],
+        startPoint: { x: 0, y: 0.5 },
+        endPoint: { x: 1, y: 0.5 },
+      }),
+    ];
+  }
+  return cachedRightBlurMaskModifiers;
+}
 
 function hexToRgba(hex: string, alpha: number): string {
   const cleaned = hex.replace('#', '');
@@ -1002,9 +1018,9 @@ export function HotTopicsHeader({
               style={StyleSheet.absoluteFill}
             >
               <SwiftUIMask>
-                <SwiftUIRectangle modifiers={RIGHT_BLUR_MATERIAL_MODIFIERS} />
+                <SwiftUIRectangle modifiers={getRightBlurMaterialModifiers()} />
                 <SwiftUIMask.Content>
-                  <SwiftUIRectangle modifiers={RIGHT_BLUR_MASK_MODIFIERS} />
+                  <SwiftUIRectangle modifiers={getRightBlurMaskModifiers()} />
                 </SwiftUIMask.Content>
               </SwiftUIMask>
             </SwiftUIHost>

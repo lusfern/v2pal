@@ -24,7 +24,14 @@ type Item =
   | { name: string; viewedAt?: number }
   | { url: string; uploadedAt: number };
 function entries(raw: string | null) {
-  const items: Item[] = JSON.parse(raw ?? '[]');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw || '[]');
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const items: Item[] = parsed as Item[];
   return items.map((item) => ({
     item,
     key:

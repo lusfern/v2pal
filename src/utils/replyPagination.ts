@@ -1,8 +1,58 @@
 import type { ReplySortOrder, ReplySource } from '@/api/replySortUtils';
 
 export const MIN_REPLIES_FOR_QUICK_SCRUB = 11;
+/** Single quick-jump / scrub operation auto-fetch page cap to prevent request storms on huge topics. */
+export const MAX_JUMP_AUTO_PAGES = 10;
 const WEB_SOURCE_PAGE_SIZE = 100;
 const V2_SOURCE_PAGE_SIZE = 20;
+
+export interface QuickJumpActions {
+  /** Target floor when moving toward the top of the current reply list. */
+  stepTowardTopFloor: number;
+  canStepTowardTop: boolean;
+  stepTowardTopLabel: string;
+  /** Target floor when moving toward the bottom of the current reply list. */
+  stepTowardBottomFloor: number;
+  canStepTowardBottom: boolean;
+  stepTowardBottomLabel: string;
+  /** Floor corresponding to the visual bottom of the reply list (`1` in `latest` order, `totalFloors` otherwise). */
+  bottomFloor: number;
+}
+
+export function resolveQuickJumpActions(params: {
+  currentFloor: number;
+  totalFloors: number;
+  sortOrder?: ReplySortOrder;
+  step?: number;
+  isJumping?: boolean;
+}): QuickJumpActions {
+  const { currentFloor, totalFloors, sortOrder = 'default', step = 20, isJumping = false } = params;
+  const safeTotal = Math.max(1, Math.floor(Number.isFinite(totalFloors) ? totalFloors : 1));
+  const safeCurrent = Math.min(safeTotal, Math.max(1, Math.floor(Number.isFinite(currentFloor) ? currentFloor : 1)));
+  const safeStep = Math.max(1, Math.floor(step));
+
+  if (sortOrder === 'latest') {
+    return {
+      stepTowardTopFloor: Math.min(safeTotal, safeCurrent + safeStep),
+      canStepTowardTop: safeCurrent < safeTotal && !isJumping,
+      stepTowardTopLabel: `+${safeStep}`,
+      stepTowardBottomFloor: Math.max(1, safeCurrent - safeStep),
+      canStepTowardBottom: safeCurrent > 1 && !isJumping,
+      stepTowardBottomLabel: `-${safeStep}`,
+      bottomFloor: 1,
+    };
+  }
+
+  return {
+    stepTowardTopFloor: Math.max(1, safeCurrent - safeStep),
+    canStepTowardTop: safeCurrent > 1 && !isJumping,
+    stepTowardTopLabel: `-${safeStep}`,
+    stepTowardBottomFloor: Math.min(safeTotal, safeCurrent + safeStep),
+    canStepTowardBottom: safeCurrent < safeTotal && !isJumping,
+    stepTowardBottomLabel: `+${safeStep}`,
+    bottomFloor: safeTotal,
+  };
+}
 
 export interface ReplyPaginationPageLike {
   page: number;

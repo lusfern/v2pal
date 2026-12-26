@@ -137,7 +137,17 @@ function RootStartupAndEffects() {
     };
   }, [pathname, isAuthenticated, hasSavedAccounts]);
   const startupHandledRef = useRef(false);
+  const splashHiddenRef = useRef(false);
   const rootReady = Boolean(rootNavigationState?.key);
+
+  useEffect(() => {
+    const failsafeTimer = setTimeout(() => {
+      if (splashHiddenRef.current) return;
+      splashHiddenRef.current = true;
+      void SplashScreen.hideAsync().catch(() => {});
+    }, 5_000);
+    return () => clearTimeout(failsafeTimer);
+  }, []);
 
   useEffect(() => {
     if (!isAuthHydrated) return;
@@ -161,6 +171,8 @@ function RootStartupAndEffects() {
         // Guard against unhandled startup errors before hiding splash screen
       })
       .finally(() => {
+        if (splashHiddenRef.current) return;
+        splashHiddenRef.current = true;
         void SplashScreen.hideAsync().catch(() => {});
       });
   }, [isAuthHydrated, isHomeTabsLoaded, isThemeHydrated, rootReady]);

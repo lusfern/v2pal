@@ -356,7 +356,17 @@ export function startCloud(scope: string, saved?: SavedTokenAccount) {
     if (!status.ready) {
       const raw = await AsyncStorage.getItem(configKey);
       if (!active || session !== sessionID) return;
-      const saved = raw ? JSON.parse(raw) : null;
+      let saved: Partial<Config> | null = null;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            saved = parsed as Partial<Config>;
+          }
+        } catch {
+          saved = null;
+        }
+      }
       config = saved
         ? {
             ...initial,
@@ -386,7 +396,7 @@ export function startCloud(scope: string, saved?: SavedTokenAccount) {
           if (active) onPush({ id });
         })
         .catch(() => {});
-  })().catch(() => publish({ error: '无法读取本机同步设置' }));
+  })().catch(() => publish({ ready: true, error: '无法读取本机同步设置' }));
   const push = native?.subscribeChanges ? native.addListener('onCloudChange', onPush) : undefined;
   const sub = AppState.addEventListener('change', (state) => {
     if (state === 'active') {

@@ -114,6 +114,7 @@ import {
   computeScrubScrollOffset,
   findTargetIndexForFloor,
   isFloorLoaded,
+  MAX_JUMP_AUTO_PAGES,
   resolveFloorFromScrollProgress,
   SCRUB_TOP_PROGRESS_THRESHOLD,
   shouldFetchMoreForTargetFloor,
@@ -895,6 +896,7 @@ export function TopicDetailContent({
     jumpingFloorTracker.scopeKey === visibleFloorScopeKey ? jumpingFloorTracker.targetFloor : null;
 
   const lastReportedProgressRef = useRef(currentScrollProgress);
+  const jumpAutoFetchCountRef = useRef(0);
   const floorScrubMetaRef = useRef({
     scopeKey: visibleFloorScopeKey,
     totalFloors: floorScrubMeta.totalFloors,
@@ -1085,12 +1087,14 @@ export function TopicDetailContent({
   const handleCancelFloorJump = useCallback(() => {
     clearPendingLiveScrub();
     clearPendingScrubAlign();
+    jumpAutoFetchCountRef.current = 0;
     setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
   }, [clearPendingLiveScrub, clearPendingScrubAlign, visibleFloorScopeKey]);
 
   const handleJumpToTopicTop = useCallback(() => {
     clearPendingLiveScrub();
     clearPendingScrubAlign();
+    jumpAutoFetchCountRef.current = 0;
     setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
     lastReportedProgressRef.current = 0;
@@ -1112,13 +1116,16 @@ export function TopicDetailContent({
       });
 
       if (!needsFetch) {
+        jumpAutoFetchCountRef.current = 0;
         setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
         scrollToFloorNow(targetFloor, 'top', true);
         return;
       }
 
+      jumpAutoFetchCountRef.current = 0;
       setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor });
       if (!isFetchingNextPage && !repliesError) {
+        jumpAutoFetchCountRef.current = 1;
         void fetchNextPage({ cancelRefetch: false });
       }
     },
@@ -1200,7 +1207,18 @@ export function TopicDetailContent({
     });
 
     if (needsFetch) {
+      if (jumpAutoFetchCountRef.current >= MAX_JUMP_AUTO_PAGES) {
+        const targetFloor = jumpingTargetFloor;
+        const rafId = requestAnimationFrame(() => {
+          jumpAutoFetchCountRef.current = 0;
+          setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
+          scrollToFloorNow(targetFloor, 'end', true);
+          toastInfo('已加载部分楼层', '目标楼层较远，可继续下滑或再次点击定位');
+        });
+        return () => cancelAnimationFrame(rafId);
+      }
       if (!isFetchingNextPage) {
+        jumpAutoFetchCountRef.current += 1;
         void fetchNextPage({ cancelRefetch: false });
       }
       return;
@@ -1208,6 +1226,7 @@ export function TopicDetailContent({
 
     const targetFloor = jumpingTargetFloor;
     const rafId = requestAnimationFrame(() => {
+      jumpAutoFetchCountRef.current = 0;
       setJumpingFloorTracker({ scopeKey: visibleFloorScopeKey, targetFloor: null });
       scrollToFloorNow(targetFloor, 'end', true);
     });

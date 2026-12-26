@@ -7,7 +7,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import type { ReplySortOrder } from '@/api/replySortUtils';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
-import { buildFloorAnchorList } from '@/utils/replyPagination';
+import { buildFloorAnchorList, resolveQuickJumpActions } from '@/utils/replyPagination';
 
 const QUICK_STEP_FLOORS = 20;
 
@@ -49,6 +49,7 @@ export function ReplyPageJumpPopover({
   const {
     currentFloor,
     totalFloors,
+    sortOrder,
     isFloorLoaded,
     jumpingTargetFloor,
     onJumpToFloor,
@@ -61,8 +62,13 @@ export function ReplyPageJumpPopover({
   if (!visible) return null;
 
   const isJumping = jumpingTargetFloor !== null;
-  const canStepBack = currentFloor > 1 && !isJumping;
-  const canStepForward = currentFloor < totalFloors && !isJumping;
+  const quickJumpActions = resolveQuickJumpActions({
+    currentFloor,
+    totalFloors,
+    sortOrder,
+    step: QUICK_STEP_FLOORS,
+    isJumping,
+  });
 
   const handleSelectFloor = (floor: number) => {
     void Haptics.selectionAsync();
@@ -143,42 +149,46 @@ export function ReplyPageJumpPopover({
         </Pressable>
 
         <Pressable
-          disabled={!canStepBack}
-          onPress={() => handleSelectFloor(Math.max(1, currentFloor - QUICK_STEP_FLOORS))}
+          disabled={!quickJumpActions.canStepTowardTop}
+          onPress={() => handleSelectFloor(quickJumpActions.stepTowardTopFloor)}
           accessibilityRole="button"
           accessibilityLabel={`往前跳 ${QUICK_STEP_FLOORS} 楼`}
           style={({ pressed }) => [
             styles.quickActionBtn,
             {
               backgroundColor: colors.surface2,
-              opacity: !canStepBack ? 0.4 : pressed ? 0.72 : 1,
+              opacity: !quickJumpActions.canStepTowardTop ? 0.4 : pressed ? 0.72 : 1,
             },
           ]}
         >
           <Ionicons name="chevron-back" size={14} color={colors.textPrimary} />
-          <Text style={[styles.quickActionText, { color: colors.textPrimary }]}>-{QUICK_STEP_FLOORS}</Text>
+          <Text style={[styles.quickActionText, { color: colors.textPrimary }]}>
+            {quickJumpActions.stepTowardTopLabel}
+          </Text>
         </Pressable>
 
         <Pressable
-          disabled={!canStepForward}
-          onPress={() => handleSelectFloor(Math.min(totalFloors, currentFloor + QUICK_STEP_FLOORS))}
+          disabled={!quickJumpActions.canStepTowardBottom}
+          onPress={() => handleSelectFloor(quickJumpActions.stepTowardBottomFloor)}
           accessibilityRole="button"
           accessibilityLabel={`往后跳 ${QUICK_STEP_FLOORS} 楼`}
           style={({ pressed }) => [
             styles.quickActionBtn,
             {
               backgroundColor: colors.surface2,
-              opacity: !canStepForward ? 0.4 : pressed ? 0.72 : 1,
+              opacity: !quickJumpActions.canStepTowardBottom ? 0.4 : pressed ? 0.72 : 1,
             },
           ]}
         >
-          <Text style={[styles.quickActionText, { color: colors.textPrimary }]}>+{QUICK_STEP_FLOORS}</Text>
+          <Text style={[styles.quickActionText, { color: colors.textPrimary }]}>
+            {quickJumpActions.stepTowardBottomLabel}
+          </Text>
           <Ionicons name="chevron-forward" size={14} color={colors.textPrimary} />
         </Pressable>
 
         <Pressable
           disabled={isJumping}
-          onPress={() => handleSelectFloor(totalFloors)}
+          onPress={() => handleSelectFloor(quickJumpActions.bottomFloor)}
           accessibilityRole="button"
           accessibilityLabel="跳到底部"
           style={({ pressed }) => [

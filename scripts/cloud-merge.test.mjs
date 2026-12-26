@@ -201,3 +201,12 @@ test('历史节点按节点名去重、支持单条删除与清空同步', () =>
     [nodeItem('rust', 'Rust', 50)],
   );
 });
+
+test('单边 JSON 损坏或为空字符串时 merge 不抛异常并保留有效端数据', () => {
+  const valid = list([nodeItem('python', 'Python', 20)], 20);
+  const corrupted = { at: 30, values: ['{broken-json'] };
+  const emptyString = { at: 10, values: [''] };
+
+  assert.deepEqual(values(merge(corrupted, valid, 'history')), [nodeItem('python', 'Python', 20)]);
+  assert.deepEqual(values(merge(valid, emptyString, 'history')), [nodeItem('python', 'Python', 20)]);
+});

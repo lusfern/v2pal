@@ -715,6 +715,29 @@ export function parseLinkPreviewUrl(
   );
 }
 
+const MAX_LINK_PREVIEW_CACHE_SIZE = 1000;
+const extractLinkPreviewsCache = new Map<string, readonly ParsedLinkPreview[]>();
+
+function getCachedLinkPreviews(key: string): readonly ParsedLinkPreview[] | undefined {
+  const cached = extractLinkPreviewsCache.get(key);
+  if (cached === undefined) return undefined;
+  extractLinkPreviewsCache.delete(key);
+  extractLinkPreviewsCache.set(key, cached);
+  return cached;
+}
+
+function setCachedLinkPreviews(key: string, value: readonly ParsedLinkPreview[]): void {
+  if (extractLinkPreviewsCache.has(key)) {
+    extractLinkPreviewsCache.delete(key);
+  } else if (extractLinkPreviewsCache.size >= MAX_LINK_PREVIEW_CACHE_SIZE) {
+    const oldestKey = extractLinkPreviewsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      extractLinkPreviewsCache.delete(oldestKey);
+    }
+  }
+  extractLinkPreviewsCache.set(key, value);
+}
+
 /**
  * Extract deduplicated, supported link preview targets from prepared markdown.
  * Short-circuits immediately for plain text without link signals, skips code blocks
@@ -731,13 +754,21 @@ export function extractLinkPreviews(
   const maxCount = Math.max(0, options?.maxCount ?? MAX_LINK_PREVIEWS);
   if (maxCount === 0) return EMPTY_LINKS;
 
+  const cacheKey = `${maxCount}\0${options?.currentTopicId ?? ''}\0${markdown}`;
+  const cached = getCachedLinkPreviews(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
   const cleaned = stripCodeFromMarkdown(markdown);
   if (!hasPotentialPreviewLink(cleaned)) {
+    setCachedLinkPreviews(cacheKey, EMPTY_LINKS);
     return EMPTY_LINKS;
   }
 
   const rawUrls = extractRawUrlsFromMarkdown(cleaned);
   if (rawUrls.length === 0) {
+    setCachedLinkPreviews(cacheKey, EMPTY_LINKS);
     return EMPTY_LINKS;
   }
 
@@ -752,5 +783,7 @@ export function extractLinkPreviews(
     if (results.length >= maxCount) break;
   }
 
-  return results.length > 0 ? results : EMPTY_LINKS;
+  const frozen = results.length > 0 ? Object.freeze(results) : EMPTY_LINKS;
+  setCachedLinkPreviews(cacheKey, frozen);
+  return frozen;
 }
