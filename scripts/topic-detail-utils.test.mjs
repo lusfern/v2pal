@@ -223,3 +223,35 @@ test('TopicBottomBar renders outside-tap backdrop only for composer and lets lis
     'touching or scrolling the topic list should dismiss the actions dial without blocking scroll',
   );
 });
+
+test('TopicDetailHeader renders TopicBodySkeleton when preview topic has no prefilled body', () => {
+  const headerSource = readFileSync(
+    new URL('../src/components/topicDetail/TopicDetailHeader.tsx', import.meta.url),
+    'utf8',
+  );
+  const skeletonSource = readFileSync(
+    new URL('../src/components/topicDetail/TopicBodySkeleton.tsx', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(
+    headerSource,
+    /import\s+\{\s*TopicBodySkeleton\s*\}\s+from\s+'@\/components\/topicDetail\/TopicBodySkeleton';/,
+    'TopicDetailHeader should import TopicBodySkeleton',
+  );
+  assert.match(
+    headerSource,
+    /\{isTopicPreview\s*&&\s*\(isTopicPaused\s*\?[\s\S]*?:\s*hasBody\s*\?\s*\(\s*<ActivityIndicator[\s\S]*?\)\s*:\s*\(\s*<TopicBodySkeleton\s*\/>\s*\)\)\}/,
+    'TopicDetailHeader should render TopicBodySkeleton when preview has no prefilled body and keep ActivityIndicator when body is prefilled',
+  );
+  assert.match(
+    skeletonSource,
+    /useSkeletonPulseStyle/,
+    'TopicBodySkeleton should reuse the shared skeleton pulse animation',
+  );
+  assert.match(
+    skeletonSource,
+    /accessibilityRole="progressbar"/,
+    'TopicBodySkeleton should expose progressbar accessibility semantics',
+  );
+});

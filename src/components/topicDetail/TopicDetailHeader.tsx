@@ -26,6 +26,7 @@ import {
 } from '@/components/rich-content/link-preview/parser';
 import { prepareMarkdownSource } from '@/components/rich-content/parser';
 import type { ReplySortOrder } from '@/api/replySortUtils';
+import { TopicBodySkeleton } from '@/components/topicDetail/TopicBodySkeleton';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing } from '@/theme/tokens';
 import { formatRelativeTime } from '@/utils/format';
@@ -327,8 +328,10 @@ export function TopicDetailHeader({
             <Text style={[typography.metadata, { color: colors.textSecondary }]}>
               网络恢复后将加载完整主题
             </Text>
-          ) : (
+          ) : hasBody ? (
             <ActivityIndicator color={colors.textSecondary} accessibilityLabel="正在加载主题" />
+          ) : (
+            <TopicBodySkeleton />
           ))}
 
         {supplements && supplements.length > 0 ? (
