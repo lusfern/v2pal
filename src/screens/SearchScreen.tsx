@@ -12,6 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import type { SearchBarCommands } from 'react-native-screens';
@@ -30,6 +31,10 @@ import { ListFooter } from '@/components/ListFooter';
 import { NodeRow } from '@/components/NodeRow';
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
+import {
+  SearchHeaderBar,
+  type SearchHeaderInputInstance,
+} from '@/components/SearchHeaderBar';
 import { TopicCard } from '@/components/TopicCard';
 import { HotTopicListSkeleton, TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useHasVisitedScreen } from '@/hooks/useHasVisitedScreen';
@@ -39,15 +44,21 @@ import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryViewedStore } from '@/store/BrowsingHistoryProvider';
 import { useModeration } from '@/store/ModerationProvider';
 import { useCloudRevision } from '@/store/cloudEvents';
-import { getScopedPrefItem, setScopedPrefItem, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
 import {
-  shouldManualFocusSearchBar,
+  consumePendingSearchFocusRequest,
+  SEARCH_BAR_PLACEHOLDER,
+  shouldUseInlineIosSearchBar,
   subscribeSearchFocusRequest,
 } from '@/utils/searchFocusEvent';
+import {
+  getCachedSearchHistory,
+  loadSearchHistory,
+  persistSearchHistory,
+} from '@/utils/searchHistoryCache';
 import { openTabTarget } from '@/utils/tabBarNavigation';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
@@ -63,7 +74,17 @@ const MAX_HISTORY = 12;
 const HOT_NODES_LIMIT = 8;
 const HOT_TOPICS_LIMIT = 5;
 const NODES_PAGE_SIZE = 30;
-const SHOULD_MANUAL_FOCUS_SEARCH = shouldManualFocusSearchBar(Platform.OS, Platform.Version);
+// When pushed via `/tab-search`, stagger keyboard activation slightly past frame 0 so the
+// native push animation, header transition, and tab bar hiding don't compete with IME IPC.
+const PUSH_INITIAL_FOCUS_DELAY_MS = 64;
+const INLINE_SEARCH_FOCUS_RETRY_DELAYS_MS = [140, 280];
+const PUSH_SEARCH_FOCUS_RETRY_DELAYS_MS = [PUSH_INITIAL_FOCUS_DELAY_MS, 220];
+const SEARCH_SCREEN_OPTIONS =
+  Platform.OS === 'android' ? ({ headerShown: false } as const) : ({ title: '搜索' } as const);
+
+export interface SearchScreenProps {
+  mode?: 'tab' | 'push';
+}
 
 function extractTopicId(query: string): number {
   const trimmed = query.trim();
@@ -74,76 +95,100 @@ function extractTopicId(query: string): number {
   return urlMatch ? Number(urlMatch[1]) : 0;
 }
 
-export default function SearchScreen() {
+export default function SearchScreen({ mode = 'tab' }: SearchScreenProps = {}) {
   const { colors, viewMode } = useAppTheme();
   const viewedStore = useBrowsingHistoryViewedStore();
   const { accountKey, isHydrated } = useAuth();
   const { isFocused, hasVisited } = useHasVisitedScreen();
+  const isFallbackPushScreen = mode === 'push';
+  const useInlineIosSearchBar = shouldUseInlineIosSearchBar({
+    os: Platform.OS,
+    version: Platform.Version,
+    isFallbackPushScreen,
+  });
   const { isUserBlocked, isTopicHidden } = useModeration();
   const searchBarRef = useRef<SearchBarCommands | null>(null);
-  const pendingSearchFocusRef = useRef(false);
+  const inlineSearchInputRef = useRef<SearchHeaderInputInstance | null>(null);
+  const pendingSearchFocusIdRef = useRef<number | null>(null);
   const isFocusedRef = useRef(isFocused);
-  const searchFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchFocusRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchFocusFrameRef = useRef<number | null>(null);
+  const searchFocusRetryTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [inputText, setInputText] = useState('');
+  const [submittedQuery, setSubmittedQuery] = useState('');
+  const [scope, setScope] = useState<SearchScope>('sumup');
+  const [historyState, setHistoryState] = useState<{ key: string; items: string[] }>(() => ({
+    key: accountKey,
+    items: getCachedSearchHistory(accountKey) ?? [],
+  }));
+  if (historyState.key !== accountKey) {
+    setHistoryState({
+      key: accountKey,
+      items: getCachedSearchHistory(accountKey) ?? [],
+    });
+  }
+  const history = historyState.items;
+  const [visibleNodeCount, setVisibleNodeCount] = useState(NODES_PAGE_SIZE);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
     isFocusedRef.current = isFocused;
   }, [isFocused]);
-  const [submittedQuery, setSubmittedQuery] = useState('');
-  const [scope, setScope] = useState<SearchScope>('sumup');
-  const [history, setHistory] = useState<string[]>([]);
-  const [visibleNodeCount, setVisibleNodeCount] = useState(NODES_PAGE_SIZE);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const clearSearchFocusTimers = useCallback(() => {
-    if (searchFocusTimerRef.current !== null) {
-      clearTimeout(searchFocusTimerRef.current);
-      searchFocusTimerRef.current = null;
+    if (searchFocusFrameRef.current !== null) {
+      cancelAnimationFrame(searchFocusFrameRef.current);
+      searchFocusFrameRef.current = null;
     }
-    if (searchFocusRetryTimerRef.current !== null) {
-      clearTimeout(searchFocusRetryTimerRef.current);
-      searchFocusRetryTimerRef.current = null;
+    if (searchFocusRetryTimersRef.current.length > 0) {
+      for (const timer of searchFocusRetryTimersRef.current) {
+        clearTimeout(timer);
+      }
+      searchFocusRetryTimersRef.current = [];
     }
   }, []);
 
-  // On Android and iOS < 26, tapping Search should expand and focus the native SearchBar.
   const scheduleSearchFocus = useCallback(() => {
-    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
     clearSearchFocusTimers();
-    searchFocusTimerRef.current = setTimeout(() => {
-      searchFocusTimerRef.current = null;
-      if (isFocusedRef.current) {
+    const attemptFocus = () => {
+      if (!isFocusedRef.current) return;
+      if (Platform.OS === 'android' || useInlineIosSearchBar) {
+        inlineSearchInputRef.current?.focus();
+      } else {
         searchBarRef.current?.focus();
       }
-    }, 120);
-    // On iOS < 26, UISearchController attachment or push transitions can ignore the
-    // initial becomeFirstResponder call; retry once unless onFocus has already fired.
-    if (Platform.OS === 'ios') {
-      searchFocusRetryTimerRef.current = setTimeout(() => {
-        searchFocusRetryTimerRef.current = null;
-        if (isFocusedRef.current) {
-          searchBarRef.current?.focus();
-        }
-      }, 380);
+    };
+
+    if (isFallbackPushScreen) {
+      for (const delay of PUSH_SEARCH_FOCUS_RETRY_DELAYS_MS) {
+        searchFocusRetryTimersRef.current.push(setTimeout(attemptFocus, delay));
+      }
+      return;
     }
-  }, [clearSearchFocusTimers]);
+
+    searchFocusFrameRef.current = requestAnimationFrame(() => {
+      searchFocusFrameRef.current = null;
+      attemptFocus();
+    });
+    for (const delay of INLINE_SEARCH_FOCUS_RETRY_DELAYS_MS) {
+      searchFocusRetryTimersRef.current.push(setTimeout(attemptFocus, delay));
+    }
+  }, [clearSearchFocusTimers, isFallbackPushScreen, useInlineIosSearchBar]);
 
   useEffect(() => {
-    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
-    return subscribeSearchFocusRequest(() => {
+    return subscribeSearchFocusRequest((requestId) => {
       if (isFocusedRef.current) {
+        pendingSearchFocusIdRef.current = null;
         scheduleSearchFocus();
-      } else {
-        pendingSearchFocusRef.current = true;
+        return true;
       }
+      pendingSearchFocusIdRef.current = requestId;
+      return false;
     });
   }, [scheduleSearchFocus]);
 
   useEffect(() => {
-    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
-    if (isFocused && pendingSearchFocusRef.current) {
-      pendingSearchFocusRef.current = false;
+    if (isFocused && consumePendingSearchFocusRequest(pendingSearchFocusIdRef.current)) {
+      pendingSearchFocusIdRef.current = null;
       scheduleSearchFocus();
     }
     return clearSearchFocusTimers;
@@ -151,14 +196,16 @@ export default function SearchScreen() {
 
   // Track keyboard height purely for bottom padding — avoid iOS automaticallyAdjustKeyboardInsets,
   // which can auto-scroll contentOffset down when a native UISearchBar outside the ScrollView focuses.
+  // Listen to keyboardDidShow/Hide (not keyboardWillShow) and ignore events while unfocused so
+  // SearchScreen does not re-render on frame 1 of keyboard presentation or while in the background.
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+    const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      if (!isFocusedRef.current) return;
+      const nextHeight = event.endCoordinates?.height ?? 0;
+      setKeyboardHeight((prev) => (prev === nextHeight ? prev : nextHeight));
     });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardHeight((prev) => (prev === 0 ? prev : 0));
     });
     return () => {
       showSub.remove();
@@ -167,28 +214,27 @@ export default function SearchScreen() {
   }, []);
 
   const cloudRevision = useCloudRevision('search');
-  // Load persisted search history scoped to current account
+  const lastCloudRevisionRef = useRef(cloudRevision);
+  // Load persisted search history scoped to current account (served synchronously from memory
+  // cache on repeat/warmed mounts to avoid mid-transition layout jumps on `/tab-search`).
   useEffect(() => {
     if (!isHydrated) return;
+    const forceReload = lastCloudRevisionRef.current !== cloudRevision;
+    lastCloudRevisionRef.current = cloudRevision;
+    if (!forceReload && getCachedSearchHistory(accountKey) !== null) {
+      return;
+    }
     let active = true;
-    (async () => {
-      const raw = await getScopedPrefItem(STORAGE_KEYS.SEARCH_HISTORY, accountKey);
+    void loadSearchHistory(accountKey, { force: forceReload }).then((loaded) => {
       if (!active) return;
-      if (!raw) {
-        setHistory([]);
-        return;
-      }
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-          setHistory(parsed.filter((item): item is string => typeof item === 'string'));
-        } else {
-          setHistory([]);
-        }
-      } catch {
-        setHistory([]);
-      }
-    })();
+      setHistoryState((prev) =>
+        prev.key === accountKey &&
+        prev.items.length === loaded.length &&
+        prev.items.every((v, i) => v === loaded[i])
+          ? prev
+          : { key: accountKey, items: loaded },
+      );
+    });
     return () => {
       active = false;
     };
@@ -196,8 +242,8 @@ export default function SearchScreen() {
 
   const persistHistory = useCallback(
     (next: string[]) => {
-      setHistory(next);
-      void setScopedPrefItem(STORAGE_KEYS.SEARCH_HISTORY, accountKey, JSON.stringify(next));
+      const normalized = persistSearchHistory(accountKey, next);
+      setHistoryState({ key: accountKey, items: normalized });
     },
     [accountKey],
   );
@@ -208,10 +254,10 @@ export default function SearchScreen() {
       if (!trimmed) return;
       setSubmittedQuery(trimmed);
       setVisibleNodeCount(NODES_PAGE_SIZE);
-      setHistory((prev) => {
-        const next = [trimmed, ...prev.filter((item) => item !== trimmed)].slice(0, MAX_HISTORY);
-        void setScopedPrefItem(STORAGE_KEYS.SEARCH_HISTORY, accountKey, JSON.stringify(next));
-        return next;
+      setHistoryState((prev) => {
+        const base = prev.key === accountKey ? prev.items : (getCachedSearchHistory(accountKey) ?? []);
+        const next = [trimmed, ...base.filter((item) => item !== trimmed)].slice(0, MAX_HISTORY);
+        return { key: accountKey, items: persistSearchHistory(accountKey, next) };
       });
     },
     [accountKey],
@@ -235,9 +281,9 @@ export default function SearchScreen() {
   const searchSurfaceKey = activeQuery.length === 0 ? 'discovery' : scope;
 
   useEffect(() => {
-    if (!isFocused) return;
+    if (isFallbackPushScreen || !isFocused) return;
     scheduleTabBarScrollSync({ force: true });
-  }, [isFocused, searchSurfaceKey]);
+  }, [isFallbackPushScreen, isFocused, searchSurfaceKey]);
 
   const {
     data: topicsData,
@@ -265,9 +311,9 @@ export default function SearchScreen() {
     refetch: refetchHotTopics,
   } = useHotTopicsApi(hasVisited);
 
-  const showNodesLoading = !hasVisited || isLoadingNodes || (!allNodesData && !nodesError);
+  const showNodesLoading = !allNodesData && !nodesError && (!hasVisited || isLoadingNodes);
   const showHotTopicsLoading =
-    !hasVisited || isLoadingHotTopics || (!hotTopicsData && !hotTopicsError);
+    !hotTopicsData && !hotTopicsError && (!hasVisited || isLoadingHotTopics);
 
   const hotNodes = useMemo<NodeSummary[]>(() => allNodes.slice(0, HOT_NODES_LIMIT), [allNodes]);
 
@@ -311,7 +357,15 @@ export default function SearchScreen() {
   );
   const hasMoreNodes = visibleNodes.length < matchedNodes.length;
 
-  const openTopic = useOpenTopic();
+  const rawOpenTopic = useOpenTopic();
+  const openTopic = useCallback(
+    (topic: TopicSummary | number) => {
+      clearSearchFocusTimers();
+      Keyboard.dismiss();
+      rawOpenTopic(topic);
+    },
+    [clearSearchFocusTimers, rawOpenTopic],
+  );
   const handleOpenTopic = useCallback(
     (topic: TopicSummary | number) => {
       void Haptics.selectionAsync();
@@ -320,24 +374,37 @@ export default function SearchScreen() {
     [openTopic],
   );
 
-  const handleOpenNode = useCallback((nodeName: string) => {
-    void Haptics.selectionAsync();
-    router.push({ pathname: '/node/[name]', params: { name: nodeName } });
-  }, []);
+  const handleOpenNode = useCallback(
+    (nodeName: string) => {
+      void Haptics.selectionAsync();
+      clearSearchFocusTimers();
+      Keyboard.dismiss();
+      router.push({ pathname: '/node/[name]', params: { name: nodeName } });
+    },
+    [clearSearchFocusTimers],
+  );
 
-  const handleOpenMember = useCallback((username: string) => {
-    void Haptics.selectionAsync();
-    router.push({ pathname: '/member/[username]', params: { username } });
-  }, []);
+  const handleOpenMember = useCallback(
+    (username: string) => {
+      void Haptics.selectionAsync();
+      clearSearchFocusTimers();
+      Keyboard.dismiss();
+      router.push({ pathname: '/member/[username]', params: { username } });
+    },
+    [clearSearchFocusTimers],
+  );
 
   const handleSelectChip = useCallback(
     (term: string) => {
       void Haptics.selectionAsync();
+      clearSearchFocusTimers();
+      Keyboard.dismiss();
+      searchBarRef.current?.blur();
       setInputText(term);
       searchBarRef.current?.setText(term);
       recordSearch(term);
     },
-    [recordSearch],
+    [clearSearchFocusTimers, recordSearch],
   );
 
   const handleSelectScope = useCallback((key: string) => {
@@ -355,14 +422,17 @@ export default function SearchScreen() {
     [colors.accentWarm, colors.brand, colors.textTertiary, colors.warning],
   );
 
-  const bottomPadding = spacing.lg + keyboardHeight;
+  const bottomPadding = spacing.lg + (isFocused ? keyboardHeight : 0);
 
+  const isDiscoverySurface = activeQuery.length === 0;
   const discoveryPullRefresh = usePullToRefresh({
+    enabled: isDiscoverySurface,
     onRefresh: () => Promise.allSettled([refetchHotTopics(), refetchNodes()]),
     getItemIds: () => extractQueryDataIds(hotTopicsData),
     shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
   });
   const nodesPullRefresh = usePullToRefresh({
+    enabled: !isDiscoverySurface && scope === 'nodes',
     onRefresh: () => {
       setVisibleNodeCount(NODES_PAGE_SIZE);
       return refetchNodes();
@@ -370,6 +440,7 @@ export default function SearchScreen() {
     getItemIds: () => extractQueryDataIds(allNodes),
   });
   const topicsPullRefresh = usePullToRefresh({
+    enabled: !isDiscoverySurface && scope !== 'nodes',
     onRefresh: () => refetchTopics(),
     getItemIds: () => extractQueryDataIds(topicsData),
     shouldIgnoreNewKey: (key) => typeof key === 'number' && viewedStore.isViewed(key),
@@ -381,42 +452,119 @@ export default function SearchScreen() {
         ? nodesPullRefresh
         : topicsPullRefresh;
 
+  const handleSearchBarFocus = useCallback(() => {
+    clearSearchFocusTimers();
+  }, [clearSearchFocusTimers]);
+
+  const handleApplyInputText = useCallback((text: string) => {
+    setInputText(text);
+    if (!text.trim()) {
+      setSubmittedQuery('');
+    }
+    setVisibleNodeCount(NODES_PAGE_SIZE);
+  }, []);
+
+  const handleSearchChangeText = useCallback(
+    (event: { nativeEvent: { text: string } }) => {
+      handleApplyInputText(event.nativeEvent.text);
+    },
+    [handleApplyInputText],
+  );
+
+  const handleSubmitText = useCallback(
+    (text: string) => {
+      setInputText(text);
+      recordSearch(text);
+    },
+    [recordSearch],
+  );
+
+  const handleSearchButtonPress = useCallback(
+    (event: { nativeEvent: { text: string } }) => {
+      handleSubmitText(event.nativeEvent.text);
+    },
+    [handleSubmitText],
+  );
+
+  const handleSearchCancelPress = useCallback(() => {
+    setInputText('');
+    setSubmittedQuery('');
+    setVisibleNodeCount(NODES_PAGE_SIZE);
+  }, []);
+
+  const handleAndroidBack = useCallback(() => {
+    Keyboard.dismiss();
+    router.back();
+  }, []);
+
   return (
     <SafeScreen>
-      <Stack.Screen options={{ title: '搜索' }} />
-      <Stack.SearchBar
-        ref={searchBarRef}
-        autoFocus={Platform.OS === 'android'}
-        placeholder="搜索主题、帖子 ID 或节点"
-        cancelButtonText="取消"
-        autoCapitalize="none"
-        obscureBackground={false}
-        hideWhenScrolling={false}
-        onFocus={() => {
-          if (searchFocusRetryTimerRef.current !== null) {
-            clearTimeout(searchFocusRetryTimerRef.current);
-            searchFocusRetryTimerRef.current = null;
-          }
-        }}
-        onChangeText={(event) => {
-          const text = event.nativeEvent.text;
-          setInputText(text);
-          if (!text.trim()) {
-            setSubmittedQuery('');
-          }
-          setVisibleNodeCount(NODES_PAGE_SIZE);
-        }}
-        onSearchButtonPress={(event) => {
-          const text = event.nativeEvent.text;
-          setInputText(text);
-          recordSearch(text);
-        }}
-        onCancelButtonPress={() => {
-          setInputText('');
-          setSubmittedQuery('');
-          setVisibleNodeCount(NODES_PAGE_SIZE);
-        }}
-      />
+      <Stack.Screen options={SEARCH_SCREEN_OPTIONS} />
+      {Platform.OS === 'android' ? (
+        <SearchHeaderBar
+          inputRef={inlineSearchInputRef}
+          value={inputText}
+          placeholder={SEARCH_BAR_PLACEHOLDER}
+          showBackButton={isFallbackPushScreen}
+          onBack={handleAndroidBack}
+          onFocus={handleSearchBarFocus}
+          onChangeText={handleApplyInputText}
+          onSubmit={handleSubmitText}
+          onClear={handleSearchCancelPress}
+        />
+      ) : useInlineIosSearchBar ? (
+        <View
+          style={[
+            styles.iosInlineSearchContainer,
+            { backgroundColor: colors.card, borderBottomColor: colors.divider },
+          ]}
+        >
+          <View style={[styles.iosInlineSearchBox, { backgroundColor: colors.surface2 }]}>
+            <Ionicons name="search" size={16} color={colors.textTertiary} />
+            <TextInput
+              ref={inlineSearchInputRef}
+              value={inputText}
+              onFocus={handleSearchBarFocus}
+              onChangeText={handleApplyInputText}
+              onSubmitEditing={(event) => handleSubmitText(event.nativeEvent.text)}
+              placeholder={SEARCH_BAR_PLACEHOLDER}
+              placeholderTextColor={colors.textTertiary}
+              selectionColor={colors.brand}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              clearButtonMode="never"
+              style={[styles.iosInlineSearchInput, { color: colors.textPrimary }]}
+            />
+            {inputText.length > 0 ? (
+              <Pressable
+                hitSlop={8}
+                onPress={() => {
+                  handleSearchCancelPress();
+                  inlineSearchInputRef.current?.focus();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="清空搜索内容"
+              >
+                <Ionicons name="close-circle" size={17} color={colors.textTertiary} />
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : (
+        <Stack.SearchBar
+          ref={searchBarRef}
+          placeholder={SEARCH_BAR_PLACEHOLDER}
+          cancelButtonText="取消"
+          autoCapitalize="none"
+          obscureBackground={false}
+          hideWhenScrolling={false}
+          onFocus={handleSearchBarFocus}
+          onChangeText={handleSearchChangeText}
+          onSearchButtonPress={handleSearchButtonPress}
+          onCancelButtonPress={handleSearchCancelPress}
+        />
+      )}
 
       {activeQuery.length === 0 ? (
         <ScrollView
@@ -521,9 +669,11 @@ export default function SearchScreen() {
                     {node.avatar ? (
                       <Image
                         source={{ uri: node.avatar }}
+                        recyclingKey={node.name}
+                        cachePolicy="memory-disk"
                         style={[styles.nodeAvatar, { backgroundColor: colors.surface2 }]}
                         contentFit="cover"
-                        transition={120}
+                        transition={isFallbackPushScreen ? 0 : 120}
                       />
                     ) : (
                       <View
@@ -749,6 +899,25 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  iosInlineSearchContainer: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: 4,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  iosInlineSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    height: 36,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+  },
+  iosInlineSearchInput: {
+    flex: 1,
+    fontSize: 15,
+    paddingVertical: 0,
+  },
   discoveryScroll: {
     flex: 1,
   },

@@ -90,6 +90,7 @@ export function TabStackLayout() {
         options={{
           title: '搜索',
           headerBackButtonDisplayMode: 'minimal',
+          ...(Platform.OS === 'android' ? { headerShown: false } : null),
         }}
       />
       <Stack.Screen

@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   DEFAULT_HOME_HEADER_ACTIONS,
   formatHomeHeaderActionsSummary,
+  formatHomeHeaderUnreadBadge,
   getAvailableHomeHeaderActionOptions,
   HOME_HEADER_ACTION_OPTIONS,
   isDefaultHomeHeaderActions,
@@ -177,8 +178,21 @@ test('home header actions preference is wired into storage, ThemeProvider, iClou
   assert.match(editActionsSrc, /reorderHomeHeaderActions/);
   assert.match(editActionsSrc, /accessibilityLabel="首页右上角按钮预览"/);
   assert.match(homeFeedSrc, /resolveVisibleHomeHeaderActions/);
+  assert.match(homeFeedSrc, /formatHomeHeaderUnreadBadge/);
+  assert.match(homeFeedSrc, /action\.id === 'messages' \? messagesUnreadBadge : null/);
   assert.match(homeFeedSrc, /openWorld\(\)/);
   assert.match(homeFeedSrc, /router\.push\('\/settings\/proxy'\)/);
   assert.match(homeFeedSrc, /router\.push\('\/settings\/ech'\)/);
   assert.match(homeFeedSrc, /router\.push\('\/history'\)/);
+});
+
+test('formatHomeHeaderUnreadBadge formats positive counts, caps at 99+, and hides zero/invalid', () => {
+  assert.equal(formatHomeHeaderUnreadBadge(0), null);
+  assert.equal(formatHomeHeaderUnreadBadge(-3), null);
+  assert.equal(formatHomeHeaderUnreadBadge(Number.NaN), null);
+  assert.equal(formatHomeHeaderUnreadBadge(1), '1');
+  assert.equal(formatHomeHeaderUnreadBadge(42), '42');
+  assert.equal(formatHomeHeaderUnreadBadge(99), '99');
+  assert.equal(formatHomeHeaderUnreadBadge(100), '99+');
+  assert.equal(formatHomeHeaderUnreadBadge(999), '99+');
 });

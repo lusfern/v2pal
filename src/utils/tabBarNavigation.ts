@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
-import { Platform } from 'react-native';
+import { Keyboard, Platform } from 'react-native';
 
-import { emitSearchFocusRequest, shouldManualFocusSearchBar } from '@/utils/searchFocusEvent';
+import { emitSearchFocusRequest, shouldFocusSearchOnOpenTarget } from '@/utils/searchFocusEvent';
 import {
   DEFAULT_TAB_BAR_ITEMS,
+  isFallbackTabPathname,
   isSearchTabPositionLocked,
   normalizeTabBarItems,
   resolveTabNavigationTarget,
@@ -51,11 +52,21 @@ export function openTabTarget(
   target: TabBarItemId,
   activeTabItems: readonly TabBarItemId[] = runtimeTabBarItems,
 ): void {
-  if (target === 'search' && shouldManualFocusSearchBar(Platform.OS, Platform.Version)) {
+  const resolved = resolveTabNavigationTarget(target, activeTabItems);
+  Keyboard.dismiss();
+  if (
+    target === 'search' &&
+    shouldFocusSearchOnOpenTarget(resolved.action, Platform.OS, Platform.Version)
+  ) {
     emitSearchFocusRequest();
   }
-  const resolved = resolveTabNavigationTarget(target, activeTabItems);
   if (resolved.action === 'navigate') {
+    // When jumping from a pushed fallback screen (e.g. `/tab-search` -> `nodes` tab, or
+    // `/tab-me` -> `settings` tab) to a visible top-level tab, pop the temporary fallback
+    // screen first so returning to the origin tab later doesn't trap the user on it.
+    if (isFallbackTabPathname(runtimeCurrentPathname) && router.canGoBack()) {
+      router.back();
+    }
     router.navigate(resolved.href);
   } else if (!shouldSkipFallbackPush(resolved.href, runtimeCurrentPathname)) {
     router.push(resolved.href);

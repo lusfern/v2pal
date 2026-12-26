@@ -28,6 +28,7 @@ function loadTsModule(relPath) {
 
 const {
   DEFAULT_TAB_BAR_ITEMS,
+  isFallbackTabPathname,
   MAX_TAB_BAR_ITEMS,
   formatTabBarItemsSummary,
   isDefaultTabBarItems,
@@ -220,5 +221,28 @@ test('foreground notification sync recognizes both (notifications) tab and /tab-
 
   assert.match(fgSyncSrc, /segments\[3\]\s*===\s*'tab-notifications'/);
   assert.match(navSrc, /shouldSkipFallbackPush\(resolved\.href,\s*runtimeCurrentPathname\)/);
+  assert.match(
+    navSrc,
+    /isFallbackTabPathname\(runtimeCurrentPathname\)\s*&&\s*router\.canGoBack\(\)[\s\S]*?router\.back\(\)/,
+  );
   assert.match(rootLayoutSrc, /setRuntimeCurrentPathname\(pathname\)/);
+});
+
+test('isFallbackTabPathname matches only pushed fallback tab routes (ignoring trailing slashes)', () => {
+  assert.equal(isFallbackTabPathname('/tab-nodes'), true);
+  assert.equal(isFallbackTabPathname('/tab-notifications'), true);
+  assert.equal(isFallbackTabPathname('/tab-me'), true);
+  assert.equal(isFallbackTabPathname('/tab-search'), true);
+  assert.equal(isFallbackTabPathname('/settings'), true);
+  assert.equal(isFallbackTabPathname('/tab-search/'), true);
+
+  assert.equal(isFallbackTabPathname('/'), false);
+  assert.equal(isFallbackTabPathname('/nodes'), false);
+  assert.equal(isFallbackTabPathname('/notifications'), false);
+  assert.equal(isFallbackTabPathname('/me'), false);
+  assert.equal(isFallbackTabPathname('/search'), false);
+  assert.equal(isFallbackTabPathname('/settings-tab'), false);
+  assert.equal(isFallbackTabPathname('/topic/123'), false);
+  assert.equal(isFallbackTabPathname(null), false);
+  assert.equal(isFallbackTabPathname(''), false);
 });

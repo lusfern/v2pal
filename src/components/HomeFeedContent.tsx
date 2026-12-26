@@ -16,7 +16,7 @@ import {
 import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LATEST_FEED_TAB, useCurrentMember, type TopicSummary } from '@/api';
+import { LATEST_FEED_TAB, useCurrentMember, useMyBalance, type TopicSummary } from '@/api';
 import { echAvailable } from '@/api/ech';
 import { proxyAvailable } from '@/api/proxy';
 import { FeedTabPanel } from '@/components/FeedTabPanel';
@@ -26,15 +26,18 @@ import { SessionExpiredBanner } from '@/components/SessionExpiredBanner';
 import { TopicListSkeleton } from '@/components/TopicListSkeleton';
 import { useDuo } from '@/hooks/useDuo';
 import { useHeaderlessScreenOptions } from '@/hooks/useHeaderlessScreenOptions';
+import { useTokenUnreadCount } from '@/services/backgroundNotifications';
 import { openWorld } from '@/services/world/state';
 import { useAuth } from '@/store/AuthProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import {
+  formatHomeHeaderUnreadBadge,
   resolveVisibleHomeHeaderActions,
   type HomeHeaderActionId,
 } from '@/utils/homeHeaderActions';
+import { warmupSearchHistory } from '@/utils/searchHistoryCache';
 import { subscribeHomeTabRefresh, subscribeHomeTabSelect } from '@/utils/homeRefreshEvent';
 import { openTabTarget } from '@/utils/tabBarNavigation';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
@@ -211,6 +214,31 @@ export function HomeFeedContent({
       }),
     [homeHeaderActions, isAuthenticated],
   );
+  const hasMessagesHeaderAction = useMemo(
+    () => visibleHeaderActions.some((action) => action.id === 'messages'),
+    [visibleHeaderActions],
+  );
+  const hasSearchHeaderAction = useMemo(
+    () => visibleHeaderActions.some((action) => action.id === 'search'),
+    [visibleHeaderActions],
+  );
+
+  useEffect(() => {
+    if (!hasSearchHeaderAction) return;
+    const timer = setTimeout(() => {
+      warmupSearchHistory(accountKey);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [accountKey, hasSearchHeaderAction]);
+  const { data: myBalance } = useMyBalance();
+  const tokenUnreadCount = useTokenUnreadCount();
+  const unreadMessagesCount =
+    isAuthenticated && hasMessagesHeaderAction
+      ? hasWebSession
+        ? (myBalance?.unreadNotifications ?? 0)
+        : tokenUnreadCount
+      : 0;
+  const messagesUnreadBadge = formatHomeHeaderUnreadBadge(unreadMessagesCount);
 
   const homeHeaderRow = useMemo(
     () => (
@@ -289,37 +317,62 @@ export function HomeFeedContent({
               visibleHeaderActions.length > 1 ? styles.headerActionsGroup : undefined
             }
           >
-            {visibleHeaderActions.map((action) => (
-              <Pressable
-                key={action.id}
-                hitSlop={
-                  visibleHeaderActions.length >= 3
-                    ? 2
-                    : visibleHeaderActions.length > 1
-                      ? 4
-                      : 8
-                }
-                onPress={() => handlePressHeaderAction(action.id)}
-                accessibilityRole="button"
-                accessibilityLabel={action.accessibilityLabel}
-                style={({ pressed }) => [
-                  visibleHeaderActions.length >= 3
-                    ? styles.headerActionButtonDense
-                    : visibleHeaderActions.length > 1
-                      ? styles.headerActionButtonCompact
-                      : styles.headerActionButton,
-                  pressed && { opacity: 0.7 },
-                ]}
-              >
-                {action.id === 'world' ? (
-                  <Image source={WORLD_ICON} style={styles.headerWorldIcon} contentFit="cover" />
-                ) : Platform.OS === 'ios' ? (
-                  <SymbolView name={action.sfIcon} size={22} tintColor={colors.textPrimary} />
-                ) : (
-                  <Ionicons name={action.androidIcon} size={22} color={colors.textPrimary} />
-                )}
-              </Pressable>
-            ))}
+            {visibleHeaderActions.map((action) => {
+              const badge = action.id === 'messages' ? messagesUnreadBadge : null;
+              return (
+                <Pressable
+                  key={action.id}
+                  hitSlop={
+                    visibleHeaderActions.length >= 3
+                      ? 2
+                      : visibleHeaderActions.length > 1
+                        ? 4
+                        : 8
+                  }
+                  onPress={() => handlePressHeaderAction(action.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    badge
+                      ? `${action.accessibilityLabel}，${badge} 条未读`
+                      : action.accessibilityLabel
+                  }
+                  style={({ pressed }) => [
+                    visibleHeaderActions.length >= 3
+                      ? styles.headerActionButtonDense
+                      : visibleHeaderActions.length > 1
+                        ? styles.headerActionButtonCompact
+                        : styles.headerActionButton,
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <View style={styles.headerIconWrap}>
+                    {action.id === 'world' ? (
+                      <Image
+                        source={WORLD_ICON}
+                        style={styles.headerWorldIcon}
+                        contentFit="cover"
+                      />
+                    ) : Platform.OS === 'ios' ? (
+                      <SymbolView name={action.sfIcon} size={22} tintColor={colors.textPrimary} />
+                    ) : (
+                      <Ionicons name={action.androidIcon} size={22} color={colors.textPrimary} />
+                    )}
+                    {badge ? (
+                      <View
+                        style={[
+                          styles.headerUnreadBadge,
+                          { backgroundColor: colors.alert, borderColor: colors.card },
+                        ]}
+                      >
+                        <Text style={styles.headerUnreadBadgeText} allowFontScaling={false}>
+                          {badge}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
       </View>
@@ -336,6 +389,7 @@ export function HomeFeedContent({
       isAuthenticated,
       isSplitPrimary,
       memberAvatar,
+      messagesUnreadBadge,
       rightSafeInset,
       showExpiredDot,
       typography.navTitle,
@@ -529,6 +583,29 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 6,
+  },
+  headerIconWrap: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerUnreadBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -8,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3.5,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerUnreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    lineHeight: 12,
+    fontWeight: '700',
   },
   duoHeaderTitle: {
     flex: 1,

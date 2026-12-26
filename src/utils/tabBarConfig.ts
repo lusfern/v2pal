@@ -123,6 +123,16 @@ const TAB_BAR_ITEM_MAP = new Map<TabBarItemId, TabBarItemMeta>(
   TAB_BAR_ITEM_OPTIONS.map((item) => [item.id, item]),
 );
 
+const FALLBACK_TAB_PATHNAMES = new Set<string>(
+  TAB_BAR_ITEM_OPTIONS.filter((item) => item.fallbackHref !== '/').map((item) => item.fallbackHref),
+);
+
+export function isFallbackTabPathname(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  const normalized = pathname.trim().replace(/\/+$/, '') || '/';
+  return FALLBACK_TAB_PATHNAMES.has(normalized);
+}
+
 export function isTabBarItemId(value: unknown): value is TabBarItemId {
   return typeof value === 'string' && TAB_BAR_ITEM_MAP.has(value as TabBarItemId);
 }

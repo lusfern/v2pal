@@ -247,3 +247,14 @@ export function resolveVisibleHomeHeaderActions(
         (!meta.requiresAuth || visibility.isAuthenticated) && isActionAvailable(meta, visibility),
     );
 }
+
+export function formatHomeHeaderUnreadBadge(unreadCount: number): string | null {
+  if (!Number.isFinite(unreadCount) || unreadCount <= 0) {
+    return null;
+  }
+  const count = Math.floor(unreadCount);
+  if (count <= 0) {
+    return null;
+  }
+  return count > 99 ? '99+' : String(count);
+}
