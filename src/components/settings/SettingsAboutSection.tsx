@@ -1,3 +1,4 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
 import Constants from 'expo-constants';
 import * as Haptics from '@/utils/haptics';
 import { router } from 'expo-router';
@@ -21,13 +22,19 @@ import {
   startGooglePlayUpdate,
 } from '@/services/androidAppUpdates';
 import { getCurrentUpdateLabel, reloadToApplyUpdate } from '@/services/appUpdates';
+import {
+  APP_STORE_REVIEW_URL,
+  APP_STORE_WEB_URL,
+  checkIosAppUpdates,
+  formatAppStoreReleaseNotes,
+  openAppStoreProductPage,
+} from '@/services/iosAppUpdates';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing, typography } from '@/theme/tokens';
 import { openExternalUrl } from '@/utils/externalLink';
 import { toastError, toastSuccess } from '@/utils/toast';
 
 const REPOSITORY_URL = 'https://github.com/lusfern/v2pal';
-const APP_STORE_REVIEW_URL = 'https://apps.apple.com/app/id6843578318?action=write-review';
 const ABOUT_LINKS = [
   { title: '开源项目仓库', icon: 'logo-github', source: 'GitHub', url: REPOSITORY_URL },
   ...(Platform.OS === 'ios'
@@ -52,11 +59,57 @@ export function SettingsAboutSection() {
     void Linking.openURL(GOOGLE_PLAY_MARKET_URL).catch(() => openExternalUrl(GOOGLE_PLAY_WEB_URL));
   };
 
+  const openAppStoreListing = (webUrl: string = APP_STORE_WEB_URL) => {
+    void openAppStoreProductPage(webUrl, {
+      openWebFallback: (url) => openExternalUrl(url),
+    }).catch(() => toastError('无法打开 App Store'));
+  };
+
+  const handleCheckIosUpdate = async () => {
+    const outcome = await checkIosAppUpdates(appVersion);
+    if (outcome.status === 'available') {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        `发现新版本 v${outcome.version}`,
+        formatAppStoreReleaseNotes(outcome.releaseNotes),
+        [
+          { text: '稍后再说', style: 'cancel' },
+          {
+            text: '前往 App Store',
+            onPress: () => openAppStoreListing(outcome.webUrl),
+          },
+        ],
+      );
+    } else if (outcome.status === 'up_to_date') {
+      toastSuccess('当前已是最新版本');
+    } else if (outcome.status === 'incompatible_os') {
+      Alert.alert(
+        '当前系统暂不支持新版本',
+        `App Store 最新版本为 v${outcome.version}，需要 iOS ${outcome.minimumOsVersion} 或更高版本。`,
+      );
+    } else if (outcome.status === 'unsupported') {
+      Alert.alert('暂无法检查更新', outcome.reason);
+    } else {
+      Alert.alert('暂无法检查更新', outcome.reason, [
+        { text: '知道了', style: 'cancel' },
+        {
+          text: '前往 App Store',
+          onPress: () => openAppStoreListing(outcome.fallbackUrl),
+        },
+      ]);
+    }
+  };
+
   const handleCheckUpdate = async () => {
     if (checkingUpdate) return;
     void Haptics.selectionAsync();
     setCheckingUpdate(true);
     try {
+      if (Platform.OS === 'ios') {
+        await handleCheckIosUpdate();
+        return;
+      }
+
       const outcome = await checkAndroidAppUpdates(appVersion);
       if (outcome.status === 'play_update_available') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -242,7 +295,23 @@ export function SettingsAboutSection() {
           icon="information-circle-outline"
           title="当前版本"
           value={`v${appVersion}${currentUpdateLabel ? ` (${currentUpdateLabel})` : ''}`}
+          disabled={Platform.OS === 'ios' ? checkingUpdate : undefined}
+          dimWhenDisabled={Platform.OS === 'ios'}
+          accessibilityRole={Platform.OS === 'ios' ? 'button' : undefined}
+          accessibilityLabel={
+            Platform.OS === 'ios' ? `当前版本 v${appVersion}，点击检查更新` : undefined
+          }
+          trailing={
+            Platform.OS === 'ios' ? (
+              checkingUpdate ? (
+                <ActivityIndicator size="small" color={colors.brand} />
+              ) : (
+                <Ionicons name="refresh-outline" size={15} color={colors.textTertiary} />
+              )
+            ) : undefined
+          }
           trailingIcon={null}
+          onPress={Platform.OS === 'ios' ? () => void handleCheckUpdate() : undefined}
         />
       </SettingsSection>
 

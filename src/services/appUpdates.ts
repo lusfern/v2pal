@@ -157,6 +157,55 @@ export async function checkAndFetchOtaUpdate(): Promise<UpdateCheckOutcome> {
   return { status: 'up_to_date' };
 }
 
+export interface ParsedSemver {
+  parts: [number, number, number];
+  prerelease: string | null;
+}
+
+export function parseSemver(raw: string): ParsedSemver | null {
+  const cleaned = raw.trim().replace(/^v/i, '');
+  const withoutBuild = cleaned.split('+')[0] ?? '';
+  const dashIndex = withoutBuild.indexOf('-');
+  const core = dashIndex >= 0 ? withoutBuild.slice(0, dashIndex) : withoutBuild;
+  const prerelease = dashIndex >= 0 ? withoutBuild.slice(dashIndex + 1).trim() || null : null;
+
+  const segments = core.split('.');
+  if (segments.length === 0 || segments.length > 3) {
+    return null;
+  }
+
+  const nums: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < segments.length; i += 1) {
+    if (!/^\d+$/.test(segments[i])) {
+      return null;
+    }
+    nums[i] = Number.parseInt(segments[i], 10);
+  }
+
+  return { parts: nums, prerelease };
+}
+
+export function compareSemverVersions(a: string, b: string): number {
+  const parsedA = parseSemver(a);
+  const parsedB = parseSemver(b);
+  if (!parsedA || !parsedB) {
+    return 0;
+  }
+
+  for (let i = 0; i < 3; i += 1) {
+    if (parsedA.parts[i] > parsedB.parts[i]) return 1;
+    if (parsedA.parts[i] < parsedB.parts[i]) return -1;
+  }
+
+  if (parsedA.prerelease === null && parsedB.prerelease !== null) return 1;
+  if (parsedA.prerelease !== null && parsedB.prerelease === null) return -1;
+  if (parsedA.prerelease !== null && parsedB.prerelease !== null) {
+    if (parsedA.prerelease > parsedB.prerelease) return 1;
+    if (parsedA.prerelease < parsedB.prerelease) return -1;
+  }
+  return 0;
+}
+
 export async function reloadToApplyUpdate(): Promise<void> {
   await Updates.reloadAsync();
 }
