@@ -17,7 +17,7 @@ import { TabBadgeContext } from '@/store/TabBadgeContext';
 import { useAuth } from '@/store/AuthProvider';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { emitHomeTabRefresh } from '@/utils/homeRefreshEvent';
-import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
+import { emitSearchFocusRequest, shouldManualFocusSearchBar } from '@/utils/searchFocusEvent';
 import { getTabBarItemMeta, type TabBarItemId } from '@/utils/tabBarConfig';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
@@ -31,6 +31,7 @@ const TOP_LEVEL_TAB_SEGMENTS = new Set([
 ]);
 const SUPPORTS_TAB_BAR_MINIMIZE =
   Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 26;
+const SHOULD_MANUAL_FOCUS_SEARCH = shouldManualFocusSearchBar(Platform.OS, Platform.Version);
 
 export const unstable_settings = {
   anchor: '(home)',
@@ -156,7 +157,7 @@ export default function TabsLayout() {
           role="search"
           contentStyle={contentStyle}
           listeners={
-            Platform.OS === 'android'
+            SHOULD_MANUAL_FOCUS_SEARCH
               ? {
                   tabPress: () => {
                     emitSearchFocusRequest();

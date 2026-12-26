@@ -44,7 +44,10 @@ import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import { formatCount } from '@/utils/format';
 import { extractQueryDataIds } from '@/utils/refreshResult';
-import { subscribeSearchFocusRequest } from '@/utils/searchFocusEvent';
+import {
+  shouldManualFocusSearchBar,
+  subscribeSearchFocusRequest,
+} from '@/utils/searchFocusEvent';
 import { openTabTarget } from '@/utils/tabBarNavigation';
 import { scheduleTabBarScrollSync } from '@/utils/tabBarScrollSync';
 
@@ -60,6 +63,7 @@ const MAX_HISTORY = 12;
 const HOT_NODES_LIMIT = 8;
 const HOT_TOPICS_LIMIT = 5;
 const NODES_PAGE_SIZE = 30;
+const SHOULD_MANUAL_FOCUS_SEARCH = shouldManualFocusSearchBar(Platform.OS, Platform.Version);
 
 function extractTopicId(query: string): number {
   const trimmed = query.trim();
@@ -77,9 +81,10 @@ export default function SearchScreen() {
   const { isFocused, hasVisited } = useHasVisitedScreen();
   const { isUserBlocked, isTopicHidden } = useModeration();
   const searchBarRef = useRef<SearchBarCommands | null>(null);
-  const pendingAndroidFocusRef = useRef(false);
+  const pendingSearchFocusRef = useRef(false);
   const isFocusedRef = useRef(isFocused);
-  const androidFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchFocusRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [inputText, setInputText] = useState('');
 
   useEffect(() => {
@@ -91,44 +96,58 @@ export default function SearchScreen() {
   const [visibleNodeCount, setVisibleNodeCount] = useState(NODES_PAGE_SIZE);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
-  // On Android, tapping the Search tab should expand and focus the native SearchBar.
-  const scheduleAndroidSearchFocus = useCallback(() => {
-    if (Platform.OS !== 'android') return;
-    if (androidFocusTimerRef.current !== null) {
-      clearTimeout(androidFocusTimerRef.current);
+  const clearSearchFocusTimers = useCallback(() => {
+    if (searchFocusTimerRef.current !== null) {
+      clearTimeout(searchFocusTimerRef.current);
+      searchFocusTimerRef.current = null;
     }
-    androidFocusTimerRef.current = setTimeout(() => {
-      androidFocusTimerRef.current = null;
+    if (searchFocusRetryTimerRef.current !== null) {
+      clearTimeout(searchFocusRetryTimerRef.current);
+      searchFocusRetryTimerRef.current = null;
+    }
+  }, []);
+
+  // On Android and iOS < 26, tapping Search should expand and focus the native SearchBar.
+  const scheduleSearchFocus = useCallback(() => {
+    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
+    clearSearchFocusTimers();
+    searchFocusTimerRef.current = setTimeout(() => {
+      searchFocusTimerRef.current = null;
       if (isFocusedRef.current) {
         searchBarRef.current?.focus();
       }
     }, 120);
-  }, []);
+    // On iOS < 26, UISearchController attachment or push transitions can ignore the
+    // initial becomeFirstResponder call; retry once unless onFocus has already fired.
+    if (Platform.OS === 'ios') {
+      searchFocusRetryTimerRef.current = setTimeout(() => {
+        searchFocusRetryTimerRef.current = null;
+        if (isFocusedRef.current) {
+          searchBarRef.current?.focus();
+        }
+      }, 380);
+    }
+  }, [clearSearchFocusTimers]);
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
+    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
     return subscribeSearchFocusRequest(() => {
       if (isFocusedRef.current) {
-        scheduleAndroidSearchFocus();
+        scheduleSearchFocus();
       } else {
-        pendingAndroidFocusRef.current = true;
+        pendingSearchFocusRef.current = true;
       }
     });
-  }, [scheduleAndroidSearchFocus]);
+  }, [scheduleSearchFocus]);
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    if (isFocused && pendingAndroidFocusRef.current) {
-      pendingAndroidFocusRef.current = false;
-      scheduleAndroidSearchFocus();
+    if (!SHOULD_MANUAL_FOCUS_SEARCH) return;
+    if (isFocused && pendingSearchFocusRef.current) {
+      pendingSearchFocusRef.current = false;
+      scheduleSearchFocus();
     }
-    return () => {
-      if (androidFocusTimerRef.current !== null) {
-        clearTimeout(androidFocusTimerRef.current);
-        androidFocusTimerRef.current = null;
-      }
-    };
-  }, [isFocused, scheduleAndroidSearchFocus]);
+    return clearSearchFocusTimers;
+  }, [isFocused, scheduleSearchFocus, clearSearchFocusTimers]);
 
   // Track keyboard height purely for bottom padding — avoid iOS automaticallyAdjustKeyboardInsets,
   // which can auto-scroll contentOffset down when a native UISearchBar outside the ScrollView focuses.
@@ -373,6 +392,12 @@ export default function SearchScreen() {
         autoCapitalize="none"
         obscureBackground={false}
         hideWhenScrolling={false}
+        onFocus={() => {
+          if (searchFocusRetryTimerRef.current !== null) {
+            clearTimeout(searchFocusRetryTimerRef.current);
+            searchFocusRetryTimerRef.current = null;
+          }
+        }}
         onChangeText={(event) => {
           const text = event.nativeEvent.text;
           setInputText(text);

@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
 
-import { emitSearchFocusRequest } from '@/utils/searchFocusEvent';
+import { emitSearchFocusRequest, shouldManualFocusSearchBar } from '@/utils/searchFocusEvent';
 import {
   DEFAULT_TAB_BAR_ITEMS,
   isSearchTabPositionLocked,
@@ -51,7 +51,7 @@ export function openTabTarget(
   target: TabBarItemId,
   activeTabItems: readonly TabBarItemId[] = runtimeTabBarItems,
 ): void {
-  if (target === 'search' && Platform.OS === 'android') {
+  if (target === 'search' && shouldManualFocusSearchBar(Platform.OS, Platform.Version)) {
     emitSearchFocusRequest();
   }
   const resolved = resolveTabNavigationTarget(target, activeTabItems);
