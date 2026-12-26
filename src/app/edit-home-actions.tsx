@@ -32,6 +32,7 @@ import {
   type HomeHeaderActionId,
   type HomeHeaderActionMeta,
 } from '@/utils/homeHeaderActions';
+import { markNewFeatureSeen, NEW_FEATURE_IDS } from '@/utils/newFeatureBadges';
 
 const ROW_HEIGHT = 48;
 const SPRING_CONFIG = { damping: 24, stiffness: 280, mass: 0.8 };
@@ -214,6 +215,10 @@ export default function EditHomeActionsScreen() {
   const activeKey = useSharedValue<string | null>(null);
   const activeStartSlot = useSharedValue<number>(0);
   const activeTranslationY = useSharedValue<number>(0);
+
+  useEffect(() => {
+    markNewFeatureSeen(NEW_FEATURE_IDS.SETTINGS_HOME_HEADER_ACTIONS);
+  }, []);
 
   useEffect(() => {
     positions.set(buildPositionsMap(draftActions));

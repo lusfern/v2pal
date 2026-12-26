@@ -20,6 +20,11 @@ import { hydrateBackgroundSession } from '@/services/backgroundSession';
 import { useAuth } from '@/store/AuthProvider';
 import { setDevKeychainReadFailureKeys, STORAGE_KEYS } from '@/store/storage';
 import { useAppTheme } from '@/theme/ThemeProvider';
+import {
+  resetNewFeatureBadges,
+  setDevIgnoreNewFeatureVersionGate,
+  useDevIgnoreNewFeatureVersionGate,
+} from '@/utils/newFeatureBadges';
 import { toastError, toastInfo, toastSuccess } from '@/utils/toast';
 import { collectWebSessionDiagnostics } from '@/utils/webSessionDiagnostics';
 import {
@@ -32,6 +37,7 @@ export default function DeveloperOptionsScreen() {
   const { webSession, webSessionExpired } = useAuth();
   const { visible: devFloatingVisible, setVisible: setDevFloatingVisible } =
     useDevFloatingVisible();
+  const ignoreNewFeatureVersionGate = useDevIgnoreNewFeatureVersionGate();
   const [busyAction, setBusyAction] = useState<
     'inspect' | 'clear' | 'corrupt' | 'keychain' | 'observe-dispatch' | 'observe-error' | null
   >(null);
@@ -225,6 +231,35 @@ export default function DeveloperOptionsScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="模拟首页 3 条新主题更新"
                 onPress={handleSimulateHomeFeedUpdate}
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="sparkles-outline"
+                title="忽略新功能版本限制"
+                value={`当前 v${Constants.expoConfig?.version ?? 'unknown'}`}
+                trailing={
+                  <Switch
+                    accessibilityLabel="忽略新功能版本限制"
+                    value={ignoreNewFeatureVersionGate}
+                    onValueChange={setDevIgnoreNewFeatureVersionGate}
+                    trackColor={{ false: colors.surface2, true: colors.brand }}
+                    ios_backgroundColor={colors.surface2}
+                  />
+                }
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="refresh-outline"
+                title="重置新功能标志"
+                value="重新显示设置页 NEW 徽标"
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="重置新功能标志"
+                onPress={() => {
+                  void resetNewFeatureBadges().then(() => {
+                    toastSuccess('已重置新功能标志', { message: '返回设置页即可重新查看 NEW 徽标' });
+                  });
+                }}
               />
             </SettingsSection>
 

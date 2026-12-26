@@ -64,6 +64,7 @@ export const STORAGE_KEYS = {
   BLOCKED_MEMBER_PROFILES: 'v2ex_blocked_member_profiles_v1',
   EULA_ACCEPTED: 'v2ex_eula_accepted_v1',
   ONBOARDING_COMPLETED: 'v2ex_onboarding_completed_v1',
+  SEEN_NEW_FEATURES: 'v2ex_seen_new_features_v1',
   ECH_FLOATING_WIDGET_ENABLED: 'v2ex_ech_floating_widget_enabled_v1',
   ECH_FLOATING_WIDGET_ANCHOR: 'v2ex_ech_floating_widget_anchor_v1',
   ECH_FLOATING_WIDGET_SIZE: 'v2ex_ech_floating_widget_size_v1',

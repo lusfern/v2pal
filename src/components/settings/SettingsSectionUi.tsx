@@ -31,6 +31,7 @@ export function SettingsDivider() {
 interface SettingsNavRowProps {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   title: string;
+  badge?: React.ReactNode;
   value?: React.ReactNode;
   trailing?: React.ReactNode;
   trailingIcon?: 'chevron-forward' | 'open-outline' | null;
@@ -44,6 +45,7 @@ interface SettingsNavRowProps {
 export function SettingsNavRow({
   icon,
   title,
+  badge,
   value,
   trailing,
   trailingIcon = 'chevron-forward',
@@ -58,7 +60,19 @@ export function SettingsNavRow({
   const inner = (
     <>
       <Ionicons name={icon} size={18} color={colors.textSecondary} />
-      <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>{title}</Text>
+      {badge ? (
+        <View style={settingsSharedStyles.titleWithBadge}>
+          <Text
+            style={[typography.body, settingsSharedStyles.titleTextShrink, { color: colors.textPrimary }]}
+            numberOfLines={1}
+          >
+            {title}
+          </Text>
+          {badge}
+        </View>
+      ) : (
+        <Text style={[typography.body, { color: colors.textPrimary, flex: 1 }]}>{title}</Text>
+      )}
       {typeof value === 'string' || typeof value === 'number' ? (
         <Text style={[typography.metadata, { color: colors.textSecondary }]}>{value}</Text>
       ) : (
@@ -115,5 +129,15 @@ export const settingsSharedStyles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     paddingVertical: 4,
+  },
+  titleWithBadge: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  titleTextShrink: {
+    flexShrink: 1,
   },
 });

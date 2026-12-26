@@ -10,6 +10,7 @@ import {
   proxyAvailable,
   subscribeProxyState,
 } from '@/api/proxy';
+import { NewFeatureBadge } from '@/components/NewFeatureBadge';
 import { SafeScreen } from '@/components/SafeScreen';
 import { SettingsAboutSection } from '@/components/settings/SettingsAboutSection';
 import {
@@ -28,11 +29,18 @@ import { ThemeColorDot } from '@/components/ThemeColorDot';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { formatHomeHeaderActionsSummary } from '@/utils/homeHeaderActions';
+import {
+  markNewFeatureSeen,
+  NEW_FEATURE_IDS,
+  useNewFeatureBadge,
+} from '@/utils/newFeatureBadges';
 import { formatTabBarItemsSummary, isSearchTabPositionLocked } from '@/utils/tabBarConfig';
 
 export default function SettingsScreen() {
   const { colors, homeHeaderActions, tabBarItems, replyDefaultSort, replySortScope } =
     useAppTheme();
+  const showHomeHeaderActionsNew = useNewFeatureBadge(NEW_FEATURE_IDS.SETTINGS_HOME_HEADER_ACTIONS);
+  const showTabBarNew = useNewFeatureBadge(NEW_FEATURE_IDS.SETTINGS_TAB_BAR);
   const [echOn, setEchOn] = useState(() => Boolean(activeEch()));
   const [proxyOn, setProxyOn] = useState(() => Boolean(activeProxy()));
   const [proxyScheme, setProxyScheme] = useState(() => getProxyConfigSummary().scheme);
@@ -113,9 +121,11 @@ export default function SettingsScreen() {
           <SettingsNavRow
             icon="apps-outline"
             title="右上角按钮"
+            badge={showHomeHeaderActionsNew ? <NewFeatureBadge /> : undefined}
             value={formatHomeHeaderActionsSummary(homeHeaderActions)}
             onPress={() => {
               void Haptics.selectionAsync();
+              markNewFeatureSeen(NEW_FEATURE_IDS.SETTINGS_HOME_HEADER_ACTIONS);
               router.push('/edit-home-actions');
             }}
           />
@@ -123,11 +133,13 @@ export default function SettingsScreen() {
           <SettingsNavRow
             icon="browsers-outline"
             title="底部导航栏"
+            badge={showTabBarNew ? <NewFeatureBadge /> : undefined}
             value={formatTabBarItemsSummary(tabBarItems, {
               pinSearchLast: isSearchTabPositionLocked(Platform.OS),
             })}
             onPress={() => {
               void Haptics.selectionAsync();
+              markNewFeatureSeen(NEW_FEATURE_IDS.SETTINGS_TAB_BAR);
               router.push('/edit-tab-bar');
             }}
           />

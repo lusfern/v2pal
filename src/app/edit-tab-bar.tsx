@@ -20,6 +20,7 @@ import { useDuo } from '@/hooks/useDuo';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { radius, spacing, typography } from '@/theme/tokens';
 import * as Haptics from '@/utils/haptics';
+import { markNewFeatureSeen, NEW_FEATURE_IDS } from '@/utils/newFeatureBadges';
 import {
   DEFAULT_TAB_BAR_ITEMS,
   getTabBarItemMeta,
@@ -236,6 +237,10 @@ export default function EditTabBarScreen() {
   const activeKey = useSharedValue<string | null>(null);
   const activeStartSlot = useSharedValue<number>(0);
   const activeTranslationY = useSharedValue<number>(0);
+
+  useEffect(() => {
+    markNewFeatureSeen(NEW_FEATURE_IDS.SETTINGS_TAB_BAR);
+  }, []);
 
   useEffect(() => {
     positions.set(buildPositionsMap(sortableItems));

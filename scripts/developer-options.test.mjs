@@ -67,6 +67,11 @@ function load(file, dev, stubs) {
     '@/dev/useDevFloatingVisible': {
       useDevFloatingVisible: () => ({ visible: true, setVisible() {} }),
     },
+    '@/utils/newFeatureBadges': {
+      resetNewFeatureBadges: () => Promise.resolve(),
+      setDevIgnoreNewFeatureVersionGate() {},
+      useDevIgnoreNewFeatureVersionGate: () => false,
+    },
     ...stubs,
   };
   const result = {};
