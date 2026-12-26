@@ -6,7 +6,11 @@ import { isTopicModeratedSnapshot } from '@/store/moderationSnapshot';
 import { formatUpdatedAt, isWidgetPlatform } from '@/widgets/shared';
 
 import { HotTopicsWidget } from './HotTopicsWidget';
-import { getCachedWidgetInstalled, isWidgetInstalledAsync } from './installedWidgets';
+import {
+  cacheSharedHotTopicsForWidgets,
+  getCachedWidgetInstalled,
+  isWidgetInstalledAsync,
+} from './installedWidgets';
 import { syncHotTopicPosterWidget } from './syncHotTopicPosterWidget';
 import {
   HOT_TOPIC_POSTER_WIDGET_NAME,
@@ -155,6 +159,7 @@ export function syncHotTopicsToWidget(topics: TopicSummary[]): void {
 
   cachedHotTopics = toWidgetTopicList(topics);
   lastSyncedAt = Date.now();
+  cacheSharedHotTopicsForWidgets(cachedHotTopics as unknown as Record<string, unknown>[]);
   void pushMergedHotTopicsWidget();
 
   void syncHotTopicPosterWidget(topics);

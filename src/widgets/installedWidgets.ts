@@ -1,10 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
-import {
-  getInstalledWidgetsNative,
-  isWidgetStatusNativeAvailable,
-} from '../../modules/v2pal-widget-status';
+import * as WidgetStatusNative from '../../modules/v2pal-widget-status';
 
 import { isWidgetPlatform } from './shared';
 import {
@@ -104,7 +101,7 @@ export function getInstalledWidgetsSnapshot(): InstalledWidgetsState {
   if (!isWidgetPlatform()) {
     return WEB_SNAPSHOT;
   }
-  if (!isWidgetStatusNativeAvailable()) {
+  if (!WidgetStatusNative.isWidgetStatusNativeAvailable()) {
     return FALLBACK_ALL_TRUE_SNAPSHOT;
   }
   return currentNativeSnapshot;
@@ -114,7 +111,7 @@ export function getCachedWidgetInstalled(kind: WidgetKindName): boolean | null {
   if (!isWidgetPlatform()) {
     return false;
   }
-  if (!isWidgetStatusNativeAvailable()) {
+  if (!WidgetStatusNative.isWidgetStatusNativeAvailable()) {
     return true;
   }
   if (currentNativeSnapshot.status === 'idle') {
@@ -130,7 +127,7 @@ export function refreshInstalledWidgets(): Promise<InstalledWidgetsState> {
   if (!isWidgetPlatform()) {
     return Promise.resolve(WEB_SNAPSHOT);
   }
-  if (!isWidgetStatusNativeAvailable()) {
+  if (!WidgetStatusNative.isWidgetStatusNativeAvailable()) {
     return Promise.resolve(FALLBACK_ALL_TRUE_SNAPSHOT);
   }
   if (inFlightRefresh) {
@@ -139,7 +136,7 @@ export function refreshInstalledWidgets(): Promise<InstalledWidgetsState> {
 
   const epoch = stateEpoch;
   const task = (async () => {
-    const installed = await getInstalledWidgetsNative(ALL_WIDGET_NAMES);
+    const installed = await WidgetStatusNative.getInstalledWidgetsNative(ALL_WIDGET_NAMES);
     if (epoch !== stateEpoch) {
       return getInstalledWidgetsSnapshot();
     }
@@ -210,7 +207,7 @@ function subscribe(listener: () => void): () => void {
 
   if (wasEmpty) {
     startAppStateObserver();
-    if (isWidgetPlatform() && isWidgetStatusNativeAvailable()) {
+    if (isWidgetPlatform() && WidgetStatusNative.isWidgetStatusNativeAvailable()) {
       void refreshInstalledWidgets();
     }
   }
@@ -225,6 +222,15 @@ function subscribe(listener: () => void): () => void {
 
 export function useInstalledWidgets(): InstalledWidgetsState {
   return useSyncExternalStore(subscribe, getInstalledWidgetsSnapshot, getInstalledWidgetsSnapshot);
+}
+
+export function cacheSharedHotTopicsForWidgets(
+  topics: readonly Record<string, unknown>[],
+): void {
+  if (!isWidgetPlatform() || topics.length === 0) {
+    return;
+  }
+  WidgetStatusNative.cacheSharedHotTopicsNative?.(topics);
 }
 
 export function resetInstalledWidgetsForTests(): void {

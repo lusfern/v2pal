@@ -199,6 +199,13 @@ function stripPngAlphaIfNeeded(filePath) {
 
 const WIDGET_TARGET_NAME = 'ExpoWidgetsTarget';
 const PRIVACY_FILE_NAME = 'PrivacyInfo.xcprivacy';
+const POSTER_PREVIEW_ASSET_SRC = path.join(
+  'assets',
+  'widget-previews',
+  'ios',
+  'hot_topic_poster_preview.jpg',
+);
+const POSTER_PREVIEW_FILE_NAME = 'hot_topic_poster_preview.jpg';
 
 const WIDGET_PRIVACY_MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -321,8 +328,86 @@ function getBuildPhaseForTarget(xcodeProject, buildPhaseType, targetUuid) {
   return match ? phaseSection[match.value] : null;
 }
 
+function addResourceFileToWidgetTarget(project, targetUuid, fileName, lastKnownFileType) {
+  const groupKey =
+    project.findPBXGroupKey({ name: WIDGET_TARGET_NAME }) ||
+    project.findPBXGroupKey({ path: WIDGET_TARGET_NAME });
+  if (!groupKey) {
+    return;
+  }
+
+  const group = project.getPBXGroupByKey(groupKey);
+  const fileRefs = project.pbxFileReferenceSection();
+
+  let fileRefUuid = null;
+  if (group && Array.isArray(group.children)) {
+    for (const child of group.children) {
+      const ref = fileRefs[child.value];
+      const rawPath = ref && typeof ref.path === 'string' ? ref.path.replace(/^"|"$/g, '') : '';
+      if (rawPath === fileName || rawPath.endsWith(`/${fileName}`)) {
+        fileRefUuid = child.value;
+        break;
+      }
+    }
+  }
+
+  if (!fileRefUuid) {
+    fileRefUuid = project.generateUuid();
+    fileRefs[fileRefUuid] = {
+      isa: 'PBXFileReference',
+      includeInIndex: 1,
+      lastKnownFileType,
+      name: fileName,
+      path: fileName,
+      sourceTree: '"<group>"',
+    };
+    fileRefs[`${fileRefUuid}_comment`] = fileName;
+
+    if (group && Array.isArray(group.children)) {
+      group.children.push({
+        value: fileRefUuid,
+        comment: fileName,
+      });
+    }
+  }
+
+  let resourcesPhase = getBuildPhaseForTarget(project, 'PBXResourcesBuildPhase', targetUuid);
+  if (!resourcesPhase) {
+    project.addBuildPhase(
+      [],
+      'PBXResourcesBuildPhase',
+      'Resources',
+      targetUuid,
+      'app_extension',
+      '""',
+    );
+    resourcesPhase = getBuildPhaseForTarget(project, 'PBXResourcesBuildPhase', targetUuid);
+  }
+
+  if (resourcesPhase) {
+    const buildFiles = project.pbxBuildFileSection();
+    const alreadyLinked = resourcesPhase.files.some(
+      (entry) => buildFiles[entry.value]?.fileRef === fileRefUuid,
+    );
+    if (!alreadyLinked) {
+      const buildFileUuid = project.generateUuid();
+      buildFiles[buildFileUuid] = {
+        isa: 'PBXBuildFile',
+        fileRef: fileRefUuid,
+        fileRef_comment: fileName,
+      };
+      buildFiles[`${buildFileUuid}_comment`] = `${fileName} in Resources`;
+      resourcesPhase.files.push({
+        value: buildFileUuid,
+        comment: `${fileName} in Resources`,
+      });
+    }
+  }
+}
+
 /**
- * Ensure ExpoWidgetsTarget includes its own PrivacyInfo.xcprivacy declaring App Group UserDefaults (1C8F.1).
+ * Ensure ExpoWidgetsTarget includes its own PrivacyInfo.xcprivacy declaring App Group UserDefaults (1C8F.1)
+ * and the bundled preview cover image for HotTopicPosterWidget gallery previews.
  */
 function withWidgetPrivacyManifest(config) {
   return withPostMod(config, {
@@ -339,80 +424,16 @@ function withWidgetPrivacyManifest(config) {
       const privacyFilePath = path.join(widgetDir, PRIVACY_FILE_NAME);
       fs.mkdirSync(widgetDir, { recursive: true });
       fs.writeFileSync(privacyFilePath, WIDGET_PRIVACY_MANIFEST_XML, 'utf8');
+      addResourceFileToWidgetTarget(project, targetUuid, PRIVACY_FILE_NAME, 'text.xml');
 
-      const groupKey =
-        project.findPBXGroupKey({ name: WIDGET_TARGET_NAME }) ||
-        project.findPBXGroupKey({ path: WIDGET_TARGET_NAME });
-      if (!groupKey) {
-        return modConfig;
-      }
-
-      const group = project.getPBXGroupByKey(groupKey);
-      const fileRefs = project.pbxFileReferenceSection();
-
-      let fileRefUuid = null;
-      if (group && Array.isArray(group.children)) {
-        for (const child of group.children) {
-          const ref = fileRefs[child.value];
-          const rawPath = ref && typeof ref.path === 'string' ? ref.path.replace(/^"|"$/g, '') : '';
-          if (rawPath === PRIVACY_FILE_NAME || rawPath.endsWith(`/${PRIVACY_FILE_NAME}`)) {
-            fileRefUuid = child.value;
-            break;
-          }
-        }
-      }
-
-      if (!fileRefUuid) {
-        fileRefUuid = project.generateUuid();
-        fileRefs[fileRefUuid] = {
-          isa: 'PBXFileReference',
-          includeInIndex: 1,
-          lastKnownFileType: 'text.xml',
-          name: PRIVACY_FILE_NAME,
-          path: PRIVACY_FILE_NAME,
-          sourceTree: '"<group>"',
-        };
-        fileRefs[`${fileRefUuid}_comment`] = PRIVACY_FILE_NAME;
-
-        if (group && Array.isArray(group.children)) {
-          group.children.push({
-            value: fileRefUuid,
-            comment: PRIVACY_FILE_NAME,
-          });
-        }
-      }
-
-      let resourcesPhase = getBuildPhaseForTarget(project, 'PBXResourcesBuildPhase', targetUuid);
-      if (!resourcesPhase) {
-        project.addBuildPhase(
-          [],
-          'PBXResourcesBuildPhase',
-          'Resources',
-          targetUuid,
-          'app_extension',
-          '""',
-        );
-        resourcesPhase = getBuildPhaseForTarget(project, 'PBXResourcesBuildPhase', targetUuid);
-      }
-
-      if (resourcesPhase) {
-        const buildFiles = project.pbxBuildFileSection();
-        const alreadyLinked = resourcesPhase.files.some(
-          (entry) => buildFiles[entry.value]?.fileRef === fileRefUuid,
-        );
-        if (!alreadyLinked) {
-          const buildFileUuid = project.generateUuid();
-          buildFiles[buildFileUuid] = {
-            isa: 'PBXBuildFile',
-            fileRef: fileRefUuid,
-            fileRef_comment: PRIVACY_FILE_NAME,
-          };
-          buildFiles[`${buildFileUuid}_comment`] = `${PRIVACY_FILE_NAME} in Resources`;
-          resourcesPhase.files.push({
-            value: buildFileUuid,
-            comment: `${PRIVACY_FILE_NAME} in Resources`,
-          });
-        }
+      const posterPreviewSrcPath = path.join(
+        modConfig.modRequest.projectRoot,
+        POSTER_PREVIEW_ASSET_SRC,
+      );
+      if (fs.existsSync(posterPreviewSrcPath)) {
+        const posterPreviewDestPath = path.join(widgetDir, POSTER_PREVIEW_FILE_NAME);
+        fs.copyFileSync(posterPreviewSrcPath, posterPreviewDestPath);
+        addResourceFileToWidgetTarget(project, targetUuid, POSTER_PREVIEW_FILE_NAME, 'image.jpeg');
       }
 
       return modConfig;

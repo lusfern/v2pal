@@ -136,7 +136,8 @@
                   "systemMedium",
                   "systemLarge"
                 ],
-                "contentMarginsDisabled": true
+                "contentMarginsDisabled": true,
+                "initialLayout": "./src/widgets/HotTopicsWidget.ios.tsx"
               },
               "android": {
                 "minWidth": 110,
@@ -155,7 +156,8 @@
                   "systemSmall",
                   "systemMedium"
                 ],
-                "contentMarginsDisabled": true
+                "contentMarginsDisabled": true,
+                "initialLayout": "./src/widgets/HotTopicPosterWidget.ios.tsx"
               },
               "android": {
                 "minWidth": 110,
@@ -172,7 +174,8 @@
               "ios": {
                 "supportedFamilies": [
                   "systemSmall"
-                ]
+                ],
+                "initialLayout": "./src/widgets/DailyCheckinWidget.ios.tsx"
               },
               "android": {
                 "minWidth": 110,
@@ -192,6 +195,7 @@
                   "systemMedium",
                   "systemLarge"
                 ],
+                "initialLayout": "./src/widgets/NodeTopicsWidget.ios.tsx",
                 "configuration": {
                   "title": "节点主题",
                   "description": "选择要在小组件中展示的 V2EX 节点",

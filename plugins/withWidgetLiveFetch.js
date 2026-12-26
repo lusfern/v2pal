@@ -191,10 +191,81 @@ private enum V2PalNodeTopicsFetcher {
       return nil
     }
   }
+
+  static func previewProps(for nodeName: String, baseProps: [String: Any]?) -> [String: Any] {
+    let resolvedTitle = fallbackTitle(for: nodeName, baseProps: baseProps)
+    let displayTitle = resolvedTitle == nodeName && nodeName == defaultNodeName ? "程序员" : resolvedTitle
+    let previewBucket: [String: Any] = [
+      "nodeName": nodeName,
+      "nodeTitle": displayTitle,
+      "topics": [
+        [
+          "id": 100001,
+          "title": "分享一个提升本地构建速度的小技巧",
+          "replies": 42,
+          "username": "v2dev",
+        ],
+        [
+          "id": 100002,
+          "title": "大家平时在 macOS 上最常用的终端工具是什么？",
+          "replies": 68,
+          "username": "shellfan",
+        ],
+        [
+          "id": 100003,
+          "title": "开源项目维护一年后的一些经验总结",
+          "replies": 35,
+          "username": "maintainer",
+        ],
+        [
+          "id": 100004,
+          "title": "如何设计稳定可靠的移动端离线缓存策略",
+          "replies": 29,
+          "username": "mobileeng",
+        ],
+        [
+          "id": 100005,
+          "title": "TypeScript 严格模式迁移踩坑记录",
+          "replies": 24,
+          "username": "tsuser",
+        ],
+        [
+          "id": 100006,
+          "title": "最近把家里 NAS 升级成了全闪存方案",
+          "replies": 51,
+          "username": "homelab",
+        ],
+        [
+          "id": 100007,
+          "title": "周末折腾了一套极简个人博客主题",
+          "replies": 19,
+          "username": "craftsman",
+        ],
+      ],
+      "updatedAt": "09:30",
+      "syncedAt": 0,
+    ]
+    return mergeProps(baseProps: baseProps, nodeName: nodeName, bucket: previewBucket)
+  }
 }
 `;
 
-const NODE_TOPICS_PROVIDER_METHODS_SWIFT = `  func snapshot(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context) async -> NodeTopicsWidgetTimelineEntry {
+const NODE_TOPICS_PROVIDER_METHODS_SWIFT = `  func placeholder(in context: Context) -> NodeTopicsWidgetTimelineEntry {
+    let baseProps = WidgetsLayoutRegistry.initialProps(for: "NodeTopicsWidget")
+    let previewProps = V2PalNodeTopicsFetcher.previewProps(
+      for: V2PalNodeTopicsFetcher.defaultNodeName,
+      baseProps: baseProps
+    )
+    return NodeTopicsWidgetTimelineEntry(
+      date: Date(),
+      name: "NodeTopicsWidget",
+      props: previewProps,
+      entryIndex: nil,
+      configuration: NodeTopicsWidgetConfigurationAppIntent()
+    )
+  }
+
+  func snapshot(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context) async -> NodeTopicsWidgetTimelineEntry {
     let entries = parseTimeline(configuration: configuration)
     let baseEntry = entries.first ?? NodeTopicsWidgetTimelineEntry(date: Date(), name: "NodeTopicsWidget", props: WidgetsLayoutRegistry.initialProps(for: "NodeTopicsWidget"), entryIndex: nil, configuration: configuration)
     let nodeName = V2PalNodeTopicsFetcher.resolvedNodeName(from: configuration, baseProps: baseEntry.props)
@@ -208,12 +279,15 @@ const NODE_TOPICS_PROVIDER_METHODS_SWIFT = `  func snapshot(for configuration: N
       return NodeTopicsWidgetTimelineEntry(date: Date(), name: "NodeTopicsWidget", props: merged, entryIndex: baseEntry.entryIndex, configuration: configuration)
     }
 
-    if !context.isPreview {
-      let fallbackTitle = V2PalNodeTopicsFetcher.fallbackTitle(for: nodeName, baseProps: baseEntry.props)
-      if let liveBucket = await V2PalNodeTopicsFetcher.fetchBucket(for: nodeName, fallbackTitle: fallbackTitle, timeout: 3) {
-        let merged = V2PalNodeTopicsFetcher.mergeProps(baseProps: baseEntry.props, nodeName: nodeName, bucket: liveBucket)
-        return NodeTopicsWidgetTimelineEntry(date: Date(), name: "NodeTopicsWidget", props: merged, entryIndex: baseEntry.entryIndex, configuration: configuration)
-      }
+    if context.isPreview {
+      let previewProps = V2PalNodeTopicsFetcher.previewProps(for: nodeName, baseProps: baseEntry.props)
+      return NodeTopicsWidgetTimelineEntry(date: Date(), name: "NodeTopicsWidget", props: previewProps, entryIndex: nil, configuration: configuration)
+    }
+
+    let fallbackTitle = V2PalNodeTopicsFetcher.fallbackTitle(for: nodeName, baseProps: baseEntry.props)
+    if let liveBucket = await V2PalNodeTopicsFetcher.fetchBucket(for: nodeName, fallbackTitle: fallbackTitle, timeout: 3) {
+      let merged = V2PalNodeTopicsFetcher.mergeProps(baseProps: baseEntry.props, nodeName: nodeName, bucket: liveBucket)
+      return NodeTopicsWidgetTimelineEntry(date: Date(), name: "NodeTopicsWidget", props: merged, entryIndex: baseEntry.entryIndex, configuration: configuration)
     }
 
     return baseEntry
@@ -309,7 +383,7 @@ function patchNodeTopicsWidgetSwift(source) {
   }
 
   const providerMethodsPattern =
-    /  func snapshot\(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context\) async -> NodeTopicsWidgetTimelineEntry \{[\s\S]*?  func timeline\(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context\) async -> Timeline<NodeTopicsWidgetTimelineEntry> \{[\s\S]*?    return timeline\n  \}/;
+    /  func placeholder\(in context: Context\) -> NodeTopicsWidgetTimelineEntry \{[\s\S]*?  func snapshot\(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context\) async -> NodeTopicsWidgetTimelineEntry \{[\s\S]*?  func timeline\(for configuration: NodeTopicsWidgetConfigurationAppIntent, in context: Context\) async -> Timeline<NodeTopicsWidgetTimelineEntry> \{[\s\S]*?    return timeline\n  \}/;
 
   if (!providerMethodsPattern.test(next)) {
     return next;
@@ -361,6 +435,7 @@ private enum V2PalHotTopicsFetcher {
   static let lastRenderedTabKey = "__v2pal_hot_topics_last_tab"
   static let sharedHotTopicsCacheKey = "__v2pal_shared_hot_topics_v1"
   static let sharedHotTopicsFreshWindowMs: Double = 5 * 60 * 1000
+  static let sharedHotTopicsFallbackWindowMs: Double = 6 * 60 * 60 * 1000
 
   static func appGroupDefaults() -> UserDefaults? {
     guard let suite = WidgetsStorage.appGroupIdentifier, !suite.isEmpty else {
@@ -430,11 +505,14 @@ private enum V2PalHotTopicsFetcher {
     appGroupDefaults()?.set([entry], forKey: "__expo_widgets_\\(widgetName)_timeline")
   }
 
-  static func loadSharedHotTopics(now: Date) -> [[String: Any]]? {
+  static func loadSharedHotTopics(
+    now: Date,
+    maxAgeMs: Double = sharedHotTopicsFreshWindowMs
+  ) -> [[String: Any]]? {
     guard let dict = appGroupDefaults()?.dictionary(forKey: sharedHotTopicsCacheKey),
           let ts = (dict["timestampMs"] as? NSNumber)?.doubleValue,
           ts > 0,
-          (now.timeIntervalSince1970 * 1000) - ts < sharedHotTopicsFreshWindowMs,
+          (now.timeIntervalSince1970 * 1000) - ts < maxAgeMs,
           let topics = dict["topics"] as? [[String: Any]],
           !topics.isEmpty else {
       return nil
@@ -464,8 +542,9 @@ private enum V2PalHotTopicsFetcher {
     )
     if let fetched, !fetched.isEmpty {
       saveSharedHotTopics(fetched, now: now)
+      return fetched
     }
-    return fetched
+    return loadSharedHotTopics(now: now, maxAgeMs: sharedHotTopicsFallbackWindowMs)
   }
 
   static func fetchTopicList(urlString: String, timeout: TimeInterval) async -> [[String: Any]]? {
@@ -568,6 +647,74 @@ private enum V2PalHotTopicsFetcher {
     saveLastRenderedTab(tab)
     return merged
   }
+
+  static func previewProps() -> [String: Any] {
+    let sampleTopics: [[String: Any]] = [
+      [
+        "id": 200001,
+        "title": "分享一个用 SwiftUI 打造的清爽 V2EX 阅读体验",
+        "nodeName": "create",
+        "nodeTitle": "分享创造",
+        "replies": 168,
+        "username": "v2pal",
+      ],
+      [
+        "id": 200002,
+        "title": "大家日常开发主力机都选了多大内存配置？",
+        "nodeName": "apple",
+        "nodeTitle": "Apple",
+        "replies": 134,
+        "username": "macuser",
+      ],
+      [
+        "id": 200003,
+        "title": "有哪些相见恨晚的效率工具或浏览器插件推荐",
+        "nodeName": "share",
+        "nodeTitle": "分享发现",
+        "replies": 112,
+        "username": "explorer",
+      ],
+      [
+        "id": 200004,
+        "title": "程序员工作五年后，你是怎么规划技术深度的？",
+        "nodeName": "programmer",
+        "nodeTitle": "程序员",
+        "replies": 95,
+        "username": "devlead",
+      ],
+      [
+        "id": 200005,
+        "title": "周末折腾家庭网络与软路由的完整方案记录",
+        "nodeName": "qna",
+        "nodeTitle": "问与答",
+        "replies": 83,
+        "username": "netops",
+      ],
+      [
+        "id": 200006,
+        "title": "聊聊今年最让你满意的一笔数码硬件消费",
+        "nodeName": "play",
+        "nodeTitle": "好玩",
+        "replies": 76,
+        "username": "gadget",
+      ],
+      [
+        "id": 200007,
+        "title": "iOS 桌面小组件支持暗黑模式与多尺寸适配心得",
+        "nodeName": "ios",
+        "nodeTitle": "iOS",
+        "replies": 61,
+        "username": "swiftdev",
+      ],
+    ]
+    return [
+      "topics": sampleTopics,
+      "latestTopics": sampleTopics,
+      "historyTopics": [],
+      "activeTab": "hot",
+      "updatedAt": "09:30",
+    ]
+  }
 }
 
 private extension String {
@@ -577,13 +724,26 @@ private extension String {
 }
 
 struct HotTopicsWidgetTimelineProvider: TimelineProvider {
-  func placeholder(in context: Context) -> HotTopicsWidgetTimelineEntry {
+  private func initialEntry(date: Date = Date()) -> HotTopicsWidgetTimelineEntry {
     HotTopicsWidgetTimelineEntry(
-      date: Date(),
+      date: date,
       name: V2PalHotTopicsFetcher.widgetName,
       props: WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicsFetcher.widgetName),
       entryIndex: nil
     )
+  }
+
+  private func previewEntry(date: Date = Date()) -> HotTopicsWidgetTimelineEntry {
+    HotTopicsWidgetTimelineEntry(
+      date: date,
+      name: V2PalHotTopicsFetcher.widgetName,
+      props: V2PalHotTopicsFetcher.previewProps(),
+      entryIndex: nil
+    )
+  }
+
+  func placeholder(in context: Context) -> HotTopicsWidgetTimelineEntry {
+    previewEntry()
   }
 
   func getSnapshot(
@@ -621,7 +781,7 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
     }
 
     if context.isPreview {
-      completion(placeholder(in: context))
+      completion(previewEntry(date: now))
       return
     }
 
@@ -641,7 +801,7 @@ struct HotTopicsWidgetTimelineProvider: TimelineProvider {
         )
         return
       }
-      completion(placeholder(in: context))
+      completion(initialEntry(date: now))
     }
   }
 
@@ -845,6 +1005,7 @@ private enum V2PalHotTopicPosterFetcher {
   static let rotationInterval: TimeInterval = 15 * 60
   static let refreshInterval: TimeInterval = 60 * 60
   static let retryInterval: TimeInterval = 15 * 60
+  static let missingImageRetryInterval: TimeInterval = 5 * 60
   static let maxImagePixelSize: CGFloat = 800
   static let liveCacheKey = "__v2pal_live_hot_topic_poster"
   static let imageConfigCacheKey = "__v2pal_hot_topic_poster_img_cfg"
@@ -852,6 +1013,7 @@ private enum V2PalHotTopicPosterFetcher {
   static let lastFetchMsCacheKey = "__v2pal_hot_topic_poster_last_fetch_ms"
   static let sharedHotTopicsCacheKey = "__v2pal_shared_hot_topics_v1"
   static let sharedHotTopicsFreshWindowMs: Double = 5 * 60 * 1000
+  static let sharedHotTopicsFallbackWindowMs: Double = 6 * 60 * 60 * 1000
   static let sharedHotTopicsMaxCount = 10
   static let defaultImageServiceTemplate = ${defaultTemplateLiteral}
 
@@ -885,6 +1047,25 @@ private enum V2PalHotTopicPosterFetcher {
       return false
     }
     return !topics.isEmpty
+  }
+
+  static func hasAnyImage(_ props: [String: Any]?) -> Bool {
+    guard let topics = props?["topics"] as? [[String: Any]] else {
+      return false
+    }
+    for topic in topics {
+      if let uri = topic["imageUri"] as? String,
+         uri.hasPrefix("file://"),
+         let fileURL = URL(string: uri),
+         FileManager.default.fileExists(atPath: fileURL.path) {
+        return true
+      }
+    }
+    return false
+  }
+
+  static func bundledPreviewImageURI() -> String? {
+    return Bundle.main.url(forResource: "hot_topic_poster_preview", withExtension: "jpg")?.absoluteString
   }
 
   static func storedTimelineEntries() -> [(date: Date, timestampMs: Double, props: [String: Any], entryIndex: Int)] {
@@ -1104,20 +1285,29 @@ private enum V2PalHotTopicPosterFetcher {
   }
 
   static func downsampleToJPEGData(_ rawData: Data, maxPixelSize: CGFloat) -> Data? {
-    let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-    guard let source = CGImageSourceCreateWithData(rawData as CFData, sourceOptions as CFDictionary) else {
+    return autoreleasepool {
+      let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+      if let source = CGImageSourceCreateWithData(rawData as CFData, sourceOptions as CFDictionary) {
+        let thumbOptions: [CFString: Any] = [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceShouldCacheImmediately: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary),
+           let jpegData = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.82),
+           !jpegData.isEmpty {
+          return jpegData
+        }
+      }
+      if rawData.count <= 2_500_000,
+         let fallbackImage = UIImage(data: rawData),
+         let jpegData = fallbackImage.jpegData(compressionQuality: 0.82),
+         !jpegData.isEmpty {
+        return jpegData
+      }
       return nil
     }
-    let thumbOptions: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-    ]
-    guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
-      return nil
-    }
-    return UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.82)
   }
 
   static func downloadPosterImage(topicId: Int, remoteURL: URL, dir: URL, timeout: TimeInterval) async -> String? {
@@ -1128,13 +1318,11 @@ private enum V2PalHotTopicPosterFetcher {
     var request = URLRequest(url: remoteURL)
     request.httpMethod = "GET"
     request.timeoutInterval = timeout
-    request.setValue("image/*", forHTTPHeaderField: "Accept")
-    request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
 
     do {
       let (data, response) = try await URLSession.shared.data(for: request)
       guard let httpResponse = response as? HTTPURLResponse,
-            httpResponse.statusCode == 200,
+            (200..<300).contains(httpResponse.statusCode),
             !data.isEmpty else {
         return nil
       }
@@ -1202,7 +1390,10 @@ private enum V2PalHotTopicPosterFetcher {
     return entries
   }
 
-  static func loadSharedHotTopics(now: Date) -> [[String: Any]]? {
+  static func loadSharedHotTopics(
+    now: Date,
+    maxAgeMs: Double = sharedHotTopicsFreshWindowMs
+  ) -> [[String: Any]]? {
     let nowMs = now.timeIntervalSince1970 * 1000
     var bestTs: Double = 0
     var bestTopics: [[String: Any]]?
@@ -1210,7 +1401,7 @@ private enum V2PalHotTopicPosterFetcher {
     if let dict = appGroupDefaults()?.dictionary(forKey: sharedHotTopicsCacheKey),
        let ts = (dict["timestampMs"] as? NSNumber)?.doubleValue,
        ts > 0,
-       nowMs - ts < sharedHotTopicsFreshWindowMs,
+       nowMs - ts < maxAgeMs,
        let topics = dict["topics"] as? [[String: Any]],
        !topics.isEmpty {
       bestTs = ts
@@ -1221,7 +1412,7 @@ private enum V2PalHotTopicPosterFetcher {
        let first = timeline.first as? [String: Any],
        let ts = (first["timestamp"] as? NSNumber)?.doubleValue,
        ts > bestTs,
-       nowMs - ts < sharedHotTopicsFreshWindowMs,
+       nowMs - ts < maxAgeMs,
        let props = first["props"] as? [String: Any],
        let topics = props["topics"] as? [[String: Any]],
        !topics.isEmpty {
@@ -1240,113 +1431,120 @@ private enum V2PalHotTopicPosterFetcher {
     appGroupDefaults()?.set(payload, forKey: sharedHotTopicsCacheKey)
   }
 
+  static func normalizeBaseTopics(
+    from items: [[String: Any]],
+    keepIds: inout Set<Int>
+  ) -> [[String: Any]] {
+    var result: [[String: Any]] = []
+    result.reserveCapacity(min(items.count, maxTopics))
+    for item in items {
+      guard result.count < maxTopics else { break }
+      guard let id = (item["id"] as? NSNumber)?.intValue,
+            let rawTitle = item["title"] as? String else {
+        continue
+      }
+      let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !title.isEmpty else { continue }
+      let nodeName = (item["nodeName"] as? String) ?? ""
+      let nodeTitle = (item["nodeTitle"] as? String)?.nilIfEmpty ?? nodeName.nilIfEmpty ?? "V2EX"
+      let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
+      let username = (item["username"] as? String) ?? ""
+      let rank = result.count + 1
+
+      keepIds.insert(id)
+      result.append([
+        "id": id,
+        "rank": rank,
+        "title": title,
+        "nodeName": nodeName,
+        "nodeTitle": nodeTitle,
+        "replies": replies,
+        "username": username,
+      ])
+    }
+    return result
+  }
+
   static func fetchHotPosterTopics(
     storedProps: [String: Any]?,
     timeout: TimeInterval
   ) async -> [[String: Any]]? {
     var baseTopics: [[String: Any]] = []
     var keepIds = Set<Int>()
+    let now = Date()
 
-    if let shared = loadSharedHotTopics(now: Date()) {
-      baseTopics.reserveCapacity(min(shared.count, maxTopics))
-      for item in shared {
-        guard baseTopics.count < maxTopics else { break }
-        guard let id = (item["id"] as? NSNumber)?.intValue,
-              let rawTitle = item["title"] as? String else {
-          continue
-        }
-        let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { continue }
-        let nodeName = (item["nodeName"] as? String) ?? ""
-        let nodeTitle = (item["nodeTitle"] as? String)?.nilIfEmpty ?? nodeName.nilIfEmpty ?? "V2EX"
-        let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
-        let username = (item["username"] as? String) ?? ""
-        let rank = baseTopics.count + 1
-
-        keepIds.insert(id)
-        baseTopics.append([
-          "id": id,
-          "rank": rank,
-          "title": title,
-          "nodeName": nodeName,
-          "nodeTitle": nodeTitle,
-          "replies": replies,
-          "username": username,
-        ])
-      }
+    if let shared = loadSharedHotTopics(now: now) {
+      baseTopics = normalizeBaseTopics(from: shared, keepIds: &keepIds)
     } else {
-      guard let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") else {
-        return nil
-      }
+      if let url = URL(string: "https://www.v2ex.com/api/topics/hot.json") {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
 
-      var request = URLRequest(url: url)
-      request.httpMethod = "GET"
-      request.cachePolicy = .reloadIgnoringLocalCacheData
-      request.timeoutInterval = timeout
-      request.setValue("application/json", forHTTPHeaderField: "Accept")
-      request.setValue("V2Pal-Widget/1.0", forHTTPHeaderField: "User-Agent")
+        if let (data, response) = try? await URLSession.shared.data(for: request),
+           let httpResponse = response as? HTTPURLResponse,
+           httpResponse.statusCode == 200,
+           let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+          var normalizedAll: [[String: Any]] = []
+          normalizedAll.reserveCapacity(min(rawItems.count, sharedHotTopicsMaxCount))
+          baseTopics.reserveCapacity(min(rawItems.count, maxTopics))
 
-      do {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200,
-              let rawItems = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-          return nil
-        }
+          for item in rawItems {
+            guard normalizedAll.count < sharedHotTopicsMaxCount else { break }
+            guard let id = (item["id"] as? NSNumber)?.intValue,
+                  let rawTitle = item["title"] as? String else {
+              continue
+            }
+            let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
 
-        var normalizedAll: [[String: Any]] = []
-        normalizedAll.reserveCapacity(min(rawItems.count, sharedHotTopicsMaxCount))
-        baseTopics.reserveCapacity(min(rawItems.count, maxTopics))
+            let nodeDict = item["node"] as? [String: Any]
+            let nodeName =
+              (nodeDict?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let nodeTitle =
+              (nodeDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ??
+              nodeName.nilIfEmpty ??
+              "V2EX"
+            let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
+            let username = ((item["member"] as? [String: Any])?["username"] as? String) ?? ""
 
-        for item in rawItems {
-          guard normalizedAll.count < sharedHotTopicsMaxCount else { break }
-          guard let id = (item["id"] as? NSNumber)?.intValue,
-                let rawTitle = item["title"] as? String else {
-            continue
-          }
-          let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !title.isEmpty else { continue }
-
-          let nodeDict = item["node"] as? [String: Any]
-          let nodeName =
-            (nodeDict?["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-          let nodeTitle =
-            (nodeDict?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ??
-            nodeName.nilIfEmpty ??
-            "V2EX"
-          let replies = (item["replies"] as? NSNumber)?.intValue ?? 0
-          let username = ((item["member"] as? [String: Any])?["username"] as? String) ?? ""
-
-          let normalizedItem: [String: Any] = [
-            "id": id,
-            "title": title,
-            "nodeName": nodeName,
-            "nodeTitle": nodeTitle,
-            "replies": replies,
-            "username": username,
-          ]
-          normalizedAll.append(normalizedItem)
-
-          if baseTopics.count < maxTopics {
-            let rank = baseTopics.count + 1
-            keepIds.insert(id)
-            baseTopics.append([
+            let normalizedItem: [String: Any] = [
               "id": id,
-              "rank": rank,
               "title": title,
               "nodeName": nodeName,
               "nodeTitle": nodeTitle,
               "replies": replies,
               "username": username,
-            ])
+            ]
+            normalizedAll.append(normalizedItem)
+
+            if baseTopics.count < maxTopics {
+              let rank = baseTopics.count + 1
+              keepIds.insert(id)
+              baseTopics.append([
+                "id": id,
+                "rank": rank,
+                "title": title,
+                "nodeName": nodeName,
+                "nodeTitle": nodeTitle,
+                "replies": replies,
+                "username": username,
+              ])
+            }
+          }
+
+          if !normalizedAll.isEmpty {
+            saveSharedHotTopics(normalizedAll, now: Date())
           }
         }
+      }
 
-        if !normalizedAll.isEmpty {
-          saveSharedHotTopics(normalizedAll, now: Date())
-        }
-      } catch {
-        return nil
+      if baseTopics.isEmpty,
+         let fallbackShared = loadSharedHotTopics(now: now, maxAgeMs: sharedHotTopicsFallbackWindowMs) {
+        baseTopics = normalizeBaseTopics(from: fallbackShared, keepIds: &keepIds)
       }
     }
 
@@ -1362,13 +1560,20 @@ private enum V2PalHotTopicPosterFetcher {
        let dir = widgetsDirectoryURL() {
       pruneStalePosters(keepIds: keepIds, in: dir)
       let template = imageConfig.template
-      let imageTimeout = min(timeout, 5)
+      let imageTimeout = min(max(timeout, 6), 10)
+      let downloadTargets: [(Int, URL)] = baseTopics.compactMap { topic in
+        guard let topicId = topic["id"] as? Int,
+              let remoteURL = buildTopicImageURL(template: template, topicId: topicId) else {
+          return nil
+        }
+        return (topicId, remoteURL)
+      }
+      let maxConcurrent = 2
       await withTaskGroup(of: (Int, String?).self) { group in
-        for topic in baseTopics {
-          guard let topicId = topic["id"] as? Int,
-                let remoteURL = buildTopicImageURL(template: template, topicId: topicId) else {
-            continue
-          }
+        var nextIndex = 0
+        while nextIndex < min(maxConcurrent, downloadTargets.count) {
+          let (topicId, remoteURL) = downloadTargets[nextIndex]
+          nextIndex += 1
           group.addTask {
             let uri = await downloadPosterImage(topicId: topicId, remoteURL: remoteURL, dir: dir, timeout: imageTimeout)
             return (topicId, uri)
@@ -1377,6 +1582,14 @@ private enum V2PalHotTopicPosterFetcher {
         for await (topicId, uri) in group {
           if let uri {
             localImageMap[topicId] = uri
+          }
+          if nextIndex < downloadTargets.count {
+            let (nextTopicId, nextRemoteURL) = downloadTargets[nextIndex]
+            nextIndex += 1
+            group.addTask {
+              let nextUri = await downloadPosterImage(topicId: nextTopicId, remoteURL: nextRemoteURL, dir: dir, timeout: imageTimeout)
+              return (nextTopicId, nextUri)
+            }
           }
         }
       }
@@ -1410,13 +1623,54 @@ private extension WidgetConfiguration {
 }
 
 struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
-  func placeholder(in context: Context) -> HotTopicPosterWidgetTimelineEntry {
+  private func initialEntry(date: Date = Date()) -> HotTopicPosterWidgetTimelineEntry {
     HotTopicPosterWidgetTimelineEntry(
-      date: Date(),
+      date: date,
       name: V2PalHotTopicPosterFetcher.widgetName,
       props: WidgetsLayoutRegistry.initialProps(for: V2PalHotTopicPosterFetcher.widgetName),
       entryIndex: nil
     )
+  }
+
+  private func previewEntry(date: Date = Date()) -> HotTopicPosterWidgetTimelineEntry {
+    var firstTopic: [String: Any] = [
+      "id": 300001,
+      "rank": 1,
+      "title": "分享一下近期打造 V2EX 移动端客户端的设计与性能优化体验",
+      "nodeName": "create",
+      "nodeTitle": "分享创造",
+      "replies": 146,
+      "username": "v2pal",
+    ]
+    var secondTopic: [String: Any] = [
+      "id": 300002,
+      "rank": 2,
+      "title": "有哪些让你爱不释手的 macOS 效率工具与快捷键方案",
+      "nodeName": "macos",
+      "nodeTitle": "macOS",
+      "replies": 102,
+      "username": "macdev",
+    ]
+    if let previewImageURI = V2PalHotTopicPosterFetcher.bundledPreviewImageURI() {
+      firstTopic["imageUri"] = previewImageURI
+      secondTopic["imageUri"] = previewImageURI
+    }
+    let previewProps: [String: Any] = [
+      "topics": [firstTopic, secondTopic],
+      "activeIndex": 0,
+      "totalCount": 2,
+      "updatedAt": "09:30",
+    ]
+    return HotTopicPosterWidgetTimelineEntry(
+      date: date,
+      name: V2PalHotTopicPosterFetcher.widgetName,
+      props: previewProps,
+      entryIndex: nil
+    )
+  }
+
+  func placeholder(in context: Context) -> HotTopicPosterWidgetTimelineEntry {
+    previewEntry()
   }
 
   func getSnapshot(
@@ -1460,13 +1714,13 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
     }
 
     if context.isPreview {
-      completion(placeholder(in: context))
+      completion(previewEntry(date: now))
       return
     }
 
     Task {
       let taskNow = Date()
-      if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(storedProps: nil, timeout: 4) {
+      if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(storedProps: nil, timeout: 6) {
         let cfg = V2PalHotTopicPosterFetcher.resolveImageConfig(from: nil)
         let entries = V2PalHotTopicPosterFetcher.buildRotatingEntries(
           from: ordered,
@@ -1476,17 +1730,21 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
           imageEnabled: cfg.enabled,
           imageTemplate: cfg.template
         )
-        V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
-        if let firstProps = entries.first?.props {
-          V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
+        let expectsImages = cfg.enabled && !cfg.template.isEmpty
+        let hasImages = V2PalHotTopicPosterFetcher.hasAnyImage(entries.first?.props)
+        if !expectsImages || hasImages {
+          V2PalHotTopicPosterFetcher.saveTimelineEntries(entries)
+          if let firstProps = entries.first?.props {
+            V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
+          }
+          V2PalHotTopicPosterFetcher.saveLastFetchMs(taskNow.timeIntervalSince1970 * 1000)
         }
-        V2PalHotTopicPosterFetcher.saveLastFetchMs(taskNow.timeIntervalSince1970 * 1000)
         if let first = entries.first {
           completion(first)
           return
         }
       }
-      completion(placeholder(in: context))
+      completion(initialEntry(date: taskNow))
     }
   }
 
@@ -1527,9 +1785,12 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
       return
     }
 
+    let storedImageConfig = V2PalHotTopicPosterFetcher.resolveImageConfig(from: firstStored?.props)
+    let storedExpectsImages = storedImageConfig.enabled && !storedImageConfig.template.isEmpty
     if let firstStored,
        firstStored.timestampMs > 0,
-       nowMs - firstStored.timestampMs < V2PalHotTopicPosterFetcher.freshWindowMs {
+       nowMs - firstStored.timestampMs < V2PalHotTopicPosterFetcher.freshWindowMs,
+       (!storedExpectsImages || V2PalHotTopicPosterFetcher.hasAnyImage(firstStored.props)) {
       let indices = storedEntries.map { V2PalHotTopicPosterFetcher.resolvedActiveIndex(from: $0.props) }
       V2PalHotTopicPosterFetcher.saveLastState(timestampMs: firstStored.timestampMs, indices: indices)
       V2PalHotTopicPosterFetcher.saveLastFetchMs(firstStored.timestampMs)
@@ -1551,7 +1812,7 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
       let imageConfig = V2PalHotTopicPosterFetcher.resolveImageConfig(from: firstStored?.props)
       if let ordered = await V2PalHotTopicPosterFetcher.fetchHotPosterTopics(
         storedProps: firstStored?.props,
-        timeout: 8
+        timeout: 10
       ) {
         let prevTopicId = V2PalHotTopicPosterFetcher.resolvedActiveTopicId(from: activeEntry?.props)
         var preservedIndex = 0
@@ -1576,7 +1837,12 @@ struct HotTopicPosterWidgetTimelineProvider: TimelineProvider {
           V2PalHotTopicPosterFetcher.saveCachedProps(firstProps)
         }
         V2PalHotTopicPosterFetcher.saveLastFetchMs(nowMs)
-        let nextRefresh = now.addingTimeInterval(V2PalHotTopicPosterFetcher.refreshInterval)
+        let expectsImages = imageConfig.enabled && !imageConfig.template.isEmpty
+        let refreshDelay =
+          expectsImages && !V2PalHotTopicPosterFetcher.hasAnyImage(entries.first?.props)
+            ? V2PalHotTopicPosterFetcher.missingImageRetryInterval
+            : V2PalHotTopicPosterFetcher.refreshInterval
+        let nextRefresh = now.addingTimeInterval(refreshDelay)
         completion(Timeline(entries: entries, policy: .after(nextRefresh)))
         return
       }
@@ -1678,6 +1944,201 @@ struct HotTopicPosterWidget: Widget {
 `;
 }
 
+/**
+ * Upgrade generated DailyCheckinWidget.swift so widget gallery previews display a
+ * realistic sample checked-in card when no user state has been synced yet, while
+ * preserving exact stored timeline entries (including midnight rollover) and the
+ * logged-out fallback on the Home Screen.
+ */
+function patchDailyCheckinWidgetSwift(source) {
+  const displayNameMatch = source.match(/\.configurationDisplayName\((.+)\)/);
+  const descriptionMatch = source.match(/\.description\((.+)\)/);
+  const familiesMatch = source.match(/\.supportedFamilies\((.+)\)/);
+  const hasMarginsDisabled =
+    source.includes('.contentMarginsDisabled()') ||
+    source.includes('.disableDailyCheckinContentMarginsIfAvailable()');
+
+  const displayNameExpr = displayNameMatch ? displayNameMatch[1] : '"每日签到"';
+  const descriptionExpr = descriptionMatch
+    ? descriptionMatch[1]
+    : '"查看今日签到状态，未签到时点击直达首页并立即签到"';
+  const familiesExpr = familiesMatch ? familiesMatch[1] : '[.systemSmall]';
+
+  return `import WidgetKit
+import SwiftUI
+internal import ExpoWidgets
+
+struct DailyCheckinWidgetTimelineEntry: TimelineEntry {
+  let date: Date
+  let name: String
+  let props: [String: Any]?
+  let entryIndex: Int?
+}
+
+private enum V2PalDailyCheckinStore {
+  static let widgetName = "DailyCheckinWidget"
+
+  static func storedEntries() -> [DailyCheckinWidgetTimelineEntry] {
+    guard let timeline = WidgetsStorage.getArray(forKey: "__expo_widgets_\\(widgetName)_timeline") else {
+      return []
+    }
+    var result: [DailyCheckinWidgetTimelineEntry] = []
+    for (index, item) in timeline.enumerated() {
+      guard let dict = item as? [String: Any],
+            let timestamp = (dict["timestamp"] as? NSNumber)?.doubleValue,
+            let props = dict["props"] as? [String: Any] else {
+        continue
+      }
+      result.append(
+        DailyCheckinWidgetTimelineEntry(
+          date: Date(timeIntervalSince1970: timestamp / 1000),
+          name: widgetName,
+          props: props,
+          entryIndex: index
+        )
+      )
+    }
+    return result
+  }
+
+  static func activeEntry(
+    in entries: [DailyCheckinWidgetTimelineEntry],
+    now: Date
+  ) -> DailyCheckinWidgetTimelineEntry? {
+    guard !entries.isEmpty else {
+      return nil
+    }
+    var current = entries[0]
+    for entry in entries where entry.date <= now {
+      current = entry
+    }
+    return current
+  }
+
+  static func previewProps() -> [String: Any] {
+    return [
+      "status": "checked_in",
+      "streakDays": 12,
+      "amount": 38,
+      "balance": [
+        "gold": 1,
+        "silver": 24,
+        "bronze": 86,
+      ],
+      "updatedAt": "09:30",
+    ]
+  }
+}
+
+struct DailyCheckinWidgetTimelineProvider: TimelineProvider {
+  private func initialEntry(date: Date = Date()) -> DailyCheckinWidgetTimelineEntry {
+    DailyCheckinWidgetTimelineEntry(
+      date: date,
+      name: V2PalDailyCheckinStore.widgetName,
+      props: WidgetsLayoutRegistry.initialProps(for: V2PalDailyCheckinStore.widgetName),
+      entryIndex: nil
+    )
+  }
+
+  private func previewEntry(date: Date = Date()) -> DailyCheckinWidgetTimelineEntry {
+    DailyCheckinWidgetTimelineEntry(
+      date: date,
+      name: V2PalDailyCheckinStore.widgetName,
+      props: V2PalDailyCheckinStore.previewProps(),
+      entryIndex: nil
+    )
+  }
+
+  func placeholder(in context: Context) -> DailyCheckinWidgetTimelineEntry {
+    previewEntry()
+  }
+
+  func getSnapshot(
+    in context: Context,
+    completion: @escaping @Sendable (DailyCheckinWidgetTimelineEntry) -> Void
+  ) {
+    let now = Date()
+    let entries = V2PalDailyCheckinStore.storedEntries()
+    if let active = V2PalDailyCheckinStore.activeEntry(in: entries, now: now) {
+      completion(active)
+      return
+    }
+    if context.isPreview {
+      completion(previewEntry(date: now))
+      return
+    }
+    completion(initialEntry(date: now))
+  }
+
+  func getTimeline(
+    in context: Context,
+    completion: @escaping @Sendable (Timeline<DailyCheckinWidgetTimelineEntry>) -> Void
+  ) {
+    let entries = V2PalDailyCheckinStore.storedEntries()
+    let resolvedEntries = entries.isEmpty ? [initialEntry()] : entries
+    completion(Timeline(entries: resolvedEntries, policy: .atEnd))
+  }
+}
+
+struct DailyCheckinWidgetEntryView: View {
+  @Environment(\\.self) var environment
+  var entry: DailyCheckinWidgetTimelineProvider.Entry
+
+  private var widgetEnvironment: [String: Any] {
+    var env: [String: Any] = getWidgetEnvironment(environment: environment)
+    env["timestamp"] = Int(entry.date.timeIntervalSince1970 * 1000)
+    return env
+  }
+
+  private var widgetEnvironmentString: String? {
+    guard let data = try? JSONSerialization.data(withJSONObject: widgetEnvironment),
+          let jsonString = String(data: data, encoding: .utf8) else {
+      return nil
+    }
+    return jsonString
+  }
+
+  var body: some View {
+    if let layout = WidgetsLayoutRegistry.layout(for: entry.name) {
+      let node = evaluateLayout(layout: layout, props: entry.props, environment: widgetEnvironment)
+      WidgetsDynamicView(
+        name: entry.name,
+        kind: .widget,
+        node: node,
+        entryIndex: entry.entryIndex,
+        environmentString: widgetEnvironmentString
+      )
+    } else {
+      EmptyWidgetView()
+    }
+  }
+}
+
+private extension WidgetConfiguration {
+  func disableDailyCheckinContentMarginsIfAvailable() -> some WidgetConfiguration {
+    if #available(iOS 17.0, *) {
+      return self.contentMarginsDisabled()
+    } else {
+      return self
+    }
+  }
+}
+
+struct DailyCheckinWidget: Widget {
+  let name: String = "DailyCheckinWidget"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: name, provider: DailyCheckinWidgetTimelineProvider()) { entry in
+      DailyCheckinWidgetEntryView(entry: entry)
+    }
+    .configurationDisplayName(${displayNameExpr})
+    .description(${descriptionExpr})
+    .supportedFamilies(${familiesExpr})${hasMarginsDisabled ? '\n    .disableDailyCheckinContentMarginsIfAvailable()' : ''}
+  }
+}
+`;
+}
+
 function withWidgetLiveFetch(config) {
   return withFinalizedMod(config, [
     'ios',
@@ -1701,6 +2162,8 @@ function withWidgetLiveFetch(config) {
           patched = patchHotTopicsWidgetSwift(original);
         } else if (file === 'HotTopicPosterWidget.swift') {
           patched = patchHotTopicPosterWidgetSwift(original);
+        } else if (file === 'DailyCheckinWidget.swift') {
+          patched = patchDailyCheckinWidgetSwift(original);
         } else {
           patched = patchConfigurableWidgetSwift(original);
         }
@@ -1719,5 +2182,6 @@ withWidgetLiveFetch.patchConfigurableWidgetSwift = patchConfigurableWidgetSwift;
 withWidgetLiveFetch.patchNodeTopicsWidgetSwift = patchNodeTopicsWidgetSwift;
 withWidgetLiveFetch.patchHotTopicsWidgetSwift = patchHotTopicsWidgetSwift;
 withWidgetLiveFetch.patchHotTopicPosterWidgetSwift = patchHotTopicPosterWidgetSwift;
+withWidgetLiveFetch.patchDailyCheckinWidgetSwift = patchDailyCheckinWidgetSwift;
 
 module.exports = withWidgetLiveFetch;

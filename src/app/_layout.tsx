@@ -1,7 +1,12 @@
-// Ensure top-level TaskManager.defineTask and setNotificationHandler run eagerly under Metro inlineRequires.
+// Ensure top-level TaskManager.defineTask, setNotificationHandler, and widget createWidget
+// registrations run eagerly under Metro inlineRequires.
 import '@/services/checkin/core';
 import '@/services/notifications/polling';
 import '@/services/notifications/preferences';
+import '@/widgets/DailyCheckinWidget';
+import '@/widgets/HotTopicPosterWidget';
+import '@/widgets/HotTopicsWidget';
+import '@/widgets/NodeTopicsWidget';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
