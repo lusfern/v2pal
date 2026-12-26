@@ -1,6 +1,7 @@
 import { ColorPicker as SwiftUIColorPicker, Host as SwiftUIHost } from '@expo/ui/swift-ui';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import * as Haptics from '@/utils/haptics';
+import { useObserve } from 'expo-observe';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -96,6 +97,7 @@ export default function OnboardingScreen() {
   } = useAppTheme();
   const { colors, accentColor, setAccentColor, flushAccentColor } = useDeferredAccentColor();
   const { isAuthenticated } = useAuth();
+  const { markInteractive } = useObserve();
   const { source } = useLocalSearchParams<{ source?: string }>();
   const fromSettings = source === 'settings';
   const insets = useSafeAreaInsets();
@@ -143,7 +145,8 @@ export default function OnboardingScreen() {
     if (readyNotifiedRef.current) return;
     readyNotifiedRef.current = true;
     notifyOnboardingReady();
-  }, []);
+    markInteractive();
+  }, [markInteractive]);
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {

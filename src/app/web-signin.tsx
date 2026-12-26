@@ -1,4 +1,5 @@
 import * as Haptics from '@/utils/haptics';
+import { useObserve } from 'expo-observe';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -17,8 +18,14 @@ type SigninMode = 'web' | 'token';
 
 export default function SigninScreen() {
   const { isHydrated: isAuthHydrated } = useAuth();
+  const { markInteractive } = useObserve();
   const closeSignin = useCloseSignin();
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
+
+  useEffect(() => {
+    if (!isAuthHydrated) return;
+    markInteractive();
+  }, [isAuthHydrated, markInteractive]);
 
   const [mode, setMode] = useState<SigninMode>(initialMode === 'token' ? 'token' : 'web');
   const [showWebView, setShowWebView] = useState(initialMode === 'webview');

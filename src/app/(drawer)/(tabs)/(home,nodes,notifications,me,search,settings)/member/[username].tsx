@@ -1,5 +1,6 @@
+import { useObserve } from 'expo-observe';
 import { Stack, useLocalSearchParams } from 'expo-router';
-import React from 'react';
+import React, { useEffect } from 'react';
 
 import { useMemberProfile } from '@/api';
 import { MemberProfileContent } from '@/components/MemberProfileContent';
@@ -14,6 +15,12 @@ export default function MemberDetailScreen() {
     isLoading: isLoadingMember,
     refetch: refetchMember,
   } = useMemberProfile(memberUsername);
+  const { markInteractive } = useObserve();
+
+  useEffect(() => {
+    if (isLoadingMember) return;
+    markInteractive();
+  }, [isLoadingMember, markInteractive]);
 
   return (
     <SafeScreen>

@@ -1,5 +1,6 @@
+import { useObserve } from 'expo-observe';
 import { Redirect, useLocalSearchParams } from 'expo-router';
-import React from 'react';
+import React, { useEffect } from 'react';
 
 import { TopicDetailContent } from '@/components/TopicDetailContent';
 
@@ -25,6 +26,13 @@ export default function TopicDetailScreen() {
     replySnippet?: string;
   }>();
   const topicId = parsePositiveParam(id);
+  const { markInteractive } = useObserve();
+
+  useEffect(() => {
+    if (topicId === undefined) return;
+    markInteractive();
+  }, [markInteractive, topicId]);
+
   if (topicId === undefined) return <Redirect href="/" />;
 
   return (

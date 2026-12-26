@@ -293,7 +293,8 @@
       "./plugins/withAndroidPhantomQueries",
       "./plugins/withAndroidV2exDeepLinks",
       "./plugins/withSafariExtension",
-      "@dahab-tech/react-native-media-editor"
+      "@dahab-tech/react-native-media-editor",
+      "expo-observe"
     ],
     "experiments": {
       "typedRoutes": true,

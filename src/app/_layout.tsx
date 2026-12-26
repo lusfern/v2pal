@@ -5,6 +5,7 @@ import '@/services/notifications/preferences';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
+import { Observe, ObserveRoot, type ObserveErrorBoundaryFallbackProps } from 'expo-observe';
 import {
   DarkTheme,
   DefaultTheme,
@@ -27,6 +28,7 @@ import CloudStartup from '@/components/CloudStartup';
 import { ActionMenuHost } from '@/components/ActionMenuHost';
 import { Base64DecodeHost } from '@/components/Base64DecodeModal';
 import { EchFloatingHost } from '@/components/EchFloatingHost';
+import { ObserveErrorFallback } from '@/components/ObserveErrorFallback';
 import { WorldHost } from '@/components/WorldHost';
 import { HomeSnapshotSync } from '@/components/HomeSnapshotSync';
 import { UserListsSnapshotSync } from '@/components/UserListsSnapshotSync';
@@ -61,6 +63,14 @@ import { UploadedImagesProvider } from '@/store/UploadedImagesProvider';
 import { AppThemeProvider, useAppTheme } from '@/theme/ThemeProvider';
 import { useHotTopicsWidgetSync } from '@/widgets/useHotTopicsWidgetSync';
 import { useNodeTopicsWidgetSync } from '@/widgets/useNodeTopicsWidgetSync';
+
+Observe.configure({
+  integrations: {
+    'expo-router': {
+      filteredParams: ['username', 'replyAuthor', 'replySnippet', 'url'],
+    },
+  },
+});
 
 configureReanimatedLogger({
   level: ReanimatedLogLevel.warn,
@@ -422,6 +432,10 @@ function RootNavigator() {
   );
 }
 
+function renderObserveErrorFallback({ error, resetError }: ObserveErrorBoundaryFallbackProps) {
+  return <ObserveErrorFallback error={error} resetError={resetError} />;
+}
+
 export default function RootLayout() {
   useEffect(() => {
     void captureStartupStorageSnapshot();
@@ -440,33 +454,35 @@ export default function RootLayout() {
   );
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <QueryClientProvider client={queryClient}>
-          <AuthProvider>
-            <BrowsingHistoryProvider>
-              <NodeHistoryProvider>
-                <UploadedImagesProvider>
-                  <HomeTabsProvider>
-                    <ImageServiceProvider>
-                      <ImgurProvider>
-                        <ModerationProvider>
-                          <AppThemeProvider>
-                            {Platform.OS === 'ios' && <CloudStartup />}
-                            <HomeSnapshotSync />
-                            <UserListsSnapshotSync />
-                            <RootNavigator />
-                          </AppThemeProvider>
-                        </ModerationProvider>
-                      </ImgurProvider>
-                    </ImageServiceProvider>
-                  </HomeTabsProvider>
-                </UploadedImagesProvider>
-              </NodeHistoryProvider>
-            </BrowsingHistoryProvider>
-          </AuthProvider>
-        </QueryClientProvider>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
+    <ObserveRoot errorBoundaryFallback={renderObserveErrorFallback}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <QueryClientProvider client={queryClient}>
+            <AuthProvider>
+              <BrowsingHistoryProvider>
+                <NodeHistoryProvider>
+                  <UploadedImagesProvider>
+                    <HomeTabsProvider>
+                      <ImageServiceProvider>
+                        <ImgurProvider>
+                          <ModerationProvider>
+                            <AppThemeProvider>
+                              {Platform.OS === 'ios' && <CloudStartup />}
+                              <HomeSnapshotSync />
+                              <UserListsSnapshotSync />
+                              <RootNavigator />
+                            </AppThemeProvider>
+                          </ModerationProvider>
+                        </ImgurProvider>
+                      </ImageServiceProvider>
+                    </HomeTabsProvider>
+                  </UploadedImagesProvider>
+                </NodeHistoryProvider>
+              </BrowsingHistoryProvider>
+            </AuthProvider>
+          </QueryClientProvider>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
+    </ObserveRoot>
   );
 }

@@ -446,8 +446,17 @@ test('非法主题链接返回首页，正常链接保留回复定位参数', ()
     replyAuthor: 'alice',
     replySnippet: 'hello',
   };
+  let markInteractiveCalls = 0;
   const imports = {
+    react: { useEffect: (fn) => fn() },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'expo-observe': {
+      useObserve: () => ({
+        markInteractive: () => {
+          markInteractiveCalls += 1;
+        },
+      }),
+    },
     'expo-router': { Redirect: 'redirect', useLocalSearchParams: () => params },
     '@/components/TopicDetailContent': { TopicDetailContent: 'topic' },
   };
@@ -457,6 +466,7 @@ test('非法主题链接返回首页，正常链接保留回复定位参数', ()
     params.id = id;
     assert.deepEqual(route.default(), { type: 'redirect', props: { href: '/' } });
   }
+  assert.equal(markInteractiveCalls, 0);
   params.id = '42';
   assert.deepEqual(route.default(), {
     type: 'topic',
@@ -469,4 +479,5 @@ test('非法主题链接返回首页，正常链接保留回复定位参数', ()
       initialReplySnippet: 'hello',
     },
   });
+  assert.equal(markInteractiveCalls, 1);
 });

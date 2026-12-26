@@ -1,4 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
+import Constants from 'expo-constants';
+import { Observe } from 'expo-observe';
 import { router } from 'expo-router';
 import React, { useState } from 'react';
 import { Alert, Platform, Switch } from 'react-native';
@@ -30,9 +32,9 @@ export default function DeveloperOptionsScreen() {
   const { webSession, webSessionExpired } = useAuth();
   const { visible: devFloatingVisible, setVisible: setDevFloatingVisible } =
     useDevFloatingVisible();
-  const [busyAction, setBusyAction] = useState<'inspect' | 'clear' | 'corrupt' | 'keychain' | null>(
-    null,
-  );
+  const [busyAction, setBusyAction] = useState<
+    'inspect' | 'clear' | 'corrupt' | 'keychain' | 'observe-dispatch' | 'observe-error' | null
+  >(null);
 
   const handleInspectCookieState = async () => {
     if (busyAction) return;
@@ -132,6 +134,46 @@ export default function DeveloperOptionsScreen() {
     }
   };
 
+  const handleDispatchObserveEvents = async () => {
+    if (busyAction) return;
+    setBusyAction('observe-dispatch');
+    try {
+      const projectId =
+        (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas
+          ?.projectId ?? '未读取到';
+      Observe.logEvent('dev.observe.ping', {
+        attributes: { source: 'developer_options' },
+      });
+      await Observe.dispatchEvents();
+      const clientId = Observe.clientId ? `${Observe.clientId.slice(0, 8)}…` : '未初始化';
+      toastSuccess('已触发 Observe 上报', {
+        message: `projectId: ${projectId.slice(0, 8)}… · clientId: ${clientId}`,
+      });
+    } catch (err) {
+      toastError('Observe 上报失败', err instanceof Error ? err.message : '请查看控制台日志');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReportObserveTestError = async () => {
+    if (busyAction) return;
+    setBusyAction('observe-error');
+    try {
+      Observe.reportError(new Error('Dev Observe test error'), {
+        attributes: { source: 'developer_options' },
+      });
+      await Observe.dispatchEvents();
+      toastSuccess('已发送测试错误并触发上报', {
+        message: '约 30 秒后可在 Observe -> Errors 查看',
+      });
+    } catch (err) {
+      toastError('测试错误上报失败', err instanceof Error ? err.message : '请查看控制台日志');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <>
       <HeaderToolbar
@@ -186,54 +228,80 @@ export default function DeveloperOptionsScreen() {
               />
             </SettingsSection>
 
+            <SettingsSection title="Expo Observe 调试">
+              <SettingsNavRow
+                icon="cloud-upload-outline"
+                title="立即触发 Observe 上报"
+                value={busyAction === 'observe-dispatch' ? '上报中...' : '发送 ping 并 flush'}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="立即触发 Observe 上报"
+                onPress={() => void handleDispatchObserveEvents()}
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="warning-outline"
+                title="发送 Observe 测试错误"
+                value={busyAction === 'observe-error' ? '上报中...' : 'reportError + flush'}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="发送 Observe 测试错误"
+                onPress={() => void handleReportObserveTestError()}
+              />
+            </SettingsSection>
+
             <SettingsSection title="网页会话调试">
-            <SettingsNavRow
-              icon="shield-checkmark-outline"
-              title="查看 Cookie / 会话状态"
-              value={busyAction === 'inspect' ? '读取中...' : undefined}
-              disabled={busyAction !== null}
-              dimWhenDisabled
-              accessibilityRole="button"
-              accessibilityLabel="查看 Cookie 与会话状态"
-              onPress={() => void handleInspectCookieState()}
-            />
-            <SettingsDivider />
-            <SettingsNavRow
-              icon="trash-outline"
-              title="模拟后台丢失原生 Cookie"
-              value={busyAction === 'clear' ? '处理中...' : undefined}
-              disabled={busyAction !== null}
-              dimWhenDisabled
-              trailingIcon={null}
-              accessibilityRole="button"
-              accessibilityLabel="模拟后台丢失原生 Cookie"
-              onPress={() => void handleSimulateLostNativeCookies()}
-            />
-            <SettingsDivider />
-            <SettingsNavRow
-              icon="bug-outline"
-              title="模拟原生残留失效 A2"
-              value={busyAction === 'corrupt' ? '处理中...' : undefined}
-              disabled={busyAction !== null}
-              dimWhenDisabled
-              trailingIcon={null}
-              accessibilityRole="button"
-              accessibilityLabel="模拟原生残留失效 A2"
-              onPress={() => void handleSimulateCorruptNativeA2()}
-            />
-            <SettingsDivider />
-            <SettingsNavRow
-              icon="key-outline"
-              title="模拟后台 Keychain 读取失败"
-              value={busyAction === 'keychain' ? '处理中...' : undefined}
-              disabled={busyAction !== null}
-              dimWhenDisabled
-              trailingIcon={null}
-              accessibilityRole="button"
-              accessibilityLabel="模拟后台 Keychain 读取失败"
-              onPress={() => void handleSimulateBgKeychainFailure()}
-            />
-          </SettingsSection>
+              <SettingsNavRow
+                icon="shield-checkmark-outline"
+                title="查看 Cookie / 会话状态"
+                value={busyAction === 'inspect' ? '读取中...' : undefined}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                accessibilityRole="button"
+                accessibilityLabel="查看 Cookie 与会话状态"
+                onPress={() => void handleInspectCookieState()}
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="trash-outline"
+                title="模拟后台丢失原生 Cookie"
+                value={busyAction === 'clear' ? '处理中...' : undefined}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="模拟后台丢失原生 Cookie"
+                onPress={() => void handleSimulateLostNativeCookies()}
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="bug-outline"
+                title="模拟原生残留失效 A2"
+                value={busyAction === 'corrupt' ? '处理中...' : undefined}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="模拟原生残留失效 A2"
+                onPress={() => void handleSimulateCorruptNativeA2()}
+              />
+              <SettingsDivider />
+              <SettingsNavRow
+                icon="key-outline"
+                title="模拟后台 Keychain 读取失败"
+                value={busyAction === 'keychain' ? '处理中...' : undefined}
+                disabled={busyAction !== null}
+                dimWhenDisabled
+                trailingIcon={null}
+                accessibilityRole="button"
+                accessibilityLabel="模拟后台 Keychain 读取失败"
+                onPress={() => void handleSimulateBgKeychainFailure()}
+              />
+            </SettingsSection>
           </>
         ) : null}
       </DeveloperScreen>

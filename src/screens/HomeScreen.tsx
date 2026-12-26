@@ -1,3 +1,4 @@
+import { useObserve } from 'expo-observe';
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 
 import type { TopicSummary } from '@/api';
@@ -5,6 +6,9 @@ import { HomeFeedContent } from '@/components/HomeFeedContent';
 import { SplitBrowser } from '@/components/SplitBrowser';
 import { useBrowserLayout } from '@/hooks/useBrowserLayout';
 import { acquireOtaReloadBlocker } from '@/services/appUpdates';
+import { useAuth } from '@/store/AuthProvider';
+import { useHomeTabs } from '@/store/HomeTabsProvider';
+import { useAppTheme } from '@/theme/ThemeProvider';
 
 const LazyTopicDetailContent = lazy(() =>
   import('@/components/TopicDetailContent').then((mod) => ({
@@ -14,7 +18,16 @@ const LazyTopicDetailContent = lazy(() =>
 
 export default function HomeScreen() {
   const { isPad, split, showBrowser, primaryWidth } = useBrowserLayout('home');
+  const { isHydrated: isAuthHydrated } = useAuth();
+  const { isHydrated: isThemeHydrated } = useAppTheme();
+  const { isLoaded: isHomeTabsLoaded } = useHomeTabs();
+  const { markInteractive } = useObserve();
   const [selectedTopicId, setSelectedTopicId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isAuthHydrated || !isThemeHydrated || !isHomeTabsLoaded) return;
+    markInteractive();
+  }, [isAuthHydrated, isHomeTabsLoaded, isThemeHydrated, markInteractive]);
 
   const handleSelectTopic = useCallback((topic: TopicSummary) => {
     setSelectedTopicId(topic.id);

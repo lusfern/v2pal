@@ -17,8 +17,13 @@
     "production": {
       "autoIncrement": false,
       "channel": "production",
+      "uploadSourceMaps": true,
+      "ios": {
+        "uploadDebugSymbols": true
+      },
       "android": {
-        "buildType": "app-bundle"
+        "buildType": "app-bundle",
+        "uploadDebugSymbols": true
       },
       "env": {
         "EXPO_PRODUCTION_BUILD": "1"
