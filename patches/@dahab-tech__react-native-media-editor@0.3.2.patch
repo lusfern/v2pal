@@ -1,5 +1,5 @@
 diff --git a/build/core/i18n/strings.d.ts b/build/core/i18n/strings.d.ts
-index 8c565daf31308e44aab3a3c69230287148724724..3fef6277400d77ca9f1e660696a6c7701e6c0724 100644
+index 8c565da..3fef627 100644
 --- a/build/core/i18n/strings.d.ts
 +++ b/build/core/i18n/strings.d.ts
 @@ -20,16 +20,20 @@ export interface MediaEditorStrings {
@@ -24,7 +24,7 @@ index 8c565daf31308e44aab3a3c69230287148724724..3fef6277400d77ca9f1e660696a6c770
      focus: string;
      /** Focus mode chips. */
 diff --git a/build/core/i18n/strings.js b/build/core/i18n/strings.js
-index 51ec3c72182116120234e06fb1ed2b5ca0225490..cf68af68ac2fb60e7fd40207c2389f68c0246faa 100644
+index 51ec3c7..cf68af6 100644
 --- a/build/core/i18n/strings.js
 +++ b/build/core/i18n/strings.js
 @@ -15,13 +15,16 @@ export const en = {
@@ -62,7 +62,7 @@ index 51ec3c72182116120234e06fb1ed2b5ca0225490..cf68af68ac2fb60e7fd40207c2389f68
      focusOff: 'إيقاف',
      focusRadial: 'دائري',
 diff --git a/build/core/icons/IconContext.d.ts b/build/core/icons/IconContext.d.ts
-index adbf3102ec0c4d4af14697c796119f09ed7508e5..fa3a450e451b5b0876cce3f8abb30acc9f0e5e2c 100644
+index adbf310..fa3a450 100644
 --- a/build/core/icons/IconContext.d.ts
 +++ b/build/core/icons/IconContext.d.ts
 @@ -1,6 +1,6 @@
@@ -74,7 +74,7 @@ index adbf3102ec0c4d4af14697c796119f09ed7508e5..fa3a450e451b5b0876cce3f8abb30acc
      size: number;
      color: string;
 diff --git a/build/core/icons/IconContext.js b/build/core/icons/IconContext.js
-index a05d4ea58eab419f998ffcd580a24034b5417814..2104eab3d4b97495fdc2ac58902939de7d73a38c 100644
+index a05d4ea..2104eab 100644
 --- a/build/core/icons/IconContext.js
 +++ b/build/core/icons/IconContext.js
 @@ -11,6 +11,7 @@ const DEFAULT_GLYPHS = {
@@ -85,8 +85,21 @@ index a05d4ea58eab419f998ffcd580a24034b5417814..2104eab3d4b97495fdc2ac58902939de
      draw: { family: 'ionicons', name: 'brush' },
      focus: { family: 'ionicons', name: 'aperture' },
      trash: { family: 'ionicons', name: 'trash-outline' },
+diff --git a/build/photo/PhotoEditor.d.ts b/build/photo/PhotoEditor.d.ts
+index 457dbbe..eca28e0 100644
+--- a/build/photo/PhotoEditor.d.ts
++++ b/build/photo/PhotoEditor.d.ts
+@@ -20,6 +20,8 @@ interface PhotoEditorBaseProps extends MediaEditorConfigProps {
+     exportOptions?: PhotoExportOptions;
+     /** Overrides the built-in text color palette used by the text tool. */
+     textColors?: string[];
++    /** Overrides the built-in draw color palette used by the draw tool. First entry is the initial brush color. */
++    drawColors?: readonly string[];
+     /** Consumer filter packs appended after built-ins. Built-in ids win resolution. */
+     filterPacks?: PhotoFilterPack[];
+     /** Consumer overlay packs appended after built-ins. Built-in ids win resolution. */
 diff --git a/build/photo/PhotoEditor.js b/build/photo/PhotoEditor.js
-index c3e4d19d060ab9119839fba4e616a1d734d71e6b..6f091bc93223fc946cdf09c1fdf612ef043afa42 100644
+index c3e4d19..219820b 100644
 --- a/build/photo/PhotoEditor.js
 +++ b/build/photo/PhotoEditor.js
 @@ -26,7 +26,7 @@ import { DEFAULT_FONT_ID, useCustomFontProvider } from './text';
@@ -98,10 +111,21 @@ index c3e4d19d060ab9119839fba4e616a1d734d71e6b..6f091bc93223fc946cdf09c1fdf612ef
  import { EffectsTool } from './tools/EffectsTool';
  import { FocusTool } from './tools/FocusTool';
  import { DEFAULT_STICKER_SPAWN_SCALE, DEFAULT_TEXT_SPAWN_SCALE, spawnCenterFor, StickerTool, } from './tools/StickerTool';
-@@ -440,6 +440,7 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+@@ -364,7 +364,7 @@ const batchHeaderStyles = StyleSheet.create({
+ // Text/sticker base sizes as a share of the shorter output dimension so preview and export match.
+ const TEXT_BASE_RATIO = 0.06;
+ const STICKER_BASE_RATIO = 0.2;
+-function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportOptions, textColors, filterPacks, overlayPacks, stickerPacks, customFonts, cropAspectRatios, tools, backgroundRemoval, initialState, onStateChange, headerSlot, screenRef, }) {
++function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportOptions, textColors, drawColors, filterPacks, overlayPacks, stickerPacks, customFonts, cropAspectRatios, tools, backgroundRemoval, initialState, onStateChange, headerSlot, screenRef, }) {
+     const theme = useEditorTheme();
+     const { t } = useEditorI18n();
+     const sourceUri = useMemo(() => normalizeSource(source), [source]);
+@@ -439,7 +439,8 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+         setPanelHeight(0);
          setStripHeight(0);
      }
-     const [drawSettings, setDrawSettings] = useState(createDefaultDrawSettings);
+-    const [drawSettings, setDrawSettings] = useState(createDefaultDrawSettings);
++    const [drawSettings, setDrawSettings] = useState(() => createDefaultDrawSettings(drawColors?.[0]));
 +    const [mosaicBrush, setMosaicBrush] = useState('mosaic');
      // Paint strokes live inside DrawOverlay's Skia leaf; only eraser strokes surface here per point (live-erase composites against committed strokes).
      const [liveStroke, setLiveStroke] = useState(null);
@@ -114,7 +138,7 @@ index c3e4d19d060ab9119839fba4e616a1d734d71e6b..6f091bc93223fc946cdf09c1fdf612ef
                {activeTool === 'draw' && (<DrawOverlay displayRect={cropOutputRect} brush={drawSettings.brush} color={drawSettings.color} size={drawSettings.sizes[drawSettings.brush]} onStrokeUpdate={setLiveStroke} onStrokeEnd={handleStrokeEnd}/>)}
                {activeTool === 'focus' && controller.state.focus.mode !== 'off' && (<FocusOverlay displayRect={cropOutputRect} focus={controller.state.focus} onInteractionStart={handleFocusInteractionStart} onChange={handleFocusChange}/>)}
                {inCropMode && (<CropOverlay region={canvasSize} crop={postRotationCrop} imageAspect={postRotationImageAspect} straighten={controller.state.straighten} aspectRatio={aspectRatioValue(controller.state.aspect, {
-@@ -805,6 +807,11 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+@@ -805,9 +807,14 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
              <FocusTool controller={controller}/>
            </ToolPanel>
          </FloatingPanel>)}
@@ -125,9 +149,13 @@ index c3e4d19d060ab9119839fba4e616a1d734d71e6b..6f091bc93223fc946cdf09c1fdf612ef
 +        </FloatingPanel>)}
        {image && panelVisible && activeTool === 'draw' && (<FloatingPanel bottom={panelBottom}>
            <ToolPanel onDismiss={() => setPanelHidden(true)} onLayoutHeight={setPanelHeight}>
-             <DrawTool controller={controller} settings={drawSettings} onSettingsChange={setDrawSettings}/>
+-            <DrawTool controller={controller} settings={drawSettings} onSettingsChange={setDrawSettings}/>
++            <DrawTool controller={controller} settings={drawSettings} onSettingsChange={setDrawSettings} drawColors={drawColors}/>
+           </ToolPanel>
+         </FloatingPanel>)}
+       {image && panelVisible && activeTool === 'stickers' && (<FloatingPanel bottom={panelBottom}>
 diff --git a/build/photo/components/PhotoRender.js b/build/photo/components/PhotoRender.js
-index ce39539f56b546b32ae57e34665552b2a4d5964a..a8aa4d9b0a44fe3d351dd5a3015d8392719cdab4 100644
+index ce39539..a8aa4d9 100644
 --- a/build/photo/components/PhotoRender.js
 +++ b/build/photo/components/PhotoRender.js
 @@ -1,4 +1,4 @@
@@ -226,7 +254,7 @@ index ce39539f56b546b32ae57e34665552b2a4d5964a..a8aa4d9b0a44fe3d351dd5a3015d8392
        {layers.map((layer) => (<LayerGlyph key={layer.id} layer={layer} drawRect={{ x: offsetX, y: offsetY, width: drawW, height: drawH }} baseFontSize={baseFontSize} baseStickerSize={baseStickerSize} stickerImages={stickerImages} customFonts={customFonts} customFontTypefaces={customFontTypefaces}/>))}
      </>);
 diff --git a/build/photo/components/PhotoToolbar.js b/build/photo/components/PhotoToolbar.js
-index b2ea72a7c3486e8181f622099ea95798c2f5a65f..591df7991671c6b0f57deb2cfd2a5271bee61968 100644
+index b2ea72a..591df79 100644
 --- a/build/photo/components/PhotoToolbar.js
 +++ b/build/photo/components/PhotoToolbar.js
 @@ -9,6 +9,7 @@ const TOOL_META = {
@@ -238,7 +266,7 @@ index b2ea72a7c3486e8181f622099ea95798c2f5a65f..591df7991671c6b0f57deb2cfd2a5271
      stickers: { labelKey: 'stickers', icon: 'stickers' },
      text: { labelKey: 'text', icon: 'text' },
 diff --git a/build/photo/draw/DrawOverlay.js b/build/photo/draw/DrawOverlay.js
-index e912f9b2243c814a92dadda3347c0ddc25383fc4..b9c648d037be9bb1f7e5d01f746de47c8af2e42c 100644
+index e912f9b..b9c648d 100644
 --- a/build/photo/draw/DrawOverlay.js
 +++ b/build/photo/draw/DrawOverlay.js
 @@ -20,8 +20,8 @@ export function DrawOverlay({ displayRect, brush, color, size, onStrokeUpdate, o
@@ -253,7 +281,7 @@ index e912f9b2243c814a92dadda3347c0ddc25383fc4..b9c648d037be9bb1f7e5d01f746de47c
              }
              else {
 diff --git a/build/photo/draw/DrawStrokesLayer.d.ts b/build/photo/draw/DrawStrokesLayer.d.ts
-index 6f70a48693d01101cfc444968bcce636bc68edd8..4441580a65fefc8f8566e8b9348baa24c792228e 100644
+index 6f70a48..4441580 100644
 --- a/build/photo/draw/DrawStrokesLayer.d.ts
 +++ b/build/photo/draw/DrawStrokesLayer.d.ts
 @@ -4,7 +4,8 @@ import type { DrawStroke } from './types';
@@ -268,7 +296,7 @@ index 6f70a48693d01101cfc444968bcce636bc68edd8..4441580a65fefc8f8566e8b9348baa24
  //# sourceMappingURL=DrawStrokesLayer.d.ts.map
 \ No newline at end of file
 diff --git a/build/photo/draw/DrawStrokesLayer.js b/build/photo/draw/DrawStrokesLayer.js
-index 91812eeeabac8ca59d55782104c1994785949a07..c421fd2f0a1f8ebd5e80235d3a176fc30c4480ba 100644
+index 91812ee..c421fd2 100644
 --- a/build/photo/draw/DrawStrokesLayer.js
 +++ b/build/photo/draw/DrawStrokesLayer.js
 @@ -1,4 +1,4 @@
@@ -328,7 +356,7 @@ index 91812eeeabac8ca59d55782104c1994785949a07..c421fd2f0a1f8ebd5e80235d3a176fc3
  }
  function StrokeGlyph({ stroke, rect }) {
 diff --git a/build/photo/draw/types.d.ts b/build/photo/draw/types.d.ts
-index 01285b45abad4bf24f5fbbb0e6a8fd2e0c49bc98..bc811ab8f7cab07ac7fd24ee8f56ea4dedc93123 100644
+index 01285b4..bc811ab 100644
 --- a/build/photo/draw/types.d.ts
 +++ b/build/photo/draw/types.d.ts
 @@ -1,5 +1,5 @@
@@ -339,7 +367,7 @@ index 01285b45abad4bf24f5fbbb0e6a8fd2e0c49bc98..bc811ab8f7cab07ac7fd24ee8f56ea4d
      x: number;
      y: number;
 diff --git a/build/photo/draw/types.js b/build/photo/draw/types.js
-index 2c094ef7ef1ac8c4413ffe3de658677fcdfc9358..a39705c0617d8d6ba5efaccbb7c436ac9cac1828 100644
+index 2c094ef..a39705c 100644
 --- a/build/photo/draw/types.js
 +++ b/build/photo/draw/types.js
 @@ -5,6 +5,7 @@ export const DRAW_DEFAULT_SIZES = {
@@ -351,7 +379,7 @@ index 2c094ef7ef1ac8c4413ffe3de658677fcdfc9358..a39705c0617d8d6ba5efaccbb7c436ac
  };
  export const DRAW_DEFAULT_COLOR = '#FFFFFF';
 diff --git a/build/photo/state/photoEditorState.d.ts b/build/photo/state/photoEditorState.d.ts
-index 8770e2dd8a23508c6301c22ee438bde139a90f47..4835cf8d750e3ea1d011049522e889351ba02112 100644
+index 8770e2d..4835cf8 100644
 --- a/build/photo/state/photoEditorState.d.ts
 +++ b/build/photo/state/photoEditorState.d.ts
 @@ -8,7 +8,7 @@ import type { PhotoOverlayId } from '../overlays';
@@ -373,7 +401,7 @@ index 8770e2dd8a23508c6301c22ee438bde139a90f47..4835cf8d750e3ea1d011049522e88935
      type: 'setFocusMode';
      mode: FocusMode;
 diff --git a/build/photo/state/photoEditorState.js b/build/photo/state/photoEditorState.js
-index b2e5d0eb552e3bcbb63b8c6e1042c75c0f377a69..298f26aa2f2762def29519bd74c7ae55a7f4360b 100644
+index b2e5d0e..298f26a 100644
 --- a/build/photo/state/photoEditorState.js
 +++ b/build/photo/state/photoEditorState.js
 @@ -14,6 +14,7 @@ export const PHOTO_TOOL_IDS = [
@@ -403,22 +431,80 @@ index b2e5d0eb552e3bcbb63b8c6e1042c75c0f377a69..298f26aa2f2762def29519bd74c7ae55
          case 'setFocusMode':
              return state.focus.mode === action.mode
                  ? state
+diff --git a/build/photo/tools/DrawTool.d.ts b/build/photo/tools/DrawTool.d.ts
+index eab6516..0d5131a 100644
+--- a/build/photo/tools/DrawTool.d.ts
++++ b/build/photo/tools/DrawTool.d.ts
+@@ -7,11 +7,12 @@ export interface DrawToolSettings {
+     color: string;
+     sizes: Record<DrawBrush, number>;
+ }
+-export declare function createDefaultDrawSettings(): DrawToolSettings;
++export declare function createDefaultDrawSettings(initialColor?: string): DrawToolSettings;
+ export interface DrawToolProps {
+     controller: PhotoEditorController;
+     settings: DrawToolSettings;
+     onSettingsChange: (next: DrawToolSettings) => void;
++    drawColors?: readonly string[];
+ }
+-export declare function DrawTool({ controller, settings, onSettingsChange }: DrawToolProps): React.JSX.Element;
++export declare function DrawTool({ controller, settings, onSettingsChange, drawColors }: DrawToolProps): React.JSX.Element;
+ //# sourceMappingURL=DrawTool.d.ts.map
+\ No newline at end of file
 diff --git a/build/photo/tools/DrawTool.js b/build/photo/tools/DrawTool.js
-index fb6c5e438f43d6355821dd533ae438b7a862d223..f8d864b81ec336417489f4c5bae1dc7a6d803728 100644
+index fb6c5e4..850b4ab 100644
 --- a/build/photo/tools/DrawTool.js
 +++ b/build/photo/tools/DrawTool.js
-@@ -23,6 +23,10 @@ const BRUSHES = [
+@@ -7,10 +7,10 @@ import { useEditorTheme } from '../../core/theming/ThemeContext';
+ import { getPanelPalette } from '../../core/theming/theme';
+ import { Slider } from '../components/Slider';
+ import { DRAW_DEFAULT_COLOR, DRAW_DEFAULT_SIZES, DRAW_SIZE_MAX, DRAW_SIZE_MIN, } from '../draw';
+-export function createDefaultDrawSettings() {
++export function createDefaultDrawSettings(initialColor) {
+     return {
+         brush: 'pen',
+-        color: DRAW_DEFAULT_COLOR,
++        color: initialColor ?? DRAW_DEFAULT_COLOR,
+         sizes: { ...DRAW_DEFAULT_SIZES },
+     };
+ }
+@@ -23,7 +23,11 @@ const BRUSHES = [
      { id: 'neon', labelKey: 'brushNeon' },
      { id: 'eraser', labelKey: 'brushEraser' },
  ];
+-export function DrawTool({ controller, settings, onSettingsChange }) {
 +const MOSAIC_BRUSHES = [
 +    { id: 'mosaic', labelKey: 'brushMosaic' },
 +    { id: 'eraser', labelKey: 'brushEraser' },
 +];
- export function DrawTool({ controller, settings, onSettingsChange }) {
++export function DrawTool({ controller, settings, onSettingsChange, drawColors }) {
      const theme = useEditorTheme();
      const panel = getPanelPalette(theme);
-@@ -117,6 +121,75 @@ export function DrawTool({ controller, settings, onSettingsChange }) {
+     const { t, isRTL } = useEditorI18n();
+@@ -33,6 +37,7 @@ export function DrawTool({ controller, settings, onSettingsChange }) {
+     const size = settings.sizes[settings.brush];
+     const isEraser = settings.brush === 'eraser';
+     const hasStrokes = state.strokes.length > 0;
++    const palette = drawColors && drawColors.length > 0 ? drawColors : DEFAULT_TEXT_COLORS;
+     const setBrush = (brush) => onSettingsChange({ ...settings, brush });
+     const setColor = (color) => onSettingsChange({ ...settings, color });
+     const setSize = (value) => onSettingsChange({
+@@ -77,11 +82,12 @@ export function DrawTool({ controller, settings, onSettingsChange }) {
+       {!isEraser && (<ScrollView ref={setColorRowRef} onContentSizeChange={onColorRowContentSizeChange} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{
+                 flexDirection: isRTL ? 'row-reverse' : 'row',
+                 paddingHorizontal: theme.spacing.md,
+-                gap: theme.spacing.xs,
++                gap: theme.spacing.sm,
+                 alignItems: 'center',
++                justifyContent: 'space-between',
+                 flexGrow: 1,
+             }}>
+-          {DEFAULT_TEXT_COLORS.map((color) => {
++          {palette.map((color) => {
+                 const active = settings.color.toUpperCase() === color.toUpperCase();
+                 return (<Pressable key={color} onPress={() => setColor(color)} accessibilityRole="button" accessibilityLabel={color} accessibilityState={{ selected: active }} style={[
+                         styles.swatchRing,
+@@ -117,6 +123,75 @@ export function DrawTool({ controller, settings, onSettingsChange }) {
        </View>
      </View>);
  }

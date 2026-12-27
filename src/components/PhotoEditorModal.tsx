@@ -93,6 +93,18 @@ function renderAlignIcon(align: 'left' | 'center' | 'right') {
 
 const PHOTO_EDITOR_TOOLS: readonly PhotoToolId[] = ['crop', 'mosaic', 'draw', 'text', 'stickers'];
 
+export const PHOTO_EDITOR_DRAW_COLORS = [
+  '#FF3B30',
+  '#FF9500',
+  '#FFCC00',
+  '#34C759',
+  '#00C7BE',
+  '#4F8EF7',
+  '#AF52DE',
+  '#000000',
+  '#FFFFFF',
+] as const;
+
 const PHOTO_EDITOR_ICONS: EditorIconsOverride = {
   close: renderIonicon('close'),
   check: renderIonicon('checkmark'),
@@ -363,6 +375,7 @@ export function PhotoEditorView({ uri, onCancel, onExport, onError }: PhotoEdito
       strings={PHOTO_EDITOR_ZH_STRINGS}
       icons={PHOTO_EDITOR_ICONS}
       tools={PHOTO_EDITOR_TOOLS}
+      drawColors={PHOTO_EDITOR_DRAW_COLORS}
       exportOptions={{
         format: 'jpeg',
         quality: 85,
