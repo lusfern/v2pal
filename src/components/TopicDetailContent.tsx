@@ -322,11 +322,13 @@ export function TopicDetailContent({
   const [refetchingInitialTargetKey, setRefetchingInitialTargetKey] = useState<string | null>(null);
   const [locateDelayElapsedKey, setLocateDelayElapsedKey] = useState<string | null>(null);
   const [devLocateBannerPreview, setDevLocateBannerPreviewState] = useState(() => {
-    if (!__DEV__) return false;
-    const { getDevLocateBannerPreviewEnabled } =
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
-    return getDevLocateBannerPreviewEnabled();
+    if (__DEV__) {
+      const { getDevLocateBannerPreviewEnabled } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+      return getDevLocateBannerPreviewEnabled();
+    }
+    return false;
   });
   const [pullUpReady, setPullUpReady] = useState(false);
   const [replySortOrder, setReplySortOrder] = useState<ReplySortOrder>(() =>
@@ -1161,11 +1163,13 @@ export function TopicDetailContent({
   }, [initialTargetKey]);
 
   useEffect(() => {
-    if (!__DEV__) return;
-    const { subscribeDevLocateBannerPreview } =
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
-    return subscribeDevLocateBannerPreview(setDevLocateBannerPreviewState);
+    if (__DEV__) {
+      const { subscribeDevLocateBannerPreview } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('@/dev/mockUpdates') as typeof import('@/dev/mockUpdates');
+      return subscribeDevLocateBannerPreview(setDevLocateBannerPreviewState);
+    }
+    return undefined;
   }, []);
 
   const handleCancelInitialReplyLocate = useCallback(() => {

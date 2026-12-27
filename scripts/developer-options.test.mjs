@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { test } from 'node:test';
 import { Children } from 'react';
 import * as jsx from 'react/jsx-runtime';
@@ -372,4 +373,83 @@ test('webSessionDiagnostics masks username in copyText and never exposes raw A2 
   assert.match(diag.copyText, /账号：a\*\*\*e/);
   assert.doesNotMatch(diag.displayText, /super-secret/);
   assert.doesNotMatch(diag.copyText, /super-secret/);
+});
+
+test('all production-reachable @/dev/* requires are inside positive __DEV__ branches for Babel DCE', () => {
+  const srcRoot = path.resolve(import.meta.dirname, '..', 'src');
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      const rel = path.relative(srcRoot, fullPath).replace(/\\/g, '/');
+      if (entry.isDirectory()) {
+        if (rel === 'dev' || rel === 'app/developer') continue;
+        walk(fullPath);
+      } else if (/\.(?:ts|tsx|js|jsx)$/.test(entry.name)) {
+        files.push({ fullPath, rel });
+      }
+    }
+  };
+  walk(srcRoot);
+
+  const isPositiveDevCondition = (expr) => {
+    if (ts.isParenthesizedExpression(expr)) return isPositiveDevCondition(expr.expression);
+    if (ts.isIdentifier(expr) && expr.text === '__DEV__') return true;
+    if (
+      ts.isBinaryExpression(expr) &&
+      expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ) {
+      return isPositiveDevCondition(expr.left) || isPositiveDevCondition(expr.right);
+    }
+    return false;
+  };
+
+  const isInsidePositiveDevBranch = (node) => {
+    let curr = node;
+    while (curr.parent) {
+      const parent = curr.parent;
+      if (
+        ts.isIfStatement(parent) &&
+        parent.thenStatement === curr &&
+        isPositiveDevCondition(parent.expression)
+      ) {
+        return true;
+      }
+      if (
+        ts.isConditionalExpression(parent) &&
+        parent.whenTrue === curr &&
+        isPositiveDevCondition(parent.condition)
+      ) {
+        return true;
+      }
+      curr = parent;
+    }
+    return false;
+  };
+
+  const violations = [];
+  for (const { fullPath, rel } of files) {
+    const content = readFileSync(fullPath, 'utf8');
+    if (!content.includes('@/dev/')) continue;
+    const sf = ts.createSourceFile(fullPath, content, ts.ScriptTarget.Latest, true);
+    const visit = (node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'require' &&
+        node.arguments.length === 1 &&
+        ts.isStringLiteral(node.arguments[0]) &&
+        node.arguments[0].text.startsWith('@/dev/')
+      ) {
+        if (!isInsidePositiveDevBranch(node)) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          violations.push(`${rel}:${line + 1} require('${node.arguments[0].text}')`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  assert.deepEqual(violations, []);
 });
