@@ -155,4 +155,16 @@ test('TopicBottomBar isolates Android keyboard handling from Reanimated useAnima
     true,
     'iOS hook must preserve existing useAnimatedKeyboard implementation unchanged',
   );
+
+  const topicDetailSource = fs.readFileSync(
+    new URL('../src/components/TopicDetailContent.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.equal(
+    topicDetailSource.includes(
+      "Platform.OS === 'android' ? spacing.sm : Math.max(insets.bottom, spacing.sm)",
+    ),
+    true,
+    'TopicDetailContent should not double-apply insets.bottom on Android where NativeTabs already reserves system bottom inset',
+  );
 });

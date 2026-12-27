@@ -228,7 +228,12 @@ export function TopicDetailContent({
   const navigation = useNavigation();
   const useLiquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable();
   const glassColorScheme = colors.isDark ? 'dark' : 'light';
-  const bottomSafeInset = Math.max(insets.bottom, spacing.sm);
+  // On Android, expo-router NativeTabsView wraps every tab screen in a native SafeAreaView
+  // with `edges={{ bottom: true }}` (`insetType: 'system'` when the tab bar is hidden),
+  // which already reserves the system navigation bar inset. Adding `insets.bottom` again
+  // here would double-pad the bottom bar above the 3-button / gesture navigation bar.
+  const bottomSafeInset =
+    Platform.OS === 'android' ? spacing.sm : Math.max(insets.bottom, spacing.sm);
   const [replyMenuReady, setReplyMenuReady] = useState(() => Platform.OS !== 'ios' || embedded);
 
   useEffect(() => {
