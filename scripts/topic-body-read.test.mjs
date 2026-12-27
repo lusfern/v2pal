@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -143,5 +144,26 @@ test('resolveTopicBodyCollapseState stays stable without layout-height or previe
       isExpanded: true,
     }),
     { shouldClip: false, showExpandControl: false, showCollapseControl: true },
+  );
+});
+
+test('TopicDetailHeader isolates Android expand/collapse container to avoid clipped height sticking', () => {
+  const headerSource = fs.readFileSync(
+    new URL('../src/components/topicDetail/TopicDetailHeader.tsx', import.meta.url),
+    'utf8',
+  );
+
+  // Android remounts the body clip wrapper with collapsable={false} and explicit overflow: 'visible'
+  // so Fabric/Yoga does not keep the collapsed maxHeight or clipBounds when expanding back to full text.
+  assert.match(headerSource, /Platform\.OS === 'android'\s*\?\s*bodyCollapseState\.shouldClip/);
+  assert.match(headerSource, /collapsable=\{Platform\.OS === 'android' \? false : undefined\}/);
+  assert.match(
+    headerSource,
+    /bodyExpanded:\s*\{\s*overflow:\s*'visible',\s*position:\s*'relative',/,
+  );
+  // iOS keeps its existing unkeyed undefined-style expanded container unchanged.
+  assert.match(
+    headerSource,
+    /Platform\.OS === 'android'\s*\?\s*styles\.bodyExpanded\s*:\s*undefined/,
   );
 });

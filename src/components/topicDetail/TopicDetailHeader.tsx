@@ -6,6 +6,7 @@ import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -261,7 +262,23 @@ export function TopicDetailHeader({
 
         {hasBody ? (
           <View style={styles.bodySection}>
-            <View style={bodyCollapseState.shouldClip ? styles.bodyClipped : undefined}>
+            <View
+              key={
+                Platform.OS === 'android'
+                  ? bodyCollapseState.shouldClip
+                    ? 'android-body-clipped'
+                    : 'android-body-expanded'
+                  : undefined
+              }
+              collapsable={Platform.OS === 'android' ? false : undefined}
+              style={
+                bodyCollapseState.shouldClip
+                  ? styles.bodyClipped
+                  : Platform.OS === 'android'
+                    ? styles.bodyExpanded
+                    : undefined
+              }
+            >
               <View
                 collapsable={false}
                 style={styles.bodyMeasure}
@@ -621,6 +638,10 @@ const styles = StyleSheet.create({
   bodyClipped: {
     maxHeight: COLLAPSED_BODY_MAX_HEIGHT,
     overflow: 'hidden',
+    position: 'relative',
+  },
+  bodyExpanded: {
+    overflow: 'visible',
     position: 'relative',
   },
   bodyMeasure: {
