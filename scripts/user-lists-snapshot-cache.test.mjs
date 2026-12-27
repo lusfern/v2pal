@@ -499,6 +499,7 @@ test('member profile and balance snapshot persistence, seeding, and isolated bal
       proTier: 4,
     },
     balance: {
+      diamond: 1.25,
       gold: 2,
       silver: 18,
       bronze: 60,
@@ -513,6 +514,7 @@ test('member profile and balance snapshot persistence, seeding, and isolated bal
   assert.equal(snapshot.member?.tagline?.length, cache.MAX_MEMBER_TAGLINE_CHARS);
   assert.equal(snapshot.member?.bio?.length, cache.MAX_MEMBER_BIO_CHARS);
   assert.deepEqual(snapshot.balance, {
+    diamond: 1.25,
     gold: 2,
     silver: 18,
     bronze: 60,
@@ -561,7 +563,7 @@ test('member profile and balance snapshot persistence, seeding, and isolated bal
   const b1 = cache.getCachedSnapshotBalance('user:alice', true);
   const b2 = cache.getCachedSnapshotBalance('user:alice', true);
   assert.equal(b1, b2);
-  assert.deepEqual(b1, { gold: 2, silver: 18, bronze: 60, unreadNotifications: 0 });
+  assert.deepEqual(b1, { diamond: 1.25, gold: 2, silver: 18, bronze: 60, unreadNotifications: 0 });
   assert.equal(cache.getCachedSnapshotBalance('user:alice', false), null);
   assert.equal(cache.getCachedSnapshotBalance('user:bob', true), null);
 

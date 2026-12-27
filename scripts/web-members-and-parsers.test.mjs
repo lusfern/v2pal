@@ -762,4 +762,58 @@ test('parseBalanceFromHtml and parseMemberBalanceFromHtml support diamond coin-r
     silver: 0,
     bronze: 0,
   });
+
+  // Decimal diamond values from .coin-widget-amount must not be truncated or rounded to integers
+  const decimalDiamondHtml =
+    '<div id="Rightbar"><div id="money">' +
+    '<a href="/balance" class="balance_area">12 <img src="/static/img/gold.png"> 34 <img src="/static/img/bronze.png"></a>' +
+    '<div class="coin-row"><div class="coin-icon"><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D"></div><span class="coin-widget-amount">1,234.56</span></div>' +
+    '</div></div>' +
+    '<div id="Main"><div class="box"><div class="balance_area">' +
+    '<div class="coin-row"><span class="coin-widget-amount">0.25</span><img src="/static/img/diamond-blue.png?r=2" height="16" alt="D" border="0"></div>' +
+    '<div class="coin-row"><span class="coin-widget-amount">5</span><img src="/static/img/gold@2x.png" height="16" alt="G" border="0"></div>' +
+    '</div></div></div>';
+  assert.deepEqual(parseBalanceFromHtml(decimalDiamondHtml), {
+    diamond: 1234.56,
+    gold: 12,
+    silver: 0,
+    bronze: 34,
+    unreadNotifications: undefined,
+  });
+  assert.deepEqual(parseMemberBalanceFromHtml(decimalDiamondHtml), {
+    diamond: 0.25,
+    gold: 5,
+    silver: 0,
+    bronze: 0,
+  });
+
+  // Inline .coin-widget-amount adjacent to diamond icon without .coin-row wrapper (including after other coin widgets)
+  const inlineDecimalDiamondHtml =
+    '<div class="balance_area"><img src="/static/img/diamond-blue.png?r=2" height="16"><span class="coin-widget-amount">1.5</span> 3 <img src="/static/img/silver.png"></div>';
+  assert.deepEqual(parseBalanceFromHtml(inlineDecimalDiamondHtml), {
+    diamond: 1.5,
+    gold: 0,
+    silver: 3,
+    bronze: 0,
+    unreadNotifications: undefined,
+  });
+
+  const inlineAfterGoldDiamondHtml =
+    '<div class="balance_area"><span class="coin-widget-amount">5</span><img src="/static/img/gold@2x.png"><span class="coin-widget-amount">0.75</span><img src="/static/img/diamond-blue.png?r=2"></div>';
+  assert.deepEqual(parseBalanceFromHtml(inlineAfterGoldDiamondHtml), {
+    diamond: 0.75,
+    gold: 5,
+    silver: 0,
+    bronze: 0,
+    unreadNotifications: undefined,
+  });
+
+  const zeroDiamondHtml =
+    '<div class="balance_area"><div class="coin-row"><span class="coin-widget-amount">0.00</span><img src="/static/img/diamond-blue.png?r=2"></div> 1 <img src="/static/img/bronze.png"></div>';
+  assert.deepEqual(parseBalanceFromHtml(zeroDiamondHtml), {
+    gold: 0,
+    silver: 0,
+    bronze: 1,
+    unreadNotifications: undefined,
+  });
 });

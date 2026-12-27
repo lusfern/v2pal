@@ -130,6 +130,40 @@ function extractBalancedElementInnerHtml(html: string, startRegex: RegExp): stri
   return null;
 }
 
+function extractAllBalancedElementsInnerHtml(html: string, startRegex: RegExp): string[] {
+  const results: string[] = [];
+  const matcher = new RegExp(
+    startRegex.source,
+    startRegex.flags.includes('g') ? startRegex.flags : `${startRegex.flags}g`,
+  );
+
+  let startMatch: RegExpExecArray | null;
+  while ((startMatch = matcher.exec(html)) !== null) {
+    if (!startMatch[1]) continue;
+    const tagName = startMatch[1].toLowerCase();
+    const contentStart = startMatch.index + startMatch[0].length;
+    const tagRegex = new RegExp(`<(\\/?)${tagName}\\b[^>]*>`, 'gi');
+    tagRegex.lastIndex = contentStart;
+
+    let depth = 1;
+    let tagMatch: RegExpExecArray | null;
+    while ((tagMatch = tagRegex.exec(html)) !== null) {
+      if (tagMatch[1] === '/') {
+        depth -= 1;
+        if (depth === 0) {
+          results.push(html.slice(contentStart, tagMatch.index));
+          matcher.lastIndex = tagMatch.index + tagMatch[0].length;
+          break;
+        }
+      } else if (!tagMatch[0].endsWith('/>')) {
+        depth += 1;
+      }
+    }
+  }
+
+  return results;
+}
+
 function extractSectionById(html: string, id: string): string | null {
   const startRegex = new RegExp(`<div\\b[^>]+id=["']${id}["'][^>]*>`, 'i');
   const startIdx = html.search(startRegex);
@@ -143,31 +177,86 @@ function extractSectionById(html: string, id: string): string | null {
   return nextIdx >= 0 ? tail.slice(0, nextIdx + 1) : tail;
 }
 
-function extractCoinAmount(scope: string, imgPattern: string): number | undefined {
-  const regex = new RegExp(
-    `([\\d,]+)\\s*(?:<\\/span>\\s*)?<img\\b[^>]*src=["'][^"']*${imgPattern}`,
-    'i',
-  );
-  const match = scope.match(regex);
-  if (!match?.[1]) return undefined;
-  const parsed = Number(match[1].replace(/,/g, ''));
+function parseCoinNumber(raw: string, allowDecimal: boolean): number | undefined {
+  const cleaned = raw.trim().replace(/,/g, '');
+  if (!cleaned) return undefined;
+  if (allowDecimal) {
+    if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return undefined;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  if (!/^\d+$/.test(cleaned)) return undefined;
+  const parsed = Number(cleaned);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function extractDiamondFromCoinRow(section: string): number | undefined {
-  const coinRowRegex = /<div\b[^>]*class=["'][^"']*\bcoin-row\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+function extractCoinWidgetAmount(scope: string, allowDecimal: boolean): number | undefined {
+  const regex =
+    /<([a-z0-9]+)\b[^>]*class=["'][^"']*\bcoin-widget-amount\b[^"']*["'][^>]*>((?:(?!<\/\1\b)[\s\S])*?)<\/\1>/gi;
   let match: RegExpExecArray | null;
-  while ((match = coinRowRegex.exec(section)) !== null) {
-    const amount = extractCoinAmount(match[1], '\\/static\\/img\\/diamond');
-    if (amount !== undefined && amount > 0) {
+  while ((match = regex.exec(scope)) !== null) {
+    const amount = parseCoinNumber(stripHtml(match[2]), allowDecimal);
+    if (amount !== undefined) {
       return amount;
     }
   }
   return undefined;
 }
 
+function extractCoinAmount(
+  scope: string,
+  imgPattern: string,
+  allowDecimal = false,
+): number | undefined {
+  const numberPattern = allowDecimal ? '[\\d,]+(?:\\.\\d+)?' : '[\\d,]+';
+  const regex = new RegExp(
+    `(?:^|[^\\d.])(${numberPattern})\\s*(?:<\\/[a-z0-9]+>\\s*)*<img\\b[^>]*src=["'][^"']*${imgPattern}`,
+    'i',
+  );
+  const match = scope.match(regex);
+  if (!match?.[1]) return undefined;
+  return parseCoinNumber(match[1], allowDecimal);
+}
+
+function extractDiamondAmount(section: string): number | undefined {
+  const coinRows = extractAllBalancedElementsInnerHtml(
+    section,
+    /<(div|span|a|li)\b[^>]*class=["'][^"']*\bcoin-row\b[^"']*["'][^>]*>/gi,
+  );
+  let zeroSeen = false;
+  for (const rowHtml of coinRows) {
+    if (!/\/static\/img\/diamond/i.test(rowHtml)) continue;
+    const amount =
+      extractCoinWidgetAmount(rowHtml, true) ??
+      extractCoinAmount(rowHtml, '\\/static\\/img\\/diamond', true);
+    if (amount !== undefined) {
+      if (amount > 0) return amount;
+      zeroSeen = true;
+    }
+  }
+  if (zeroSeen) return 0;
+
+  const beforeImgMatch = section.match(
+    /<([a-z0-9]+)\b[^>]*class=["'][^"']*\bcoin-widget-amount\b[^"']*["'][^>]*>((?:(?!<\/\1\b|<img\b)[\s\S])*?)<\/\1>\s*(?:<\/?(?:span|a)\b[^>]*>\s*)*<img\b[^>]*src=["'][^"']*\/static\/img\/diamond/i,
+  );
+  if (beforeImgMatch?.[2]) {
+    const amount = parseCoinNumber(stripHtml(beforeImgMatch[2]), true);
+    if (amount !== undefined) return amount;
+  }
+
+  const afterImgMatch = section.match(
+    /<img\b[^>]*src=["'][^"']*\/static\/img\/diamond[^>]*>\s*(?:<\/?(?:span|a)\b[^>]*>\s*)*<([a-z0-9]+)\b[^>]*class=["'][^"']*\bcoin-widget-amount\b[^"']*["'][^>]*>((?:(?!<\/\1\b|<img\b)[\s\S])*?)<\/\1>/i,
+  );
+  if (afterImgMatch?.[2]) {
+    const amount = parseCoinNumber(stripHtml(afterImgMatch[2]), true);
+    if (amount !== undefined) return amount;
+  }
+
+  return extractCoinAmount(section, '\\/static\\/img\\/diamond', true);
+}
+
 function parseCoinsFromScope(scope: string): Omit<BalanceInfo, 'unreadNotifications'> | null {
-  const diamond = extractCoinAmount(scope, '\\/static\\/img\\/diamond');
+  const diamond = extractDiamondAmount(scope);
   const gold = extractCoinAmount(scope, '\\/static\\/img\\/gold');
   const silver = extractCoinAmount(scope, '\\/static\\/img\\/silver');
   const bronze = extractCoinAmount(scope, '\\/static\\/img\\/bronze');
@@ -211,10 +300,7 @@ export function parseBalanceFromHtml(html: string): BalanceInfo | null {
     viewerSection;
 
   const baseCoins = parseCoinsFromScope(scope);
-  const diamond =
-    baseCoins?.diamond ??
-    extractDiamondFromCoinRow(viewerSection) ??
-    extractCoinAmount(viewerSection, '\\/static\\/img\\/diamond');
+  const diamond = baseCoins?.diamond ?? extractDiamondAmount(viewerSection);
   const validDiamond = diamond !== undefined && diamond > 0 ? diamond : undefined;
 
   if (!baseCoins && validDiamond === undefined) {
@@ -250,10 +336,7 @@ export function parseMemberBalanceFromHtml(html: string): BalanceInfo | null {
     /<(a|div|span)\b[^>]*class=["'][^"']*\bbalance_area\b[^"']*["'][^>]*>/i,
   );
   const baseCoins = areaInner ? parseCoinsFromScope(areaInner) : null;
-  const diamond =
-    baseCoins?.diamond ??
-    extractDiamondFromCoinRow(memberSection) ??
-    extractCoinAmount(memberSection, '\\/static\\/img\\/diamond');
+  const diamond = baseCoins?.diamond ?? extractDiamondAmount(memberSection);
   const validDiamond = diamond !== undefined && diamond > 0 ? diamond : undefined;
 
   if (!baseCoins && validDiamond === undefined) {
