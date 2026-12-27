@@ -21,7 +21,7 @@ importers:
     dependencies:
       '@dahab-tech/react-native-media-editor':
         specifier: ^0.3.2
-        version: 0.3.2(patch_hash=6babf55743dbe8b1ec7892d580cd68888f51add732c497a0f536bc08e854fb51)(ede70c93a0291ff913cc68e3b178d985)
+        version: 0.3.2(patch_hash=32ebc4ccca5a3028abba3d483fd6ff0e936dc89a8d5ed9e5ca6765148b26cd8a)(ede70c93a0291ff913cc68e3b178d985)
       '@expensify/react-native-live-markdown':
         specifier: ^0.1.380
         version: 0.1.380(expensify-common@2.0.239)(react-native-worklets@0.13.0(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(react-native@0.88.1(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
@@ -4833,7 +4833,7 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
-  '@dahab-tech/react-native-media-editor@0.3.2(patch_hash=6babf55743dbe8b1ec7892d580cd68888f51add732c497a0f536bc08e854fb51)(ede70c93a0291ff913cc68e3b178d985)':
+  '@dahab-tech/react-native-media-editor@0.3.2(patch_hash=32ebc4ccca5a3028abba3d483fd6ff0e936dc89a8d5ed9e5ca6765148b26cd8a)(ede70c93a0291ff913cc68e3b178d985)':
     dependencies:
       expo: 58.1.1(@babel/core@7.29.17)(@expo/dom-webview@58.0.2)(@expo/metro-runtime@58.0.18)(expo-router@58.0.34)(expo-widgets@58.0.31)(react-dom@19.3.0(react@19.3.0))(react-native-web@0.21.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-native-webview@14.0.1(react-native@0.88.1(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native-worklets@0.13.0(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(react-native@0.88.1(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.17)(@react-native/metro-config@0.88.1(@babel/core@7.29.17))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
       react: 19.3.0
