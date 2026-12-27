@@ -85,3 +85,30 @@ test('pnpm patch file persists drawColors changes for media-editor', () => {
     /const palette = drawColors && drawColors\.length > 0 \? drawColors : DEFAULT_TEXT_COLORS;/,
   );
 });
+
+test('patched PhotoEditor shrinks canvas region above active tool panel with default margin', () => {
+  assert.match(
+    photoEditorSource,
+    /const canvasBottomInset = activeTool != null \? \(panelHidden \? stripHeight : panelHeight\) : 0;/,
+  );
+  assert.match(
+    photoEditorSource,
+    /const canvasEdgeInset = inCropMode \? 0 : theme\.spacing\.md;/,
+  );
+  assert.match(
+    photoEditorSource,
+    /top: canvasEdgeInset,\s*left: canvasEdgeInset,\s*right: canvasEdgeInset,\s*bottom: canvasBottomInset \+ canvasEdgeInset/,
+  );
+  assert.match(
+    photoEditorSource,
+    /canvasSize\.width > 0 && canvasSize\.height > 0 && cropLayoutReady/,
+  );
+  assert.match(
+    patchSource,
+    /const canvasBottomInset = activeTool != null \? \(panelHidden \? stripHeight : panelHeight\) : 0;/,
+  );
+  assert.match(
+    patchSource,
+    /const canvasEdgeInset = inCropMode \? 0 : theme\.spacing\.md;/,
+  );
+});

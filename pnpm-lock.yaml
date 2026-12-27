@@ -6,7 +6,7 @@ settings:
 
 patchedDependencies:
   '@dahab-tech/react-native-media-editor@0.3.2':
-    hash: 6babf55743dbe8b1ec7892d580cd68888f51add732c497a0f536bc08e854fb51
+    hash: 32ebc4ccca5a3028abba3d483fd6ff0e936dc89a8d5ed9e5ca6765148b26cd8a
     path: patches/@dahab-tech__react-native-media-editor@0.3.2.patch
   burnt@0.13.0:
     hash: 1a6778a51f45cbb19e462776b483a253649e5398ad6c6db6a3d3c0b4dde3fec9

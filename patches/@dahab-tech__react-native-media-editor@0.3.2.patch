@@ -99,7 +99,7 @@ index 457dbbe..eca28e0 100644
      filterPacks?: PhotoFilterPack[];
      /** Consumer overlay packs appended after built-ins. Built-in ids win resolution. */
 diff --git a/build/photo/PhotoEditor.js b/build/photo/PhotoEditor.js
-index c3e4d19..219820b 100644
+index c3e4d19..2ae0588 100644
 --- a/build/photo/PhotoEditor.js
 +++ b/build/photo/PhotoEditor.js
 @@ -26,7 +26,7 @@ import { DEFAULT_FONT_ID, useCustomFontProvider } from './text';
@@ -120,8 +120,14 @@ index c3e4d19..219820b 100644
      const theme = useEditorTheme();
      const { t } = useEditorI18n();
      const sourceUri = useMemo(() => normalizeSource(source), [source]);
-@@ -439,7 +439,8 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
-         setPanelHeight(0);
+@@ -436,10 +436,13 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+     if (prevTool !== activeTool) {
+         setPrevTool(activeTool);
+         setPanelHidden(false);
+-        setPanelHeight(0);
++        if (activeTool == null || activeTool === 'crop') {
++            setPanelHeight(0);
++        }
          setStripHeight(0);
      }
 -    const [drawSettings, setDrawSettings] = useState(createDefaultDrawSettings);
@@ -130,7 +136,36 @@ index c3e4d19..219820b 100644
      // Paint strokes live inside DrawOverlay's Skia leaf; only eraser strokes surface here per point (live-erase composites against committed strokes).
      const [liveStroke, setLiveStroke] = useState(null);
      const liveStrokeCommitted = liveStroke != null && controller.state.strokes.some((s) => s.id === liveStroke.id);
-@@ -758,6 +759,7 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+@@ -457,7 +460,8 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+         setCanvasSize({ width, height });
+     };
+     const inCropMode = activeTool === 'crop';
+-    const cropCanvasBottomInset = inCropMode ? (panelHidden ? stripHeight : panelHeight) : 0;
++    const canvasBottomInset = activeTool != null ? (panelHidden ? stripHeight : panelHeight) : 0;
++    const canvasEdgeInset = inCropMode ? 0 : theme.spacing.md;
+     // Gate on panel-measured so the first frame is stable — otherwise a post-commit onLayout shrinks the crop rect.
+     const cropLayoutReady = !inCropMode || (panelHidden ? stripHeight > 0 : panelHeight > 0);
+     const cropOutputRect = useMemo(() => {
+@@ -715,8 +719,16 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+       </View>
+       {/* Inner canvas region shrinks via `bottom:` (not padding — Yoga ignores padding for absolute children). */}
+       <View style={styles.canvasWrapper}>
+-        <View style={[styles.canvasRegion, { bottom: cropCanvasBottomInset }]} onLayout={handleLayout}>
+-          {image && canvasSize.width > 0 && cropLayoutReady ? (<>
++        <View style={[
++                styles.canvasRegion,
++                {
++                    top: canvasEdgeInset,
++                    left: canvasEdgeInset,
++                    right: canvasEdgeInset,
++                    bottom: canvasBottomInset + canvasEdgeInset,
++                },
++            ]} onLayout={handleLayout}>
++          {image && canvasSize.width > 0 && canvasSize.height > 0 && cropLayoutReady ? (<>
+               {inCropMode ? (
+             // Crop mode: render full image, translate+scale canvas so the sub-crop lands under the fixed frame; straighten wraps as an OUTER rotate.
+             <View pointerEvents="none" style={[
+@@ -758,6 +770,7 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
                      Keyboard.dismiss();
                      controller.dispatch({ type: 'selectLayer', id: null });
                  }} onDelete={(id) => controller.dispatch({ type: 'removeLayer', id })} onDuplicate={(id) => controller.dispatch({ type: 'duplicateLayer', id })} onReorder={(id, direction) => controller.dispatch({ type: 'reorderLayer', id, direction })}/>)}
@@ -138,7 +173,7 @@ index c3e4d19..219820b 100644
                {activeTool === 'draw' && (<DrawOverlay displayRect={cropOutputRect} brush={drawSettings.brush} color={drawSettings.color} size={drawSettings.sizes[drawSettings.brush]} onStrokeUpdate={setLiveStroke} onStrokeEnd={handleStrokeEnd}/>)}
                {activeTool === 'focus' && controller.state.focus.mode !== 'off' && (<FocusOverlay displayRect={cropOutputRect} focus={controller.state.focus} onInteractionStart={handleFocusInteractionStart} onChange={handleFocusChange}/>)}
                {inCropMode && (<CropOverlay region={canvasSize} crop={postRotationCrop} imageAspect={postRotationImageAspect} straighten={controller.state.straighten} aspectRatio={aspectRatioValue(controller.state.aspect, {
-@@ -805,9 +807,14 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
+@@ -805,9 +818,14 @@ function PhotoEditorScreen({ source, title, onCancel, onExport, onError, exportO
              <FocusTool controller={controller}/>
            </ToolPanel>
          </FloatingPanel>)}
