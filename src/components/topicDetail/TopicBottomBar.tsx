@@ -1,9 +1,15 @@
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { GlassView } from 'expo-glass-effect';
 import * as Haptics from '@/utils/haptics';
-import React, { useCallback, useImperativeHandle, useRef, useState } from 'react';
+import React, {
+  type ComponentRef,
+  useCallback,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedKeyboard, useAnimatedStyle } from 'react-native-reanimated';
+import Animated from 'react-native-reanimated';
 
 import type { Reply } from '@/api';
 import {
@@ -22,6 +28,7 @@ import {
   triggerScrubTickHaptic,
 } from '@/components/topicDetail/ReplyProgressScrubber';
 import { TopicActionsDial } from '@/components/topicDetail/TopicActionsDial';
+import { useTopicBottomBarKeyboard } from '@/components/topicDetail/useTopicBottomBarKeyboard';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
 import { SCRUB_TOP_PROGRESS_THRESHOLD } from '@/utils/replyPagination';
@@ -113,6 +120,7 @@ export function TopicBottomBar({
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [scrubPreviewPercent, setScrubPreviewPercent] = useState<number | null>(null);
   const composerRef = useRef<ReplyComposerHandle>(null);
+  const solidContainerRef = useRef<ComponentRef<typeof View>>(null);
 
   if (!Object.is(prevTopicId, topicId)) {
     setPrevTopicId(topicId);
@@ -130,21 +138,10 @@ export function TopicBottomBar({
     Keyboard.dismiss();
   }, [onComposerOpenChange]);
 
-  const keyboard = useAnimatedKeyboard();
-  const glassKeyboardStyle = useAnimatedStyle(() => {
-    const kbHeight = keyboard.height.value;
-    const extraGap = Math.min(1, kbHeight / 24) * spacing.md;
-    const lift = Math.max(0, kbHeight + extraGap - bottomSafeInset);
-    return {
-      transform: [{ translateY: -lift }],
-    };
-  });
-  const solidKeyboardStyle = useAnimatedStyle(() => {
-    const kbHeight = keyboard.height.value;
-    const extraGap = Math.min(1, kbHeight / 24) * spacing.md;
-    return {
-      paddingBottom: Math.max(bottomSafeInset, kbHeight + extraGap),
-    };
+  const { glassKeyboardStyle, solidKeyboardStyle } = useTopicBottomBarKeyboard({
+    bottomSafeInset,
+    composerOpen,
+    solidContainerRef,
   });
 
   const showBottomBar = !hideIdleBar || composerOpen;
@@ -377,6 +374,7 @@ export function TopicBottomBar({
           </Animated.View>
         ) : (
           <Animated.View
+            ref={solidContainerRef}
             style={[
               styles.composer,
               (composerOpen || isActionsMenuVisible) && styles.composerRaised,
