@@ -144,6 +144,10 @@ const hooks = registerHooks({
                   globalThis.__WH_TEST_V2PAL__.calls.push({ endpoint: 'weekly', page, limit });
                   return globalThis.__WH_TEST_V2PAL__.handler(page, limit);
                 },
+                async monthlyRanking(page = 1, limit = 20) {
+                  globalThis.__WH_TEST_V2PAL__.calls.push({ endpoint: 'monthly', page, limit });
+                  return globalThis.__WH_TEST_V2PAL__.handler(page, limit);
+                },
               },
             };
           `),
@@ -654,6 +658,50 @@ test('weeklyHotRankingOptions fetches /api/hot/weekly independently and refreshe
   await queries.refreshWeeklyHotRankingFirstPage(qc, 20);
   assert.equal(qc.getQueryData(key)?.pages.length, 1);
   assert.equal(qc.getQueryData(key)?.pages[0].items[0].id, 901);
+
+  unsubscribe();
+  observer.destroy();
+});
+
+test('monthlyHotRankingOptions fetches /api/hot/monthly independently and refreshes page 1', async () => {
+  const qc = createTestQueryClient();
+  const key = v2exKeys.hotMonthlyRanking(20);
+  v2palMockState.handler = async (page, limit) =>
+    makePage(page, limit, {
+      period: 'monthly',
+      windowDays: 30,
+      items: [makeTopic(1000 + page, { rank: (page - 1) * limit + 1, replies: 500 - page })],
+      hasMore: page === 1,
+      nextPage: page === 1 ? 2 : null,
+    });
+
+  const observer = new InfiniteQueryObserver(qc, queries.monthlyHotRankingOptions(20));
+  const unsubscribe = observer.subscribe(() => {});
+  await flush();
+  await flush();
+
+  assert.deepEqual(v2palMockState.calls, [{ endpoint: 'monthly', page: 1, limit: 20 }]);
+  assert.equal(qc.getQueryData(key)?.pages[0].items[0].id, 1001);
+  assert.equal(qc.getQueryData(key)?.pages[0].windowDays, 30);
+  assert.equal(qc.getQueryData(v2exKeys.hotWeeklyRanking(20)), undefined);
+  assert.equal(qc.getQueryData(v2exKeys.hotWeekly(20)), undefined);
+
+  await observer.fetchNextPage();
+  assert.equal(qc.getQueryData(key)?.pages.length, 2);
+  assert.equal(qc.getQueryData(key)?.pages[1].items[0].id, 1002);
+
+  v2palMockState.handler = async (page, limit) =>
+    makePage(page, limit, {
+      period: 'monthly',
+      windowDays: 30,
+      items: [makeTopic(1101, { rank: 1, replies: 600 })],
+      hasMore: true,
+      nextPage: 2,
+    });
+
+  await queries.refreshMonthlyHotRankingFirstPage(qc, 20);
+  assert.equal(qc.getQueryData(key)?.pages.length, 1);
+  assert.equal(qc.getQueryData(key)?.pages[0].items[0].id, 1101);
 
   unsubscribe();
   observer.destroy();

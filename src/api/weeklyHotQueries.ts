@@ -126,6 +126,40 @@ export function refreshWeeklyHotRankingFirstPage(
   return refreshFirstPage(queryClient, weeklyHotRankingOptions(safeLimit));
 }
 
+export function monthlyHotRankingOptions(limit = WEEKLY_HOT_DEFAULT_LIMIT) {
+  const safeLimit = clampWeeklyHotLimit(limit);
+  const queryKey = v2exKeys.hotMonthlyRanking(safeLimit);
+
+  return infiniteQueryOptions<
+    WeeklyHotTopicsPage,
+    Error,
+    InfiniteData<WeeklyHotTopicsPage, number>,
+    typeof queryKey,
+    number
+  >({
+    queryKey,
+    queryFn: ({ pageParam }) =>
+      withRequestDebugSource(
+        'MonthlyHotRanking',
+        () => v2pal.hot.monthlyRanking(pageParam, safeLimit),
+        { onlyIfUnset: true },
+      ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore && lastPage.nextPage !== null ? lastPage.nextPage : undefined,
+    staleTime: QUERY_STALE_TIME.WEEKLY_HOT,
+    gcTime: WEEKLY_HOT_MEMORY_GC_TIME_MS,
+  });
+}
+
+export function refreshMonthlyHotRankingFirstPage(
+  queryClient: QueryClient,
+  limit = WEEKLY_HOT_DEFAULT_LIMIT,
+): Promise<RefreshFirstPageResult<WeeklyHotTopicsPage, number>> {
+  const safeLimit = clampWeeklyHotLimit(limit);
+  return refreshFirstPage(queryClient, monthlyHotRankingOptions(safeLimit));
+}
+
 export async function hydrateWeeklyHotQueryFromDisk(
   queryClient: QueryClient,
   limit = WEEKLY_HOT_DEFAULT_LIMIT,

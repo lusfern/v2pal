@@ -253,7 +253,7 @@ async function fetchV2palJson<T>(
 }
 
 async function fetchWeeklyHotPage(
-  endpoint: '/api/hot/random' | '/api/hot/weekly',
+  endpoint: '/api/hot/random' | '/api/hot/weekly' | '/api/hot/monthly',
   page = 1,
   limit = WEEKLY_HOT_DEFAULT_LIMIT,
 ): Promise<WeeklyHotTopicsPage> {
@@ -293,9 +293,11 @@ async function fetchWeeklyHotPage(
     .filter((item): item is WeeklyHotTopicRaw => Boolean(item && typeof item.id === 'number'))
     .map((raw, index) => normalizeWeeklyHotTopic(raw, index, resolvedPage, resolvedLimit));
 
+  const isMonthly = endpoint === '/api/hot/monthly';
+
   return {
-    period: json.period || 'weekly',
-    windowDays: typeof json.window_days === 'number' ? json.window_days : 7,
+    period: json.period || (isMonthly ? 'monthly' : 'weekly'),
+    windowDays: typeof json.window_days === 'number' ? json.window_days : isMonthly ? 30 : 7,
     sort: json.sort || 'replies',
     since: json.since,
     until: json.until,
@@ -371,6 +373,11 @@ export const v2pal = {
     /** GET /api/hot/weekly?page=:page&limit=:limit */
     weeklyRanking(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
       return fetchWeeklyHotPage('/api/hot/weekly', page, limit);
+    },
+
+    /** GET /api/hot/monthly?page=:page&limit=:limit */
+    monthlyRanking(page = 1, limit = WEEKLY_HOT_DEFAULT_LIMIT): Promise<WeeklyHotTopicsPage> {
+      return fetchWeeklyHotPage('/api/hot/monthly', page, limit);
     },
   },
 

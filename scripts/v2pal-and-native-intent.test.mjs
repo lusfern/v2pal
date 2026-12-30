@@ -423,6 +423,54 @@ test('v2pal.hot.weeklyRanking hits /api/hot/weekly and preserves explicit rank w
   assert.equal(page.items[1].replies, 120);
 });
 
+test('v2pal.hot.monthlyRanking hits /api/hot/monthly and defaults period/windowDays when omitted', async () => {
+  const seenRequests = [];
+  globalThis.fetch = async (url, init) => {
+    seenRequests.push({ url, init });
+    return new Response(
+      JSON.stringify({
+        page: 2,
+        limit: 10,
+        has_more: false,
+        next_page: null,
+        topics: [
+          {
+            rank: 11,
+            id: 2001,
+            title: 'Top ranked monthly topic',
+            status: 'ready',
+            image_url: 'https://cdn.example/monthly1.png',
+            replies: 512,
+            author: 'alice',
+            node: { name: 'create', title: '分享创造' },
+          },
+          {
+            id: 2002,
+            title: 'Monthly fallback rank topic',
+            replies: 300,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const page = await v2pal.hot.monthlyRanking(2, 10);
+  assert.equal(seenRequests.length, 1);
+  assert.equal(seenRequests[0].url, 'https://api.v2pal.test/api/hot/monthly?page=2&limit=10');
+  assert.equal(seenRequests[0].init.method, 'GET');
+  assert.equal(seenRequests[0].init.credentials, 'omit');
+  assert.equal(page.period, 'monthly');
+  assert.equal(page.windowDays, 30);
+  assert.equal(page.hasMore, false);
+  assert.equal(page.nextPage, null);
+  assert.equal(page.items.length, 2);
+  assert.equal(page.items[0].rank, 11);
+  assert.equal(page.items[0].replies, 512);
+  assert.equal(page.items[1].rank, 12);
+  assert.equal(page.items[1].replies, 300);
+});
+
 test('redirectSystemPath routes Phantom solana callbacks cleanly and never requires phantom for normal routes', () => {
   let requireCount = 0;
   const handledUrls = [];

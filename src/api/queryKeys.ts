@@ -11,6 +11,8 @@ export const v2exKeys = {
   hotWeb: () => [...v2exKeys.feeds(), 'hot', 'web'] as const,
   hotWeekly: (limit = 20) => [...v2exKeys.feeds(), 'hot', 'weekly', limit] as const,
   hotWeeklyRanking: (limit = 20) => [...v2exKeys.feeds(), 'hot', 'weekly-ranking', limit] as const,
+  hotMonthlyRanking: (limit = 20) =>
+    [...v2exKeys.feeds(), 'hot', 'monthly-ranking', limit] as const,
   nodes: () => [...v2exKeys.all, 'node'] as const,
   allNodes: () => [...v2exKeys.nodes(), 'all'] as const,
   node: (nodeName: string) => [...v2exKeys.nodes(), nodeName] as const,

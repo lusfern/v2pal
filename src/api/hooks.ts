@@ -2,6 +2,7 @@ export { resolveCreateReplyPlacement } from '@/api/hooks/cache';
 export {
   useHotTopicsApi,
   useHotTopicsWeb,
+  useMonthlyHotRankingTopics,
   useSearchTopics,
   useTopicsFeed,
   useWeeklyHotRankingTopics,

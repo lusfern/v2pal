@@ -20,7 +20,9 @@ export * from '@/api/web';
 export {
   collectWeeklyHotCoverUrls,
   hydrateWeeklyHotQueryFromDisk,
+  monthlyHotRankingOptions,
   prefetchWeeklyHotTopics,
+  refreshMonthlyHotRankingFirstPage,
   refreshWeeklyHotFirstPage,
   refreshWeeklyHotRankingFirstPage,
   weeklyHotOptions,

@@ -13,6 +13,8 @@ import { feedOptions, hotApiOptions, hotWebOptions, refreshFirstPage } from '@/a
 import type { PaginatedResult, TopicSummary } from '@/api/types';
 import { clampWeeklyHotLimit } from '@/api/v2pal';
 import {
+  monthlyHotRankingOptions,
+  refreshMonthlyHotRankingFirstPage,
   refreshWeeklyHotFirstPage,
   refreshWeeklyHotRankingFirstPage,
   weeklyHotOptions,
@@ -110,6 +112,35 @@ export function useWeeklyHotRankingTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT, enab
 
   const refetch = useCallback(
     () => refreshWeeklyHotRankingFirstPage(queryClient, safeLimit),
+    [queryClient, safeLimit],
+  );
+
+  return useMemo(
+    () =>
+      new Proxy(query, {
+        get(target, prop) {
+          if (prop === 'refetch') {
+            return refetch;
+          }
+          return Reflect.get(target, prop, target);
+        },
+      }) as Omit<typeof query, 'refetch'> & { refetch: typeof refetch },
+    [query, refetch],
+  );
+}
+
+/** 获取 V2Pal 本月最热排行（/api/hot/monthly，分页无限滚动，支持单页强制刷新） */
+export function useMonthlyHotRankingTopics(limit = WEEKLY_HOT_DEFAULT_LIMIT, enabled = true) {
+  const queryClient = useQueryClient();
+  const safeLimit = clampWeeklyHotLimit(limit);
+  const options = useMemo(() => monthlyHotRankingOptions(safeLimit), [safeLimit]);
+  const query = useInfiniteQuery({
+    ...options,
+    enabled,
+  });
+
+  const refetch = useCallback(
+    () => refreshMonthlyHotRankingFirstPage(queryClient, safeLimit),
     [queryClient, safeLimit],
   );
 

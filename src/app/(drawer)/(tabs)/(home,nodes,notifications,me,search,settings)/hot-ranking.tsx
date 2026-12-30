@@ -14,6 +14,7 @@ import { TabLegendList } from 'react-native-collapsible-tab/legend-list';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  useMonthlyHotRankingTopics,
   useWeeklyHotRankingTopics,
   useWeeklyHotTopics,
   WEEKLY_HOT_DEFAULT_LIMIT,
@@ -54,11 +55,12 @@ const LIST_DRAW_DISTANCE = 450;
 const COVER_PREFETCH_AHEAD_COUNT = 8;
 const VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 15 } as const;
 
-type HotTabMode = 'random' | 'ranking';
+type HotTabMode = 'random' | 'ranking' | 'monthly';
 
 const HOT_TABS: readonly { key: HotTabMode; label: string }[] = [
   { key: 'random', label: '随便看看' },
   { key: 'ranking', label: '本周排行' },
+  { key: 'monthly', label: '本月排行' },
 ];
 
 const keyExtractor = (item: WeeklyHotTopic) => String(item.id);
@@ -94,7 +96,8 @@ function HotTopicsTabPanel({
   const viewedStore = useBrowsingHistoryViewedStore();
   const { isTopicHidden, isUserBlocked } = useModeration();
 
-  const isRankingMode = mode === 'ranking';
+  const isMonthlyMode = mode === 'monthly';
+  const isRankingMode = mode === 'ranking' || isMonthlyMode;
   const isGrid = numColumns > 1;
   const isCompactLayout = layoutMode === 'compact';
   const estimatedItemSize = getWeeklyHotEstimatedItemHeight({
@@ -112,9 +115,10 @@ function HotTopicsTabPanel({
   const lastPrefetchedEndRef = useRef(0);
   const lastTopicsLengthRef = useRef(0);
 
-  const randomQuery = useWeeklyHotTopics(WEEKLY_HOT_DEFAULT_LIMIT, !isRankingMode);
-  const rankingQuery = useWeeklyHotRankingTopics(WEEKLY_HOT_DEFAULT_LIMIT, isRankingMode);
-  const activeQuery = isRankingMode ? rankingQuery : randomQuery;
+  const randomQuery = useWeeklyHotTopics(WEEKLY_HOT_DEFAULT_LIMIT, mode === 'random');
+  const rankingQuery = useWeeklyHotRankingTopics(WEEKLY_HOT_DEFAULT_LIMIT, mode === 'ranking');
+  const monthlyQuery = useMonthlyHotRankingTopics(WEEKLY_HOT_DEFAULT_LIMIT, isMonthlyMode);
+  const activeQuery = isMonthlyMode ? monthlyQuery : mode === 'ranking' ? rankingQuery : randomQuery;
 
   const {
     data,
@@ -251,7 +255,17 @@ function HotTopicsTabPanel({
     pendingAnchorIndexRef.current = null;
   }, []);
 
-  const windowDays = data?.pages[0]?.windowDays ?? 7;
+  const windowDays = data?.pages[0]?.windowDays ?? (isMonthlyMode ? 30 : 7);
+  const loadingAccessibilityLabel = isMonthlyMode
+    ? '正在加载本月热议排行'
+    : isRankingMode
+      ? '正在加载本周热议排行'
+      : '正在加载近期热议';
+  const emptyTitle = isMonthlyMode
+    ? '暂无本月热议排行'
+    : isRankingMode
+      ? '暂无本周热议排行'
+      : '暂无近期热议';
   const showSkeleton = (isLoading || isRefetching) && topics.length === 0;
 
   return (
@@ -309,7 +323,7 @@ function HotTopicsTabPanel({
             <TopicListSkeleton
               count={6}
               style={isGrid ? styles.gridSkeletonOffset : undefined}
-              accessibilityLabel={isRankingMode ? '正在加载本周热议排行' : '正在加载近期热议'}
+              accessibilityLabel={loadingAccessibilityLabel}
             />
           ) : error ? (
             <EmptyState
@@ -322,7 +336,7 @@ function HotTopicsTabPanel({
           ) : (
             <EmptyState
               icon={isRankingMode ? 'trophy-outline' : 'flame-outline'}
-              title={isRankingMode ? '暂无本周热议排行' : '暂无近期热议'}
+              title={emptyTitle}
               description="稍后下拉刷新试试"
             />
           )
