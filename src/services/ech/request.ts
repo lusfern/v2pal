@@ -38,6 +38,7 @@ export interface EchCache {
   saved: boolean;
   failed: boolean;
   source?: 'feed' | 'retry' | 'doh';
+  rankedAt?: number;
 }
 
 export function cacheState(cache: EchCache, connected: boolean, now = Date.now()) {

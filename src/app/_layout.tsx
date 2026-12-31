@@ -42,6 +42,7 @@ import { useForegroundNotificationSync } from '@/hooks/useForegroundNotification
 import { ensureNetworkOnlineListener, useNetworkRecovery } from '@/hooks/useNetworkRecovery';
 import { useSilentOtaUpdates } from '@/hooks/useSilentOtaUpdates';
 import { useAutoCheckin } from '@/services/autoCheckin';
+import { useEchAutoRefresh } from '@/services/ech/autoRefresh';
 import {
   syncBackgroundNotificationTasks,
   useHotTopicPushSync,
@@ -103,6 +104,7 @@ const AppBackgroundEffects = React.memo(function AppBackgroundEffects({
   rootReady: boolean;
 }) {
   useNetworkRecovery();
+  useEchAutoRefresh(rootReady);
   useAutoCheckin();
   useHotTopicsWidgetSync();
   useNodeTopicsWidgetSync();

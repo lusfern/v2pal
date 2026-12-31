@@ -4,6 +4,11 @@ import { registerHooks } from 'node:module';
 import { after, beforeEach, test } from 'node:test';
 
 import {
+  decideEchAutoRefreshAction,
+  ECH_AUTO_REFRESH_INTERVAL_MS,
+  ECH_REFRESH_MIN_GAP_MS,
+} from '../src/services/ech/autoRefreshLogic.ts';
+import {
   echRequest,
   isEchHost,
   resolveEchRoutesUrl,
@@ -480,4 +485,60 @@ test('Android ECH native module uses Rust JNI core and registers Glide loaders w
     'utf8',
   );
   assert.match(networkRecoveryTs, /Platform\.OS === 'android'/);
+});
+
+test('decideEchAutoRefreshAction handles fresh, stale ranking, expired feed, cold start, and min-gap debounce', () => {
+  const now = 1_750_000_000_000;
+  const freshNode = {
+    ip: '172.64.0.1',
+    latency: 45,
+    cache: {
+      fetched: now - 10 * 60 * 1000,
+      expires: now + 50 * 60 * 1000,
+      until: now + 24 * 60 * 60 * 1000,
+      local: true,
+      saved: true,
+      failed: false,
+      rankedAt: now - 10 * 60 * 1000,
+    },
+  };
+
+  assert.equal(decideEchAutoRefreshAction(freshNode, now, 0), 'none');
+  assert.equal(decideEchAutoRefreshAction(null, now, 0), 'refresh');
+  assert.equal(decideEchAutoRefreshAction({ ...freshNode, ip: undefined }, now, 0), 'refresh');
+
+  // Feed past TTL -> full refresh
+  const expiredFeedNode = {
+    ...freshNode,
+    cache: { ...freshNode.cache, expires: now - 1_000 },
+  };
+  assert.equal(decideEchAutoRefreshAction(expiredFeedNode, now, 0), 'refresh');
+
+  // Feed still fresh, but ranking older than 30m -> reselect
+  const staleRankNode = {
+    ...freshNode,
+    cache: { ...freshNode.cache, rankedAt: now - ECH_AUTO_REFRESH_INTERVAL_MS },
+  };
+  assert.equal(decideEchAutoRefreshAction(staleRankNode, now, 0), 'reselect');
+
+  // Fallback to cache.fetched when rankedAt is omitted
+  const noRankedAtStaleNode = {
+    ...freshNode,
+    cache: {
+      ...freshNode.cache,
+      rankedAt: undefined,
+      fetched: now - ECH_AUTO_REFRESH_INTERVAL_MS - 1_000,
+    },
+  };
+  assert.equal(decideEchAutoRefreshAction(noRankedAtStaleNode, now, 0), 'reselect');
+
+  // Debounced within ECH_REFRESH_MIN_GAP_MS
+  assert.equal(
+    decideEchAutoRefreshAction(expiredFeedNode, now, now - ECH_REFRESH_MIN_GAP_MS + 1_000),
+    'none',
+  );
+  assert.equal(
+    decideEchAutoRefreshAction(expiredFeedNode, now, now - ECH_REFRESH_MIN_GAP_MS),
+    'refresh',
+  );
 });
