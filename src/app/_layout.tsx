@@ -344,6 +344,13 @@ function RootNavigator() {
             presentation: 'modal',
           }}
         />
+        <Stack.Screen
+          name="fonts"
+          options={{
+            title: '字体管理',
+            presentation: 'modal',
+          }}
+        />
         {Platform.OS === 'ios' && (
           <Stack.Screen name="icloud" options={{ title: 'iCloud 同步', presentation: 'modal' }} />
         )}

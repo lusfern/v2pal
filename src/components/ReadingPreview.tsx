@@ -6,7 +6,13 @@ import { MAX_IMAGE_HEIGHT } from '@/components/rich-content/types';
 import { useReadingPreviewLayout } from '@/components/SplitLayoutSettings';
 import { TopicCard } from '@/components/TopicCard';
 import { useAppTheme, type FontSizeMode, type ViewMode } from '@/theme/ThemeProvider';
-import { FONT_SIZE_SCALE, getScaledTypography, radius, spacing } from '@/theme/tokens';
+import {
+  FONT_SIZE_SCALE,
+  getScaledTypography,
+  radius,
+  spacing,
+  type CustomFontConfig,
+} from '@/theme/tokens';
 
 const LONG_IMAGE_RATIO = 1 / 2;
 
@@ -25,6 +31,7 @@ interface ReadingPreviewProps {
   showTopicPreview?: boolean;
   fullWidthImages?: boolean;
   fontSizeMode?: FontSizeMode;
+  customFontOverride?: CustomFontConfig | null;
 }
 
 export function ReadingPreview({
@@ -32,15 +39,27 @@ export function ReadingPreview({
   showTopicPreview: showTopicPreviewProp,
   fullWidthImages: fullWidthImagesProp,
   fontSizeMode: fontSizeModeProp,
+  customFontOverride,
 }: ReadingPreviewProps = {}) {
   const theme = useAppTheme();
   const colors = theme.colors;
   const viewMode = viewModeProp ?? theme.viewMode;
   const showTopicPreview = showTopicPreviewProp ?? theme.showTopicPreview;
   const fullWidthImages = fullWidthImagesProp ?? theme.fullWidthImages;
-  const typography = fontSizeModeProp
-    ? getScaledTypography(FONT_SIZE_SCALE[fontSizeModeProp])
-    : theme.typography;
+  const resolvedScale = fontSizeModeProp ? FONT_SIZE_SCALE[fontSizeModeProp] : theme.fontScale;
+  const resolvedFont =
+    customFontOverride !== undefined
+      ? customFontOverride
+      : theme.activeCustomFont
+        ? {
+            familyName: theme.activeCustomFont.familyName,
+            isVariable: theme.activeCustomFont.isVariable,
+          }
+        : null;
+  const typography =
+    fontSizeModeProp !== undefined || customFontOverride !== undefined
+      ? getScaledTypography(resolvedScale, resolvedFont)
+      : theme.typography;
   const { split, label } = useReadingPreviewLayout();
   const card = viewMode === 'card';
 

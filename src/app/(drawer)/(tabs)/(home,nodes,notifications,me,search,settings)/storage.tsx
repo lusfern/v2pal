@@ -17,6 +17,11 @@ import {
 import { RefreshFeedbackPill } from '@/components/RefreshFeedbackPill';
 import { SafeScreen } from '@/components/SafeScreen';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
+import {
+  clearAllCustomFonts,
+  inspectCustomFontsStorage,
+  type CustomFontStorageInfo,
+} from '@/services/customFonts';
 import { useAuth } from '@/store/AuthProvider';
 import { useBrowsingHistoryActions } from '@/store/BrowsingHistoryProvider';
 import { useHomeTabs } from '@/store/HomeTabsProvider';
@@ -43,7 +48,7 @@ const COLOR_OTHER = '#FF9F0A';
 const COLOR_QUERY = '#30D158';
 
 export default function StorageScreen() {
-  const { colors, typography, resetTheme } = useAppTheme();
+  const { colors, typography, resetTheme, refreshCustomFonts } = useAppTheme();
   const { resetAppAuth } = useAuth();
   const { clearHistory } = useBrowsingHistoryActions();
   const { clearNodeHistory } = useNodeHistoryActions();
@@ -55,14 +60,22 @@ export default function StorageScreen() {
   const [breakdown, setBreakdown] = useState<StorageBreakdown>(
     () => getLastStorageBreakdown() ?? EMPTY_STORAGE_BREAKDOWN,
   );
+  const [fontStorage, setFontStorage] = useState<CustomFontStorageInfo>({
+    count: 0,
+    totalBytes: 0,
+  });
   const [cleaning, setCleaning] = useState<CleaningTarget>(null);
   const [resettingApp, setResettingApp] = useState(false);
 
   const reloadStats = useCallback(async () => {
     const seq = ++scanSeqRef.current;
-    const stats = await inspectAppStorageAsync(queryClient);
+    const [stats, fontsInfo] = await Promise.all([
+      inspectAppStorageAsync(queryClient),
+      inspectCustomFontsStorage(),
+    ]);
     if (seq === scanSeqRef.current) {
       setBreakdown(stats);
+      setFontStorage(fontsInfo);
     }
   }, [queryClient]);
 
@@ -189,6 +202,8 @@ export default function StorageScreen() {
               await clearNodeHistory();
               await clearUploadedImages();
               await clearAllCaches(queryClient);
+              await clearAllCustomFonts();
+              await refreshCustomFonts();
               resetTheme();
               await resetTabs();
               await reloadStats();
@@ -462,6 +477,67 @@ export default function StorageScreen() {
             </Pressable>
           </View>
         </View>
+
+        {/* Custom Fonts Storage */}
+        {fontStorage.count > 0 ? (
+          <>
+            <Text
+              style={[
+                typography.sectionHeader,
+                styles.sectionTitle,
+                { color: colors.textSecondary },
+              ]}
+            >
+              用户数据
+            </Text>
+            <View
+              style={[styles.card, { backgroundColor: colors.card, borderColor: colors.divider }]}
+            >
+              <View style={styles.row}>
+                <View style={[styles.iconBox, { backgroundColor: `${colors.brand}16` }]}>
+                  <Ionicons name="text-outline" size={18} color={colors.brand} />
+                </View>
+                <View style={styles.rowBody}>
+                  <View style={styles.rowTitleLine}>
+                    <Text
+                      style={[typography.body, { color: colors.textPrimary, fontWeight: '600' }]}
+                    >
+                      已导入字体
+                    </Text>
+                    <Text
+                      style={[
+                        typography.metadata,
+                        { color: colors.textPrimary, fontWeight: '600' },
+                      ]}
+                    >
+                      {formatBytes(fontStorage.totalBytes)}
+                    </Text>
+                  </View>
+                  <Text style={[typography.metadata, { color: colors.textSecondary }]}>
+                    共 {fontStorage.count} 个自定义字体（不受一键清理缓存影响）
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => router.push('/fonts')}
+                  style={({ pressed }) => [
+                    styles.rowActionBtn,
+                    {
+                      borderColor: colors.divider,
+                      backgroundColor: colors.surface2,
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[typography.metadata, { color: colors.textPrimary, fontWeight: '600' }]}
+                  >
+                    管理
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+          </>
+        ) : null}
 
         {/* Danger Zone: Reset App */}
         <Text

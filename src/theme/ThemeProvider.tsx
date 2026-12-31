@@ -13,6 +13,14 @@ import { Platform, useColorScheme } from 'react-native';
 
 import type { ReplySortOrder } from '@/api/replySortUtils';
 import { resetSplitMode, useDefaultViewMode } from '@/hooks/useDeviceLayout';
+import {
+  deleteCustomFont,
+  ensureCustomFontLoaded,
+  hydrateCustomFontsState,
+  listCustomFonts,
+  setActiveCustomFontId,
+  type CustomFontEntry,
+} from '@/services/customFonts';
 import { useCloudRevision } from '@/store/cloudEvents';
 import { useAuth } from '@/store/AuthProvider';
 import { scopedPrefKey, setPrefItem, STORAGE_KEYS } from '@/store/storage';
@@ -80,6 +88,11 @@ interface AppThemeContextValue {
   fontScale: number;
   fontSizeMode: FontSizeMode;
   setFontSizeMode: (mode: FontSizeMode) => void;
+  customFonts: CustomFontEntry[];
+  activeCustomFont: CustomFontEntry | null;
+  selectCustomFont: (id: string | null) => Promise<boolean>;
+  refreshCustomFonts: () => Promise<CustomFontEntry[]>;
+  removeCustomFont: (id: string) => Promise<void>;
   accentColor: AccentColorValue;
   setAccentColor: (value: AccentColorValue) => void;
   themeMode: ThemeMode;
@@ -122,6 +135,11 @@ const AppThemeContext = createContext<AppThemeContextValue>({
   fontScale: 1,
   fontSizeMode: 'standard',
   setFontSizeMode: () => {},
+  customFonts: [],
+  activeCustomFont: null,
+  selectCustomFont: async () => false,
+  refreshCustomFonts: async () => [],
+  removeCustomFont: async () => {},
   accentColor: 'v2ex',
   setAccentColor: () => {},
   themeMode: 'system',
@@ -288,6 +306,9 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   const [replyDefaultSort, setReplyDefaultSortState] = useState<ReplySortOrder>('default');
   const [replySortScope, setReplySortScopeState] = useState<ReplySortScope>('per_topic');
   const [fontSizeMode, setFontSizeModeState] = useState<FontSizeMode>('standard');
+  const [customFonts, setCustomFontsState] = useState<CustomFontEntry[]>([]);
+  const [activeCustomFont, setActiveCustomFontState] = useState<CustomFontEntry | null>(null);
+  const customFontsRef = useRef<CustomFontEntry[]>([]);
   const [accentColor, setAccentColorState] = useState<AccentColorValue>('v2ex');
   const [externalLinkMode, setExternalLinkModeState] = useState<ExternalLinkMode>('in_app');
   const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(true);
@@ -374,10 +395,13 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (hydratedRevision.current === revision) return;
     let active = true;
-    void loadDeviceThemePrefs()
-      .then((prefs) => {
+    void Promise.all([loadDeviceThemePrefs(), hydrateCustomFontsState()])
+      .then(([prefs, fontState]) => {
         if (!active) return;
         applyDeviceThemePrefs(prefs);
+        customFontsRef.current = fontState.fonts;
+        setCustomFontsState(fontState.fonts);
+        setActiveCustomFontState(fontState.activeFont);
       })
       .catch(() => {
         // Hydrate with default theme values if storage read fails.
@@ -501,6 +525,60 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     void setPrefItem(STORAGE_KEYS.FONT_SIZE, mode);
   }, []);
 
+  const refreshCustomFonts = useCallback(async () => {
+    const fonts = await listCustomFonts();
+    customFontsRef.current = fonts;
+    setCustomFontsState(fonts);
+    setActiveCustomFontState((curr) => {
+      if (!curr) return null;
+      const matched = fonts.find((item) => item.id === curr.id) ?? null;
+      if (!matched) {
+        void setActiveCustomFontId(null);
+      }
+      return matched;
+    });
+    return fonts;
+  }, []);
+
+  const selectCustomFont = useCallback(async (id: string | null) => {
+    if (!id) {
+      startTransition(() => {
+        setActiveCustomFontState(null);
+      });
+      await setActiveCustomFontId(null);
+      return true;
+    }
+
+    let target = customFontsRef.current.find((item) => item.id === id) ?? null;
+    if (!target) {
+      const latest = await listCustomFonts();
+      customFontsRef.current = latest;
+      setCustomFontsState(latest);
+      target = latest.find((item) => item.id === id) ?? null;
+    }
+    if (!target) return false;
+
+    const loaded = await ensureCustomFontLoaded(target);
+    if (!loaded) return false;
+
+    startTransition(() => {
+      setActiveCustomFontState(target);
+    });
+    await setActiveCustomFontId(target.id);
+    return true;
+  }, []);
+
+  const removeCustomFont = useCallback(async (id: string) => {
+    const { fonts, wasActive } = await deleteCustomFont(id);
+    customFontsRef.current = fonts;
+    setCustomFontsState(fonts);
+    if (wasActive) {
+      startTransition(() => {
+        setActiveCustomFontState(null);
+      });
+    }
+  }, []);
+
   const setAccentColor = useCallback((next: AccentColorValue) => {
     if (isPresetAccentKey(next)) {
       startTransition(() => {
@@ -551,6 +629,8 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     setReplySortScopeState('per_topic');
     syncTopicReplySortPrefs({ defaultSortOrder: 'default', scope: 'per_topic' });
     setFontSizeModeState('standard');
+    setActiveCustomFontState(null);
+    void setActiveCustomFontId(null);
     setAccentColorState('v2ex');
     setExternalLinkModeState('in_app');
     setRuntimeExternalLinkMode('in_app');
@@ -572,7 +652,21 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [resolvedDark, accentColor]);
 
-  const scaledTypography = useMemo(() => getScaledTypography(fontScale), [fontScale]);
+  const activeFontConfig = useMemo(
+    () =>
+      activeCustomFont
+        ? {
+            familyName: activeCustomFont.familyName,
+            isVariable: activeCustomFont.isVariable,
+          }
+        : null,
+    [activeCustomFont],
+  );
+
+  const scaledTypography = useMemo(
+    () => getScaledTypography(fontScale, activeFontConfig),
+    [fontScale, activeFontConfig],
+  );
 
   const value = useMemo<AppThemeContextValue>(
     () => ({
@@ -582,6 +676,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       fontScale,
       fontSizeMode,
       setFontSizeMode,
+      customFonts,
+      activeCustomFont,
+      selectCustomFont,
+      refreshCustomFonts,
+      removeCustomFont,
       accentColor,
       setAccentColor,
       themeMode,
@@ -624,6 +723,11 @@ export function AppThemeProvider({ children }: { children: React.ReactNode }) {
       fontScale,
       fontSizeMode,
       setFontSizeMode,
+      customFonts,
+      activeCustomFont,
+      selectCustomFont,
+      refreshCustomFonts,
+      removeCustomFont,
       setAccentColor,
       themeMode,
       setThemeMode,

@@ -67,6 +67,10 @@ function getCachedMarkdownStyle(
 
   const bodySize = typography.body.fontSize ?? 16;
   const bodyLineHeight = typography.body.lineHeight ?? 25;
+  const bodyFontFamily = typography.body.fontFamily;
+  const headingFontWeight = bodyFontFamily
+    ? (typography.postTitle.fontWeight as '700' | undefined)
+    : '700';
   const codeSize = typography.code.fontSize ?? 14;
   const codeLineHeight = typography.code.lineHeight ?? 21;
 
@@ -76,11 +80,13 @@ function getCachedMarkdownStyle(
       lineHeight: bodyLineHeight,
       color: colors.textPrimary,
       marginBottom: spacing.sm,
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
     },
     h1: {
       fontSize: Math.round(bodySize * 1.35),
       lineHeight: Math.round(bodySize * 1.35 * 1.38),
-      fontWeight: '700',
+      ...(headingFontWeight ? { fontWeight: headingFontWeight } : null),
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textPrimary,
       marginTop: spacing.sm,
       marginBottom: spacing.xs,
@@ -88,7 +94,8 @@ function getCachedMarkdownStyle(
     h2: {
       fontSize: Math.round(bodySize * 1.22),
       lineHeight: Math.round(bodySize * 1.22 * 1.38),
-      fontWeight: '700',
+      ...(headingFontWeight ? { fontWeight: headingFontWeight } : null),
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textPrimary,
       marginTop: spacing.sm,
       marginBottom: spacing.xs,
@@ -96,7 +103,8 @@ function getCachedMarkdownStyle(
     h3: {
       fontSize: Math.round(bodySize * 1.12),
       lineHeight: Math.round(bodySize * 1.12 * 1.38),
-      fontWeight: '700',
+      ...(headingFontWeight ? { fontWeight: headingFontWeight } : null),
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textPrimary,
       marginTop: spacing.xs,
       marginBottom: spacing.xs,
@@ -104,7 +112,8 @@ function getCachedMarkdownStyle(
     h4: {
       fontSize: Math.round(bodySize * 1.04),
       lineHeight: Math.round(bodySize * 1.04 * 1.38),
-      fontWeight: '700',
+      ...(headingFontWeight ? { fontWeight: headingFontWeight } : null),
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textPrimary,
       marginTop: spacing.xs,
       marginBottom: spacing.xs,
@@ -112,6 +121,7 @@ function getCachedMarkdownStyle(
     blockquote: {
       fontSize: bodySize,
       lineHeight: bodyLineHeight,
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textSecondary,
       borderColor: colors.brand,
       borderWidth: 3,
@@ -125,6 +135,7 @@ function getCachedMarkdownStyle(
     list: {
       fontSize: bodySize,
       lineHeight: bodyLineHeight,
+      ...(bodyFontFamily ? { fontFamily: bodyFontFamily } : null),
       color: colors.textPrimary,
       bulletColor: colors.textSecondary,
       markerColor: colors.textSecondary,
