@@ -48,6 +48,7 @@ export {
   parseStickyHrefFromTopicHtml,
   parseTopicDetailHtml,
   parseTopicSupplementsHtml,
+  parseTopicTagsFromHtml,
   parseWebTopicsHtml,
   type ParsedAppendTopicForm,
 } from '@/api/parsers/topics';

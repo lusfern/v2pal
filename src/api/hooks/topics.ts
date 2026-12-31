@@ -114,6 +114,29 @@ export function useTopicActionState(topicId: number) {
   });
 }
 
+export function useTopicTags(topicId: number, options?: { enabled?: boolean }) {
+  const { isHydrated } = useAuth();
+  const enabled = options?.enabled ?? true;
+  return useQuery({
+    queryKey: v2exKeys.topicTags(topicId),
+    queryFn: () => topics.tags(topicId),
+    enabled: isHydrated && topicId > 0 && enabled,
+    staleTime: QUERY_STALE_TIME.TOPIC_DETAIL,
+    retry: false,
+  });
+}
+
+export function useTagTopics(tagName: string) {
+  const { isHydrated, webSession } = useAuth();
+  const normalized = tagName.trim();
+  return useQuery({
+    queryKey: v2exKeys.tagTopics(normalized, webSession?.username),
+    queryFn: () => topics.byTag(normalized),
+    enabled: isHydrated && Boolean(normalized),
+    staleTime: QUERY_STALE_TIME.FEED,
+  });
+}
+
 export function useToggleFavoriteTopic(topicId: number) {
   const queryClient = useQueryClient();
   const { webSession } = useAuth();

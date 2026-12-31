@@ -46,6 +46,11 @@ export function openRichContentLink(url: string, options?: OpenRichContentLinkOp
       return;
     }
 
+    if (target.type === 'tag') {
+      router.push({ pathname: '/tag/[name]', params: { name: target.name } });
+      return;
+    }
+
     if (target.type === 'world') {
       openWorld();
       return;

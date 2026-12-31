@@ -1,6 +1,7 @@
 export type V2exInternalTarget =
   | { type: 'topic'; topicId: string; replyId?: number; page?: number }
   | { type: 'node'; name: string }
+  | { type: 'tag'; name: string }
   | { type: 'member'; username: string }
   | { type: 'world' };
 
@@ -133,6 +134,13 @@ export function parseV2exInternalLink(rawUrl: string): V2exInternalTarget | null
     const name = safeDecodeURIComponent(nodeMatch[1]);
     if (!name) return null;
     return { type: 'node', name };
+  }
+
+  const tagMatch = cleanPathname.match(/^\/tag\/([^/?#]+)(?:\/|$)/i);
+  if (tagMatch) {
+    const name = safeDecodeURIComponent(tagMatch[1]);
+    if (!name) return null;
+    return { type: 'tag', name };
   }
 
   const memberMatch = cleanPathname.match(/^\/(?:member|u)\/([^/?#]+)(?:\/|$)/i);

@@ -366,6 +366,16 @@ export const topics = {
     return web.topics.tab(tabName);
   },
 
+  /** 获取网页端标签主题列表（HTML /tag/:tagName，无分页） */
+  async byTag(tagName: string): Promise<PaginatedResult<TopicSummary>> {
+    return web.topics.byTag(tagName);
+  },
+
+  /** 获取主题标签列表（Web HTML 解析，复用缓存/在途请求） */
+  async tags(topicId: number): Promise<string[]> {
+    return web.topics.tags(topicId);
+  },
+
   /** 获取最新主题（API v2 -> API v1 首页 / Web 翻页） */
   async latest(page: ReadPage = 1): Promise<PaginatedResult<TopicSummary>> {
     const result = await topicList(

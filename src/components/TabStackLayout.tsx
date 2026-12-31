@@ -41,6 +41,13 @@ export function TabStackLayout() {
         }}
       />
       <Stack.Screen
+        name="tag/[name]"
+        options={{
+          title: '标签',
+          headerBackButtonDisplayMode: 'minimal',
+        }}
+      />
+      <Stack.Screen
         name="member/[username]"
         options={{
           title: '用户主页',

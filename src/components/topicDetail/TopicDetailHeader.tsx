@@ -63,6 +63,7 @@ interface TopicDetailHeaderProps {
   topicId: number;
   topic: TopicDetail;
   supplements?: readonly TopicSupplement[];
+  tags?: readonly string[];
   embedded: boolean;
   useFrostedIosHeader: boolean;
   isTopicPreview: boolean;
@@ -100,6 +101,7 @@ export function TopicDetailHeader({
   topicId,
   topic,
   supplements,
+  tags,
   embedded,
   useFrostedIosHeader,
   isTopicPreview,
@@ -445,6 +447,38 @@ export function TopicDetailHeader({
           </View>
         ) : null}
 
+        {tags && tags.length > 0 ? (
+          <View style={styles.tagsRow}>
+            {tags.map((tag) => (
+              <Pressable
+                key={tag}
+                hitSlop={4}
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  router.push({
+                    pathname: '/tag/[name]',
+                    params: { name: tag },
+                  });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`查看标签 ${tag}`}
+                style={({ pressed }) => [
+                  styles.tagPill,
+                  { backgroundColor: colors.surface2, opacity: pressed ? 0.65 : 1 },
+                ]}
+              >
+                <Ionicons name="pricetag-outline" size={12} color={colors.textSecondary} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.tagPillText, { color: colors.textSecondary }]}
+                >
+                  {tag}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
         <View style={[styles.repliesDivider, { borderTopColor: colors.divider }]}>
           <View style={styles.repliesHeaderLeft}>
             <Text
@@ -705,6 +739,27 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 17,
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.xs + 2,
+  },
+  tagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    maxWidth: '100%',
+  },
+  tagPillText: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 16,
+    flexShrink: 1,
   },
   repliesDivider: {
     flexDirection: 'row',

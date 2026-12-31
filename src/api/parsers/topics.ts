@@ -502,7 +502,101 @@ export function parseAppendTopicFormHtml(html: string, topicId: number): ParsedA
 }
 
 /**
- * 解析 V2EX 主题详情页 HTML（`/t/:topicId`）中的主题标题、正文、节点、作者、发布时间、回复数与附言。
+ * 从主题详情页 HTML 的 `#topic-replies` 区域解析主题标签列表（`.tag`）。
+ * 兼容有回复时的回复头标签栏（`<a href="/tag/..." class="tag"><li class="fa fa-tag"></li> ...</a>`）
+ * 与 0 回复时的底部标签框，并排除回复正文（`#r_<id>`）中的内容。
+ */
+export function parseTopicTagsFromHtml(html: string): string[] {
+  if (!html || !html.includes('topic-replies')) return [];
+
+  const containerMatch = /<div\b[^>]*\bid=["']topic-replies["'][^>]*>/i.exec(html);
+  if (!containerMatch) return [];
+
+  const startIdx = containerMatch.index + containerMatch[0].length;
+  const divTags = /<\/?div\b[^>]*>/gi;
+  divTags.lastIndex = startIdx;
+
+  let depth = 1;
+  let endIdx = html.length;
+  let replyDepth = 0;
+  const nonReplySegments: string[] = [];
+  let segmentStart = startIdx;
+
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = divTags.exec(html)) !== null) {
+    const tag = tagMatch[0];
+    if (tag.startsWith('</')) {
+      depth -= 1;
+      if (replyDepth > 0) {
+        replyDepth -= 1;
+        if (replyDepth === 0) {
+          segmentStart = divTags.lastIndex;
+        }
+      }
+      if (depth === 0) {
+        endIdx = tagMatch.index;
+        break;
+      }
+      continue;
+    }
+
+    depth += 1;
+    if (replyDepth > 0) {
+      replyDepth += 1;
+      continue;
+    }
+
+    if (/\sid=["']r_\d+["']/i.test(tag)) {
+      if (tagMatch.index > segmentStart) {
+        nonReplySegments.push(html.slice(segmentStart, tagMatch.index));
+      }
+      replyDepth = 1;
+    }
+  }
+
+  if (replyDepth === 0 && endIdx > segmentStart) {
+    nonReplySegments.push(html.slice(segmentStart, endIdx));
+  }
+
+  const scope = nonReplySegments.join('');
+  if (!scope || !/\btag\b/i.test(scope)) return [];
+
+  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  const tags: string[] = [];
+  const seen = new Set<string>();
+
+  let anchorMatch: RegExpExecArray | null;
+  while ((anchorMatch = anchorRegex.exec(scope)) !== null) {
+    const attrs = anchorMatch[1] ?? '';
+    const innerHtml = anchorMatch[2] ?? '';
+
+    const classMatch = attrs.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+    const classes = classMatch?.[1]?.split(/\s+/) ?? [];
+    if (!classes.some((cls) => cls.toLowerCase() === 'tag')) continue;
+
+    const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    const href = hrefMatch?.[1]?.trim() ?? '';
+    const tagHrefMatch = href.match(/^(?:https?:\/\/[^/]+)?\/tag\/([^/?#]+)(?:\/|$)/i);
+    if (!tagHrefMatch) continue;
+
+    let hrefName = tagHrefMatch[1];
+    try {
+      hrefName = decodeURIComponent(hrefName);
+    } catch {
+      // keep raw href segment
+    }
+
+    const label = stripHtml(innerHtml).replace(/\s+/g, ' ').trim() || hrefName.trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    tags.push(label);
+  }
+
+  return tags;
+}
+
+/**
+ * 解析 V2EX 主题详情页 HTML（`/t/:topicId`）中的主题标题、正文、节点、作者、发布时间、回复数、附言与标签。
  * 若页面并非对应主题页（如首页、404 或未匹配到主题标题）则返回 `null`。
  */
 export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail | null {
@@ -631,6 +725,7 @@ export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail
 
   const content = stripHtml(contentRendered);
   const supplements = parseTopicSupplementsHtml(html);
+  const tags = parseTopicTagsFromHtml(html);
 
   const postHeaderHtml = html.slice(headerEndIdx);
   const repliesGrayMatch = postHeaderHtml.match(
@@ -649,5 +744,6 @@ export function parseTopicDetailHtml(html: string, topicId: number): TopicDetail
     member: username ? { username, avatar, ...parseProBadge(headerHtml) } : undefined,
     node: nodeName ? { name: nodeName, title: nodeTitle || nodeName } : undefined,
     supplements: supplements.length > 0 ? supplements : undefined,
+    tags: tags.length > 0 ? tags : undefined,
   };
 }

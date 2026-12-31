@@ -73,6 +73,13 @@ export function buildRouteFromV2exTarget(target: V2exInternalTarget): ResolvedV2
     };
   }
 
+  if (target.type === 'tag') {
+    return {
+      kind: 'route',
+      route: `/tag/${encodeURIComponent(target.name)}`,
+    };
+  }
+
   if (target.type === 'member') {
     return {
       kind: 'route',

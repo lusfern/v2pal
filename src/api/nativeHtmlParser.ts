@@ -7,6 +7,7 @@ import {
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
   parseTopicSupplementsHtml,
+  parseTopicTagsFromHtml,
   parseWebBlacklistFromHtml,
   parseWebTopicsHtml,
   type WebBlacklistSnapshot,
@@ -20,6 +21,7 @@ import {
 } from '../../modules/v2pal-html-parser';
 
 export type ParsedTopicActionState = NativeTopicActionStatePayload & {
+  tags?: string[];
   canBoost?: boolean;
   canFade?: boolean;
   canSticky?: boolean;
@@ -45,6 +47,7 @@ function cloneBundle(bundle: ParsedTopicPageBundle): ParsedTopicPageBundle {
       ? {
           ...bundle.detail,
           supplements: bundle.detail.supplements ? [...bundle.detail.supplements] : undefined,
+          tags: bundle.detail.tags ? [...bundle.detail.tags] : undefined,
         }
       : null,
     replies: {
@@ -56,6 +59,7 @@ function cloneBundle(bundle: ParsedTopicPageBundle): ParsedTopicPageBundle {
       thankedReplyIds: [...bundle.actionState.thankedReplyIds],
       replyThanksMap: { ...bundle.actionState.replyThanksMap },
       supplements: [...bundle.actionState.supplements],
+      tags: bundle.actionState.tags ? [...bundle.actionState.tags] : undefined,
     },
     blacklist: {
       ...bundle.blacklist,
@@ -97,6 +101,7 @@ function buildActionStateFromJs(
     thankedReplyIds,
     replyThanksMap,
     supplements,
+    tags: parseTopicTagsFromHtml(html),
     canAppend: parseCanAppendFromTopicHtml(html, topicId),
     canBoost: parseCanBoostFromTopicHtml(html, topicId),
     canFade: parseCanFadeFromTopicHtml(html, topicId),
@@ -224,10 +229,18 @@ export async function parseTopicPageAsync(
   const task = (async (): Promise<ParsedTopicPageBundle> => {
     const nativeResult = await parseTopicPageNative(html, topicId, page);
     if (nativeResult) {
+      const tags = parseTopicTagsFromHtml(html);
       const enrichedBundle: ParsedTopicPageBundle = {
         ...nativeResult,
+        detail: nativeResult.detail
+          ? {
+              ...nativeResult.detail,
+              tags: tags.length > 0 ? tags : undefined,
+            }
+          : null,
         actionState: {
           ...nativeResult.actionState,
+          tags,
           canBoost: parseCanBoostFromTopicHtml(html, topicId),
           canFade: parseCanFadeFromTopicHtml(html, topicId),
           canSticky: parseCanStickyFromTopicHtml(html, topicId),

@@ -96,6 +96,7 @@ export interface TopicSummary {
 
 export interface TopicDetail extends TopicSummary {
   supplements?: TopicSupplement[];
+  tags?: string[];
 }
 
 export type ReplyThreadStyle =

@@ -71,6 +71,7 @@ export interface SolanaSigninParams {
 
 export interface TopicActionState {
   supplements?: TopicSupplement[];
+  tags?: string[];
   canAppend?: boolean;
   canBoost?: boolean;
   canFade?: boolean;

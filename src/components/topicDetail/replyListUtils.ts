@@ -9,6 +9,17 @@ export function resolveTopicSupplements<T>(
   return actionSupplements;
 }
 
+export function resolveTopicTags(
+  topicTags?: readonly string[],
+  actionTags?: readonly string[],
+  fallbackTags?: readonly string[],
+): readonly string[] | undefined {
+  if (actionTags && actionTags.length > 0) return actionTags;
+  if (topicTags && topicTags.length > 0) return topicTags;
+  if (fallbackTags && fallbackTags.length > 0) return fallbackTags;
+  return undefined;
+}
+
 export function dedupeAndFilterReplies<
   T extends {
     id: number;

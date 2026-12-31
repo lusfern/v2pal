@@ -50,10 +50,12 @@ export {
   useCreateTopic,
   useFadeTopic,
   useStickyTopic,
+  useTagTopics,
   useThankTopic,
   useToggleFavoriteTopic,
   useTopicActionState,
   useTopicDetail,
   useTopicReplies,
   useTopicRepliesLatest,
+  useTopicTags,
 } from '@/api/hooks/topics';

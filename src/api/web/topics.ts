@@ -23,6 +23,7 @@ import {
   parseTopicDetailHtml,
   parseTopicRepliesHtml,
   parseTopicSupplementsHtml,
+  parseTopicTagsFromHtml,
   parseWebUserFromHtml,
 } from '@/api/parsers';
 import type { PaginatedResult, Reply, TopicDetail, TopicSummary } from '@/api/types';
@@ -112,6 +113,53 @@ export const webTopics = {
       return parseWebTopicsAsync(html, page);
     })();
     return page === 1 && hasWebSession() ? trackSignedInMetaRequest(task) : task;
+  },
+
+  /** GET /tag/:tagName 网页 HTML 解析标签主题列表（无分页） */
+  async byTag(
+    tagName: string,
+    options?: { timeoutMs?: number },
+  ): Promise<PaginatedResult<TopicSummary>> {
+    const normalizedTag = tagName.trim();
+    if (!normalizedTag) {
+      return {
+        items: [],
+        page: 1,
+        hasMore: false,
+        source: 'web',
+      };
+    }
+    const task = (async () => {
+      const html = await requestWeb(`/tag/${encodeURIComponent(normalizedTag)}`, options);
+      assertNotCloudflare(html);
+      captureWebPageMeta(html, { detectPassiveExpiry: true });
+      const result = await parseWebTopicsAsync(html, 1);
+      if (
+        result.items.length === 0 &&
+        (isTwoFactorPage(html) || /\baction=["']\/signin(?:[?"'#]|$)/i.test(html))
+      ) {
+        throw new V2exApiError('查看该标签主题列表需要先登录 V2EX', 401, 'UNAUTHORIZED');
+      }
+      return {
+        ...result,
+        page: 1,
+        hasMore: false,
+      };
+    })();
+    return hasWebSession() ? trackSignedInMetaRequest(task) : task;
+  },
+
+  /** GET /t/:topicId 解析主题标签列表（公开/登录态均可，优先复用已缓存或正在进行的主题页请求） */
+  async tags(topicId: number): Promise<string[]> {
+    try {
+      const { html } = await fetchTopicAnyPageHtml(topicId);
+      if (isCloudflareChallenge(html) || isTwoFactorPage(html) || isSigninPageHtml(html)) {
+        return [];
+      }
+      return parseTopicTagsFromHtml(html);
+    } catch {
+      return [];
+    }
   },
 
   /** GET /go/:nodeName?p=:page */

@@ -25,6 +25,7 @@ import {
   useTopicDetail,
   useTopicReplies,
   useTopicRepliesLatest,
+  useTopicTags,
   useUpdateWebReplyThreadStyle,
   useWebReplyThreadStyle,
   type PaginatedResult,
@@ -46,6 +47,7 @@ import {
   computeReplyItemType,
   dedupeAndFilterReplies,
   resolveTopicSupplements,
+  resolveTopicTags,
 } from '@/components/topicDetail/replyListUtils';
 import {
   resolveEffectiveThreadStyle,
@@ -630,6 +632,9 @@ export function TopicDetailContent({
   const appendTopicMutation = useAppendTopic(topicId);
   const { data: currentMember } = useCurrentMember({ enabled: !webSession?.username });
   const { data: actionState, refetch: refetchActionState } = useTopicActionState(topicId);
+  const { data: publicTopicTags } = useTopicTags(topicId, {
+    enabled: !hasWebSession && !topic?.tags?.length && !isTopicPreview,
+  });
 
   const firstRepliesPage = displayRepliesData?.pages[0] ?? defaultRepliesData?.pages[0];
   const rawPageThreadStyle =
@@ -733,6 +738,7 @@ export function TopicDetailContent({
   }, [topic, topicId, isTopicPreview, isTopicModerated, recordTopicView]);
 
   const supplements = resolveTopicSupplements(topic?.supplements, actionState?.supplements);
+  const topicTags = resolveTopicTags(topic?.tags, actionState?.tags, publicTopicTags);
   const currentUsername = webSession?.username || currentMember?.username;
   const isSelfAuthor = Boolean(
     topic?.member?.username &&
@@ -2521,6 +2527,7 @@ export function TopicDetailContent({
       topicId={topicId}
       topic={topic}
       supplements={supplements}
+      tags={topicTags}
       embedded={embedded}
       useFrostedIosHeader={useFrostedIosHeader}
       isTopicPreview={isTopicPreview}
