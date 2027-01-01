@@ -31,13 +31,14 @@ import { TopicActionsDial } from '@/components/topicDetail/TopicActionsDial';
 import { useTopicBottomBarKeyboard } from '@/components/topicDetail/useTopicBottomBarKeyboard';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { spacing } from '@/theme/tokens';
+import { clearReplyDraft, hasReplyDraft } from '@/utils/replyDraftStore';
 import { SCRUB_TOP_PROGRESS_THRESHOLD } from '@/utils/replyPagination';
 
 import { formatPendingRepliesMessage } from '@/utils/topicReplyRefresh';
 
 export interface TopicBottomBarHandle {
   open: (intent: ReplyComposerIntent | null) => void;
-  close: () => void;
+  close: (options?: { clearDraft?: boolean }) => void;
   openPagePicker: () => void;
   closePagePicker: () => void;
   closeActionsMenu: () => void;
@@ -229,7 +230,12 @@ export function TopicBottomBar({
         setComposerOpen(true);
         onComposerOpenChange?.(true);
       },
-      close: handleCloseComposer,
+      close: (options) => {
+        if (options?.clearDraft) {
+          clearReplyDraft(topicId);
+        }
+        handleCloseComposer();
+      },
       openPagePicker: () => {
         if (!composerOpen) {
           setActionsMenuOpen(false);
@@ -269,12 +275,17 @@ export function TopicBottomBar({
       handleScrubStart,
       handleScrubberTap,
       onComposerOpenChange,
+      topicId,
     ],
   );
 
+  const hasDraft = !composerOpen && hasReplyDraft(topicId);
+
   const expandedComposerContent = composerOpen ? (
     <ReplyComposer
+      key={topicId}
       ref={composerRef}
+      topicId={topicId}
       initialIntent={composerSeed}
       replies={replies}
       opUsername={opUsername}
@@ -360,13 +371,19 @@ export function TopicBottomBar({
                       onRequestOpenComposer();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="回复"
+                    accessibilityLabel={hasDraft ? '继续编辑回复草稿' : '回复'}
                     style={({ pressed }) => [
                       styles.glassCirclePress,
                       { opacity: pressed ? 0.72 : 1 },
                     ]}
                   >
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
+                    {hasDraft ? (
+                      <View
+                        pointerEvents="none"
+                        style={[styles.draftBadgeDot, { backgroundColor: colors.brand }]}
+                      />
+                    ) : null}
                   </Pressable>
                 </GlassView>
               </View>
@@ -425,7 +442,7 @@ export function TopicBottomBar({
                       onRequestOpenComposer();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="回复"
+                    accessibilityLabel={hasDraft ? '继续编辑回复草稿' : '回复'}
                     style={({ pressed }) => [
                       styles.bottomActionBtn,
                       {
@@ -435,6 +452,12 @@ export function TopicBottomBar({
                     ]}
                   >
                     <Ionicons name="chatbubble-outline" size={20} color={colors.textPrimary} />
+                    {hasDraft ? (
+                      <View
+                        pointerEvents="none"
+                        style={[styles.draftBadgeDotSolid, { backgroundColor: colors.brand }]}
+                      />
+                    ) : null}
                   </Pressable>
                 </View>
               </View>
@@ -794,6 +817,22 @@ const styles = StyleSheet.create({
     height: 44,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  draftBadgeDot: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  draftBadgeDotSolid: {
+    position: 'absolute',
+    top: 7,
+    right: 7,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   justPostedBannerWrap: {
     position: 'absolute',
