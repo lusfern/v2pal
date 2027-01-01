@@ -1,0 +1,80 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.05500,0.05800,0.06800,1.00000"
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "extended-srgb:0.02000,0.02200,0.02800,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "VLeft",
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.68
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.18
+      },
+      "layers": [
+        {
+          "name": "VLeft",
+          "image-name": "v-left.svg",
+          "glass": true
+        }
+      ]
+    },
+    {
+      "name": "VRight",
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.62
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.24
+      },
+      "layers": [
+        {
+          "name": "VRight",
+          "image-name": "v-right.svg",
+          "glass": true
+        }
+      ]
+    },
+    {
+      "name": "Ribbon2",
+      "lighting": "individual",
+      "specular": true,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.55
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.38
+      },
+      "layers": [
+        {
+          "name": "Ribbon2",
+          "image-name": "ribbon-2.svg",
+          "glass": true
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

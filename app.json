@@ -17,7 +17,7 @@
     "scheme": "v2pal",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/app-icons/dark-1.png",
+      "icon": "./assets/app-icons/AppIcon.icon",
       "bundleIdentifier": "com.lusitong.v2pal",
       "buildNumber": "32",
       "supportsTablet": true,
@@ -119,6 +119,23 @@
               "foregroundImage": "./assets/app-icons/android/light-2-foreground.png",
               "backgroundColor": "#D6E5FC"
             }
+          }
+        ]
+      ],
+      [
+        "./plugins/withIosLayeredAlternateIcons",
+        [
+          {
+            "name": "Dark2",
+            "icon": "./assets/app-icons/Dark2.icon"
+          },
+          {
+            "name": "Light1",
+            "icon": "./assets/app-icons/Light1.icon"
+          },
+          {
+            "name": "Light2",
+            "icon": "./assets/app-icons/Light2.icon"
           }
         ]
       ],
