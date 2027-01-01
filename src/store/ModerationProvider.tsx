@@ -23,6 +23,7 @@ import {
   type BlockedUserRecord,
   type HiddenTopicRecord,
   type ModerationState,
+  resolveEffectiveEulaAccepted,
   sanitizeMemberProfiles,
   sanitizeState,
   sanitizeSyncedBlacklist,
@@ -110,7 +111,7 @@ const ModerationContext = createContext<ModerationContextValue>({
 const ModerationSyncStatusContext = createContext<boolean>(false);
 
 export function ModerationProvider({ children }: { children: React.ReactNode }) {
-  const { accountKey, hasWebSession, webSession, isHydrated } = useAuth();
+  const { accountKey, hasToken, hasWebSession, webSession, isHydrated } = useAuth();
   const activeSessionKey =
     hasWebSession && accountKey !== 'guest' ? `${accountKey}:${webSession?.loggedInAt ?? 0}` : null;
   const [state, setState] = useState<ModerationState>(EMPTY_STATE);
@@ -131,6 +132,11 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
   const [eulaAccepted, setEulaAccepted] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [isSyncingRemote, setIsSyncingRemote] = useState(false);
+  const persistedEulaRef = useRef(false);
+  const effectiveEulaAccepted = resolveEffectiveEulaAccepted(eulaAccepted, {
+    hasWebSession,
+    hasToken,
+  });
 
   const stateRef = useRef(state);
   const syncedBlacklistRef = useRef(syncedBlacklist);
@@ -174,9 +180,13 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
 
         stateRef.current = parsedMod;
         memberProfilesRef.current = parsedProfiles;
+        const accepted = rawEula === 'true';
+        if (accepted) {
+          persistedEulaRef.current = true;
+        }
         setState(parsedMod);
         setMemberProfiles(parsedProfiles);
-        setEulaAccepted(rawEula === 'true');
+        setEulaAccepted(accepted);
       } catch {
         if (active) {
           stateRef.current = EMPTY_STATE;
@@ -640,7 +650,16 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
     }
   }, [persistState, persistSyncedBlacklist]);
 
+  useEffect(() => {
+    if (!isLoaded || !isHydrated || (!hasWebSession && !hasToken) || persistedEulaRef.current) {
+      return;
+    }
+    persistedEulaRef.current = true;
+    void setPrefItem(STORAGE_KEYS.EULA_ACCEPTED, 'true');
+  }, [hasToken, hasWebSession, isHydrated, isLoaded]);
+
   const acceptEula = useCallback(async () => {
+    persistedEulaRef.current = true;
     setEulaAccepted(true);
     await setPrefItem(STORAGE_KEYS.EULA_ACCEPTED, 'true');
   }, []);
@@ -658,7 +677,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       syncedIgnoredTopicIds: syncedBlacklist.ignoredTopicIds,
       syncedAt: syncedBlacklist.syncedAt,
       blockedMemberProfiles: memberProfiles,
-      eulaAccepted,
+      eulaAccepted: effectiveEulaAccepted,
       isLoaded,
       isUserBlocked,
       isTopicHidden,
@@ -683,7 +702,7 @@ export function ModerationProvider({ children }: { children: React.ReactNode }) 
       syncedBlacklist.ignoredTopicIds,
       syncedBlacklist.syncedAt,
       memberProfiles,
-      eulaAccepted,
+      effectiveEulaAccepted,
       isLoaded,
       isUserBlocked,
       isTopicHidden,

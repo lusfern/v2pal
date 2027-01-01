@@ -1,5 +1,6 @@
 // Run with node --test scripts/moderation-and-helpers.test.mjs (Node 24).
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { afterEach, test } from 'node:test';
 
 const {
@@ -8,6 +9,7 @@ const {
   areSameNumberSets,
   buildCombinedSnapshot,
   matchesModeratedTopic,
+  resolveEffectiveEulaAccepted,
   sanitizeMemberProfiles,
   sanitizePositiveIdArray,
   sanitizeState,
@@ -206,4 +208,34 @@ test('getErrorMessage extracts Error.message and falls back otherwise', () => {
   assert.equal(getErrorMessage(new Error('network timeout')), 'network timeout');
   assert.equal(getErrorMessage('boom'), '请稍后重试');
   assert.equal(getErrorMessage(null, '自定义提示'), '自定义提示');
+});
+
+test('resolveEffectiveEulaAccepted treats signed-in sessions as having accepted EULA', () => {
+  assert.equal(resolveEffectiveEulaAccepted(false, { hasWebSession: false, hasToken: false }), false);
+  assert.equal(resolveEffectiveEulaAccepted(true, { hasWebSession: false, hasToken: false }), true);
+  assert.equal(resolveEffectiveEulaAccepted(false, { hasWebSession: true, hasToken: false }), true);
+  assert.equal(resolveEffectiveEulaAccepted(false, { hasWebSession: false, hasToken: true }), true);
+
+  const providerSource = fs.readFileSync(
+    new URL('../src/store/ModerationProvider.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    providerSource.includes('resolveEffectiveEulaAccepted') &&
+      providerSource.includes('eulaAccepted: effectiveEulaAccepted'),
+    'ModerationProvider should derive eulaAccepted from signed-in state and persist it',
+  );
+
+  for (const rel of [
+    '../src/components/signin/AccountSigninForm.tsx',
+    '../src/components/signin/TwoStepSigninForm.tsx',
+    '../src/components/signin/WebViewSigninPane.tsx',
+    '../src/components/signin/TokenSigninPanel.tsx',
+  ]) {
+    const source = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.ok(
+      source.includes('<SigninLegalFooter'),
+      `${rel} should display SigninLegalFooter so sign-in constitutes EULA consent`,
+    );
+  }
 });
