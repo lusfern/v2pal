@@ -195,3 +195,14 @@ export function sanitizeMemberProfiles(raw: unknown): Record<number, SyncedBlock
   }
   return result;
 }
+
+/**
+ * All sign-in screens display SigninLegalFooter ("继续登录即表示你已阅读并同意《用户协议与社区规范》与《隐私政策》"),
+ * so a signed-in session already implies EULA acceptance without prompting again on reply/post.
+ */
+export function resolveEffectiveEulaAccepted(
+  storedAccepted: boolean,
+  auth: { hasWebSession: boolean; hasToken: boolean },
+): boolean {
+  return storedAccepted || auth.hasWebSession || auth.hasToken;
+}
