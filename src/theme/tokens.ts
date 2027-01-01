@@ -145,7 +145,12 @@ export const typography = {
   code: { fontFamily: monoFont, fontSize: 14, lineHeight: 21 },
 } satisfies Record<string, TextStyle>;
 
-export type AppTypography = typeof typography;
+export type AppTypography = Record<keyof typeof typography, TextStyle>;
+
+export interface CustomFontConfig {
+  familyName: string;
+  isVariable?: boolean;
+}
 
 export type FontSizeMode = 'small' | 'standard' | 'large' | 'xlarge';
 
@@ -268,33 +273,71 @@ export const FONT_SIZE_SCALE: Record<FontSizeMode, number> = {
   xlarge: 1.25,
 };
 
-function scaleTextStyle<T extends TextStyle>(style: T, scale: number): T {
-  if (scale === 1) return style;
+function scaleTextStyle<T extends TextStyle>(
+  style: T,
+  scale: number,
+  customFont?: CustomFontConfig | null,
+  preserveMonospace = false,
+): TextStyle {
+  const scaledSize =
+    scale !== 1 && style.fontSize ? Math.round(style.fontSize * scale) : style.fontSize;
+  const scaledLineHeight =
+    scale !== 1 && style.lineHeight ? Math.round(style.lineHeight * scale) : style.lineHeight;
+
+  if (customFont && !preserveMonospace) {
+    // Static single-weight custom fonts can fall back to the system font on iOS/Android
+    // when combined with a non-regular fontWeight (e.g. '600'/'700').
+    if (!customFont.isVariable) {
+      const { fontWeight: _ignored, ...rest } = style;
+      return {
+        ...rest,
+        fontSize: scaledSize,
+        lineHeight: scaledLineHeight,
+        fontFamily: customFont.familyName,
+      };
+    }
+    return {
+      ...style,
+      fontSize: scaledSize,
+      lineHeight: scaledLineHeight,
+      fontFamily: customFont.familyName,
+    };
+  }
+
   return {
     ...style,
-    fontSize: style.fontSize ? Math.round(style.fontSize * scale) : style.fontSize,
-    lineHeight: style.lineHeight ? Math.round(style.lineHeight * scale) : style.lineHeight,
+    fontSize: scaledSize,
+    lineHeight: scaledLineHeight,
   };
 }
 
-const scaledTypographyCache = new Map<number, AppTypography>();
+const scaledTypographyCache = new Map<string, AppTypography>();
 
-export function getScaledTypography(scale: number): AppTypography {
-  if (scale === 1) return typography;
-  const cached = scaledTypographyCache.get(scale);
+export function getScaledTypography(
+  scale: number,
+  customFont?: CustomFontConfig | null,
+): AppTypography {
+  const familyName = customFont?.familyName ?? '';
+  const isVariable = Boolean(customFont?.isVariable);
+  if (scale === 1 && !familyName) return typography;
+
+  const cacheKey = `${scale}::${familyName}::${isVariable ? '1' : '0'}`;
+  const cached = scaledTypographyCache.get(cacheKey);
   if (cached) return cached;
+
+  const fontConfig = familyName ? { familyName, isVariable } : null;
   const scaled: AppTypography = {
-    largeTitle: scaleTextStyle(typography.largeTitle, scale),
-    navTitle: scaleTextStyle(typography.navTitle, scale),
-    postTitle: scaleTextStyle(typography.postTitle, scale),
-    body: scaleTextStyle(typography.body, scale),
-    metadata: scaleTextStyle(typography.metadata, scale),
-    username: scaleTextStyle(typography.username, scale),
-    nodePill: scaleTextStyle(typography.nodePill, scale),
-    button: scaleTextStyle(typography.button, scale),
-    sectionHeader: scaleTextStyle(typography.sectionHeader, scale),
-    code: scaleTextStyle(typography.code, scale),
+    largeTitle: scaleTextStyle(typography.largeTitle, scale, fontConfig),
+    navTitle: scaleTextStyle(typography.navTitle, scale, fontConfig),
+    postTitle: scaleTextStyle(typography.postTitle, scale, fontConfig),
+    body: scaleTextStyle(typography.body, scale, fontConfig),
+    metadata: scaleTextStyle(typography.metadata, scale, fontConfig),
+    username: scaleTextStyle(typography.username, scale, fontConfig),
+    nodePill: scaleTextStyle(typography.nodePill, scale, fontConfig),
+    button: scaleTextStyle(typography.button, scale, fontConfig),
+    sectionHeader: scaleTextStyle(typography.sectionHeader, scale, fontConfig),
+    code: scaleTextStyle(typography.code, scale, fontConfig, true),
   };
-  scaledTypographyCache.set(scale, scaled);
+  scaledTypographyCache.set(cacheKey, scaled);
   return scaled;
 }

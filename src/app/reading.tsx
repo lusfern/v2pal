@@ -1,5 +1,7 @@
+import Ionicons from '@react-native-vector-icons/ionicons';
+import { router } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   PersonalizationScreen,
@@ -14,6 +16,7 @@ import {
   type LinkPreviewMode,
   type ViewMode,
 } from '@/theme/ThemeProvider';
+import { spacing } from '@/theme/tokens';
 
 function useOptimisticPreference<T>(committedValue: T, commit: (next: T) => void) {
   const [pending, setPending] = useState<{ base: T; value: T } | null>(null);
@@ -33,6 +36,7 @@ function useOptimisticPreference<T>(committedValue: T, commit: (next: T) => void
 export default function ReadingSettingsScreen() {
   const {
     colors,
+    typography,
     viewMode,
     setViewMode,
     showTopicPreview,
@@ -43,6 +47,7 @@ export default function ReadingSettingsScreen() {
     setLinkPreviewMode,
     fontSizeMode,
     setFontSizeMode,
+    activeCustomFont,
   } = useAppTheme();
 
   const [activeViewMode, handleViewModeChange] = useOptimisticPreference<ViewMode>(
@@ -131,6 +136,28 @@ export default function ReadingSettingsScreen() {
           value={activeFontSizeMode}
           onChange={handleFontSizeModeChange}
         />
+        {divider}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="自定义字体"
+          onPress={() => router.push('/fonts')}
+          style={({ pressed }) => [styles.fontEntryRow, pressed && { opacity: 0.7 }]}
+        >
+          <View style={styles.fontEntryLeft}>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>应用字体</Text>
+            <Text
+              numberOfLines={1}
+              style={[typography.body, { color: colors.textPrimary }]}
+            >
+              {activeCustomFont ? activeCustomFont.displayName : '系统默认'}
+            </Text>
+          </View>
+          <View style={styles.fontEntryRight}>
+            <Text style={[typography.metadata, { color: colors.textSecondary }]}>导入 / 管理</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.iconInactive} />
+          </View>
+        </Pressable>
       </View>
       <ReadingPreview
         viewMode={activeViewMode}
@@ -141,3 +168,21 @@ export default function ReadingSettingsScreen() {
     </PersonalizationScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  fontEntryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  fontEntryLeft: {
+    flex: 1,
+    gap: 2,
+  },
+  fontEntryRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+});

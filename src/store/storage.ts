@@ -27,6 +27,8 @@ export const STORAGE_KEYS = {
   TOPIC_BODY_READ: 'v2ex_topic_body_read_v1',
   REPLY_LOTTERY_TEMPLATE: 'v2ex_reply_lottery_template_v1',
   FONT_SIZE: 'v2ex_font_size',
+  CUSTOM_FONTS: 'v2ex_custom_fonts_v1',
+  ACTIVE_CUSTOM_FONT_ID: 'v2ex_active_custom_font_id_v1',
   ACCENT_COLOR: 'v2ex_accent_color',
   EXTERNAL_LINK_MODE: 'v2ex_external_link_mode',
   HAPTICS_ENABLED: 'v2ex_haptics_enabled_v1',
