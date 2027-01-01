@@ -14,7 +14,7 @@ use std::{
     ffi::{CStr, CString, c_char},
     fs,
     net::{IpAddr, SocketAddr},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -35,6 +35,14 @@ const HOSTS: [&str; 5] = [
     "i.v2ex.co",
     "i.v2ex.com",
 ];
+
+const RANK_CONCURRENCY: usize = 6;
+const RANK_PER_IP_TIMEOUT: Duration = Duration::from_secs(3);
+const RANK_EARLY_GOOD_NODES: usize = 3;
+const RANK_EARLY_GRACE: Duration = Duration::from_millis(400);
+const RANK_HARD_DEADLINE: Duration = Duration::from_secs(6);
+const RANK_MAX_PERSIST_AGE_MS: u64 = 24 * 60 * 60 * 1000;
+const RANK_SWR_INTERVAL_MS: u64 = 30 * 60 * 1000;
 
 const DOH_FALLBACK_URLS: [&str; 3] = [
     "https://dns.alidns.com/resolve?name=cloudflare-ech.com&type=65",
@@ -137,6 +145,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+#[derive(Clone)]
 struct Feed {
     data: Value,
     fetched: u64,
@@ -146,6 +155,8 @@ struct Feed {
     local: bool,
     source: String,
     ips: Vec<SocketAddr>,
+    ranked_at: Option<u64>,
+    ranked_nodes: Vec<(Duration, SocketAddr)>,
     tls: ClientConfig,
 }
 
@@ -217,6 +228,8 @@ impl Feed {
             local,
             source,
             ips,
+            ranked_at: None,
+            ranked_nodes: vec![],
             tls,
         })
     }
@@ -273,24 +286,93 @@ impl Feed {
         !self.ips.is_empty()
     }
 
+    fn set_ranked(&mut self, nodes: Vec<(Duration, SocketAddr)>, at: u64) {
+        self.ranked_nodes = nodes;
+        self.ranked_at = Some(at);
+    }
+
+    fn has_usable_ranked(&self, now: u64) -> bool {
+        !self.ranked_nodes.is_empty()
+            && self
+                .ranked_at
+                .is_some_and(|at| at <= now && now.saturating_sub(at) <= RANK_MAX_PERSIST_AGE_MS)
+    }
+
+    fn ranking_is_stale(&self, now: u64) -> bool {
+        match self.ranked_at {
+            Some(at) => at > now || now.saturating_sub(at) >= RANK_SWR_INTERVAL_MS,
+            None => true,
+        }
+    }
+
     fn load(path: &Path) -> Result<Self> {
         if fs::metadata(path)?.len() > 131072 {
             return Err("cache size".into());
         }
         let record: Value = serde_json::from_slice(&fs::read(path)?)?;
-        Self::parse(
+        let mut feed = Self::parse(
             &record["data"],
             record["fetched"].as_u64().ok_or("date")?,
             true,
-        )
+        )?;
+        let now = now_ms();
+        if let Some(ranked) = record.get("ranked").and_then(Value::as_object) {
+            if let Some(at) = ranked
+                .get("at")
+                .and_then(Value::as_u64)
+                .filter(|&t| t > 0 && t <= now && now.saturating_sub(t) <= RANK_MAX_PERSIST_AGE_MS)
+            {
+                let mut nodes = vec![];
+                if let Some(list) = ranked.get("nodes").and_then(Value::as_array) {
+                    for entry in list.iter().take(12) {
+                        let Some(ip) = entry
+                            .get("ip")
+                            .and_then(Value::as_str)
+                            .and_then(|s| s.parse::<IpAddr>().ok())
+                            .filter(candidate)
+                        else {
+                            continue;
+                        };
+                        let addr = SocketAddr::new(ip, 443);
+                        if !feed.ips.contains(&addr) || nodes.iter().any(|(_, existing)| *existing == addr)
+                        {
+                            continue;
+                        }
+                        let latency_ms = entry
+                            .get("latency")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(500)
+                            .min(60_000);
+                        nodes.push((Duration::from_millis(latency_ms), addr));
+                    }
+                }
+                if !nodes.is_empty() {
+                    nodes.sort_unstable();
+                    feed.ranked_at = Some(at);
+                    feed.ranked_nodes = nodes;
+                }
+            }
+        }
+        Ok(feed)
     }
 
     fn save(&self, path: &Path) -> Result<()> {
         let temp = path.with_extension("tmp");
-        fs::write(
-            &temp,
-            serde_json::to_vec(&json!({"data":self.data,"fetched":self.fetched}))?,
-        )?;
+        let mut payload = json!({"data": self.data, "fetched": self.fetched});
+        if let Some(at) = self.ranked_at {
+            if !self.ranked_nodes.is_empty() {
+                let nodes: Vec<_> = self
+                    .ranked_nodes
+                    .iter()
+                    .take(12)
+                    .map(|(latency, addr)| {
+                        json!({"ip": addr.ip().to_string(), "latency": latency.as_millis() as u64})
+                    })
+                    .collect();
+                payload["ranked"] = json!({"at": at, "nodes": nodes});
+            }
+        }
+        fs::write(&temp, serde_json::to_vec(&payload)?)?;
         fs::rename(temp, path)?;
         Ok(())
     }
@@ -343,13 +425,13 @@ impl Feed {
         network: u64,
         preferred: Option<IpAddr>,
     ) -> Result<(Option<Feed>, Route)> {
-        let (nodes, retry_bytes) = timeout(Duration::from_secs(6), self.rank()).await??;
+        let (nodes, retry_bytes) = self.rank().await?;
         if !nodes.is_empty() {
             return Ok((None, self.route(network, nodes, preferred)?));
         }
         if let Some(bytes) = retry_bytes {
             let healed = self.with_retry_ech(&bytes, now_ms())?;
-            let (healed_nodes, _) = timeout(Duration::from_secs(6), healed.rank()).await??;
+            let (healed_nodes, _) = healed.rank().await?;
             if !healed_nodes.is_empty() {
                 let route = healed.route(network, healed_nodes, preferred)?;
                 return Ok((Some(healed), route));
@@ -364,12 +446,14 @@ impl Feed {
         let mut nodes = vec![];
         let mut retry_bytes: Option<Vec<u8>> = None;
         let mut ips = self.ips.iter().copied();
+        let hard_deadline = tokio::time::Instant::now() + RANK_HARD_DEADLINE;
+        let mut deadline = hard_deadline;
         loop {
-            for ip in ips.by_ref().take(3 - pending.len()) {
+            for ip in ips.by_ref().take(RANK_CONCURRENCY.saturating_sub(pending.len())) {
                 let connector = connector.clone();
                 pending.spawn(async move {
                     let start = Instant::now();
-                    timeout(Duration::from_secs(3), async {
+                    timeout(RANK_PER_IP_TIMEOUT, async {
                         let tcp = TcpStream::connect(ip).await.ok()?;
                         let server_name = HOSTS[0].try_into().ok()?;
                         match connector.connect(server_name, tcp).await {
@@ -382,11 +466,28 @@ impl Feed {
                     .flatten()
                 });
             }
-            match pending.join_next().await {
-                None => break,
-                Some(Ok(Some(Ok(node)))) => nodes.push(node),
-                Some(Ok(Some(Err(bytes)))) if retry_bytes.is_none() => retry_bytes = Some(bytes),
-                _ => (),
+            if pending.is_empty() {
+                break;
+            }
+            match tokio::time::timeout_at(deadline, pending.join_next()).await {
+                Err(_) => {
+                    pending.abort_all();
+                    break;
+                }
+                Ok(None) => break,
+                Ok(Some(Ok(Some(Ok(node))))) => {
+                    nodes.push(node);
+                    if nodes.len() == RANK_EARLY_GOOD_NODES {
+                        let early = tokio::time::Instant::now() + RANK_EARLY_GRACE;
+                        if early < deadline {
+                            deadline = early;
+                        }
+                    }
+                }
+                Ok(Some(Ok(Some(Err(bytes))))) if retry_bytes.is_none() => {
+                    retry_bytes = Some(bytes)
+                }
+                Ok(_) => (),
             }
         }
         nodes.sort_unstable();
@@ -474,7 +575,7 @@ fn base() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(12))
-        .pool_idle_timeout(Duration::from_secs(60));
+        .pool_idle_timeout(Duration::from_secs(30));
     #[cfg(target_os = "android")]
     {
         builder.tls_backend_preconfigured(android_base_tls())
@@ -493,12 +594,24 @@ struct Route {
     nodes: Vec<(Duration, SocketAddr)>,
 }
 
+struct BackgroundRefreshPlan {
+    generation: u64,
+    network: u64,
+    preferred: Option<IpAddr>,
+    path: Option<PathBuf>,
+    feed_url: String,
+    refresh_feed: bool,
+    fallback_feed: Option<Feed>,
+}
+
 #[derive(Default)]
 struct Cache {
     loaded: bool,
+    generation: u64,
     retry_at: u64,
     failed: bool,
     force_refresh: bool,
+    bg_refreshing: bool,
     feed: Option<Feed>,
     route: Option<Arc<Route>>,
 }
@@ -511,8 +624,12 @@ impl Cache {
             .map(|r| r.info.clone())
             .unwrap_or(json!({}));
         if let Some(f) = &self.feed {
-            info["cache"] = json!({"fetched":f.fetched,"expires":f.expires,"until":f.until,
+            let mut cache_info = json!({"fetched":f.fetched,"expires":f.expires,"until":f.until,
                 "local":f.local || self.failed,"saved":f.saved,"failed":self.failed,"source":f.source});
+            if let Some(ranked_at) = f.ranked_at {
+                cache_info["rankedAt"] = json!(ranked_at);
+            }
+            info["cache"] = cache_info;
         }
         info
     }
@@ -524,7 +641,7 @@ impl Cache {
         selection: Option<&str>,
         path: Option<&Path>,
         feed_url: &str,
-    ) -> Result<Option<Arc<Route>>> {
+    ) -> Result<(Option<Arc<Route>>, Option<BackgroundRefreshPlan>)> {
         if action == "clear" {
             if let Some(path) = path {
                 match fs::remove_file(path) {
@@ -532,8 +649,10 @@ impl Cache {
                     _ => {}
                 }
             }
+            let next_generation = self.generation.wrapping_add(1);
             *self = Self::default();
-            return Ok(None);
+            self.generation = next_generation;
+            return Ok((None, None));
         }
         if !self.loaded {
             self.loaded = true;
@@ -543,13 +662,23 @@ impl Cache {
         let has_ips = self.feed.as_ref().is_some_and(|f| f.has_ips());
         let usable = self.feed.as_ref().is_some_and(|f| f.usable(now));
         let fresh = usable && self.feed.as_ref().is_some_and(|f| now < f.expires);
-        if !has_ips || self.route.as_ref().is_some_and(|r| r.network != network) {
+        let network_changed = self.route.as_ref().is_some_and(|r| r.network != network);
+        let previous_pinned = self.route.as_ref().and_then(|r| r.pinned);
+        if !has_ips || network_changed {
             self.route = None;
         }
-        if action == "read" {
-            return Ok(self.route.clone());
+        if self.route.is_none() && usable && !self.force_refresh {
+            if let Some(feed) = self.feed.as_ref().filter(|f| f.has_usable_ranked(now)) {
+                if let Ok(hydrated) = feed.route(network, feed.ranked_nodes.clone(), previous_pinned)
+                {
+                    self.route = Some(Arc::new(hydrated));
+                }
+            }
         }
-        let preferred = self.route.as_ref().and_then(|r| r.pinned);
+        if action == "read" {
+            return Ok((self.route.clone(), None));
+        }
+        let preferred = self.route.as_ref().and_then(|r| r.pinned).or(previous_pinned);
         if action == "select" {
             let route = self.route.as_ref().ok_or("expired")?;
             let ip = match selection {
@@ -566,13 +695,36 @@ impl Cache {
                 return Err("unknown node".into());
             }
             self.route = Some(Arc::new(next));
+            return Ok((self.route.clone(), None));
+        }
+        if action == "request" && !self.force_refresh && usable {
+            if let Some(route) = self.route.clone() {
+                let stale_ranking = self.feed.as_ref().is_none_or(|f| f.ranking_is_stale(now));
+                let needs_bg =
+                    (!fresh || stale_ranking || network_changed) && !self.bg_refreshing && now >= self.retry_at;
+                let bg_plan = if needs_bg {
+                    self.bg_refreshing = true;
+                    Some(BackgroundRefreshPlan {
+                        generation: self.generation,
+                        network,
+                        preferred,
+                        path: path.map(Path::to_path_buf),
+                        feed_url: feed_url.to_owned(),
+                        refresh_feed: !fresh,
+                        fallback_feed: self.feed.clone(),
+                    })
+                } else {
+                    None
+                };
+                return Ok((Some(route), bg_plan));
+            }
         }
         let refresh = action == "refresh"
             || self.force_refresh
             || !has_ips
             || (!fresh && now >= self.retry_at);
-        if action == "select" || (!refresh && self.route.is_some() && action != "reselect") {
-            return Ok(self.route.clone());
+        if !refresh && self.route.is_some() && action != "reselect" {
+            return Ok((self.route.clone(), None));
         }
         if refresh {
             let update: Result<_> = async {
@@ -583,13 +735,14 @@ impl Cache {
             .await;
             match update {
                 Ok((mut feed, route)) => {
+                    feed.set_ranked(route.nodes.clone(), now_ms());
                     feed.saved = path.is_some_and(|p| feed.save(p).is_ok());
                     self.feed = Some(feed);
                     self.route = Some(Arc::new(route));
                     self.force_refresh = false;
                     self.failed = false;
                     self.retry_at = 0;
-                    return Ok(self.route.clone());
+                    return Ok((self.route.clone(), None));
                 }
                 Err(_) => {
                     self.failed = true;
@@ -600,16 +753,16 @@ impl Cache {
         self.route = None;
         if let Some(feed) = self.feed.as_ref().filter(|f| f.has_ips()) {
             if let Ok((healed, route)) = feed.tested_with_retry(network, preferred).await {
-                if let Some(mut healed_feed) = healed {
-                    healed_feed.saved = path.is_some_and(|p| healed_feed.save(p).is_ok());
-                    self.feed = Some(healed_feed);
-                }
+                let mut updated_feed = healed.unwrap_or_else(|| feed.clone());
+                updated_feed.set_ranked(route.nodes.clone(), now_ms());
+                updated_feed.saved = path.is_some_and(|p| updated_feed.save(p).is_ok());
+                self.feed = Some(updated_feed);
                 self.force_refresh = false;
                 self.route = Some(Arc::new(route));
                 if refresh {
                     self.retry_at = now_ms() + 60000;
                 }
-                return Ok(self.route.clone());
+                return Ok((self.route.clone(), None));
             }
         }
         let existing_ips = self
@@ -620,6 +773,7 @@ impl Cache {
         let doh_feed = Feed::fetch_doh_fallback(existing_ips).await?;
         let (healed, route) = doh_feed.tested_with_retry(network, preferred).await?;
         let mut final_feed = healed.unwrap_or(doh_feed);
+        final_feed.set_ranked(route.nodes.clone(), now_ms());
         final_feed.saved = path.is_some_and(|p| final_feed.save(p).is_ok());
         self.feed = Some(final_feed);
         self.force_refresh = false;
@@ -627,7 +781,7 @@ impl Cache {
         if refresh {
             self.retry_at = now_ms() + 60000;
         }
-        Ok(self.route.clone())
+        Ok((self.route.clone(), None))
     }
 }
 
@@ -688,11 +842,68 @@ async fn request(client: &Client, input: &Value, url: Url) -> Result<Value> {
 
 pub struct Session {
     runtime: Runtime,
-    cache: Mutex<Cache>,
+    cache: Arc<Mutex<Cache>>,
 }
 pub struct Task(watch::Sender<bool>);
 
 impl Session {
+    async fn run_background_refresh(cache: Arc<Mutex<Cache>>, plan: BackgroundRefreshPlan) {
+        let mut feed_fetch_failed = false;
+        let resolved: Result<(Feed, Route)> = async {
+            if plan.refresh_feed {
+                match async {
+                    let feed = Feed::fetch(&plan.feed_url).await?;
+                    let (healed, route) = feed.tested_with_retry(plan.network, plan.preferred).await?;
+                    Ok::<_, Box<dyn Error + Send + Sync>>((healed.unwrap_or(feed), route))
+                }
+                .await
+                {
+                    Ok(res) => return Ok(res),
+                    Err(_) => {
+                        feed_fetch_failed = true;
+                    }
+                }
+            }
+            if let Some(feed) = plan.fallback_feed.as_ref().filter(|f| f.has_ips()) {
+                if let Ok((healed, route)) = feed.tested_with_retry(plan.network, plan.preferred).await {
+                    return Ok((healed.unwrap_or_else(|| feed.clone()), route));
+                }
+            }
+            let existing_ips = plan
+                .fallback_feed
+                .as_ref()
+                .map(|f| f.ips.as_slice())
+                .unwrap_or(&[]);
+            let doh_feed = Feed::fetch_doh_fallback(existing_ips).await?;
+            let (healed, route) = doh_feed.tested_with_retry(plan.network, plan.preferred).await?;
+            Ok((healed.unwrap_or(doh_feed), route))
+        }
+        .await;
+
+        let mut guard = cache.lock().await;
+        guard.bg_refreshing = false;
+        if guard.generation != plan.generation {
+            return;
+        }
+        match resolved {
+            Ok((mut feed, route)) => {
+                feed.set_ranked(route.nodes.clone(), now_ms());
+                feed.saved = plan.path.as_deref().is_some_and(|p| feed.save(p).is_ok());
+                guard.feed = Some(feed);
+                guard.route = Some(Arc::new(route));
+                guard.force_refresh = false;
+                guard.failed = feed_fetch_failed;
+                guard.retry_at = if feed_fetch_failed { now_ms() + 60000 } else { 0 };
+            }
+            Err(_) => {
+                if feed_fetch_failed {
+                    guard.failed = true;
+                }
+                guard.retry_at = now_ms() + 60000;
+            }
+        }
+    }
+
     async fn run(&self, input: Value) -> Result<Value> {
         let action = input["action"].as_str().ok_or("action")?;
         let url = if action == "request" {
@@ -708,7 +919,7 @@ impl Session {
         let mut cache = self.cache.lock().await;
         let path = input["cachePath"].as_str().map(Path::new);
         let feed_url = input["feedUrl"].as_str().unwrap_or("");
-        let route = cache
+        let (route, bg_plan) = cache
             .select(action, network, input["ip"].as_str(), path, feed_url)
             .await?;
         let Some(url) = url else {
@@ -716,6 +927,12 @@ impl Session {
         };
         let route = route.ok_or("missing route")?;
         drop(cache);
+        if let Some(plan) = bg_plan {
+            let cache_arc = Arc::clone(&self.cache);
+            self.runtime.spawn(async move {
+                Self::run_background_refresh(cache_arc, plan).await;
+            });
+        }
         let result = request(&route.client, &input, url).await;
         if result.is_err() {
             // Only the next independent request may refresh. Never replay a submitted action.
@@ -739,7 +956,7 @@ pub extern "C" fn v2ech_open() -> *mut Session {
     {
         Ok(runtime) => Box::into_raw(Box::new(Session {
             runtime,
-            cache: Mutex::default(),
+            cache: Arc::new(Mutex::default()),
         })),
         Err(_) => std::ptr::null_mut(),
     }
@@ -1029,5 +1246,126 @@ mod tests {
     fn missing_or_bad_feed() {
         assert!(Feed::parse(&json!({}), now_ms(), false).is_err());
         assert!(Feed::parse(&json!({"ttl":600,"routes":[{"name":"linux.do","ttl":10,"v4":["172.64.0.1"],"ech":"bad"}]}),now_ms(),false).is_err());
+    }
+
+    #[test]
+    fn persisted_ranked_nodes_hydrate_immediately_and_trigger_swr_when_stale() {
+        let path = std::env::temp_dir().join(format!("ech-ranked-{}.json", std::process::id()));
+        let data = json!({
+            "ttl": 600,
+            "max_stale": 86400,
+            "routes": [{
+                "name": "v2ex.com",
+                "ttl": 300,
+                "v4": ["172.64.0.1", "104.18.10.118"],
+                "ech": "AEX+DQBBiAAgACCnJYq/VZgs5o5FsiV+hWU0QxOUKt/q05Qci4Bpx/B7YwAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA="
+            }]
+        });
+        let now = now_ms();
+        let fetched = now - 310_000; // past 300s ttl, still inside 86400s max_stale
+        let ranked_at = now - 60_000;
+        let mut feed = Feed::parse(&data, fetched, false).unwrap();
+        feed.set_ranked(
+            vec![
+                (Duration::from_millis(42), "104.18.10.118:443".parse().unwrap()),
+                (Duration::from_millis(95), "172.64.0.1:443".parse().unwrap()),
+            ],
+            ranked_at,
+        );
+        feed.save(&path).unwrap();
+
+        let loaded = Feed::load(&path).unwrap();
+        assert_eq!(loaded.ranked_at, Some(ranked_at));
+        assert_eq!(loaded.ranked_nodes.len(), 2);
+        assert_eq!(
+            loaded.ranked_nodes[0].1,
+            "104.18.10.118:443".parse::<SocketAddr>().unwrap()
+        );
+
+        let mut cache = Cache::default();
+        let runtime = Runtime::new().unwrap();
+        // Cold-start read hydrates route immediately from persisted nodes
+        let (read_route, read_bg) = runtime
+            .block_on(cache.select("read", 0, None, Some(&path), ""))
+            .unwrap();
+        assert!(read_route.is_some());
+        assert!(read_bg.is_none());
+        assert_eq!(cache.status()["ip"], "104.18.10.118");
+        assert_eq!(cache.status()["cache"]["rankedAt"], ranked_at);
+
+        // Request with stale TTL returns hydrated route immediately + schedules SWR refresh
+        let (req_route, bg_plan) = runtime
+            .block_on(cache.select("request", 0, None, Some(&path), "https://routes.example/v1"))
+            .unwrap();
+        assert!(req_route.is_some());
+        let plan = bg_plan.expect("expected background SWR refresh plan");
+        assert!(plan.refresh_feed);
+        assert_eq!(plan.network, 0);
+
+        // Concurrent request while bg_refreshing is true returns route without spawning duplicate refresh
+        let (req_route2, bg_plan2) = runtime
+            .block_on(cache.select("request", 0, None, Some(&path), "https://routes.example/v1"))
+            .unwrap();
+        assert!(req_route2.is_some());
+        assert!(bg_plan2.is_none());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persisted_ranked_nodes_rejects_stale_and_unlisted_ips() {
+        let path = std::env::temp_dir().join(format!("ech-ranked-filter-{}.json", std::process::id()));
+        let data = json!({
+            "ttl": 600,
+            "max_stale": 86400,
+            "routes": [{
+                "name": "v2ex.com",
+                "ttl": 600,
+                "v4": ["172.64.0.1"],
+                "ech": "AEX+DQBBiAAgACCnJYq/VZgs5o5FsiV+hWU0QxOUKt/q05Qci4Bpx/B7YwAEAAEAAQASY2xvdWRmbGFyZS1lY2guY29tAAA="
+            }]
+        });
+        let now = now_ms();
+        // Mix of valid IP, loopback IP, and unlisted IP
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "data": data,
+                "fetched": now - 10_000,
+                "ranked": {
+                    "at": now - 5_000,
+                    "nodes": [
+                        {"ip": "127.0.0.1", "latency": 1},
+                        {"ip": "104.18.10.118", "latency": 10},
+                        {"ip": "172.64.0.1", "latency": 55}
+                    ]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let loaded = Feed::load(&path).unwrap();
+        assert_eq!(loaded.ranked_nodes.len(), 1);
+        assert_eq!(loaded.ranked_nodes[0].1, "172.64.0.1:443".parse::<SocketAddr>().unwrap());
+
+        // Expired ranked.at (>24h) is ignored
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!({
+                "data": data,
+                "fetched": now - 10_000,
+                "ranked": {
+                    "at": now - RANK_MAX_PERSIST_AGE_MS - 1_000,
+                    "nodes": [{"ip": "172.64.0.1", "latency": 55}]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let stale = Feed::load(&path).unwrap();
+        assert!(stale.ranked_at.is_none());
+        assert!(stale.ranked_nodes.is_empty());
+
+        let _ = fs::remove_file(&path);
     }
 }
