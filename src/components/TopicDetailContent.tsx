@@ -2316,7 +2316,7 @@ export function TopicDetailContent({
         // Drop any pre-reply buffered snapshot so edge auto-refresh or banner tap cannot
         // overwrite the freshly inserted reply.
         dismissPendingReplyUpdate();
-        bottomBarRef.current?.close();
+        bottomBarRef.current?.close({ clearDraft: true });
 
         if (insertedIntoList) {
           dismissJustPostedBanner();

@@ -27,6 +27,13 @@ import { useComposerAttachments } from '@/hooks/useComposerAttachments';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { darkColors, lightColors, radius } from '@/theme/tokens';
 import {
+  EMPTY_REPLY_DRAFT,
+  getReplyDraft,
+  saveReplyDraft,
+  type ReplyDraft,
+  type ReplyDraftParentMeta,
+} from '@/utils/replyDraftStore';
+import {
   applyReplyInputEdit,
   collectReplyMentionCandidates,
   deletedReplyMention,
@@ -37,20 +44,6 @@ import {
   replyMentionRanges,
 } from '@/utils/replyMentions';
 
-interface ReplyParentMeta {
-  id: number;
-  username: string;
-  floor?: number;
-  text: string;
-}
-
-interface ReplyDraft {
-  text: string;
-  parent: ReplyParentMeta | null;
-  severalCount: number;
-  usernames: readonly string[];
-}
-
 export type ReplyComposerIntent =
   { type: 'mention'; username: string } | { type: 'reply'; target: Reply };
 
@@ -59,13 +52,15 @@ export interface ReplyComposerHandle {
   focus: () => void;
 }
 
-const EMPTY_DRAFT: ReplyDraft = { text: '', parent: null, severalCount: 0, usernames: [] };
-
 function countReplyMentions(text: string): number {
   return new Set((text.match(/@[\w-]+/g) || []).map((at) => at.toLowerCase())).size;
 }
 
-function applyIntent(draft: ReplyDraft, intent: ReplyComposerIntent): ReplyDraft {
+function applyIntent(
+  draft: ReplyDraft,
+  intent: ReplyComposerIntent,
+  options?: { allowToggleOff?: boolean },
+): ReplyDraft {
   if (intent.type === 'mention') {
     const result = insertMentionsIntoText(draft.text, [intent.username]);
     return result.inserted
@@ -78,7 +73,7 @@ function applyIntent(draft: ReplyDraft, intent: ReplyComposerIntent): ReplyDraft
   const usernames = draft.usernames.includes(target.member.username)
     ? draft.usernames
     : [...draft.usernames, target.member.username];
-  const nextParent: ReplyParentMeta = {
+  const nextParent: ReplyDraftParentMeta = {
     id: target.id,
     username: target.member.username,
     floor: target.floor,
@@ -102,13 +97,14 @@ function applyIntent(draft: ReplyDraft, intent: ReplyComposerIntent): ReplyDraft
       : { ...draft, usernames, text, parent: nextParent, severalCount: 0 };
   }
   if (draft.parent?.id === target.id) {
-    return EMPTY_DRAFT;
+    return options?.allowToggleOff === false ? draft : EMPTY_REPLY_DRAFT;
   }
   return { ...draft, usernames, parent: nextParent, severalCount: 0 };
 }
 
 export interface ReplyComposerProps {
   ref?: React.Ref<ReplyComposerHandle>;
+  topicId: number;
   /** Applied once on mount (e.g. opening the composer via a reply button). */
   initialIntent?: ReplyComposerIntent | null;
   replies?: readonly Reply[];
@@ -123,10 +119,12 @@ export interface ReplyComposerProps {
 
 /**
  * Owns the reply draft so typing only re-renders the composer, not the whole topic page.
- * Mounted only while the composer is open; unmounting discards the draft.
+ * Mounted only while the composer is open; drafts are persisted per-topic in memory across
+ * hide/reopen cycles and cleared only after a successful reply submission.
  */
 export function ReplyComposer({
   ref,
+  topicId,
   initialIntent,
   replies,
   opUsername,
@@ -138,9 +136,13 @@ export function ReplyComposer({
   onSubmit,
 }: ReplyComposerProps) {
   const { colors } = useAppTheme();
-  const [draft, setDraft] = useState<ReplyDraft>(() =>
-    initialIntent ? applyIntent(EMPTY_DRAFT, initialIntent) : EMPTY_DRAFT,
-  );
+  const [initialStored] = useState(() => getReplyDraft(topicId));
+  const [draft, setDraft] = useState<ReplyDraft>(() => {
+    const baseDraft = initialStored?.draft ?? EMPTY_REPLY_DRAFT;
+    return initialIntent
+      ? applyIntent(baseDraft, initialIntent, { allowToggleOff: false })
+      : baseDraft;
+  });
   const [encodeModalOpen, setEncodeModalOpen] = useState(false);
   const [mentionModalMounted, setMentionModalMounted] = useState(false);
   const [mentionModalOpen, setMentionModalOpen] = useState(false);
@@ -177,10 +179,15 @@ export function ReplyComposer({
     removeImage: handleRemoveImage,
     composePayload,
   } = useComposerAttachments({
+    initialImages: initialStored?.images,
     onAfterUpload: () => {
       setTimeout(() => inputRef.current?.focus(), 60);
     },
   });
+
+  useEffect(() => {
+    saveReplyDraft(topicId, { draft, images });
+  }, [topicId, draft, images]);
 
   const { usernames } = draft;
   const parseMentions = useMemo(() => {

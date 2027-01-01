@@ -7,17 +7,21 @@ import {
 } from '@/hooks/useImgurImageUpload';
 
 export interface UseComposerAttachmentsOptions {
+  initialImages?: readonly UploadedImageItem[];
   onAfterUpload?: (image: UploadedImageItem) => void;
   onBeforeRemove?: (image: UploadedImageItem) => void;
   allowPickFromGallery?: boolean;
 }
 
 export function useComposerAttachments({
+  initialImages,
   onAfterUpload,
   onBeforeRemove,
   allowPickFromGallery = true,
 }: UseComposerAttachmentsOptions = {}) {
-  const [images, setImages] = useState<UploadedImageItem[]>([]);
+  const [images, setImages] = useState<UploadedImageItem[]>(() =>
+    initialImages ? [...initialImages] : [],
+  );
 
   const imagesRef = useRef(images);
   const onAfterUploadRef = useRef(onAfterUpload);
